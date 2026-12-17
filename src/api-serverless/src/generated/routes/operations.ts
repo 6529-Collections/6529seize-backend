@@ -313,6 +313,7 @@ import { ApiModerationCheckPage } from '@/api/generated/models/ApiModerationChec
 import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts';
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
 import { ApiNextgenAllowlistPhase } from '@/api/generated/models/ApiNextgenAllowlistPhase';
+import { ApiNextgenBurnProofResponse } from '@/api/generated/models/ApiNextgenBurnProofResponse';
 import { ApiNextgenCollection } from '@/api/generated/models/ApiNextgenCollection';
 import { ApiNextgenCollectionLogsPage } from '@/api/generated/models/ApiNextgenCollectionLogsPage';
 import { ApiNextgenCollectionOnlyLogsPage } from '@/api/generated/models/ApiNextgenCollectionOnlyLogsPage';
@@ -324,6 +325,7 @@ import { ApiNextgenTdhPage } from '@/api/generated/models/ApiNextgenTdhPage';
 import { ApiNextgenToken } from '@/api/generated/models/ApiNextgenToken';
 import { ApiNextgenTokenTrait } from '@/api/generated/models/ApiNextgenTokenTrait';
 import { ApiNextgenTraitSetsPage } from '@/api/generated/models/ApiNextgenTraitSetsPage';
+import { ApiNextgenWalletProof } from '@/api/generated/models/ApiNextgenWalletProof';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNftHistoryPage } from '@/api/generated/models/ApiNftHistoryPage';
 import { ApiNftLinkResponse } from '@/api/generated/models/ApiNftLinkResponse';
@@ -2304,6 +2306,23 @@ export type GetWalletDistributionAllocationsRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDistributionArtistAirdropsPathParams {
+  "contract": string;
+  "id": number;
+}
+
+export type GetDistributionArtistAirdropsQuery = Record<string, never>;
+
+export type GetDistributionArtistAirdropsResponse = PhaseAirdrop[] | string;
+
+export type GetDistributionArtistAirdropsRequest = Request<
+  GetDistributionArtistAirdropsPathParams,
+  GetDistributionArtistAirdropsResponse,
+  never,
+  GetDistributionArtistAirdropsQuery,
+  Record<string, never>
+>;
+
 export interface GetDistributionOverviewPathParams {
   "contract": string;
   "id": number;
@@ -2318,6 +2337,23 @@ export type GetDistributionOverviewRequest = Request<
   ApiResponse<GetDistributionOverviewResponse>,
   never,
   GetDistributionOverviewQuery,
+  Record<string, never>
+>;
+
+export interface GetDistributionTeamAirdropsPathParams {
+  "contract": string;
+  "id": number;
+}
+
+export type GetDistributionTeamAirdropsQuery = Record<string, never>;
+
+export type GetDistributionTeamAirdropsResponse = PhaseAirdrop[] | string;
+
+export type GetDistributionTeamAirdropsRequest = Request<
+  GetDistributionTeamAirdropsPathParams,
+  GetDistributionTeamAirdropsResponse,
+  never,
+  GetDistributionTeamAirdropsQuery,
   Record<string, never>
 >;
 
@@ -4920,6 +4956,23 @@ export type GetNextgenAllowlistPhasesRequest = Request<
   Record<string, never>
 >;
 
+export interface GetNextgenBurnProofPathParams {
+  "merkle_root": string;
+  "tokenId": number;
+}
+
+export type GetNextgenBurnProofQuery = Record<string, never>;
+
+export type GetNextgenBurnProofResponse = ApiNextgenBurnProofResponse;
+
+export type GetNextgenBurnProofRequest = Request<
+  GetNextgenBurnProofPathParams,
+  GetNextgenBurnProofResponse,
+  never,
+  GetNextgenBurnProofQuery,
+  Record<string, never>
+>;
+
 export type GetNextgenCollectionsPathParams = Record<string, never>;
 
 export interface GetNextgenCollectionsQuery {
@@ -5086,6 +5139,23 @@ export type GetNextgenFeaturedCollectionRequest = Request<
   ApiResponse<GetNextgenFeaturedCollectionResponse>,
   never,
   GetNextgenFeaturedCollectionQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenWalletProofsPathParams {
+  "merkle_root": string;
+  "address": string;
+}
+
+export type GetNextgenWalletProofsQuery = Record<string, never>;
+
+export type GetNextgenWalletProofsResponse = ApiNextgenWalletProof[];
+
+export type GetNextgenWalletProofsRequest = Request<
+  GetNextgenWalletProofsPathParams,
+  GetNextgenWalletProofsResponse,
+  never,
+  GetNextgenWalletProofsQuery,
   Record<string, never>
 >;
 
