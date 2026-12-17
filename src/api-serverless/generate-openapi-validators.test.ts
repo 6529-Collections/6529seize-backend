@@ -471,9 +471,26 @@ describe('committed generated routes', () => {
         contract.validatesResponse ? ['r'] : []
       ]);
     }
-    expect(contracts.filter(([, c]) => c.validatesResponse).length).toBe(
-      routes.match(/runOpenApiOperation\(req, res/g)?.length
+    // A JSON route checks every response it sends. A raw route checks only a
+    // documented JSON success body, which its contract then validates.
+    const routeModes = new Map(
+      routes
+        .split(/^router\./m)
+        .slice(1)
+        .map((route) => [
+          /openApiOperation\('(\w+)'\)/.exec(route)?.[1],
+          route.includes('runOpenApiRawOperation(req, res') ? 'raw' : 'json'
+        ])
     );
+    const jsonRoutes = contracts.filter(
+      ([id]) => routeModes.get(id) === 'json'
+    );
+    expect(jsonRoutes).toHaveLength(
+      routes.match(/runOpenApiOperation\(req, res/g)?.length ?? 0
+    );
+    expect(
+      jsonRoutes.filter(([, c]) => !c.validatesResponse).map(([id]) => id)
+    ).toEqual([]);
   });
 
   it('puts the contract middleware first on every route, before auth and cache', () => {
