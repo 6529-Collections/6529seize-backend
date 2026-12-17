@@ -1,5 +1,5 @@
 {
-  "description": "Wave 4 reads, PR A: the 13 anonymous reads moved to the generator (aggregated activity by consolidation and by wallet, with and without memes; TDH of an NFT and of an identity; royalties uploads; a profile's proxies, received and granted; one identity statement; the profile wave; collected cards). Shapes from production request records, 24 hours to 17 December: collected is 57% `page=1&page_size=24&seized=SEIZED&sort=token_id&sort_direction=DESC`, NFT TDH is 77% `page=1&page_size=2000`, the other routes take no query. Includes every 400 and 404 the routes send, case variants of handles, wallets and contracts, trailing slashes and paths next to the moved ones that no route answers. No request carries a token. Every request names the tool in its user agent.",
+  "description": "Wave 4 reads, PR A: the 13 anonymous reads moved to the generator (aggregated activity by consolidation and by wallet, with and without memes; TDH of an NFT and of an identity; royalties uploads; a profile's proxies, received and granted; one identity statement; the profile wave; collected cards). Shapes from production request records, 24 hours to 17 December: collected is 57% `page=1&page_size=24&seized=SEIZED&sort=token_id&sort_direction=DESC`, NFT TDH is 77% `page=1&page_size=2000`, the other routes take no query. Includes every 400 and 404 the routes send, case variants of handles, wallets and contracts, trailing slashes and paths next to the moved ones that no route answers. The top NextGen holder, found through the leaderboard, shows NextGen ids and decimal activity values. No request carries a token. Every request names the tool in its user agent.",
   "ignore": [],
   "requests": [
     {
@@ -43,6 +43,16 @@
       }
     },
     {
+      "name": "seed: top NextGen holder",
+      "path": "/api/tdh/consolidated_metrics?content=nextgen&sort=balance&sort_direction=DESC&page_size=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      },
+      "capture": {
+        "ngck": "/data/0/consolidation_key"
+      }
+    },
+    {
       "name": "activity by consolidation",
       "path": "/api/aggregated-activity/consolidation/{ck}",
       "headers": {
@@ -71,6 +81,13 @@
       }
     },
     {
+      "name": "activity by consolidation: top NextGen holder (decimal values)",
+      "path": "/api/aggregated-activity/consolidation/{ngck}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
       "name": "activity by wallet",
       "path": "/api/aggregated-activity/wallet/{wallet}",
       "headers": {
@@ -78,7 +95,7 @@
       }
     },
     {
-      "name": "activity by wallet: no row (404)",
+      "name": "activity by wallet: burn address",
       "path": "/api/aggregated-activity/wallet/0x000000000000000000000000000000000000dead",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-reads-a"
@@ -99,7 +116,7 @@
       }
     },
     {
-      "name": "activity by wallet: memes, no rows (empty list)",
+      "name": "activity by wallet: memes, burn address",
       "path": "/api/aggregated-activity/wallet/0x000000000000000000000000000000000000dead/memes",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-reads-a"
@@ -142,7 +159,14 @@
     },
     {
       "name": "tdh consolidation: wallet with no TDH (404)",
-      "path": "/api/tdh/consolidation/0x000000000000000000000000000000000000dead",
+      "path": "/api/tdh/consolidation/0x1111111111111111111111111111111111111111",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh consolidation: top NextGen holder (NextGen ids are strings)",
+      "path": "/api/tdh/consolidation/{ngck}",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-reads-a"
       }
@@ -309,7 +333,7 @@
       }
     },
     {
-      "name": "proxies granted: handle (empty list)",
+      "name": "proxies granted: handle",
       "path": "/api/profiles/punk6529/proxies/granted",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-reads-a"
