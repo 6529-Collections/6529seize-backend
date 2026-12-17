@@ -1,3 +1,4 @@
+import { displayDrops, displayPage } from '@/api/waves/wave-completed-display';
 import { returnCSVResult } from '@/api/api-helpers';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import {
@@ -194,6 +195,7 @@ export async function handleGetBoostedDropsV2(
 export async function handleGetCuratedProfileWaveDropsV2(
   req: GetCuratedProfileWaveDropsV2Request
 ): Promise<ApiDropV2PageWithoutCount> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const request =
@@ -201,37 +203,45 @@ export async function handleGetCuratedProfileWaveDropsV2(
       req.query,
       FindCuratedProfileWaveDropsV2RequestSchema
     );
-  return apiDropV2Service.findCuratedProfileWaveDrops(request, {
-    authenticationContext,
-    timer
-  });
+  return displayPage(
+    await apiDropV2Service.findCuratedProfileWaveDrops(request, {
+      authenticationContext,
+      timer
+    })
+  );
 }
 
 export async function handleGetDropsV2(
   req: GetDropsV2Request
 ): Promise<ApiDropV2PageWithoutCount> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const query = getValidatedByJoiOrThrow(req.query, FindDropsV2QuerySchema);
-  return apiDropV2Service.findDrops(query, {
-    timer,
-    authenticationContext
-  });
+  return displayPage(
+    await apiDropV2Service.findDrops(query, {
+      timer,
+      authenticationContext
+    })
+  );
 }
 
 export async function handleGetDropV2ById(
   req: GetDropV2ByIdRequest
 ): Promise<ApiDropAndWave> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetDropV2ByIdPathParamsSchema
   );
-  return apiDropV2Service.findWithWaveByIdOrThrow(id, {
+  const page = await apiDropV2Service.findWithWaveByIdOrThrow(id, {
     timer,
     authenticationContext
   });
+  const [drop] = await displayDrops([page.drop]);
+  return page.drop === drop ? page : { ...page, drop };
 }
 
 export async function handleGetDropV2MetadataById(

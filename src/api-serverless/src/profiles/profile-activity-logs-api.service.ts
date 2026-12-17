@@ -1,3 +1,9 @@
+import { completedRatings } from '@/identity-chain-mirror/completed-ratings';
+import { identityChainMirrorDb } from '@/identity-chain-mirror/identity-chain-mirror.db';
+import {
+  RatingActivity,
+  ratingActivityFor
+} from '@/profileActivityLogs/profile-rating-activity';
 import {
   nicActivityContext,
   decodeNicActivityCursor,
@@ -41,11 +47,24 @@ export interface ProfileActivityLogsSearchRequest {
   group_id: string | null;
 }
 
+/** A moving mirror can suppress the completed branch during the SQL read,
+ * even for an empty page. Never advertise that branch when this happens. */
+async function activityDisplay(window: RatingActivity['window'] | undefined) {
+  if (window?.status !== 'completed') return 'finalized';
+  const state = await identityChainMirrorDb.getState().catch(() => null);
+  return state?.chain_id === window.network &&
+    state.events_next_height === window.from &&
+    state.events_rebuild_height === null
+    ? 'completed'
+    : 'finalized';
+}
+
 export class ProfileActivityLogsApiService {
   constructor(
     private readonly profileActivityLogsDb: ProfileActivityLogsDb,
     private readonly profilesDb: ProfilesDb,
-    private readonly userGroupsService: UserGroupsService
+    private readonly userGroupsService: UserGroupsService,
+    private readonly loadRatings?: typeof completedRatings
   ) {}
 
   private async searchActivityLogs(
@@ -54,8 +73,15 @@ export class ProfileActivityLogsApiService {
     ctx: RequestContext
   ) {
     if (request.activityScope !== 'NIC') {
+      if (this.loadRatings)
+        params.ratingActivity = await ratingActivityFor(
+          params,
+          false,
+          this.loadRatings
+        );
       return {
         logs: await this.profileActivityLogsDb.searchLogs(params, ctx),
+        window: params.ratingActivity?.window,
         nextCursor: null
       };
     }
@@ -63,23 +89,29 @@ export class ProfileActivityLogsApiService {
     let direction: 'incoming' | 'all' | 'outgoing' = 'outgoing';
     if (request.targetId) direction = 'incoming';
     else if (request.includeProfileIdToIncoming) direction = 'all';
+    const after = decodeNicActivityCursor(
+      request.cursor,
+      context,
+      request.pageRequest.page
+    );
+    const activity = this.loadRatings
+      ? await ratingActivityFor(params, true, this.loadRatings)
+      : undefined;
     const result = await this.profileActivityLogsDb.searchNicLogs(
       {
         profileId: request.profileId ?? request.targetId!,
         direction,
         types: request.logType ?? [],
         size: request.pageRequest.page_size,
-        after: decodeNicActivityCursor(
-          request.cursor,
-          context,
-          request.pageRequest.page
-        )
+        after
       },
       params.viewer_eligible_group_ids,
-      ctx
+      ctx,
+      activity
     );
     return {
       logs: result.logs,
+      window: activity?.window,
       nextCursor: result.nextPosition
         ? encodeNicActivityCursor(
             result.nextPosition,
@@ -92,7 +124,8 @@ export class ProfileActivityLogsApiService {
 
   async getProfileActivityLogsFiltered(
     unboundedRequest: ProfileActivityLogsSearchRequest,
-    ctx: RequestContext
+    ctx: RequestContext,
+    display?: (status: 'completed' | 'finalized') => void
   ): Promise<ApiProfileActivityLogPage> {
     // The search returns at most PROFILE_LOGS_MAX_PAGE_SIZE entries, so a
     // larger page size would hide the next page.
@@ -156,6 +189,7 @@ export class ProfileActivityLogsApiService {
     ctx.timer?.start(searchLogsTimerKey);
     try {
       const result = await this.searchActivityLogs(request, params, ctx);
+      display?.(await activityDisplay(result.window));
       foundLogs = result.logs;
       nextCursor = result.nextCursor;
     } finally {
@@ -229,5 +263,6 @@ export type { ApiProfileActivityLog } from '@/api/generated/models/ApiProfileAct
 export const profileActivityLogsApiService = new ProfileActivityLogsApiService(
   profileActivityLogsDb,
   profilesDb,
-  userGroupsService
+  userGroupsService,
+  completedRatings
 );
