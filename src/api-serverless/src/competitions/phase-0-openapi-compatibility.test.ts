@@ -7,10 +7,12 @@ const yaml = require('js-yaml') as {
 
 type JsonObject = Record<string, any>;
 
+// GET /drops/{dropId} was retired with these on 4 December 2026 and restored
+// on 17 December because outside clients still call it; it is checked
+// against its baseline contract again.
 const RETIRED_DROP_GETS = new Map([
   ['/boosted-drops/', '/v2/boosted-drops'],
   ['/curated-profile-wave-drops', '/v2/curated-profile-wave-drops'],
-  ['/drops/{dropId}', '/v2/drops/{id}'],
   ['/drops/{dropId}/boosts', '/v2/drops/{id}/boosts']
 ]);
 
@@ -484,6 +486,11 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
     }
     expect(operationCount).toBe(baseline.baseline.operation_count);
     expect(operationCount).toBe(183);
+  });
+
+  it('keeps the restored drop read deprecated in favour of the V2 read', () => {
+    expect(current.paths['/drops/{dropId}'].get.deprecated).toBe(true);
+    expect(current.paths['/v2/drops/{id}'].get).toBeDefined();
   });
 
   it('preserves the unversioned drop and boost writes', () => {
