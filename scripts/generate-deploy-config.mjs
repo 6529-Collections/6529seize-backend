@@ -390,6 +390,25 @@ jobs:
         with:
           path: \${{ steps.openapi_generator_jar.outputs.path }}
           key: \${{ runner.os }}-openapi-generator-cli-\${{ steps.openapi_generator_jar.outputs.version }}
+      # On a cache miss, fetch the jar through the same CLI before the build
+      # and retry with growing waits when Maven Central rate-limits the runner
+      # or times out. With the jar restored, the CLI only prints its version.
+      - name: Fetch the OpenAPI generator jar
+        if: github.event.inputs.service == 'api'
+        working-directory: src/api-serverless
+        run: |
+          set -euo pipefail
+          attempt=1
+          until timeout 180 ../../bin/6529 exec openapi-generator-cli version; do
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::Could not download the OpenAPI generator jar after $attempt attempts."
+              exit 1
+            fi
+            delay=$((attempt * 30))
+            echo "::warning::OpenAPI generator jar download failed on attempt $attempt of 5. Retrying in $delay seconds."
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
       - name: Build service
         if: github.event.inputs.service != 'api'
         run: pushd src/\${{ github.event.inputs.service }} && ../../bin/6529 run build && popd
