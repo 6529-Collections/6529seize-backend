@@ -174,6 +174,79 @@ function setup(actionId?: string, config = testConfig) {
     evidence
   };
 }
+it.each([true, false])(
+  'keeps the original recovery hash reserved during finality (receipt still present: %s)',
+  async (receiptPresent) => {
+    const f = setup('research-airdrop');
+    await f.start();
+    await f.request('CANCEL');
+    f.ack();
+    const hash = f.action.hash!;
+    f.mined(hash);
+    f.chain.recoveryEvidence.mockRejectedValueOnce(
+      new SupplyEvidenceError(
+        { status: 'WAITING', checked_at: 1 },
+        'Finality',
+        'FINALITY'
+      )
+    );
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(1000000);
+    try {
+      await f.recovery.tick('launch');
+      await f.recovery.tick('launch');
+      expect(f.chain.recoveryEvidence).toHaveBeenCalledTimes(1);
+      expect(f.pending.launch_id).toBe('launch');
+      expect(f.action.settlement_retry_at).toBe(1060);
+      expect(f.data.events.filter((event) => !event.drop_id)).toEqual([]);
+      clock.mockReturnValue(1060000);
+      if (!receiptPresent) f.evidence.clear();
+      await f.recovery.tick('launch');
+      if (receiptPresent) {
+        expect(f.action.state).toBe('CONFIRMED');
+        expect(f.pending.launch_id).toBeNull();
+      } else {
+        expect(f.record.error).toContain('receipt disappeared');
+        expect(f.pending.launch_id).toBe('launch');
+      }
+      expect(f.action.hash).toBe(hash);
+      expect(f.signer.sign).not.toHaveBeenCalled();
+      expect(f.chain.broadcast).not.toHaveBeenCalled();
+    } finally {
+      clock.mockRestore();
+    }
+  }
+);
+
+it('holds a requested speed-up during indexing lag while still checking for the original receipt', async () => {
+  const f = setup('research-airdrop');
+  await f.start();
+  await f.request('SPEED_UP');
+  f.ack();
+  f.chain.verify.mockRejectedValueOnce(
+    new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: 1 },
+      'Waiting for indexing',
+      'INDEXING'
+    )
+  );
+  const clock = jest.spyOn(Date, 'now').mockReturnValue(2000000);
+  try {
+    await f.recovery.tick('launch');
+    await f.recovery.tick('launch');
+    expect(f.record.error).toBeNull();
+    expect(f.action.retry_at).toBe(2060);
+    expect(f.data.events.filter((event) => event.error)).toEqual([]);
+    f.mined(f.action.hash!);
+    await f.recovery.tick('launch');
+    expect(f.action.state).toBe('CONFIRMED');
+    expect(f.pending.launch_id).toBeNull();
+    expect(f.signer.sign).not.toHaveBeenCalled();
+    expect(f.chain.broadcast).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('retains the recovery ledger and reservation when receipt block evidence is unavailable', async () => {
   const f = setup();
   await f.start();

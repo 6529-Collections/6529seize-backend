@@ -140,6 +140,7 @@ export function launchNeedsContinuation(
   now: number,
   scheduled: boolean
 ): boolean {
+  if (record.data.preview_retry_at !== undefined) return true;
   if (record.data.events.some(isPendingLaunchReport)) return true;
   if (pendingReceiptDelay(record, now) !== undefined) return true;
   if (
@@ -224,6 +225,9 @@ export async function continueLaunch(
   }
   const delay = Math.min(
     pendingReceiptDelay(record, now) ?? Infinity,
+    record.data.preview_retry_at === undefined
+      ? Infinity
+      : Math.max(1, record.data.preview_retry_at - now),
     researchDelay,
     actionDue ||
       actions.some((action) => ['SIGNED', 'RESERVED'].includes(action.state))
@@ -251,20 +255,28 @@ function pendingReceiptDelay(
   );
   if (proofs.length === 0 || proofs.some((proof) => proof.verification_error))
     return undefined;
-  return proofs.some(
-    (proof) => proof.mined || now - (proof.submitted_at ?? now) < 900
-  )
-    ? RECEIPT_POLL_SECONDS
-    : 120;
+  return Math.min(
+    ...proofs.map((proof) => {
+      if (proof.verification_retry_at !== undefined)
+        return Math.max(1, proof.verification_retry_at - now);
+      return proof.mined || now - (proof.submitted_at ?? now) < 900
+        ? RECEIPT_POLL_SECONDS
+        : 120;
+    })
+  );
 }
 
 function continuationDelay(
   actions: LaunchRecord['data']['actions'],
   now: number
 ): number {
-  const signed = actions.filter((action) =>
-    ['SIGNED', 'RESERVED'].includes(action.state)
-  );
+  const signed = actions
+    .filter((action) => ['SIGNED', 'RESERVED'].includes(action.state))
+    .map((action) =>
+      action.settlement_retry_at === undefined
+        ? action
+        : { ...action, retry_at: action.settlement_retry_at }
+    );
   const due = signed.length
     ? signed
     : actions.filter(

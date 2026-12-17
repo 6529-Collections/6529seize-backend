@@ -1,4 +1,8 @@
-import { TransactionDescription } from 'ethers';
+import { formatEther, TransactionDescription } from 'ethers';
+import {
+  deferSupplyVerification,
+  VERIFICATION_RETRY_SECONDS
+} from '@/drop-forge/drop-forge.verification';
 import {
   claimAbi,
   LaunchChain,
@@ -294,9 +298,14 @@ function recordManualProof(
   proof.state = 'CONFIRMED';
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
+  const research =
+    decoded.name === 'airdrop' && proof.action === 'RESEARCH_AIRDROP';
+  const description = research
+    ? 'Research airdrop confirmed manually'
+    : `Manual ${decoded.name} confirmed`;
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: Manual ${decoded.name} confirmed: ${proof.hash}`,
+    `Claim #${record.data.claim_id}: ${description}: ${proof.hash}`,
     false,
     {
       audit_only:
@@ -373,7 +382,17 @@ async function reconcileArtistPayment(
     throw new LaunchSafetyError(
       'Artist payment cannot be credited while its signed intent is unresolved'
     );
-  const receipt = await chain.inspectPayment(record.data, action, proof.hash);
+  const now = Math.floor(Date.now() / 1000);
+  if ((proof.verification_retry_at ?? 0) > now) return false;
+  delete proof.verification_retry_at;
+  let receipt: ChainReceipt | null;
+  try {
+    receipt = await chain.inspectPayment(record.data, action, proof.hash);
+  } catch (error) {
+    if (!deferSupplyVerification(record, error, action)) throw error;
+    proof.verification_retry_at = now + VERIFICATION_RETRY_SECONDS;
+    return false;
+  }
   proof.mined = receipt !== null;
   proof.confirmations = receipt?.confirmations;
   if (!receipt || receipt.confirmations < config.confirmations) return false;
@@ -388,9 +407,12 @@ async function reconcileArtistPayment(
   proof.method = 'PAY_ARTIST';
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
+  const amount = action.payment
+    ? ` · ${formatEther(action.payment.amount_wei)} ETH`
+    : '';
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: Manual artist payment confirmed (${action.id}): ${proof.hash}`,
+    `Claim #${record.data.claim_id}: Artist payment confirmed manually${amount} · ${proof.hash}`,
     false,
     { fee_wei: receipt.fee_wei }
   );

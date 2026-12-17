@@ -13,8 +13,12 @@ import {
 } from '@/drop-forge/drop-forge.chain';
 import {
   LaunchWalletBlockError,
+  SupplyEvidenceError,
+  isPendingLaunchReport,
   LaunchRpcUnavailableError
 } from '@/drop-forge/drop-forge.types';
+import { RESEARCH_AIRDROP_ADDRESS } from '@/drop-forge/drop-forge.research';
+import { mapLaunch } from '@/drop-forge/drop-forge.service';
 import {
   testConfig,
   testLaunchData,
@@ -289,7 +293,7 @@ describe('Drop Forge durable worker', () => {
       }
     }
   );
-  it('reports disabled due actions once without signing or completing them, then resumes within the window', async () => {
+  it('audits disabled due actions once without signing or completing them, then resumes within the window', async () => {
     await updateForgeSettings(testConfig, testConfig.signer, {
       revision: 0,
       automation_enabled: false,
@@ -298,6 +302,7 @@ describe('Drop Forge durable worker', () => {
     await worker.tick(id);
     const first = await read();
     expect(first!.data.actions[0].state).toBe('PENDING');
+    expect(first!.data.events.filter(isPendingLaunchReport)).toEqual([]);
     expect(
       first!.data.events.filter((event) =>
         event.content.includes('launch automation disabled')
@@ -319,6 +324,141 @@ describe('Drop Forge durable worker', () => {
     await start();
     expect(signer.sign).toHaveBeenCalledTimes(1);
   });
+  it('replays #587 with automation off, one manual confirmation per transfer and no stale block', async () => {
+    await updateForgeSettings(testConfig, testConfig.signer, {
+      revision: 0,
+      automation_enabled: false,
+      pay_artist_enabled: false
+    });
+    const time = jest.spyOn(Date, 'now').mockReturnValue(200000000);
+    chain.now.mockImplementation(async () => Date.now() / 1000);
+    const researchHash = '0x' + 'ab'.repeat(32);
+    const paymentHash = '0x' + 'cd'.repeat(32);
+    const receipt = {
+      status: 1,
+      confirmations: 12,
+      blockHash: 'research',
+      blockNumber: 26649047
+    };
+    const paid = { ...receipt, blockHash: 'payment', blockNumber: 26649050 };
+    chain.receipt.mockImplementation(async (hash) =>
+      hash === paymentHash ? paid : receipt
+    );
+    chain.inspectTransaction = jest.fn().mockResolvedValue({
+      calldata: claimAbi.encodeFunctionData('airdrop', [
+        testConfig.creator,
+        587,
+        [RESEARCH_AIRDROP_ADDRESS],
+        [121]
+      ]),
+      receipt
+    });
+    chain.inspectPayment = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: Date.now() },
+          'Indexing',
+          'INDEXING'
+        )
+      )
+      .mockResolvedValue(paid);
+    chain.completed = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: Date.now() },
+          'Finality',
+          'FINALITY'
+        )
+      )
+      .mockResolvedValue({ total: 310 });
+    await repository.change(
+      id,
+      async (record) => {
+        record.state = 'PAUSED';
+        record.data.claim_id = 587;
+        record.data.edition_size = 310;
+        record.data.manual_lease = {
+          id: 'hold',
+          action: 'RESEARCH_AIRDROP',
+          previous_state: 'ARMED',
+          nonce: 1,
+          wallet: testWallet.address
+        };
+        for (const action of record.data.actions) {
+          if (action.kind === 'PAY_ARTIST')
+            action.payment = {
+              recipient: testWallet.address,
+              amount_wei: '3590950000000000000',
+              paid_count: 55,
+              subscriptions_count: 0
+            };
+          else if (action.id !== 'research-airdrop') action.state = 'CONFIRMED';
+        }
+      },
+      {}
+    );
+    await worker.tick(id);
+    const held = (await read())!;
+    expect(held.data.events.filter(isPendingLaunchReport)).toEqual([]);
+    expect(held.data.events.filter((event) => event.audit_only)).toHaveLength(
+      2
+    );
+    await repository.change(
+      id,
+      async (record) => {
+        delete record.data.manual_lease;
+        record.state = 'ARMED';
+        record.data.manual_transactions = [
+          { hash: researchHash, action: 'RESEARCH_AIRDROP', state: 'PENDING' },
+          { hash: paymentHash, action: 'PAY_ARTIST', state: 'PENDING' }
+        ];
+      },
+      {}
+    );
+    await worker.tick(id);
+    await worker.tick(id);
+    const pending = (await read())!;
+    expect(chain.inspectPayment).toHaveBeenCalledTimes(1);
+    expect(pending.state).toBe('ARMED');
+    expect(pending.data.indexing_delay).toEqual({ since: 200000 });
+    const payment = mapLaunch(pending).actions.at(-1)!;
+    expect(payment.waiting_for_finalized_supply).toBe(true);
+    expect(payment.supply_evidence).not.toHaveProperty('wait_for');
+    time.mockReturnValue(200060000);
+    await worker.tick(id);
+    const waiting = (await read())!;
+    expect(waiting.error).toBeNull();
+    expect(waiting.data.indexing_delay).toBeUndefined();
+    expect(
+      mapLaunch(waiting).actions.at(-2)?.waiting_for_finalized_supply
+    ).toBe(true);
+    expect(waiting.data.actions.at(-1)?.state).toBe('CONFIRMED');
+    time.mockReturnValue(200120000);
+    await worker.tick(id);
+    await worker.tick(id);
+    const done = (await read())!;
+    expect(done.state).toBe('COMPLETED');
+    const reports = done.data.events
+      .filter(isPendingLaunchReport)
+      .map((event) => formatLaunchReport(done.data, event));
+    expect(reports).toHaveLength(3);
+    expect(reports[0]).toContain('Research airdrop confirmed manually');
+    expect(reports[0]).toContain('121 cards · 1 wallet');
+    expect(reports[0]).toContain('/tx/' + researchHash);
+    expect(reports[1]).toContain(
+      'Artist payment confirmed manually · 3.59095 ETH'
+    );
+    expect(reports[1]).toContain('/tx/' + paymentHash);
+    expect(reports[2]).toContain(
+      'Launch complete. Final supply verified after the manual Research airdrop.'
+    );
+    expect(done.data.events.some((event) => event.error)).toBe(false);
+    expect(signer.sign).not.toHaveBeenCalled();
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  });
+
   it('does not persist or broadcast a signature when settings are disabled during KMS signing', async () => {
     const sign = signer.sign.getMockImplementation()!;
     signer.sign.mockImplementationOnce(async (unsigned) => {

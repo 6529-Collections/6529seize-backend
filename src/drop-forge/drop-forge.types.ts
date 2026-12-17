@@ -44,7 +44,7 @@ export interface RecoveryLedger {
   block_hash?: string;
 }
 export interface LaunchAction {
-  supply_evidence?: SupplyEvidence;
+  supply_evidence?: SupplyEvidence & { wait_for?: 'INDEXING' | 'FINALITY' };
   supply_retry_count?: number;
   research_review_block?: number;
   research_recheck?: { block: number; failures: number; retry_at: number };
@@ -145,6 +145,8 @@ export const isPendingLaunchReport = (event: LaunchEvent): boolean =>
   !event.audit_only && !event.drop_id;
 
 export interface LaunchData {
+  indexing_delay?: { since: number; alerted?: true };
+  preview_retry_at?: number;
   wallet_blocks?: Record<
     string,
     {
@@ -169,6 +171,7 @@ export interface LaunchData {
     hash: string;
     state: 'PENDING' | 'CONFIRMED' | 'FAILED';
     submitted_at?: number;
+    verification_retry_at?: number;
     mined?: boolean;
     confirmations?: number;
     reverted?: boolean;
@@ -256,7 +259,8 @@ export interface SupplyEvidence {
 export class SupplyEvidenceError extends LaunchSafetyError {
   constructor(
     public readonly evidence: SupplyEvidence,
-    reason: string
+    reason: string,
+    readonly issue?: 'INDEXING' | 'FINALITY' | 'INVALID'
   ) {
     super(reason);
     evidence.reason = reason;

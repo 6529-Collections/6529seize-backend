@@ -173,7 +173,13 @@ export function recordDisabledAction(
     action.disabled_reason = reason;
     addLaunchEvent(
       record,
-      `Claim #${record.data.claim_id}: ${actionDescription(record, action)} skipped: ${reason}.`
+      `Claim #${record.data.claim_id}: ${actionDescription(record, action)} skipped: ${reason}.`,
+      false,
+      // Reconciliation can wake an old launch long after its scheduled window.
+      // Keep deliberate Off decisions in the ledger. A payment cap is actionable.
+      {
+        audit_only: !settings.automation_enabled || !settings.pay_artist_enabled
+      }
     );
   }
   return true;
