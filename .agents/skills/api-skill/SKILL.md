@@ -219,6 +219,21 @@ export async function handleGetCollectionGas(
 - Response validation (`log` mode) checks the JSON body of the documented 2xx when the handler ends the response with it in one piece (`res.json`, `res.send`, `res.end`), sampled like a JSON route. CSV and other bodies, other statuses and bodies written with `res.write` are not checked.
 - A CSV-only `200` (`text/csv` with `type: string`) is raw without the key, as before; declaring it generates the same route.
 
+## Route Order
+
+Express answers a request from the first route that matches it. Generated routes are registered with literal segments before parameters, so `/subscriptions/consolidation/coverage/{key}` comes before `/subscriptions/consolidation/{key}/airdrop-address`, and `coverage/airdrop-address` reaches coverage. A hand-wired route keeps the order of its `.routes.ts` file, and the generated router is mounted after all of them. When a route you move to `x-6529-router` shares requests with another, check which route answers them today and keep that answer:
+
+```yaml
+x-6529-router:
+  enabled: true
+  registerAfter:
+    - getAirdropAddress
+```
+
+- `registerAfter` lists the operationIds this route is registered after. The route moves down to just after the last route it names; every other route keeps its place. Without it, the order is unchanged.
+- Generation fails when an id is not in the spec, names a hand-wired operation (it orders generated routes only) or the route itself, appears twice, when no request matches both routes (a different method or path shape: the order changes nothing), or when the declarations form a cycle.
+- Pin each shared request and the route that answers it today in `OVERLAP_WINNERS` (`src/api-serverless/src/api-routes.test.ts`). The test resolves the paths through the whole `/api` router, hand-wired and generated routes together, so it holds before and after the move.
+
 ## Auth And Context
 
 1. Set `x-6529-router.auth: required` when authentication is required; generated routing uses `needsAuthenticatedUser()`.
