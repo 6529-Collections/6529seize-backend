@@ -69,11 +69,12 @@ the next season show estimated quantities based on the closing season so far.
 Later rows show a dash. Minting settings keep one eligibility count during
 this preview. Once the closing card is indexed, settings show both groups.
 
-Automatic all-editions updates skip closed cards, even when a mint-day row
-remains visible. A reset checks the cutoff for each batch so it also skips
-cards that close while the reset runs. Open automatic rows follow their
-card's estimate when one is available. A lower estimate or allocation leaves
-a manual request intact.
+Automatic updates skip closed cards, even when a mint-day row remains
+visible. A reset checks the cutoff for each batch. Changing to One edition
+sets open automatic rows to one, even after a provisional list was built.
+Switching back to All eligible restores each card's estimated quantity.
+Manual requests and opt-outs stay in place. Both daily writers check the
+current preference when they rebuild the list.
 Finalization caps the request by eligibility and available balance.
 
 The profile, quantity checks, public report, funding forecast and automatic
@@ -87,6 +88,10 @@ and card 4 at 5. For a saved request of 7 on card 4, the forecast counts
 When an account reports multiple sets and its distinct card count differs
 from the season's released card count, forecasts and daily lists check that
 account's consolidated holdings. A missing card leaves eligibility at one.
+For up to 1,000 keys the holdings query filters by account and card. Larger
+reads aggregate the selected cards once and keep only the requested keys
+in memory. This avoids large pairs of SQL lists that can cause MySQL to scan
+the entire holdings table.
 While ownership is catching up, forecasts retain the cached count and mark
 affected opening rows as estimates. A transfer that preserves the distinct
 count still depends on the normal balance refresh.

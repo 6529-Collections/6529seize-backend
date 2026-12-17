@@ -75,7 +75,8 @@ class MockSqlExecutor extends SqlExecutor {
     }
     if (sql.includes('FROM nft_owners_consolidation')) {
       const sets = this.opening?.openingSets;
-      return sets === undefined || !params?.chunk.includes('0xrollover')
+      return sets === undefined ||
+        (params?.chunk && !params.chunk.includes('0xrollover'))
         ? []
         : ([{ consolidation_key: '0xrollover', sets }] as T[]);
     }
@@ -412,6 +413,7 @@ describe('season rollover eligibility', () => {
 
   it('checks the latest mint only once across multiple batches of stale accounts', async () => {
     const keys = Array.from({ length: 5001 }, (_, i) => `key${i}`);
+    keys.push('healthy');
     const executor = new MockSqlExecutor(
       18,
       Object.fromEntries(keys.map((key) => [key, 10])),
@@ -419,7 +421,10 @@ describe('season rollover eligibility', () => {
         count: 4,
         previousSets: 10,
         ownerBlock: 50,
-        uniqueByKey: Object.fromEntries(keys.map((key) => [key, 3]))
+        openingSets: 5,
+        uniqueByKey: Object.fromEntries(
+          keys.map((key) => [key, key === 'healthy' ? 4 : 3])
+        )
       }
     );
     setSqlExecutor(executor);
@@ -437,11 +442,15 @@ describe('season rollover eligibility', () => {
         params: expect.objectContaining({ first: 104, last: 104 })
       })
     ]);
-    expect(
-      executor.queries
-        .filter(({ sql }) => sql.includes('FROM nft_owners_consolidation'))
-        .map((q) => q.params?.chunk.length)
-    ).toEqual([5000, 1]);
+    const reads = executor.queries.filter(({ sql }) =>
+      sql.includes('FROM nft_owners_consolidation')
+    );
+    expect(reads).toHaveLength(1);
+    expect(reads[0].sql).not.toContain('consolidation_key IN');
+    expect(reads[0].params?.tokenIds).toEqual([101, 102, 103, 104]);
+    expect(result.get('healthy')).toBe(10);
+    expect(result.has('0xrollover')).toBe(false);
+    expect(result.get('key0')).toBe(1);
   });
 
   it('previews the next season only from midnight UTC on the last scheduled mint day', async () => {

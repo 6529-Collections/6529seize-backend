@@ -171,18 +171,22 @@ async function countSync(
   rows: readonly CardRow[],
   mode: { automatic: boolean; subscribeAllEditions: boolean }
 ): Promise<CardEffect[]> {
-  if (!mode.automatic || !mode.subscribeAllEditions) return [];
+  if (!mode.automatic) return [];
   const automatic = rows.filter(
     (row) => row.subscribed && row.automaticSubscription
   );
   if (!automatic.length) return [];
-  const forecast = await fetchSubscriptionEligibilityForecast(
-    scope.consolidationKey,
-    scope.options
-  );
+  const forecast = mode.subscribeAllEditions
+    ? await fetchSubscriptionEligibilityForecast(
+        scope.consolidationKey,
+        scope.options
+      )
+    : undefined;
   const updates: CardEffect[] = [];
   for (const row of automatic) {
-    const { defaultCount } = getSubscriptionCardCounts(row.tokenId, forecast);
+    const defaultCount = forecast
+      ? getSubscriptionCardCounts(row.tokenId, forecast).defaultCount
+      : 1;
     if (row.subscribedCount === defaultCount) continue;
     updates.push({
       contract: MEMES_CONTRACT,

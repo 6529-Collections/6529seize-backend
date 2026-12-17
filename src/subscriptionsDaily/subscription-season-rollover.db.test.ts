@@ -110,6 +110,32 @@ describeWithSeed(
     }
   ],
   () => {
+    it('matches small and bulk holdings reads without including other owners', async () => {
+      const read = (keys: string[]) =>
+        fetchSubscriptionEligibilityForKeys(
+          keys,
+          { forcePool: DbPoolName.WRITE },
+          { seasonId: 17, openingCards: { first: 101, last: 103, count: 3 } }
+        );
+      const members = ['regular', 'missing-middle'];
+      const small = await read(members);
+      expect(small).toEqual(
+        new Map([
+          ['regular', 8],
+          ['missing-middle', 1]
+        ])
+      );
+      const others = Array.from(
+        { length: 5001 },
+        (_, index) => `account-${index}`
+      );
+      const bulk = await read([...others, ...members]);
+      expect(bulk.size).toBe(others.length + members.length);
+      expect(bulk.get('regular')).toBe(8);
+      expect(bulk.get('missing-middle')).toBe(1);
+      expect((await read(others)).has('regular')).toBe(false);
+    });
+
     it('updates the projected current-season count with purchases and newly indexed cards', async () => {
       await sqlExecutor.bulkInsert(
         MEMES_SEASONS_TABLE,

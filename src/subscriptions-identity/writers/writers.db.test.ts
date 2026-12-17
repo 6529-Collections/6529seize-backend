@@ -114,6 +114,7 @@ import {
   fetchDetailsForConsolidationKey,
   fetchMemeSubscriptionCount,
   fetchUpcomingMemeSubscriptions,
+  fetchUpcomingMemeSubscriptionStatusForConsolidationKey,
   fetchUpcomingMemeSubscriptionCounts,
   updateSubscription,
   updateSubscriptionCount,
@@ -462,6 +463,47 @@ describeWithSeed('identity writers after the switch', [], () => {
     delete process.env[SHADOW_ENV];
     subscriptionsIdentitySwitch.invalidate();
   });
+
+  it.each(['legacy', 'identity'])(
+    'honors One edition despite an older automatic quantity in the %s path',
+    async (path) => {
+      await seedLegacy();
+      await execute(
+        `INSERT INTO ${SUBSCRIPTIONS_NFTS_TABLE}
+          (consolidation_key, contract, token_id, subscribed, subscribed_count, automatic_subscription, created_at, updated_at)
+          VALUES (:a, :c, 590, true, 5, true, :time, :time)`,
+        { a: A, c: MEMES_CONTRACT, time: NOV_21 }
+      );
+      if (path === 'identity') await cutAndLoad(true);
+      await execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id, start_index, end_index, \`count\`, name, display, boost)
+         VALUES (17,556,589,34,'S17','S17',1)`
+      );
+      await execute(
+        `INSERT INTO ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} (consolidation_key, season, balance, \`unique\`, sets)
+         VALUES (:a,17,170,34,5)`,
+        { a: A }
+      );
+      const max = jest.spyOn(nftsDb, 'getMaxMemeId').mockResolvedValue(589);
+      try {
+        expect(
+          (await fetchUpcomingMemeSubscriptions(A, 1))[0].subscribed_count
+        ).toBe(1);
+        await expect(
+          fetchUpcomingMemeSubscriptionStatusForConsolidationKey(A, 590)
+        ).resolves.toMatchObject({ eligibility: 5, count: 1 });
+        await expect(fetchMemeSubscriptionCount(590)).resolves.toMatchObject({
+          count: 1
+        });
+        await updateSubscriptions();
+        await expect(
+          fetchFinalSubscription(A, MEMES_CONTRACT, 590)
+        ).resolves.toMatchObject({ subscribed_count: 1 });
+      } finally {
+        max.mockRestore();
+      }
+    }
+  );
 
   it.each(['manual', 'automatic'])(
     'waits before publishing when only the legacy %s subscriber has stale totals',

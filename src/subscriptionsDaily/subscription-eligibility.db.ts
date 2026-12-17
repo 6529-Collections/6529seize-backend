@@ -32,6 +32,9 @@ export {
   type SubscriptionEligibilityForecast
 } from './subscription-eligibility';
 const ELIGIBILITY_KEYS_CHUNK_SIZE = 5000;
+// Larger key lists combined with multiple token IDs can exhaust MySQL's range
+// optimizer memory and turn a few cards into a full holdings table scan.
+const MAX_FILTERED_HOLDINGS_KEYS = 1000;
 const PRIMARY = { forcePool: DbPoolName.WRITE };
 
 interface IndexedSeason {
@@ -351,15 +354,20 @@ async function readSubscriptionSets(
   if (basis?.seasonId == null) return { counts: eligibility };
 
   const { openingCards, seasonId, verifySeason } = basis;
+  if (openingCards) {
+    await readCompleteSets(
+      db,
+      distinctKeys,
+      openingCards,
+      eligibility,
+      options
+    );
+    return { counts: eligibility };
+  }
+
   const suspect: string[] = [];
   for (let i = 0; i < distinctKeys.length; i += ELIGIBILITY_KEYS_CHUNK_SIZE) {
     const chunk = distinctKeys.slice(i, i + ELIGIBILITY_KEYS_CHUNK_SIZE);
-    // Card 4 always uses per-card holdings. For other cards only
-    // recheck accounts claiming multiple sets without all distinct cards.
-    if (openingCards) {
-      await readCompleteSets(db, chunk, openingCards, eligibility, options);
-      continue;
-    }
     const rows = await db.execute<
       EligibilityRow & { unique_cards: number | string }
     >(
@@ -401,23 +409,22 @@ async function recheckSeasonTotals(
   for (const key of suspect) {
     eligibility.set(key, MINIMUM_SUBSCRIPTION_ELIGIBILITY);
   }
-  for (let i = 0; i < suspect.length; i += ELIGIBILITY_KEYS_CHUNK_SIZE) {
-    const chunk = suspect.slice(i, i + ELIGIBILITY_KEYS_CHUNK_SIZE);
-    await readCompleteSets(db, chunk, verifySeason, eligibility, options);
-  }
+  await readCompleteSets(db, suspect, verifySeason, eligibility, options);
   return { counts: eligibility };
 }
 
 // Keys missing any card keep the minimum assigned when the map was created.
 async function readCompleteSets(
   db: SqlExecutor,
-  chunk: readonly string[],
+  keys: readonly string[],
   cards: CardRange,
   eligibility: Map<string, number>,
   options?: DbQueryOptions
 ): Promise<void> {
-  // The primary key starts with token_id. Exact IDs let MySQL include
-  // contract and consolidation_key in the index lookup for sparse batches.
+  // Keep the primary-key lookup for small requests. For large requests,
+  // aggregate the target cards once and apply the key filter here.
+  const requested =
+    keys.length > MAX_FILTERED_HOLDINGS_KEYS ? new Set(keys) : null;
   const tokenIds = Array.from(
     { length: cards.last - cards.first + 1 },
     (_, index) => cards.first + index
@@ -426,21 +433,21 @@ async function readCompleteSets(
     `SELECT consolidation_key, MIN(balance) AS sets
        FROM ${NFT_OWNERS_CONSOLIDATION_TABLE}
        WHERE contract = :contract AND token_id IN (:tokenIds)
-         AND consolidation_key IN (:chunk) AND balance > 0
+         ${requested ? '' : 'AND consolidation_key IN (:chunk)'} AND balance > 0
        GROUP BY consolidation_key HAVING COUNT(*) = :cardCount`,
     {
       tokenIds,
       contract: MEMES_CONTRACT,
       cardCount: cards.count,
-      chunk
+      ...(requested ? {} : { chunk: keys })
     },
     options
   );
   for (const row of rows) {
-    eligibility.set(
-      row.consolidation_key.toLowerCase(),
-      normalizeSubscriptionEligibility(row.sets)
-    );
+    const key = row.consolidation_key.toLowerCase();
+    if (!requested || requested.has(key)) {
+      eligibility.set(key, normalizeSubscriptionEligibility(row.sets));
+    }
   }
 }
 

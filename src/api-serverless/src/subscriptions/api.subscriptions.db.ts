@@ -424,8 +424,8 @@ async function updateSubscribeAllEditionsInternal(
   });
 }
 
-// Stored automatic quantities can predate the latest holdings. Only open
-// all-editions rows follow the forecast. Manual choices keep their request.
+// Open automatic rows follow the current preference, even if the daily job
+// already saved a provisional quantity. Manual choices keep their request.
 function followsAutomaticQuantity(
   subscription: StoredSubscription | undefined,
   mode: SubscriptionMode | null | undefined
@@ -433,8 +433,7 @@ function followsAutomaticQuantity(
   return !!(
     subscription?.subscribed &&
     subscription.automatic_subscription &&
-    mode?.automatic &&
-    mode.subscribe_all_editions
+    mode?.automatic
   );
 }
 
@@ -533,6 +532,7 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
     memeId,
     forecast
   );
+  const automaticCount = automaticEditionCount(mode, subscriptionEligibility);
   if (subscription && !subscription.subscribed) {
     return {
       subscribed: false,
@@ -547,9 +547,7 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
     return {
       subscribed: true,
       eligibility: subscriptionEligibility,
-      count: projected
-        ? subscriptionEligibility
-        : (subscription.subscribed_count ?? 1),
+      count: projected ? automaticCount : (subscription.subscribed_count ?? 1),
       source: projected
         ? ApiUpcomingMemeSubscriptionStatusSourceEnum.Automatic
         : ApiUpcomingMemeSubscriptionStatusSourceEnum.Manual
@@ -567,7 +565,7 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
   return {
     subscribed: true,
     eligibility: subscriptionEligibility,
-    count: mode?.subscribe_all_editions ? subscriptionEligibility : 1,
+    count: automaticCount,
     source: ApiUpcomingMemeSubscriptionStatusSourceEnum.Automatic
   };
 }
@@ -967,6 +965,13 @@ function projectedEligibility(
     : MINIMUM_SUBSCRIPTION_ELIGIBILITY;
 }
 
+function automaticEditionCount(
+  mode: SubscriptionMode | null | undefined,
+  eligibility: number
+) {
+  return mode?.subscribe_all_editions ? eligibility : 1;
+}
+
 function countUpcomingSubscriptions(
   tokenId: number,
   subscriptions: StoredSubscription[],
@@ -983,8 +988,9 @@ function countUpcomingSubscriptions(
     explicit.add(key);
     if (!sub.subscribed) continue;
     const eligibility = projectedEligibility(tokenId, forecasts.get(key));
-    const requested = followsAutomaticQuantity(sub, modes.get(key))
-      ? eligibility
+    const mode = modes.get(key);
+    const requested = followsAutomaticQuantity(sub, mode)
+      ? automaticEditionCount(mode, eligibility)
       : Math.min(sub.subscribed_count ?? 1, eligibility);
     total += getEffectiveSubscriptionCount(balances.get(key) ?? 0, requested);
   }

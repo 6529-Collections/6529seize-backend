@@ -125,9 +125,21 @@ describe('funded drops at current settings', () => {
     );
     expect(all.fundedDropsAtCurrentSettings?.count).toBe(HORIZON + 1);
     const single = forecastSubscriptionCoverage(
-      input({ ...options, balanceWei: mints(3) })
+      input({
+        ...options,
+        balanceWei: mints(3),
+        selections: [
+          selection(FIRST_TOKEN_ID, {
+            subscribedCount: 10,
+            automaticSubscription: true
+          }),
+          selection(FIRST_TOKEN_ID + 1, { subscribedCount: 2 })
+        ]
+      })
     );
-    expect(single.fullyFundedDrops).toBe(3);
+    // One automatic edition followed by a manual override of two.
+    expect(single.fullyFundedDrops).toBe(2);
+    expect(single.fundedDropsAtCurrentSettings?.count).toBe(2);
   });
 
   it('equals the in-horizon count when fewer than 24 drops are funded', () => {
