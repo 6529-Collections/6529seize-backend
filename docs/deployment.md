@@ -324,7 +324,10 @@ metadata lock. The scope then builds
 with `ALGORITHM=INPLACE, LOCK=NONE` and a two-second metadata lock wait.
 Writes continue while it builds. The build reads every outbox row once.
 The scope reports one change for creation or visibility restoration and
-zero on repeat. A later `full` run also ensures both.
+zero on repeat. A later `full` run also ensures both. If the build stops
+with error 1406 (data too long), a stored `COMPETITION_ENTRY_CREATED`
+event names an entry id longer than 36 characters. No index is created,
+and the API keeps the JSON-only check.
 
 The API needs no order. Until the index exists and is visible, it keeps the
 JSON-only form of the entry-origin check. A running API looks again at most
