@@ -1,7 +1,11 @@
 import * as Joi from 'joi';
 import { getAuthenticationContext } from '@/api/auth/auth';
+import { ApiUndiscoveredDrop } from '@/api/generated/models/ApiUndiscoveredDrop';
 import { ApiUndiscoveredDrops } from '@/api/generated/models/ApiUndiscoveredDrops';
-import { GetWaveUndiscoveredDropsRequest } from '@/api/generated/routes/operations';
+import {
+  GetWaveUndiscoveredDropRequest,
+  GetWaveUndiscoveredDropsRequest
+} from '@/api/generated/routes/operations';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { getQuickVoteIdentity } from '@/api/waves/wave-quick-vote-auth';
 import { waveQuickVoteApiService } from '@/api/waves/wave-quick-vote.api.service';
@@ -25,6 +29,35 @@ export async function handleGetWaveUndiscoveredDrops(
       identityId: getQuickVoteIdentity(authenticationContext),
       limit,
       skip
+    },
+    { authenticationContext, timer }
+  );
+}
+
+type GetUndiscoveredDropQuery = {
+  readonly skip?: number;
+};
+
+const GetUndiscoveredDropQuerySchema = Joi.object<GetUndiscoveredDropQuery>({
+  // Joi returns a coerced numeric offset for the shared native LIMIT/OFFSET path.
+  skip: Joi.number().integer().min(0).optional()
+});
+
+export async function handleGetWaveUndiscoveredDrop(
+  req: GetWaveUndiscoveredDropRequest
+): Promise<ApiUndiscoveredDrop> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const query = getValidatedByJoiOrThrow(
+    req.query as GetUndiscoveredDropQuery,
+    GetUndiscoveredDropQuerySchema
+  );
+  const identityId = getQuickVoteIdentity(authenticationContext);
+  return await waveQuickVoteApiService.findUndiscoveredDrop(
+    {
+      waveId: req.params.id,
+      identityId,
+      skip: query.skip
     },
     { authenticationContext, timer }
   );

@@ -396,11 +396,6 @@
   },
   {
     "method": "GET",
-    "path": "/nextgen/collections/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/nextgen/collections/:id/logs",
     "reason": "legacy, migrate"
   },
@@ -457,16 +452,6 @@
   {
     "method": "GET",
     "path": "/nextgen/tdh",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tokens/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tokens/:id/traits",
     "reason": "legacy, migrate"
   },
   {
@@ -812,11 +797,6 @@
   {
     "method": "GET",
     "path": "/waves/:id/logs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/undiscovered-drop",
     "reason": "legacy, migrate"
   },
   {

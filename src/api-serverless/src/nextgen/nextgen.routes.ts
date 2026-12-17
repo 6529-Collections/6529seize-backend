@@ -267,27 +267,6 @@ router.get(`/collections`, cacheRequest(), async function (req: any, res: any) {
 });
 
 router.get(
-  `/collections/:id`,
-  cacheRequest(),
-  async function (req: any, res: any) {
-    const id = numbers.parseIntOrNull(req.params.id);
-    let result: any;
-    if (id === null) {
-      const name = req.params.id.replace(/-/g, ' ');
-      logger.info(`[FETCHING COLLECTION BY NAME ${name}]`);
-      result = await db.fetchNextGenCollectionByName(name);
-    } else {
-      logger.info(`[FETCHING COLLECTION BY ID ${id}]`);
-      result = await db.fetchNextGenCollectionById(id);
-    }
-    if (result?.id) {
-      return res.json(result);
-    }
-    return res.status(404).send({});
-  }
-);
-
-router.get(
   `/collections/:id/tokens`,
   validateCollectionId,
   cacheRequest(),
@@ -458,36 +437,6 @@ router.get(
       .then(async (result) => {
         return res.json(result);
       });
-  }
-);
-
-router.get(`/tokens/:id`, cacheRequest(), async function (req: any, res: any) {
-  const id = numbers.parseIntOrNull(req.params.id);
-  if (id === null) {
-    throw new BadRequestException('Token ID must be a number.');
-  }
-
-  await db.fetchNextGenToken(id).then(async (result) => {
-    if (result.id) {
-      return res.json(result);
-    } else {
-      return res.status(404).send({});
-    }
-  });
-});
-
-router.get(
-  `/tokens/:id/traits`,
-  cacheRequest(),
-  async function (req: any, res: any) {
-    const id = numbers.parseIntOrNull(req.params.id);
-    if (id === null) {
-      throw new BadRequestException('Token ID must be a number.');
-    }
-
-    await db.fetchNextGenTokenTraits(id).then(async (result) => {
-      return res.json(result);
-    });
   }
 );
 

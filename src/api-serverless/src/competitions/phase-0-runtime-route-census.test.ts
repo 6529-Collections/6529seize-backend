@@ -227,6 +227,10 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/identities/:identity_key', GENERATED_ROUTE_SOURCE],
   ['/api/notifications/wave-subscription/:wave_id', GENERATED_ROUTE_SOURCE],
   ['/api/distribution_photos/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/collections/:id', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/tokens/:id', GENERATED_ROUTE_SOURCE],
+  ['/api/nextgen/tokens/:id/traits', GENERATED_ROUTE_SOURCE],
+  ['/api/waves/:id/undiscovered-drop', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
@@ -429,11 +433,19 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(mountedPaths).not.toContain(RETIRED_RATINGS_SNAPSHOTS_PATH);
   });
 
-  it('mounts the Quick Vote router only at the documented waves prefix', () => {
-    const mounts = appSource.matchAll(
-      /\bapiRouter\.use\(\s*['"`]([^'"`]+)['"`],\s*waveQuickVoteRoutes\s*,?\s*\)/g
+  it('serves the Quick Vote read only at the documented waves path', () => {
+    // The read is a generated route now; no hand-wired Quick Vote router is
+    // mounted, so the retired /wave alias cannot come back through one.
+    expect(appSource).not.toMatch(/\bwaveQuickVoteRoutes\b/);
+    const generated = fs.readFileSync(
+      path.join(repositoryRoot, GENERATED_ROUTE_SOURCE),
+      'utf8'
     );
-    expect(Array.from(mounts, ([, prefix]) => prefix)).toEqual(['/waves']);
+    const paths = Array.from(
+      generated.matchAll(/['"`]([^'"`]*\/undiscovered-drop)['"`]/g),
+      ([, routePath]) => routePath
+    );
+    expect(paths).toEqual(['/waves/:id/undiscovered-drop']);
   });
 
   it('keeps the profile subtype lookup retired', () => {
