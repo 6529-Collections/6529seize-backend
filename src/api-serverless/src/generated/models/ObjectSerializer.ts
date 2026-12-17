@@ -462,6 +462,8 @@ export * from '../models/ApiDropHiddenState';
 export * from '../models/ApiDropId';
 export * from '../models/ApiDropMainType';
 export * from '../models/ApiDropMedia';
+export * from '../models/ApiDropMediaIpfsPinRequest';
+export * from '../models/ApiDropMediaIpfsPinResponse';
 export * from '../models/ApiDropMediaStatus';
 export * from '../models/ApiDropMentionedUser';
 export * from '../models/ApiDropMetadata';
@@ -903,6 +905,7 @@ export * from '../models/ApiRememePayload';
 export * from '../models/ApiRememeUploadItem';
 export * from '../models/ApiRememesPage';
 export * from '../models/ApiRememesUploadsPage';
+export * from '../models/ApiRemoveReactionFromDropRequest';
 export * from '../models/ApiRenameDeviceRequest';
 export * from '../models/ApiRepCategoriesPage';
 export * from '../models/ApiRepCategory';
@@ -1640,6 +1643,8 @@ import { ApiDropHiddenState } from '../models/ApiDropHiddenState';
 import { ApiDropId } from '../models/ApiDropId';
 import { ApiDropMainType } from '../models/ApiDropMainType';
 import { ApiDropMedia         } from '../models/ApiDropMedia';
+import { ApiDropMediaIpfsPinRequest } from '../models/ApiDropMediaIpfsPinRequest';
+import { ApiDropMediaIpfsPinResponse } from '../models/ApiDropMediaIpfsPinResponse';
 import { ApiDropMediaStatus } from '../models/ApiDropMediaStatus';
 import { ApiDropMentionedUser } from '../models/ApiDropMentionedUser';
 import { ApiDropMetadata } from '../models/ApiDropMetadata';
@@ -2081,6 +2086,7 @@ import { ApiRememePayload } from '../models/ApiRememePayload';
 import { ApiRememeUploadItem } from '../models/ApiRememeUploadItem';
 import { ApiRememesPage } from '../models/ApiRememesPage';
 import { ApiRememesUploadsPage } from '../models/ApiRememesUploadsPage';
+import { ApiRemoveReactionFromDropRequest } from '../models/ApiRemoveReactionFromDropRequest';
 import { ApiRenameDeviceRequest } from '../models/ApiRenameDeviceRequest';
 import { ApiRepCategoriesPage } from '../models/ApiRepCategoriesPage';
 import { ApiRepCategory } from '../models/ApiRepCategory';
@@ -3169,6 +3175,8 @@ let typeMap: {[index: string]: any} = {
     "ApiDropHiddenState": ApiDropHiddenState,
     "ApiDropId": ApiDropId,
     "ApiDropMedia": ApiDropMedia,
+    "ApiDropMediaIpfsPinRequest": ApiDropMediaIpfsPinRequest,
+    "ApiDropMediaIpfsPinResponse": ApiDropMediaIpfsPinResponse,
     "ApiDropMentionedUser": ApiDropMentionedUser,
     "ApiDropMetadata": ApiDropMetadata,
     "ApiDropMetadataResponse": ApiDropMetadataResponse,
@@ -3581,6 +3589,7 @@ let typeMap: {[index: string]: any} = {
     "ApiRememeUploadItem": ApiRememeUploadItem,
     "ApiRememesPage": ApiRememesPage,
     "ApiRememesUploadsPage": ApiRememesUploadsPage,
+    "ApiRemoveReactionFromDropRequest": ApiRemoveReactionFromDropRequest,
     "ApiRenameDeviceRequest": ApiRenameDeviceRequest,
     "ApiRepCategoriesPage": ApiRepCategoriesPage,
     "ApiRepCategory": ApiRepCategory,
