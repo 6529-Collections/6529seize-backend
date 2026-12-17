@@ -59,6 +59,9 @@ import { ApiBulkRateRequest } from '@/api/generated/models/ApiBulkRateRequest';
 import { ApiBulkRateResponse } from '@/api/generated/models/ApiBulkRateResponse';
 import { ApiChangeGroupVisibility } from '@/api/generated/models/ApiChangeGroupVisibility';
 import { ApiChangeWaveRepRating } from '@/api/generated/models/ApiChangeWaveRepRating';
+import { ApiCmsPublishedPackage } from '@/api/generated/models/ApiCmsPublishedPackage';
+import { ApiCmsPublishedSite } from '@/api/generated/models/ApiCmsPublishedSite';
+import { ApiCmsSite } from '@/api/generated/models/ApiCmsSite';
 import { ApiCollectAnalysis } from '@/api/generated/models/ApiCollectAnalysis';
 import { ApiCollectAnalysisRequest } from '@/api/generated/models/ApiCollectAnalysisRequest';
 import { ApiCollectAssetsPage } from '@/api/generated/models/ApiCollectAssetsPage';
@@ -159,6 +162,7 @@ import { ApiDropForgePreparation } from '@/api/generated/models/ApiDropForgePrep
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { ApiDropForgeSettings } from '@/api/generated/models/ApiDropForgeSettings';
 import { ApiDropForgeSettingsRequest } from '@/api/generated/models/ApiDropForgeSettingsRequest';
+import { ApiDropId } from '@/api/generated/models/ApiDropId';
 import { ApiDropMediaIpfsPinRequest } from '@/api/generated/models/ApiDropMediaIpfsPinRequest';
 import { ApiDropMediaIpfsPinResponse } from '@/api/generated/models/ApiDropMediaIpfsPinResponse';
 import { ApiDropMetadataV2 } from '@/api/generated/models/ApiDropMetadataV2';
@@ -173,6 +177,7 @@ import { ApiDropSignedEvents } from '@/api/generated/models/ApiDropSignedEvents'
 import { ApiDropSignedEventsBatch } from '@/api/generated/models/ApiDropSignedEventsBatch';
 import { ApiDropsLeaderboardPage } from '@/api/generated/models/ApiDropsLeaderboardPage';
 import { ApiDropsLeaderboardPageV2 } from '@/api/generated/models/ApiDropsLeaderboardPageV2';
+import { ApiDropsPage } from '@/api/generated/models/ApiDropsPage';
 import { ApiDropSubscriptionActions } from '@/api/generated/models/ApiDropSubscriptionActions';
 import { ApiDropV2 } from '@/api/generated/models/ApiDropV2';
 import { ApiDropV2Page } from '@/api/generated/models/ApiDropV2Page';
@@ -224,6 +229,7 @@ import { ApiE2eeTrustAndSafetyReportPage } from '@/api/generated/models/ApiE2eeT
 import { ApiE2eeUploadKeyPackagesRequest } from '@/api/generated/models/ApiE2eeUploadKeyPackagesRequest';
 import { ApiE2eeWelcome } from '@/api/generated/models/ApiE2eeWelcome';
 import { ApiEulaConsent } from '@/api/generated/models/ApiEulaConsent';
+import { ApiFeedItem } from '@/api/generated/models/ApiFeedItem';
 import { ApiGlobalRepCategoryGiversPage } from '@/api/generated/models/ApiGlobalRepCategoryGiversPage';
 import { ApiGlobalRepCategoryOverview } from '@/api/generated/models/ApiGlobalRepCategoryOverview';
 import { ApiGlobalRepCategoryRatingsPage } from '@/api/generated/models/ApiGlobalRepCategoryRatingsPage';
@@ -250,6 +256,7 @@ import { ApiIdentityMuteState } from '@/api/generated/models/ApiIdentityMuteStat
 import { ApiIdentitySubscriptionActions } from '@/api/generated/models/ApiIdentitySubscriptionActions';
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
+import { ApiLightDrop } from '@/api/generated/models/ApiLightDrop';
 import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
 import { ApiMarkDropUnreadResponse } from '@/api/generated/models/ApiMarkDropUnreadResponse';
 import { ApiMarketBatchCapabilities } from '@/api/generated/models/ApiMarketBatchCapabilities';
@@ -290,6 +297,15 @@ import { ApiModerationCheckDetail } from '@/api/generated/models/ApiModerationCh
 import { ApiModerationCheckPage } from '@/api/generated/models/ApiModerationCheckPage';
 import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts';
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
+import { ApiNextgenAllowlistPhase } from '@/api/generated/models/ApiNextgenAllowlistPhase';
+import { ApiNextgenCollectionLogsPage } from '@/api/generated/models/ApiNextgenCollectionLogsPage';
+import { ApiNextgenCollectionOnlyLogsPage } from '@/api/generated/models/ApiNextgenCollectionOnlyLogsPage';
+import { ApiNextgenCollectionsPage } from '@/api/generated/models/ApiNextgenCollectionsPage';
+import { ApiNextgenCollectionTokensPage } from '@/api/generated/models/ApiNextgenCollectionTokensPage';
+import { ApiNextgenCollectionTrait } from '@/api/generated/models/ApiNextgenCollectionTrait';
+import { ApiNextgenFeaturedCollectionResponse } from '@/api/generated/models/ApiNextgenFeaturedCollectionResponse';
+import { ApiNextgenTdhPage } from '@/api/generated/models/ApiNextgenTdhPage';
+import { ApiNextgenTraitSetsPage } from '@/api/generated/models/ApiNextgenTraitSetsPage';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNftHistoryPage } from '@/api/generated/models/ApiNftHistoryPage';
 import { ApiNftLinkResponse } from '@/api/generated/models/ApiNftLinkResponse';
@@ -333,6 +349,7 @@ import { ApiRecentTdhHistoryItem } from '@/api/generated/models/ApiRecentTdhHist
 import { ApiRefreshPushInstallationBadgeRequest } from '@/api/generated/models/ApiRefreshPushInstallationBadgeRequest';
 import { ApiRefreshPushInstallationBadgeResponse } from '@/api/generated/models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '@/api/generated/models/ApiRegisterDeviceGrantRequest';
+import { ApiRememesPage } from '@/api/generated/models/ApiRememesPage';
 import { ApiRememesUploadsPage } from '@/api/generated/models/ApiRememesUploadsPage';
 import { ApiRemoveReactionFromDropRequest } from '@/api/generated/models/ApiRemoveReactionFromDropRequest';
 import { ApiRenameDeviceRequest } from '@/api/generated/models/ApiRenameDeviceRequest';
@@ -407,6 +424,9 @@ import { ApiWaveSubscriptionActions } from '@/api/generated/models/ApiWaveSubscr
 import { ApiWaveV3 } from '@/api/generated/models/ApiWaveV3';
 import { ApiWaveVotersPage } from '@/api/generated/models/ApiWaveVotersPage';
 import { CreateDirectMessageWaveRequest as CreateDirectMessageWaveRequestModel } from '@/api/generated/models/CreateDirectMessageWaveRequest';
+import { DistributionNormalizedPage } from '@/api/generated/models/DistributionNormalizedPage';
+import { DistributionOverview } from '@/api/generated/models/DistributionOverview';
+import { DistributionPhasesPage } from '@/api/generated/models/DistributionPhasesPage';
 import { DistributionPhotoCompleteRequest } from '@/api/generated/models/DistributionPhotoCompleteRequest';
 import { DistributionPhotoCompleteResponse } from '@/api/generated/models/DistributionPhotoCompleteResponse';
 import { DistributionPhotosPage } from '@/api/generated/models/DistributionPhotosPage';
@@ -1124,6 +1144,52 @@ export type GetBlocksRequest = Request<
   ApiResponse<GetBlocksResponse>,
   never,
   GetBlocksQuery,
+  Record<string, never>
+>;
+
+export type GetMyCmsSitesPathParams = Record<string, never>;
+
+export type GetMyCmsSitesQuery = Record<string, never>;
+
+export type GetMyCmsSitesResponse = ApiCmsSite[];
+
+export type GetMyCmsSitesRequest = Request<
+  GetMyCmsSitesPathParams,
+  ApiResponse<GetMyCmsSitesResponse>,
+  never,
+  GetMyCmsSitesQuery,
+  Record<string, never>
+>;
+
+export interface GetCmsPackageByHashPathParams {
+  "package_hash": string;
+}
+
+export type GetCmsPackageByHashQuery = Record<string, never>;
+
+export type GetCmsPackageByHashResponse = ApiCmsPublishedPackage;
+
+export type GetCmsPackageByHashRequest = Request<
+  GetCmsPackageByHashPathParams,
+  ApiResponse<GetCmsPackageByHashResponse>,
+  never,
+  GetCmsPackageByHashQuery,
+  Record<string, never>
+>;
+
+export interface GetCmsPrimarySiteByIdentityPathParams {
+  "identity": string;
+}
+
+export type GetCmsPrimarySiteByIdentityQuery = Record<string, never>;
+
+export type GetCmsPrimarySiteByIdentityResponse = ApiCmsPublishedSite;
+
+export type GetCmsPrimarySiteByIdentityRequest = Request<
+  GetCmsPrimarySiteByIdentityPathParams,
+  ApiResponse<GetCmsPrimarySiteByIdentityResponse>,
+  never,
+  GetCmsPrimarySiteByIdentityQuery,
   Record<string, never>
 >;
 
@@ -1874,6 +1940,23 @@ export type GetDeviceSecurityNoticesRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDistributionPhasesPathParams {
+  "contract": string;
+  "nft_id": number;
+}
+
+export type GetDistributionPhasesQuery = Record<string, never>;
+
+export type GetDistributionPhasesResponse = DistributionPhasesPage;
+
+export type GetDistributionPhasesRequest = Request<
+  GetDistributionPhasesPathParams,
+  ApiResponse<GetDistributionPhasesResponse>,
+  never,
+  GetDistributionPhasesQuery,
+  Record<string, never>
+>;
+
 export interface GetDistributionPhotosPathParams {
   "contract": string;
   "nft_id": number;
@@ -1979,6 +2062,29 @@ export type CreateDistributionPhotoUploadUrlRequest = Request<
   Record<string, never>
 >;
 
+export type GetDistributionsPathParams = Record<string, never>;
+
+export interface GetDistributionsQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "search"?: string;
+  "card_id"?: string;
+  "contract"?: string;
+  "wallet"?: string;
+  "phase"?: string;
+  "minted"?: boolean;
+}
+
+export type GetDistributionsResponse = DistributionNormalizedPage;
+
+export type GetDistributionsRequest = Request<
+  GetDistributionsPathParams,
+  ApiResponse<GetDistributionsResponse>,
+  never,
+  GetDistributionsQuery,
+  Record<string, never>
+>;
+
 export interface GetWalletDistributionAllocationsPathParams {
   "contract": string;
   "card_id": number;
@@ -1995,6 +2101,23 @@ export type GetWalletDistributionAllocationsRequest = Request<
   ApiResponse<GetWalletDistributionAllocationsResponse>,
   never,
   GetWalletDistributionAllocationsQuery,
+  Record<string, never>
+>;
+
+export interface GetDistributionOverviewPathParams {
+  "contract": string;
+  "id": number;
+}
+
+export type GetDistributionOverviewQuery = Record<string, never>;
+
+export type GetDistributionOverviewResponse = DistributionOverview;
+
+export type GetDistributionOverviewRequest = Request<
+  GetDistributionOverviewPathParams,
+  ApiResponse<GetDistributionOverviewResponse>,
+  never,
+  GetDistributionOverviewQuery,
   Record<string, never>
 >;
 
@@ -2276,6 +2399,26 @@ export type RecoverDropForgeLaunchRequest = Request<
   Record<string, never>
 >;
 
+export type GetDropIdsPathParams = Record<string, never>;
+
+export interface GetDropIdsQuery {
+  "wave_id": string;
+  "min_serial_no": number;
+  "max_serial_no"?: number;
+  "limit"?: number;
+  "respect_drop_reply_collapse"?: boolean;
+}
+
+export type GetDropIdsResponse = ApiDropId[];
+
+export type GetDropIdsRequest = Request<
+  GetDropIdsPathParams,
+  ApiResponse<GetDropIdsResponse>,
+  never,
+  GetDropIdsQuery,
+  Record<string, never>
+>;
+
 export type PinDropMediaToIpfsPathParams = Record<string, never>;
 
 export type PinDropMediaToIpfsQuery = Record<string, never>;
@@ -2373,6 +2516,25 @@ export type GetDropMediaUploadStatusRequest = Request<
   ApiResponse<GetDropMediaUploadStatusResponse>,
   never,
   GetDropMediaUploadStatusQuery,
+  Record<string, never>
+>;
+
+export type GetBookmarkedDropsPathParams = Record<string, never>;
+
+export interface GetBookmarkedDropsQuery {
+  "wave_id"?: string;
+  "page"?: number;
+  "page_size"?: number;
+  "sort_direction"?: string;
+}
+
+export type GetBookmarkedDropsResponse = ApiDropsPage;
+
+export type GetBookmarkedDropsRequest = Request<
+  GetBookmarkedDropsPathParams,
+  ApiResponse<GetBookmarkedDropsResponse>,
+  never,
+  GetBookmarkedDropsQuery,
   Record<string, never>
 >;
 
@@ -3422,6 +3584,22 @@ export type E2eeSetTrustAndSafetyReportHoldRequest = Request<
   Record<string, never>
 >;
 
+export type GetFeedPathParams = Record<string, never>;
+
+export interface GetFeedQuery {
+  "serial_no_less_than"?: number;
+}
+
+export type GetFeedResponse = ApiFeedItem[];
+
+export type GetFeedRequest = Request<
+  GetFeedPathParams,
+  ApiResponse<GetFeedResponse>,
+  never,
+  GetFeedQuery,
+  Record<string, never>
+>;
+
 export type SearchUserGroupsPathParams = Record<string, never>;
 
 export interface SearchUserGroupsQuery {
@@ -3911,6 +4089,26 @@ export type GetOutgoingSubscriptionsRequest = Request<
   Record<string, never>
 >;
 
+export type GetLightDropsPathParams = Record<string, never>;
+
+export interface GetLightDropsQuery {
+  "limit": number;
+  "max_serial_no"?: number;
+  "min_serial_no"?: number;
+  "older_first"?: boolean;
+  "wave_id"?: string;
+}
+
+export type GetLightDropsResponse = ApiLightDrop[];
+
+export type GetLightDropsRequest = Request<
+  GetLightDropsPathParams,
+  ApiResponse<GetLightDropsResponse>,
+  never,
+  GetLightDropsQuery,
+  Record<string, never>
+>;
+
 export interface GetNftMarketDepthPathParams {
   "contract": string;
   "token_id": string;
@@ -4350,6 +4548,194 @@ export type GetNewMemesSeasonsRequest = Request<
   ApiResponse<GetNewMemesSeasonsResponse>,
   never,
   GetNewMemesSeasonsQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenAllowlistPhasesPathParams {
+  "collection_id": number;
+}
+
+export type GetNextgenAllowlistPhasesQuery = Record<string, never>;
+
+export type GetNextgenAllowlistPhasesResponse = ApiNextgenAllowlistPhase[];
+
+export type GetNextgenAllowlistPhasesRequest = Request<
+  GetNextgenAllowlistPhasesPathParams,
+  ApiResponse<GetNextgenAllowlistPhasesResponse>,
+  never,
+  GetNextgenAllowlistPhasesQuery,
+  Record<string, never>
+>;
+
+export type GetNextgenCollectionsPathParams = Record<string, never>;
+
+export interface GetNextgenCollectionsQuery {
+  "page"?: number;
+  "page_size"?: number;
+  "status"?: "live" | "upcoming" | "completed";
+}
+
+export type GetNextgenCollectionsResponse = ApiNextgenCollectionsPage;
+
+export type GetNextgenCollectionsRequest = Request<
+  GetNextgenCollectionsPathParams,
+  ApiResponse<GetNextgenCollectionsResponse>,
+  never,
+  GetNextgenCollectionsQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenCollectionLogsPathParams {
+  "id": number;
+}
+
+export interface GetNextgenCollectionLogsQuery {
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetNextgenCollectionLogsResponse = ApiNextgenCollectionLogsPage;
+
+export type GetNextgenCollectionLogsRequest = Request<
+  GetNextgenCollectionLogsPathParams,
+  ApiResponse<GetNextgenCollectionLogsResponse>,
+  never,
+  GetNextgenCollectionLogsQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenCollectionOnlyLogsPathParams {
+  "id": number;
+  "tokenId": number;
+}
+
+export interface GetNextgenCollectionOnlyLogsQuery {
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetNextgenCollectionOnlyLogsResponse = ApiNextgenCollectionOnlyLogsPage;
+
+export type GetNextgenCollectionOnlyLogsRequest = Request<
+  GetNextgenCollectionOnlyLogsPathParams,
+  ApiResponse<GetNextgenCollectionOnlyLogsResponse>,
+  never,
+  GetNextgenCollectionOnlyLogsQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenCollectionTokensPathParams {
+  "id": number;
+}
+
+export interface GetNextgenCollectionTokensQuery {
+  "page"?: number;
+  "page_size"?: number;
+  "traits"?: string;
+  "sort"?: "id" | "rarity_score" | "statistical_score" | "single_trait_rarity" | "random" | "listed_price" | "last_sale" | "highest_sale";
+  "sort_direction"?: "ASC" | "DESC";
+  "show_normalised"?: boolean;
+  "show_trait_count"?: boolean;
+  "listed"?: boolean;
+}
+
+export type GetNextgenCollectionTokensResponse = ApiNextgenCollectionTokensPage;
+
+export type GetNextgenCollectionTokensRequest = Request<
+  GetNextgenCollectionTokensPathParams,
+  ApiResponse<GetNextgenCollectionTokensResponse>,
+  never,
+  GetNextgenCollectionTokensQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenCollectionTraitSetsPathParams {
+  "id": number;
+  "trait": string;
+}
+
+export interface GetNextgenCollectionTraitSetsQuery {
+  "page"?: number;
+  "page_size"?: number;
+  "search"?: string;
+}
+
+export type GetNextgenCollectionTraitSetsResponse = ApiNextgenTraitSetsPage;
+
+export type GetNextgenCollectionTraitSetsRequest = Request<
+  GetNextgenCollectionTraitSetsPathParams,
+  ApiResponse<GetNextgenCollectionTraitSetsResponse>,
+  never,
+  GetNextgenCollectionTraitSetsQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenCollectionTraitsPathParams {
+  "id": number;
+}
+
+export type GetNextgenCollectionTraitsQuery = Record<string, never>;
+
+export type GetNextgenCollectionTraitsResponse = ApiNextgenCollectionTrait[];
+
+export type GetNextgenCollectionTraitsRequest = Request<
+  GetNextgenCollectionTraitsPathParams,
+  ApiResponse<GetNextgenCollectionTraitsResponse>,
+  never,
+  GetNextgenCollectionTraitsQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenCollectionUltimateTraitSetPathParams {
+  "id": number;
+}
+
+export interface GetNextgenCollectionUltimateTraitSetQuery {
+  "trait": string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetNextgenCollectionUltimateTraitSetResponse = ApiNextgenTraitSetsPage;
+
+export type GetNextgenCollectionUltimateTraitSetRequest = Request<
+  GetNextgenCollectionUltimateTraitSetPathParams,
+  ApiResponse<GetNextgenCollectionUltimateTraitSetResponse>,
+  never,
+  GetNextgenCollectionUltimateTraitSetQuery,
+  Record<string, never>
+>;
+
+export type GetNextgenFeaturedCollectionPathParams = Record<string, never>;
+
+export type GetNextgenFeaturedCollectionQuery = Record<string, never>;
+
+export type GetNextgenFeaturedCollectionResponse = ApiNextgenFeaturedCollectionResponse;
+
+export type GetNextgenFeaturedCollectionRequest = Request<
+  GetNextgenFeaturedCollectionPathParams,
+  ApiResponse<GetNextgenFeaturedCollectionResponse>,
+  never,
+  GetNextgenFeaturedCollectionQuery,
+  Record<string, never>
+>;
+
+export type GetNextgenTokenTdhPathParams = Record<string, never>;
+
+export interface GetNextgenTokenTdhQuery {
+  "page"?: number;
+  "page_size"?: number;
+  "consolidation_key"?: string;
+  "token_id"?: string;
+}
+
+export type GetNextgenTokenTdhResponse = ApiNextgenTdhPage;
+
+export type GetNextgenTokenTdhRequest = Request<
+  GetNextgenTokenTdhPathParams,
+  ApiResponse<GetNextgenTokenTdhResponse>,
+  never,
+  GetNextgenTokenTdhQuery,
   Record<string, never>
 >;
 
@@ -5463,6 +5849,29 @@ export type GetRememesUploadsRequest = Request<
   ApiResponse<GetRememesUploadsResponse>,
   never,
   GetRememesUploadsQuery,
+  Record<string, never>
+>;
+
+export type GetRememesPathParams = Record<string, never>;
+
+export interface GetRememesQuery {
+  "meme_id"?: string;
+  "contract"?: string;
+  "id"?: string;
+  "token_type"?: string;
+  "sort"?: "created_at";
+  "sort_direction"?: string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetRememesResponse = ApiRememesPage;
+
+export type GetRememesRequest = Request<
+  GetRememesPathParams,
+  ApiResponse<GetRememesResponse>,
+  never,
+  GetRememesQuery,
   Record<string, never>
 >;
 
@@ -7326,6 +7735,62 @@ export type CreateWaveMediaUrlRequest = Request<
   ApiResponse<CreateWaveMediaUrlResponse>,
   ApiCreateMediaUploadUrlRequest,
   CreateWaveMediaUrlQuery,
+  Record<string, never>
+>;
+
+export type GetWavesOverviewPathParams = Record<string, never>;
+
+export interface GetWavesOverviewQuery {
+  "limit"?: number;
+  "offset"?: number;
+  "pinned"?: string;
+  "type": string;
+  "only_waves_followed_by_authenticated_user"?: boolean;
+  "direct_message"?: boolean;
+}
+
+export type GetWavesOverviewResponse = ApiWave[];
+
+export type GetWavesOverviewRequest = Request<
+  GetWavesOverviewPathParams,
+  ApiResponse<GetWavesOverviewResponse>,
+  never,
+  GetWavesOverviewQuery,
+  Record<string, never>
+>;
+
+export interface GetFavouriteWavesOfIdentityPathParams {
+  "identityKey": string;
+}
+
+export interface GetFavouriteWavesOfIdentityQuery {
+  "limit"?: number;
+  "offset"?: number;
+}
+
+export type GetFavouriteWavesOfIdentityResponse = ApiWave[];
+
+export type GetFavouriteWavesOfIdentityRequest = Request<
+  GetFavouriteWavesOfIdentityPathParams,
+  ApiResponse<GetFavouriteWavesOfIdentityResponse>,
+  never,
+  GetFavouriteWavesOfIdentityQuery,
+  Record<string, never>
+>;
+
+export type GetHotWavesOverviewPathParams = Record<string, never>;
+
+export interface GetHotWavesOverviewQuery {
+  "exclude_followed"?: boolean;
+}
+
+export type GetHotWavesOverviewResponse = ApiWave[];
+
+export type GetHotWavesOverviewRequest = Request<
+  GetHotWavesOverviewPathParams,
+  ApiResponse<GetHotWavesOverviewResponse>,
+  never,
+  GetHotWavesOverviewQuery,
   Record<string, never>
 >;
 

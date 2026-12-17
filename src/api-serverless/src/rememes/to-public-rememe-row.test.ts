@@ -1,4 +1,4 @@
-import { toPublicRememeRow } from './rememes.routes';
+import { toPublicRememeRow } from './rememes.handlers';
 
 describe('toPublicRememeRow', () => {
   it('parses JSON columns and drops internal processing diagnostics', () => {
