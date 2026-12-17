@@ -297,6 +297,7 @@ import { ApiMemesSeason } from '@/api/generated/models/ApiMemesSeason';
 import { ApiMentionAlias } from '@/api/generated/models/ApiMentionAlias';
 import { ApiMintingClaimActionsResponse } from '@/api/generated/models/ApiMintingClaimActionsResponse';
 import { ApiMintingClaimActionTypesResponse } from '@/api/generated/models/ApiMintingClaimActionTypesResponse';
+import { ApiMintingClaimsPhaseTotalItem } from '@/api/generated/models/ApiMintingClaimsPhaseTotalItem';
 import { ApiMintMetricsPage } from '@/api/generated/models/ApiMintMetricsPage';
 import { ApiModerationAccess } from '@/api/generated/models/ApiModerationAccess';
 import { ApiModerationActionRequest } from '@/api/generated/models/ApiModerationActionRequest';
@@ -379,6 +380,7 @@ import { ApiToggleHideLinkPreviewRequest } from '@/api/generated/models/ApiToggl
 import { ApiTransactionPage } from '@/api/generated/models/ApiTransactionPage';
 import { ApiUndiscoveredDrops } from '@/api/generated/models/ApiUndiscoveredDrops';
 import { ApiUnpublishProfileCmsPackageRequest } from '@/api/generated/models/ApiUnpublishProfileCmsPackageRequest';
+import { ApiUpcomingMemeSubscriptionStatus } from '@/api/generated/models/ApiUpcomingMemeSubscriptionStatus';
 import { ApiUpdateCompetitionEntryContentRequest } from '@/api/generated/models/ApiUpdateCompetitionEntryContentRequest';
 import { ApiUpdateCompetitionRequest } from '@/api/generated/models/ApiUpdateCompetitionRequest';
 import { ApiUpdateDropRequest } from '@/api/generated/models/ApiUpdateDropRequest';
@@ -434,8 +436,13 @@ import { CreateDirectMessageWaveRequest as CreateDirectMessageWaveRequestModel }
 import { DistributionPhotoCompleteRequest } from '@/api/generated/models/DistributionPhotoCompleteRequest';
 import { DistributionPhotoCompleteResponse } from '@/api/generated/models/DistributionPhotoCompleteResponse';
 import { DistributionPhotosPage } from '@/api/generated/models/DistributionPhotosPage';
+import { MintingClaim } from '@/api/generated/models/MintingClaim';
 import { MintingClaimsPageResponse } from '@/api/generated/models/MintingClaimsPageResponse';
+import { MintingClaimsProofsResponse } from '@/api/generated/models/MintingClaimsProofsResponse';
+import { MintingClaimsRootItem } from '@/api/generated/models/MintingClaimsRootItem';
+import { NFTFinalSubscription } from '@/api/generated/models/NFTFinalSubscription';
 import { NFTFinalSubscriptionUploadPage } from '@/api/generated/models/NFTFinalSubscriptionUploadPage';
+import { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 import { RedeemedSubscriptionCountsPage } from '@/api/generated/models/RedeemedSubscriptionCountsPage';
 import { SubscriptionCounts } from '@/api/generated/models/SubscriptionCounts';
 
@@ -4542,6 +4549,76 @@ export type ListMentionAliasesRequest = Request<
   Record<string, never>
 >;
 
+export interface GetMintingClaimsProofsPathParams {
+  "contract": string;
+  "card_id": number;
+  "merkle_root": string;
+  "address": string;
+}
+
+export type GetMintingClaimsProofsQuery = Record<string, never>;
+
+export type GetMintingClaimsProofsResponse = MintingClaimsProofsResponse;
+
+export type GetMintingClaimsProofsRequest = Request<
+  GetMintingClaimsProofsPathParams,
+  GetMintingClaimsProofsResponse,
+  never,
+  GetMintingClaimsProofsQuery,
+  Record<string, never>
+>;
+
+export interface GetMintingClaimsAirdropsPathParams {
+  "contract": string;
+  "card_id": number;
+}
+
+export type GetMintingClaimsAirdropsQuery = Record<string, never>;
+
+export type GetMintingClaimsAirdropsResponse = ApiMintingClaimsPhaseTotalItem[];
+
+export type GetMintingClaimsAirdropsRequest = Request<
+  GetMintingClaimsAirdropsPathParams,
+  GetMintingClaimsAirdropsResponse,
+  never,
+  GetMintingClaimsAirdropsQuery,
+  Record<string, never>
+>;
+
+export interface GetMintingClaimsAllowlistsPathParams {
+  "contract": string;
+  "card_id": number;
+}
+
+export type GetMintingClaimsAllowlistsQuery = Record<string, never>;
+
+export type GetMintingClaimsAllowlistsResponse = ApiMintingClaimsPhaseTotalItem[];
+
+export type GetMintingClaimsAllowlistsRequest = Request<
+  GetMintingClaimsAllowlistsPathParams,
+  GetMintingClaimsAllowlistsResponse,
+  never,
+  GetMintingClaimsAllowlistsQuery,
+  Record<string, never>
+>;
+
+export interface GetMintingClaimsRootsPathParams {
+  "contract": string;
+  "card_id": number;
+}
+
+export type GetMintingClaimsRootsQuery = Record<string, never>;
+
+export type GetMintingClaimsRootsResponse = MintingClaimsRootItem[];
+
+export type GetMintingClaimsRootsRequest = Request<
+  GetMintingClaimsRootsPathParams,
+  GetMintingClaimsRootsResponse,
+  never,
+  GetMintingClaimsRootsQuery,
+  Record<string, never>
+>;
+
 export interface GetMintingClaimsPathParams {
   "contract": string;
 }
@@ -4558,6 +4635,23 @@ export type GetMintingClaimsRequest = Request<
   ApiResponse<GetMintingClaimsResponse>,
   never,
   GetMintingClaimsQuery,
+  Record<string, never>
+>;
+
+export interface GetMintingClaimByIdPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type GetMintingClaimByIdQuery = Record<string, never>;
+
+export type GetMintingClaimByIdResponse = MintingClaim;
+
+export type GetMintingClaimByIdRequest = Request<
+  GetMintingClaimByIdPathParams,
+  GetMintingClaimByIdResponse,
+  never,
+  GetMintingClaimByIdQuery,
   Record<string, never>
 >;
 
@@ -6133,6 +6227,59 @@ export type GetSubscriptionCoverageRequest = Request<
   ApiResponse<GetSubscriptionCoverageResponse>,
   never,
   GetSubscriptionCoverageQuery,
+  Record<string, never>
+>;
+
+export interface GetFinalSubscriptionPathParams {
+  "consolidation_key": string;
+  "contract": string;
+  "token_id": number;
+}
+
+export type GetFinalSubscriptionQuery = Record<string, never>;
+
+export type GetFinalSubscriptionResponse = NFTFinalSubscription;
+
+export type GetFinalSubscriptionRequest = Request<
+  GetFinalSubscriptionPathParams,
+  GetFinalSubscriptionResponse,
+  never,
+  GetFinalSubscriptionQuery,
+  Record<string, never>
+>;
+
+export interface GetUpcomingMemeSubscriptionStatusPathParams {
+  "meme_id": number;
+  "consolidation_key": string;
+}
+
+export type GetUpcomingMemeSubscriptionStatusQuery = Record<string, never>;
+
+export type GetUpcomingMemeSubscriptionStatusResponse = ApiUpcomingMemeSubscriptionStatus;
+
+export type GetUpcomingMemeSubscriptionStatusRequest = Request<
+  GetUpcomingMemeSubscriptionStatusPathParams,
+  GetUpcomingMemeSubscriptionStatusResponse,
+  never,
+  GetUpcomingMemeSubscriptionStatusQuery,
+  Record<string, never>
+>;
+
+export interface GetFinalSubscriptionsByPhasePathParams {
+  "contract": string;
+  "token_id": number;
+  "phase_name": string;
+}
+
+export type GetFinalSubscriptionsByPhaseQuery = Record<string, never>;
+
+export type GetFinalSubscriptionsByPhaseResponse = PhaseAirdrop[];
+
+export type GetFinalSubscriptionsByPhaseRequest = Request<
+  GetFinalSubscriptionsByPhasePathParams,
+  GetFinalSubscriptionsByPhaseResponse,
+  never,
+  GetFinalSubscriptionsByPhaseQuery,
   Record<string, never>
 >;
 
