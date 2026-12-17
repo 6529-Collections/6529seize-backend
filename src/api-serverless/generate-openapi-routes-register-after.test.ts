@@ -431,6 +431,53 @@ describe('x-6529-router.registerAfter', () => {
     });
   });
 
+  describe('generation fails off the generated router', () => {
+    it('when a hand-wired operation declares it', () => {
+      const operations = withRegisterAfter(SUBSCRIPTIONS, {
+        getAirdropAddress: ['getSubscriptionCoverage']
+      }).map((operation) =>
+        operation.operationId === 'getAirdropAddress'
+          ? { ...operation, enabled: false }
+          : operation
+      );
+      expect(() => generateOpenApiRouteFiles(documentOf(operations))).toThrow(
+        'getAirdropAddress: declares registerAfter but is not on the generated router; add it when the route moves'
+      );
+    });
+  });
+
+  describe('requests both routes match', () => {
+    it('counts a HEAD route as sharing requests with a GET route', () => {
+      expect(() =>
+        generateOpenApiRouteFiles(
+          documentOf([
+            SUBSCRIPTIONS[SUBSCRIPTIONS.length - 1],
+            {
+              operationId: 'headSubscriptionCoverage',
+              method: 'head',
+              path: '/subscriptions/consolidation/coverage/{consolidation_key}',
+              registerAfter: ['getAirdropAddress']
+            }
+          ])
+        )
+      ).not.toThrow();
+    });
+
+    it('compares literal segments without case, as Express does', async () => {
+      const operations: Operation[] = [
+        {
+          operationId: 'getUpperItems',
+          path: '/things/Items/{id}',
+          registerAfter: ['getItems']
+        },
+        { operationId: 'getItems', path: '/things/items/{id}' }
+      ];
+      expect(await winners(operations, ['/things/ITEMS/1'])).toEqual({
+        '/things/ITEMS/1': 'getItems'
+      });
+    });
+  });
+
   describe('orderGeneratedRoutes', () => {
     const SEGMENTS = ['a', 'b', ':x', ':y'];
     const METHODS: Method[] = ['get', 'post', 'patch'];
