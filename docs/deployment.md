@@ -70,7 +70,9 @@ actual deployment.
   the separate E2E status accurately.
 - A request that times out writes no API request record. After a deploy or
   a schema change, also watch the `seizeAPI` Errors metric and the API
-  Gateway log for "Execution failed due to a timeout error".
+  Gateway log for "Execution failed due to a timeout error" (queries:
+  `ops/skills/api-endpoint-monitoring/references/recipes.md`, "Lambda
+  invocations, cold starts and timeouts").
 - Coordinate potentially conflicting deployments through GitHub run visibility;
   existing concurrency is repository-scoped. Do not cancel another developer's
   run. Wait for that work to finish when the environment would conflict.
@@ -321,18 +323,18 @@ Before a DDL on a table that readers scan heavily, even an online
 `ADD INDEX`:
 
 - Run it at the table's quietest hour.
-- If the new code works without the new index, deploy it first, so that it
-  leaves the scan soon after the build.
+- If the new code works without the new index, deploy it before the DDL,
+  so that it leaves the scan soon after the build.
 - Otherwise, accept a slow window and say so in the PR.
 
 After the DDL commits, every Aurora reader reads the table from storage
 again for a few minutes. Statements that scan many of its rows are much
 slower until the readers' caches refill. Creating the index invisible and
-showing it later, or running `ANALYZE TABLE`, does not help: the plan does
-not change, and changing index visibility is itself a DDL. On 17 December
-2026 an 11-second index build on `competition_outbox` left all five readers
-cold for about 2.5 minutes, and six API requests passed the 30-second Lambda
-timeout.
+showing it later, or running `ANALYZE TABLE`, does not help: the slowdown
+comes from cold pages, not from the plan, and changing index visibility is
+itself a DDL. On 17 December 2026 an 11-second index build on
+`competition_outbox` left all five readers cold for about 2.5 minutes, and
+six API requests passed the 30-second Lambda timeout.
 
 ### Competition entry origin lookup
 
@@ -371,7 +373,8 @@ order above, with no prefix lengths.
 Keep the column and index during an API rollback; older code ignores
 both. To take the index out of plans, hide it in a dedicated writer
 session. The API then falls back to scanning the competition's outbox, as
-before.
+before. Hiding the index is a DDL too: expect the slow window described in
+"DDL on a table the readers scan", and do it at a quiet hour if you can.
 
 ```sql
 SET SESSION lock_wait_timeout = 2;
