@@ -36,7 +36,6 @@ const RETIRED_WALLET_TDH_ROUTE = '/wallet/:wallet';
 const RETIRED_GET_ROUTES = new Set([
   '/api/boosted-drops',
   '/api/curated-profile-wave-drops',
-  '/api/drops/:drop_id',
   '/api/drops/:drop_id/boosts',
   '/api/delegations/minting/:wallet',
   '/api/groups_im_eligible_for',
@@ -108,6 +107,8 @@ const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
   ],
   ['/api/waves/:wave_id/search', '/api/waves/:waveId/search'],
   ['/api/drops/:drop_id/curations', '/api/drops/:dropId/curations'],
+  // Retired on 4 December 2026, restored as a generated route on 17 December.
+  ['/api/drops/:drop_id', '/api/drops/:dropId'],
   [
     '/api/groups/:group_id/identity_groups/:identity_group_id',
     '/api/groups/:id/identity_groups/:identity_group_id'
@@ -210,6 +211,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/waves', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/voters', GENERATED_ROUTE_SOURCE],
   ['/api/drops/:drop_id/curations', GENERATED_ROUTE_SOURCE],
+  ['/api/drops/:drop_id', GENERATED_ROUTE_SOURCE],
   ['/api/waves/:id/drops', GENERATED_ROUTE_SOURCE],
   [
     '/api/groups/:group_id/identity_groups/:identity_group_id',
@@ -346,7 +348,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
 
   it('keeps the accepted manifest internally complete and unique', () => {
     const manifestPaths = new Set(manifest.routes.map((route) => route.path));
-    const retiredRouteCount = 27;
+    const retiredRouteCount = 26;
     expect(manifest.routes).toHaveLength(288);
     expect(manifest.baseline.counts.runtime_route_shapes).toBe(288);
     expect(manifest.baseline.counts.openapi_get_operations).toBe(183);
@@ -375,7 +377,7 @@ describe('Phase 0 permanent mounted GET route census', () => {
     ).toEqual([]);
   });
 
-  it('keeps the profile drop feed mounted and the four retired drop reads unmounted', () => {
+  it('keeps the profile drop feed and the restored drop read mounted and the three other retired drop reads unmounted', () => {
     const generatedGets = getCalls(
       path.join(repositoryRoot, GENERATED_ROUTE_SOURCE)
     ).flatMap(({ paths }) => paths);
@@ -391,13 +393,13 @@ describe('Phase 0 permanent mounted GET route census', () => {
       )
     ).toBe(false);
     // Only GETs: the generated POST and DELETE routes on these paths are
-    // the drop writes and are expected; the retired drop reads must not
-    // come back as generated GETs.
+    // the drop writes and are expected. GET /drops/:dropId is the drop read,
+    // restored on 17 December 2026; the boosts read stays retired.
     expect(
       generatedGets.filter((route) =>
         /^\/drops\/:[^/]+(\/boosts)?$/.test(route)
       )
-    ).toEqual([]);
+    ).toEqual(['/drops/:dropId']);
     expect(appSource).not.toMatch(
       /['"`]\/(?:boosted-drops|curated-profile-wave-drops)\/?['"`]/
     );
