@@ -248,9 +248,11 @@ describe('market service authorization and first payload exposure', () => {
         })
       );
       expect(components.endTime).toBe('1900000300');
-      await expect(continueMarketOperation(row.id, auth)).rejects.toMatchObject({
-        code: 'ORDER_EXPIRED'
-      });
+      await expect(continueMarketOperation(row.id, auth)).rejects.toMatchObject(
+        {
+          code: 'ORDER_EXPIRED'
+        }
+      );
       expect(approvals).toHaveBeenCalledTimes(1);
       expect(marketOperationsDb.transition).toHaveBeenCalledTimes(1);
       expect(MarketPreparation).not.toHaveBeenCalled();
