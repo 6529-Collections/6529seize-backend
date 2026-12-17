@@ -1,0 +1,104 @@
+{
+  "description": "Wave 4 identities and notifications, PR 2, signed-in requests. Run on STAGING only by rec-w4-idn-2.sh: \"auth\": true as the test identity with a profile, \"auth\": \"noprofile\" as a pool wallet with no profile. The admin-only minting claim read as a non-admin and as a wallet with no profile (403, before validation), proofs (card 584, a root production has; 404 on staging, which has no roots) and roots signed in (per-viewer cache), a final phase read, and the route-order paths, which keep their answering route (registerAfter). GETs only: nothing is created, changed or marked read. User agent openapi-w4-idn-2.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: redeemed counts page 1",
+      "path": "/api/subscriptions/redeemed-memes-counts?page_size=1",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "capture": {
+        "redeemed": "/data/0/token_id"
+      }
+    },
+    {
+      "name": "claim by id: not an admin (403)",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/1",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "claim by id: not an admin, claim abc (403 before validation)",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/abc",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "claim by id: not an admin, bad contract (403 before validation)",
+      "path": "/api/minting-claims/p2/claims/1",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "claim by id: wallet with no profile (403)",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/1",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "proofs signed in: card 584 root (404 where the card has no roots), unknown address",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/584/0x6890e96931e94fc6b50b9b13ae8f61a6236a728aae44207dccbaaaa2390bbc00/proofs/0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "proofs signed in: unknown root (404)",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/584/0x0000000000000000000000000000000000000000000000000000000000000000/proofs/0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "roots signed in: redeemed card",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/{redeemed}/roots",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "final phase signed in: Phase 0",
+      "path": "/api/subscriptions/final/0x33fd426905f149f8376e227d0c9d3340aad17af1/{redeemed}/phases/Phase%200",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "route order signed in: actions/{x}/roots (roots route, 400 contract, before and after)",
+      "path": "/api/minting-claims/actions/p2/roots",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "route order signed in: actions/claims/types (claim route, 403, before and after)",
+      "path": "/api/minting-claims/actions/claims/types",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    },
+    {
+      "name": "route order signed in: {memes}/claims/roots (roots route, 400 card_id, before and after)",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/roots",
+      "headers": {
+        "user-agent": "openapi-w4-idn-2"
+      },
+      "auth": true
+    }
+  ]
+}

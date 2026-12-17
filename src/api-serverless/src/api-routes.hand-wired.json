@@ -10,31 +10,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/aggregated-activity/consolidation/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/aggregated-activity/consolidation/:consolidation_key/memes",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/aggregated-activity/wallet/:wallet",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/aggregated-activity/wallet/:wallet/memes",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/attachments/:attachment_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/attachments/multipart-upload",
     "reason": "legacy, migrate"
@@ -140,21 +115,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/cms/my/sites",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/cms/packages/:package_hash",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/cms/profile/:identity/primary",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/cms/sites",
     "reason": "legacy, migrate"
@@ -162,11 +122,6 @@
   {
     "method": "POST",
     "path": "/cms/sites/:site_id/published-packages",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/content-moderation/blocked-profiles",
     "reason": "legacy, migrate"
   },
   {
@@ -195,11 +150,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/content-moderation/moderator-access",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "DELETE",
     "path": "/content-moderation/profiles/:profile_id/block",
     "reason": "legacy, migrate"
@@ -212,31 +162,6 @@
   {
     "method": "POST",
     "path": "/content-moderation/profiles/:profile_id/status",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/content-moderation/profiles/suspended",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/content-moderation/reports",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/content-moderation/reports/mine",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/distribution_phases/:contract/:nft_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/distributions",
     "reason": "legacy, migrate"
   },
   {
@@ -255,43 +180,13 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/distributions/:contract/:id/overview",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/distributions/:contract/:id/team-airdrops",
     "reason": "legacy, migrate"
   },
   {
     "method": "GET",
-    "path": "/drop-ids",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/drops-bookmarked",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/feed",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/gas/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/light-drops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/mention-aliases",
     "reason": "legacy, migrate"
   },
   {
@@ -310,36 +205,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/minting-claims/:contract/:card_id/:merkle_root/proofs/:address",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/:card_id/airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/:card_id/allowlists",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/:card_id/roots",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/claims",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/:contract/claims/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "PATCH",
     "path": "/minting-claims/:contract/claims/:claim_id",
     "reason": "legacy, migrate"
@@ -350,18 +215,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/minting-claims/actions/:contract/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/minting-claims/actions/:contract/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/actions/:contract/types",
     "reason": "legacy, migrate"
   },
   {
@@ -370,58 +225,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/nextgen/allowlist_phases/:collection_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/logs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/logs/:tokenId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/tokens",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/trait_sets/:trait",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/traits",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/collections/:id/ultimate_trait_set",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/nextgen/create_allowlist",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/featured",
     "reason": "legacy, migrate"
   },
   {
@@ -432,21 +237,6 @@
   {
     "method": "POST",
     "path": "/nextgen/register_burn_collection",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tdh",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tokens/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/tokens/:id/traits",
     "reason": "legacy, migrate"
   },
   {
@@ -505,11 +295,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/statements",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/profiles/:identity/cic/statements",
     "reason": "legacy, migrate"
@@ -521,32 +306,7 @@
   },
   {
     "method": "GET",
-    "path": "/profiles/:identity/cic/statements/:statementId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/collected",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/profiles/:identity/primary-address/tdh-address",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/proxies",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/proxies/granted",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/proxies/received",
     "reason": "legacy, migrate"
   },
   {
@@ -590,11 +350,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/profiles/:identity/wave",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/profiles/:identity/wave",
     "reason": "legacy, migrate"
@@ -602,11 +357,6 @@
   {
     "method": "POST",
     "path": "/profiles/pfp/ipfs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/push-notifications/devices",
     "reason": "legacy, migrate"
   },
   {
@@ -620,18 +370,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/push-notifications/settings/:device_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "PUT",
     "path": "/push-notifications/settings/:device_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/rememes",
     "reason": "legacy, migrate"
   },
   {
@@ -647,11 +387,6 @@
   {
     "method": "GET",
     "path": "/royalties/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/royalties/uploads",
     "reason": "legacy, migrate"
   },
   {
@@ -696,11 +431,6 @@
   },
   {
     "method": "GET",
-    "path": "/subscriptions/consolidation/final/:consolidation_key/:contract/:token_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/subscriptions/consolidation/logs/:consolidation_key",
     "reason": "legacy, migrate"
   },
@@ -721,67 +451,7 @@
   },
   {
     "method": "GET",
-    "path": "/subscriptions/consolidation/upcoming-memes/:meme_id/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/final/:contract/:token_id/phases/:phase_name",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/memes/:token_id/count",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/redeemed-memes-counts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/redeemed-memes-counts/download",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/upcoming-memes-counts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/uploads",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/tdh/consolidated_metrics",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh/consolidation/:identity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh/nft/:contract/:nft_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves-overview",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves-overview/favourites-of-identity/:identityKey",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves-overview/hot",
     "reason": "legacy, migrate"
   },
   {
@@ -792,11 +462,6 @@
   {
     "method": "GET",
     "path": "/waves/:id/logs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id/undiscovered-drop",
     "reason": "legacy, migrate"
   },
   {

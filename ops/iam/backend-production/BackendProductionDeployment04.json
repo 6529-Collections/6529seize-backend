@@ -39,8 +39,6 @@
         "arn:aws:cloudformation:us-east-1:987989283142:stack/discoverEnsLoop-prod/*",
         "arn:aws:cloudformation:us-east-1:987989283142:stack/dropMediaSanitizer-prod/*",
         "arn:aws:cloudformation:us-east-1:987989283142:stack/ethPriceLoop-prod/*",
-        "arn:aws:cloudformation:us-east-1:987989283142:stack/externalCollectionLiveTailingLoop-prod/*",
-        "arn:aws:cloudformation:us-east-1:987989283142:stack/externalCollectionSnapshottingLoop-prod/*",
         "arn:aws:cloudformation:us-east-1:987989283142:stack/helpBotReplyLoop-prod/*",
         "arn:aws:cloudformation:us-east-1:987989283142:stack/marketDepthStreamLoop-prod/*",
         "arn:aws:cloudformation:us-east-1:987989283142:stack/marketStatsLoop-prod/*",
