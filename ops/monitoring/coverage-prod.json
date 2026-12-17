@@ -539,18 +539,6 @@
       ]
     },
     {
-      "service": "xTdhGrantsReviewerLoop",
-      "region": "us-east-1",
-      "functions": [
-        "xTdhGrantsReviewerLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "tdhHistoryLoop",
       "region": "us-east-1",
       "functions": [
@@ -665,18 +653,6 @@
       "region": "us-east-1",
       "functions": [
         "waveScoreRefreshLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
-      "service": "xTdhLoop",
-      "region": "us-east-1",
-      "functions": [
-        "xTdhLoop"
       ],
       "coverage": [
         "structured-error-logs",

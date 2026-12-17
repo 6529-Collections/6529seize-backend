@@ -65,9 +65,7 @@
         "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveDecisionExecutionLoop",
         "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveDropMetricsRefreshLoop",
         "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveLeaderboardSnapshotterLoop",
-        "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveScoreRefreshLoop",
-        "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/xTdhGrantsReviewerLoop",
-        "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/xTdhLoop"
+        "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveScoreRefreshLoop"
       ],
       "Condition": {
         "StringEquals": {
