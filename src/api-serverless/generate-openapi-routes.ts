@@ -82,6 +82,7 @@ type RouteGenerationConfig = {
   handler?: RouteHandlerConfig;
   typeImportGroup?: string;
   responseMode?: 'raw';
+  registerAfter?: string[];
 };
 
 type SecurityRequirement = Record<string, string[]>;
@@ -137,7 +138,15 @@ type GeneratedOperation = {
   queryParams: OpenApiParameter[];
   openApiPath: string;
   operation: OpenApiOperation;
+  /** Operation ids this route is registered after; see `orderGeneratedRoutes`. */
+  registerAfter: string[];
 };
+
+/** What the registration order of a generated route depends on. */
+export type RouteOrderEntry = Pick<
+  GeneratedOperation,
+  'expressPath' | 'method' | 'operationId' | 'registerAfter'
+>;
 
 type JsonResponseType = {
   modelImports: string[];
@@ -168,8 +177,8 @@ function compareStrings(a: string, b: string): number {
 }
 
 function compareGeneratedOperations(
-  a: GeneratedOperation,
-  b: GeneratedOperation
+  a: RouteOrderEntry,
+  b: RouteOrderEntry
 ): number {
   const aSegments = a.expressPath.split('/');
   const bSegments = b.expressPath.split('/');
@@ -195,6 +204,161 @@ function compareGeneratedOperations(
     return aSegments.length - bSegments.length;
   }
   return compareStrings(a.method, b.method);
+}
+
+/**
+ * The order the generated routes are registered in. Express answers a request
+ * from the first route that matches it, so this decides which route wins when
+ * two of them match the same request.
+ *
+ * Literal segments come before parameters (`compareGeneratedOperations`).
+ * A route that declares `x-6529-router.registerAfter` then moves down to just
+ * after the last route it names; every other route keeps its place. Without
+ * any declaration the order is exactly the sorted order.
+ */
+export function orderGeneratedRoutes<T extends RouteOrderEntry>(
+  operations: readonly T[]
+): T[] {
+  const sorted = [...operations].sort(compareGeneratedOperations);
+  if (!sorted.some((operation) => operation.registerAfter.length)) {
+    return sorted;
+  }
+  const placed = new Set<string>();
+  const ordered: T[] = [];
+  while (ordered.length < sorted.length) {
+    const next = sorted.find(
+      (operation) =>
+        !placed.has(operation.operationId) &&
+        operation.registerAfter.every((id) => placed.has(id))
+    );
+    if (!next) {
+      const waiting = sorted
+        .filter((operation) => !placed.has(operation.operationId))
+        .filter((operation) => operation.registerAfter.length)
+        .map(
+          (operation) =>
+            `- ${operation.operationId} after ${operation.registerAfter.join(', ')}`
+        );
+      throw new Error(
+        [
+          'x-6529-router.registerAfter forms a cycle, so no order satisfies it:',
+          ...waiting
+        ].join('\n')
+      );
+    }
+    placed.add(next.operationId);
+    ordered.push(next);
+  }
+  return ordered;
+}
+
+/**
+ * Whether one request can match both routes: the same method (a GET route
+ * also answers HEAD) and a path each of them matches. Express compares literal
+ * segments without case; a segment with a parameter in it matches anything.
+ */
+function canMatchSameRequest(a: RouteOrderEntry, b: RouteOrderEntry): boolean {
+  const methods = new Set([a.method, b.method]);
+  if (a.method !== b.method && !(methods.has('get') && methods.has('head'))) {
+    return false;
+  }
+  const aSegments = a.expressPath.split('/');
+  const bSegments = b.expressPath.split('/');
+  return (
+    aSegments.length === bSegments.length &&
+    aSegments.every((aSegment, index) => {
+      const bSegment = bSegments[index] ?? '';
+      return (
+        aSegment.includes(':') ||
+        bSegment.includes(':') ||
+        aSegment.toLowerCase() === bSegment.toLowerCase()
+      );
+    })
+  );
+}
+
+function normalizeRegisterAfter(
+  registerAfter: unknown,
+  operationId: string
+): string[] {
+  if (registerAfter === undefined) {
+    return [];
+  }
+  if (
+    !Array.isArray(registerAfter) ||
+    !registerAfter.length ||
+    registerAfter.some((id) => typeof id !== 'string' || !id.trim())
+  ) {
+    throw new Error(
+      `Cannot generate route for ${operationId}: registerAfter must be a non-empty list of operationIds`
+    );
+  }
+  const ids = registerAfter as string[];
+  if (new Set(ids).size !== ids.length) {
+    throw new Error(
+      `Cannot generate route for ${operationId}: registerAfter names an operation twice`
+    );
+  }
+  if (ids.includes(operationId)) {
+    throw new Error(
+      `Cannot generate route for ${operationId}: registerAfter names the operation itself`
+    );
+  }
+  return [...ids];
+}
+
+function describeRegisterAfterProblem(
+  operation: GeneratedOperation,
+  id: string,
+  generated: Map<string, GeneratedOperation>,
+  specOperationIds: Set<string>
+): string | null {
+  const named = generated.get(id);
+  if (named) {
+    return canMatchSameRequest(operation, named)
+      ? null
+      : `${operation.operationId}: no request matches both ${operation.method.toUpperCase()} ${operation.expressPath} and ${named.method.toUpperCase()} ${named.expressPath}, so registering it after ${id} changes nothing`;
+  }
+  return specOperationIds.has(id)
+    ? `${operation.operationId}: ${id} is not on the generated router, and registerAfter orders generated routes only`
+    : `${operation.operationId}: ${id} is not an operationId in the spec`;
+}
+
+function specOperationIdsOf(document: OpenApiDocument): Set<string> {
+  return new Set(
+    Object.values(document.paths ?? {}).flatMap((pathItem) =>
+      SUPPORTED_METHODS.map((method) => pathItem[method]?.operationId).filter(
+        (id): id is string => typeof id === 'string'
+      )
+    )
+  );
+}
+
+/** Fails generation on a `registerAfter` that is wrong or changes nothing. */
+function checkRegisterAfter(
+  operations: GeneratedOperation[],
+  document: OpenApiDocument
+): void {
+  const generated = new Map(
+    operations.map((operation) => [operation.operationId, operation])
+  );
+  const specOperationIds = specOperationIdsOf(document);
+  const problems = operations.flatMap((operation) =>
+    operation.registerAfter
+      .map((id) =>
+        describeRegisterAfterProblem(operation, id, generated, specOperationIds)
+      )
+      .filter((problem): problem is string => problem !== null)
+  );
+  if (problems.length) {
+    throw new Error(
+      [
+        `x-6529-router.registerAfter is wrong for ${problems.length} operation(s):`,
+        ...problems.map((problem) => `- ${problem}`)
+      ].join('\n')
+    );
+  }
+  orderGeneratedRoutes(operations);
 }
 
 function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
@@ -228,6 +392,8 @@ function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
       operations.push(generated);
     }
   }
+
+  checkRegisterAfter(operations, document);
 
   if (authDisagreements.length) {
     throw new Error(
@@ -412,7 +578,11 @@ function toGeneratedOperation({
     pathParams: parameters.filter((param) => param.in === 'path'),
     queryParams: parameters.filter((param) => param.in === 'query'),
     openApiPath,
-    operation
+    operation,
+    registerAfter: normalizeRegisterAfter(
+      config.registerAfter,
+      operation.operationId
+    )
   };
 }
 
@@ -1040,8 +1210,7 @@ function renderRoutesFile(operations: GeneratedOperation[]): string {
   const importsApiResponse = operations.some(
     (operation) => operation.responseMode === 'json'
   );
-  const routeBlocks = [...operations]
-    .sort(compareGeneratedOperations)
+  const routeBlocks = orderGeneratedRoutes(operations)
     .map(renderRouteBlock)
     .join('\n\n');
   const typeImportLinesByGroup = Array.from(typeImportsByGroup.entries())
