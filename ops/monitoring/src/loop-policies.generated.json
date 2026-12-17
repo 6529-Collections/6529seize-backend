@@ -771,17 +771,6 @@
       "operations": [
         "processing"
       ]
-    },
-    {
-      "service": "xTdhLoop",
-      "reservedConcurrency": 1,
-      "expectedOverlap": false,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
     }
   ],
   "staging": [
@@ -1507,17 +1496,6 @@
       "delaySeconds": 600,
       "stallSeconds": 390,
       "freshSeconds": 210,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "xTdhLoop",
-      "reservedConcurrency": 1,
-      "expectedOverlap": false,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
       "operations": [
         "processing"
       ]
