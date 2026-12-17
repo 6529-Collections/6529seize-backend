@@ -56,7 +56,12 @@ const read = {
   headHeight: 101,
   finalizedHeight: 100
 };
-function block(id = entry, timestamp = time, opType = '0x0604') {
+function block(
+  id = entry,
+  timestamp = time,
+  opType = '0x0604',
+  decisionId = decision
+) {
   return {
     time: timestamp,
     complete: true,
@@ -65,6 +70,7 @@ function block(id = entry, timestamp = time, opType = '0x0604') {
         family: '0x0603',
         value: '0x01',
         keyFields: { entryId: id },
+        valueFields: { decisionId },
         writer: { kind: 'tx', txId: chainId('bb'), opType }
       }
     ]
@@ -101,22 +107,24 @@ function fixture() {
   const feed = jest
     .spyOn(gateway, 'getCompletedChanges')
     .mockResolvedValue({ read, head: [block()], blocks: [] } as never);
-  const lookup = jest.spyOn(gateway, 'read').mockImplementation(
-    async (path) =>
-      ({
-        read,
-        data: {
-          entryId: path.split('/').pop(),
-          decisionId: decision,
-          author,
-          createdMs: path.endsWith(retry) ? time + 930000 : time,
-          origin: 'native',
-          status: 'active',
-          contentCid: doc.contentCid,
-          manifestHash: doc.manifestHash
-        }
-      }) as never
-  );
+  const response = (id: string) => ({
+    read,
+    data: {
+      entryId: id,
+      decisionId: decision,
+      author,
+      createdMs: id === retry ? time + 930000 : time,
+      origin: 'native',
+      status: 'active',
+      contentCid: doc.contentCid,
+      manifestHash: doc.manifestHash
+    }
+  });
+  const lookup = jest
+    .spyOn(gateway, 'read')
+    .mockImplementation(
+      async (path) => response(path.split('/').pop()!) as never
+    );
   const mirror = WavesChainMirrorDb.prototype;
   jest.spyOn(mirror, 'loadState').mockResolvedValue({
     ...EMPTY_MIRROR_STATE,
@@ -167,6 +175,7 @@ function fixture() {
   return {
     feed,
     lookup,
+    response,
     save,
     screen,
     holds,
@@ -250,13 +259,61 @@ it('checks visibility before reading the feed', async () => {
   expect(feed).not.toHaveBeenCalled();
 });
 it('fails closed on incomplete or inconsistent roots', async () => {
-  const { invoke, feed, lookup } = fixture();
+  const { invoke, feed, lookup, response } = fixture();
   feed.mockResolvedValueOnce({ read, head: null, blocks: [] } as never);
   await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+  const valid = response(entry);
+  lookup.mockResolvedValueOnce(valid as never);
+  expect((await invoke()).data.map((item) => item.chain_id)).toEqual([entry]);
   lookup.mockResolvedValueOnce({
-    read: { ...read, root: chainId('ab') }
+    ...valid,
+    read: { ...valid.read, root: chainId('ab') }
   } as never);
   await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+  lookup.mockResolvedValueOnce({
+    ...valid,
+    data: { ...valid.data, decisionId: chainId('d2') }
+  } as never);
+  await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+});
+it('scopes the 64-entry budget to published Decisions in the requested Wave', async () => {
+  const { invoke, feed, lookup } = fixture();
+  const other = chainId('d2');
+  jest.mocked(chainIdResolver.toSiteIds).mockImplementation(async (kind) =>
+    kind === 'competition'
+      ? new Map([
+          [decision, competition],
+          [other, uuid(3)]
+        ])
+      : new Map([[author, 'p']])
+  );
+  const unrelated = Array.from({ length: 64 }, (_, i) =>
+    block(chainId(100 + i), time, '0x0604', other)
+  );
+  feed.mockResolvedValueOnce({
+    read,
+    blocks: unrelated,
+    head: [block()]
+  } as never);
+  expect((await invoke()).data.map((item) => item.chain_id)).toEqual([entry]);
+  expect(lookup).toHaveBeenCalledTimes(1);
+  lookup.mockClear();
+  feed.mockResolvedValueOnce({
+    read,
+    blocks: [],
+    head: Array.from({ length: 65 }, (_, i) => block(chainId(100 + i)))
+  } as never);
+  await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+  expect(lookup).not.toHaveBeenCalled();
+});
+it('bounds the network scan before alias or entry lookups', async () => {
+  const { invoke, feed, lookup } = fixture();
+  const many = block();
+  many.records = Array(1025).fill(many.records[0]);
+  feed.mockResolvedValueOnce({ read, blocks: [], head: [many] } as never);
+  await expect(invoke()).rejects.toThrow('Network submissions unavailable');
+  expect(chainIdResolver.toSiteIds).not.toHaveBeenCalled();
+  expect(lookup).not.toHaveBeenCalled();
 });
 it('withholds unverified, anonymous, held, blocked, hidden and unscreened entries', async () => {
   const { invoke, fetch, target, holds, screen, viewer } = fixture();

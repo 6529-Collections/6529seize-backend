@@ -338,9 +338,9 @@ it('shows validated name and sanitized image only under a current public policy'
   await expect(invoke()).rejects.toThrow('Wave unavailable');
   expect(media).toHaveBeenCalledTimes(1);
 });
-it('removes pending name and picture after the branch reverts an edit', async () => {
-  const { invoke, policy, find, visible, record, read, picture } =
-    displayFixture();
+function updatingFixture() {
+  const state = displayFixture();
+  const { policy, find, visible, record } = state;
   find.mockResolvedValue(site as never);
   visible.mockResolvedValue(site as never);
   const before = docCid(Buffer.from('previous document'));
@@ -364,6 +364,42 @@ it('removes pending name and picture after the branch reverts an edit', async ()
     ]) as never
   );
   policy.policyVersion = 2;
+  return { ...state, before };
+}
+
+it.each([{ height: 102, headHeight: 102 }, { root: chainId('ce') }])(
+  'rejects a changed final policy stamp and retries at the new head %j',
+  async (change) => {
+    const { invoke, policy, lookup, read } = updatingFixture();
+    const next = { ...read, ...change };
+    lookup
+      .mockResolvedValueOnce({ data: policy, read } as never)
+      .mockResolvedValueOnce({ data: policy, read: next } as never);
+    await expect(invoke()).rejects.toThrow('Wave revision unavailable');
+    Object.assign(read, next);
+    expect(await invoke()).toMatchObject({
+      site_state: 'UPDATING',
+      root: next.root,
+      height: next.height
+    });
+  }
+);
+
+it('uses the fresh stamp on rollback even if the readiness height has a floor', async () => {
+  const { invoke, read } = updatingFixture();
+  jest.mocked(gateway.getHead).mockResolvedValue({
+    ...read,
+    ready: true,
+    headHeight: read.height + 1
+  } as never);
+  expect(await invoke()).toMatchObject({
+    height: read.height,
+    root: read.root
+  });
+});
+
+it('removes pending name and picture after the branch reverts an edit', async () => {
+  const { invoke, policy, read, picture, before } = updatingFixture();
   expect(await invoke()).toMatchObject({
     name: 'Reviewed title',
     picture,

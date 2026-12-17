@@ -319,6 +319,10 @@ export async function completedWave(
       ctx
     });
   }
+  // getHead() may carry a monotonic height floor through a valid rollback.
+  // Compare a fresh uncached policy stamp, including the same-height fork case.
+  const latest = await head<Policy>('/v1/waves/' + chain, network, read);
+  coherent(latest.read.finalizedHeight >= read.finalizedHeight);
   return {
     ...display,
     wave_id: siteId,

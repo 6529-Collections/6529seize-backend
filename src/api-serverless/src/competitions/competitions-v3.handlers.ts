@@ -423,6 +423,9 @@ export async function handleListCompetitionLeaderboardV3(
     query.include,
     ctx
   );
+  // Only score fields can change. Rank, page membership and the next cursor
+  // come from one authorized site query, even when displayed scores cross.
+  req.res?.setHeader('X-6529-Leaderboard-Order', 'finalized');
   return displayLeaderboard(withCards);
 }
 

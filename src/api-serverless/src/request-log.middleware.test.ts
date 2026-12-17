@@ -202,6 +202,18 @@ describe('identitySourceHeaderMiddleware', () => {
       loggerContext.setIdentitySource('mirror');
       res.json({ ok: true });
     });
+    app.get('/api/wave-display/:source', async (req, res) => {
+      await Promise.resolve();
+      if (req.params.source === 'existing') {
+        res.setHeader('X-6529-Display', 'finalized');
+      }
+      res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id');
+      res.setHeader('X-6529-Leaderboard-Order', 'finalized');
+      loggerContext.setWaveDisplay(
+        req.params.source === 'fallback' ? 'finalized' : 'completed'
+      );
+      res.json({ ok: true });
+    });
     app.get('/api/from-chain', async (_req, res) => {
       await Promise.resolve();
       res.json({ ok: true });
@@ -218,6 +230,25 @@ describe('identitySourceHeaderMiddleware', () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('exposes the Wave display source per request without replacing a prior header', async () => {
+    const results = await Promise.all(
+      ['ok', 'fallback', 'existing'].map((path) =>
+        fetch(`${baseUrl}/api/wave-display/${path}`)
+      )
+    );
+    expect(results.map((r) => r.headers.get('X-6529-Display'))).toEqual([
+      'completed',
+      'finalized',
+      'finalized'
+    ]);
+    const exposed = results[0].headers.get('Access-Control-Expose-Headers');
+    expect(exposed).toContain('X-Request-Id');
+    expect(exposed).toContain('X-6529-Display');
+    expect(exposed).toContain('X-6529-Leaderboard-Order');
+    const plain = await fetch(`${baseUrl}/api/from-chain`);
+    expect(plain.headers.has('X-6529-Display')).toBe(false);
   });
 
   it('marks a response that used an identity answered from the mirror', async () => {

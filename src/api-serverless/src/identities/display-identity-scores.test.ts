@@ -42,8 +42,12 @@ it('copies only scores from canonical state and drops a replaced branch', async 
       nic: { total: '2' },
       level: null
     });
-  expect(await displayIdentityScores(final)).toEqual({
-    ...final,
+  const before = { ...final };
+  const displayed = await displayIdentityScores(final);
+  expect(final).toEqual(before);
+  expect(displayed).not.toBe(final);
+  expect(displayed).toEqual({
+    ...before,
     rep: 12,
     cic: -1,
     level: 9

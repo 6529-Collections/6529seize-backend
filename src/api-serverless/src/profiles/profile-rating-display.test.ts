@@ -78,6 +78,30 @@ describe('completed profile display', () => {
       })
     ).toMatchObject([{ category: 'Art', profile_id: 'b' }]);
   });
+  it('keeps differently cased category keys separate through removal', () => {
+    const view = new ProfileRatingDisplay(
+      [row('a', 4, 'Art'), row('a', 8, 'art'), row('b', 3, 'Art')],
+      [row('a', 0, 'Art'), row('a', 9, 'art')]
+    );
+    expect(view.total('a', 'Art')).toBe(0);
+    expect(view.total('a', 'art')).toBe(9);
+    expect(view.total(null, 'ART')).toBe(0);
+    expect(view.categories('a')).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ category: 'Art', total_rep: 3 }),
+        expect.objectContaining({ category: 'art', total_rep: 9 })
+      ])
+    );
+    expect(
+      view.getTopRepContributorsByCategories({
+        categories: ['Art', 'art'],
+        topContributorsLimit: 1
+      })
+    ).toMatchObject([
+      { category: 'Art', profile_id: 'b', contribution: 3 },
+      { category: 'art', profile_id: 'a', contribution: 9 }
+    ]);
+  });
   it('discards a reorged suffix and never mutates finalized data', () => {
     const cic = [row('a', 10, 'CIC')];
     const viewer = { authenticatedProfileId: 'a' };
@@ -94,17 +118,53 @@ describe('completed profile display', () => {
 
 it('copies nested contributor totals without changing the shared profile', () => {
   const scores = new ContributorScores();
-  const profile = { id: 'a', cic: 1, rep: 2 } as Parameters<
-    ContributorScores['display']
-  >[0];
+  const profile = {
+    id: 'a',
+    cic: 1,
+    rep: 25,
+    tdh: 0,
+    level: 1
+  } as Parameters<ContributorScores['display']>[0];
   scores.capture(new Map([['a', 0]]), new Map([['a', -8]]));
-  expect(scores.display(profile)).toEqual({ ...profile, cic: 0, rep: -8 });
-  expect(profile.rep).toBe(2);
+  expect(scores.display(profile)).toEqual({
+    ...profile,
+    cic: 0,
+    rep: -8,
+    level: 0
+  });
+  expect(profile).toMatchObject({ rep: 25, level: 1 });
   expect(scores.display({ ...profile, is_anonymous: true }).cic).toBe(1);
 });
 
+it('updates contributor level with REP and TDH only when REP changes', () => {
+  const scores = new ContributorScores();
+  const profile = {
+    id: 'a',
+    cic: 1,
+    rep: 24,
+    tdh: 0,
+    xtdh: 100,
+    level: 0
+  } as Parameters<ContributorScores['display']>[0];
+  scores.capture(new Map(), new Map([['a', 25]]));
+  expect(scores.display(profile)).toMatchObject({ rep: 25, level: 1 });
+  expect(scores.display({ ...profile, tdh: 25 }).level).toBe(2);
+  scores.capture(new Map([['a', 8]]), new Map());
+  expect(scores.display({ ...profile, level: 3 })).toMatchObject({
+    cic: 8,
+    rep: 24,
+    level: 3
+  });
+  expect(scores.display(profile)).toEqual({ ...profile, cic: 8 });
+});
+
 describe('completed rating input bounds', () => {
-  const state = { chain_id: 'network', next_height: 7, sync_phase: null };
+  const state = {
+    chain_id: 'network',
+    next_height: 7,
+    sync_phase: null,
+    events_rebuild_height: null
+  };
   const capture = jest.fn();
   const read = () => profileRatingDisplay('target', 'incoming', 'REP', capture);
   const rows = (length: number) =>
@@ -133,6 +193,25 @@ describe('completed rating input bounds', () => {
       categoryNames: new Map([['art', 'Art']]),
       totals: new Map()
     });
+  });
+
+  it('does not read a branch during an active rebuild', async () => {
+    mockState.mockResolvedValue({ ...state, events_rebuild_height: 0 });
+    expect(await read()).toBeNull();
+    expect(mockBlocks).not.toHaveBeenCalled();
+    expect(mockExecute).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it('discards the overlay if a rebuild starts during the read', async () => {
+    mockState.mockResolvedValueOnce(state).mockResolvedValueOnce({
+      ...state,
+      events_rebuild_height: 6
+    });
+    mockExecute.mockResolvedValue(base);
+    expect(await read()).toBeNull();
+    expect(mockExecute).toHaveBeenCalledTimes(1);
+    expect(capture).not.toHaveBeenCalled();
   });
 
   it('uses the overall REP badge for two categories in one block', async () => {

@@ -1957,6 +1957,17 @@ export class ChainGatewayClient {
     }
   }
 
+  private rememberCompletedFinality(path: string, read: ChainReadStamp) {
+    const network = lower(read.network);
+    // Another read may have advanced the floor while the status was in flight.
+    if (read.finalizedHeight < (this.pinFloors.get(network)?.height ?? 0)) {
+      throw badAnswer(path, 'unavailable or stale canonical head');
+    }
+    // Only accepted answers advance the pin. The stamp time belongs to
+    // the replaceable head, not necessarily to this finalized block.
+    this.raiseFloor(network, read.finalizedHeight);
+  }
+
   /** Presentation only. Auth, resolution and wallet bindings use finalized reads. */
   async getCompletedIdentity(principalId: string, network: string) {
     const answer = await this.getCompletedIdentityRead(
@@ -1998,6 +2009,7 @@ export class ChainGatewayClient {
     if (!answer) return null;
     if (answer.next != null) throw badAnswer(path, 'partial identity');
     await this.checkCompletedRead(path, answer.read);
+    this.rememberCompletedFinality(path, answer.read);
     return answer;
   }
 
@@ -2820,6 +2832,7 @@ export class ChainGatewayClient {
     if (parent.height !== head.height || parent.root !== head.root) {
       throw badAnswer(path, 'wrong completed tip');
     }
+    this.rememberCompletedFinality(path, read);
     return {
       read,
       blocks: blocks.filter((block) => block.final),

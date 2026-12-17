@@ -106,7 +106,7 @@ export function displayRepOverview(
 ): Promise<ApiWaveRepOverview> {
   return displayOnly(overview, async (r) => {
     const { wave, viewer } = await ids(waveId, profileId, ctx);
-    if (!word(wave)) return overview;
+    if (!word(wave) || (profileId !== null && !word(viewer))) return overview;
     const rows = await r.list<Rating>(
       '/v1/waves/' + wave + '/rep/ratings',
       500
