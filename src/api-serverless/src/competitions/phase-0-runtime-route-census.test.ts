@@ -65,8 +65,9 @@ const APP_SOURCE = 'src/api-serverless/src/app.ts';
 const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
-// Keeps only GET /waves/:id and its logs, far from their baseline lines since
-// the wave writes moved to generated routes; matched by mounted path instead.
+// Keeps only GET /waves/:id/logs, far from its baseline line since the wave
+// writes and GET /waves/:id moved to generated routes; matched by mounted path
+// instead.
 const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
 
 const ROUTER_PREFIXES_BY_SOURCE = new Map([
@@ -254,6 +255,8 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/royalties/uploads', GENERATED_ROUTE_SOURCE],
   ['/api/tdh/consolidation/:identity', GENERATED_ROUTE_SOURCE],
   ['/api/tdh/nft/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q3.
+  ['/api/waves/:id', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
