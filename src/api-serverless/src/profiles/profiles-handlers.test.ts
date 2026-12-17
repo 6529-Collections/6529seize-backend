@@ -158,6 +158,94 @@ describe('profile reads on the generated router', () => {
     });
   });
 
+  describe('GET /profiles/:identity/cic/statements', () => {
+    const stored: CicStatement[] = [
+      {
+        id: 'statement-1',
+        profile_id: 'profile-1',
+        statement_group: CicStatementGroup.SOCIAL_MEDIA_ACCOUNT,
+        statement_type: 'X',
+        statement_comment: null,
+        statement_value: 'https://x.com/punk6529',
+        crated_at: new Date('2024-01-02T03:04:05.000Z')
+      },
+      {
+        id: 'statement-2',
+        profile_id: 'profile-1',
+        statement_group: CicStatementGroup.CONTACT,
+        statement_type: 'EMAIL',
+        statement_comment: 'work',
+        statement_value: 'hidden by moderation',
+        crated_at: new Date('2024-02-03T04:05:06.000Z')
+      }
+    ];
+
+    it('returns the statements as moderation shows them, marked finalized', async () => {
+      const resolve = jest
+        .spyOn(identityFetcher, 'getProfileIdByIdentityKey')
+        .mockResolvedValue('profile-1');
+      const read = jest
+        .spyOn(cicService, 'getCicStatementsByProfileId')
+        .mockResolvedValue(stored);
+      const shown = [stored[0]];
+      const moderate = jest
+        .spyOn(moderationPresentationService, 'cicStatements')
+        .mockResolvedValue(shown);
+
+      await expect(get('/profiles/Punk6529/cic/statements')).resolves.toEqual({
+        status: 200,
+        body: [
+          {
+            ...stored[0],
+            statement_group: ApiCicStatementGroup.SocialMediaAccount,
+            crated_at: '2024-01-02T03:04:05.000Z'
+          }
+        ],
+        display: 'finalized'
+      });
+      expect(resolve).toHaveBeenCalledWith(
+        { identityKey: 'punk6529' },
+        expect.anything()
+      );
+      expect(read).toHaveBeenCalledWith('profile-1');
+      expect(moderate).toHaveBeenCalledWith(stored, expect.anything());
+    });
+
+    it('answers an unknown identity with an empty list, marked finalized', async () => {
+      jest
+        .spyOn(identityFetcher, 'getProfileIdByIdentityKey')
+        .mockResolvedValue(null);
+      const read = jest.spyOn(cicService, 'getCicStatementsByProfileId');
+      const moderate = jest.spyOn(
+        moderationPresentationService,
+        'cicStatements'
+      );
+
+      await expect(get('/profiles/nobody/cic/statements')).resolves.toEqual({
+        status: 200,
+        body: [],
+        display: 'finalized'
+      });
+      expect(read).not.toHaveBeenCalled();
+      expect(moderate).not.toHaveBeenCalled();
+    });
+
+    it('marks an error answer finalized too', async () => {
+      jest
+        .spyOn(identityFetcher, 'getProfileIdByIdentityKey')
+        .mockResolvedValue('profile-1');
+      jest
+        .spyOn(cicService, 'getCicStatementsByProfileId')
+        .mockRejectedValue(new NotFoundException('Profile profile-1 gone'));
+
+      await expect(get('/profiles/punk6529/cic/statements')).resolves.toEqual({
+        status: 404,
+        body: { error: 'Profile profile-1 gone' },
+        display: 'finalized'
+      });
+    });
+  });
+
   describe('GET /profiles/:identity/cic/statements/:statement_id', () => {
     const stored: CicStatement = {
       id: 'statement-1',
