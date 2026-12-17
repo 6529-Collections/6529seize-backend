@@ -3,6 +3,10 @@ import * as Joi from 'joi';
 import { getPage, getPageSize, returnCSVResult } from '@/api/api-helpers';
 import {
   DownloadRedeemedMemeSubscriptionCountsRequest,
+  GetFinalSubscriptionRequest,
+  GetFinalSubscriptionResponse,
+  GetFinalSubscriptionsByPhaseRequest,
+  GetFinalSubscriptionsByPhaseResponse,
   GetMemeSubscriptionCountRequest,
   GetMemeSubscriptionCountResponse,
   GetRedeemedMemeSubscriptionCountsRequest,
@@ -10,16 +14,22 @@ import {
   GetSubscriptionUploadsRequest,
   GetSubscriptionUploadsResponse,
   GetUpcomingMemeSubscriptionCountsRequest,
-  GetUpcomingMemeSubscriptionCountsResponse
+  GetUpcomingMemeSubscriptionCountsResponse,
+  GetUpcomingMemeSubscriptionStatusRequest,
+  GetUpcomingMemeSubscriptionStatusResponse
 } from '@/api/generated/routes/operations';
 import {
+  fetchFinalSubscription,
+  fetchFinalSubscriptionsByPhase,
   fetchMemeSubscriptionCount,
   fetchPastMemeSubscriptionCounts,
   fetchRedeemedMemeSubscriptionCountsDownload,
   fetchSubscriptionUploads,
-  fetchUpcomingMemeSubscriptionCounts
+  fetchUpcomingMemeSubscriptionCounts,
+  fetchUpcomingMemeSubscriptionStatusForConsolidationKey
 } from '@/api/subscriptions/api.subscriptions.db';
 import { resolveUpcomingCardCount } from '@/api/subscriptions/subscription-request-validation';
+import { sendText } from '@/api/raw-route-answers';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { BadRequestException } from '@/exceptions';
 import { numbers } from '@/numbers';
@@ -28,12 +38,32 @@ import { Timer } from '@/time';
 /** Path and query values as Express parsed them: validation works on a copy. */
 interface RawPathParams {
   token_id?: string;
+  meme_id?: string;
 }
 
 interface RawQuery {
   card_count?: string;
   szn?: string;
   contract?: string;
+}
+
+function normalizeFinalSubscriptionPhaseName(phaseName: string): string {
+  const trimmedPhaseName = phaseName.trim();
+  const compactPhaseName = trimmedPhaseName.toLowerCase().replace(/\s+/g, '');
+
+  switch (compactPhaseName) {
+    case 'phase0':
+      return 'Phase 0';
+    case 'phase1':
+      return 'Phase 1';
+    case 'phase2':
+      return 'Phase 2';
+    case 'public':
+    case 'publicphase':
+      return 'Public';
+    default:
+      return trimmedPhaseName;
+  }
 }
 
 const redeemedMemeSubscriptionCountsDownloadQuerySchema = Joi.object<{
@@ -125,4 +155,69 @@ export async function handleGetSubscriptionUploads(
 
   const result = await fetchSubscriptionUploads(contract, pageSize, page);
   return result;
+}
+
+export async function handleGetUpcomingMemeSubscriptionStatus(
+  req: GetUpcomingMemeSubscriptionStatusRequest,
+  res: Response<GetUpcomingMemeSubscriptionStatusResponse>
+): Promise<void> {
+  const params = req.params as unknown as RawPathParams;
+  const memeId = numbers.parseIntOrNull(params.meme_id);
+  if (memeId === null || memeId < 1) {
+    sendText(res, 400, 'Invalid meme ID');
+    return;
+  }
+
+  const consolidationKey = req.params.consolidation_key.toLowerCase();
+  const result = await fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
+    consolidationKey,
+    memeId
+  );
+  res.json(result);
+}
+
+export async function handleGetFinalSubscriptionsByPhase(
+  req: GetFinalSubscriptionsByPhaseRequest,
+  res: Response<GetFinalSubscriptionsByPhaseResponse>
+): Promise<void> {
+  const params = req.params as unknown as RawPathParams;
+  const contract = req.params.contract;
+  const tokenId = numbers.parseIntOrNull(params.token_id);
+  if (tokenId === null) {
+    sendText(res, 400, 'Invalid token ID');
+    return;
+  }
+
+  const phaseName = normalizeFinalSubscriptionPhaseName(req.params.phase_name);
+  const results = await fetchFinalSubscriptionsByPhase(
+    contract,
+    tokenId,
+    phaseName
+  );
+  res.json(results);
+}
+
+export async function handleGetFinalSubscription(
+  req: GetFinalSubscriptionRequest,
+  res: Response<GetFinalSubscriptionResponse>
+): Promise<void> {
+  const params = req.params as unknown as RawPathParams;
+  const consolidationKey = req.params.consolidation_key.toLowerCase();
+  const contract = req.params.contract;
+  const tokenId = numbers.parseIntOrNull(params.token_id);
+  if (tokenId === null) {
+    sendText(res, 400, 'Invalid token ID');
+    return;
+  }
+
+  const result = await fetchFinalSubscription(
+    consolidationKey,
+    contract,
+    tokenId
+  );
+  if (result) {
+    res.json(result);
+  } else {
+    sendText(res, 404, 'Not found');
+  }
 }

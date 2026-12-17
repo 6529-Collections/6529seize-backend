@@ -420,6 +420,27 @@ describe('generateOpenApiValidationFiles', () => {
   });
 });
 
+/** Whether the operation documents a 2xx with an `application/json` body. */
+function documentsJsonSuccess(
+  spec: Parameters<typeof renderOpenApiValidatorFiles>[0],
+  route: string,
+  method: string
+): boolean {
+  const operation = (
+    spec.paths as Record<
+      string,
+      Record<
+        string,
+        { responses?: Record<string, { content?: Record<string, unknown> }> }
+      >
+    >
+  )[route]?.[method.toLowerCase()];
+  return Object.entries(operation?.responses ?? {}).some(
+    ([status, response]) =>
+      /^2\d\d$/.test(status) && !!response.content?.['application/json']
+  );
+}
+
 describe('committed generated routes', () => {
   const generatedDirectory = path.join(__dirname, 'src/generated/routes');
   const routes = fs.readFileSync(
@@ -427,16 +448,15 @@ describe('committed generated routes', () => {
     'utf8'
   );
   const contracts = Object.entries(openApiOperationContracts);
+  const spec = yaml.load(
+    fs.readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8')
+  ) as Parameters<typeof renderOpenApiValidatorFiles>[0];
   // The validator directory is not committed; build it from the spec, write
   // it out and open it the way the API does.
   const directory = fs.mkdtempSync(
     path.join(os.tmpdir(), 'openapi-validators-')
   );
-  for (const generated of renderOpenApiValidatorFiles(
-    yaml.load(
-      fs.readFileSync(path.join(__dirname, 'openapi.yaml'), 'utf8')
-    ) as Parameters<typeof renderOpenApiValidatorFiles>[0]
-  )) {
+  for (const generated of renderOpenApiValidatorFiles(spec)) {
     const target = path.join(
       directory,
       path.relative('openapi-validators', generated.relativePath)
@@ -471,8 +491,26 @@ describe('committed generated routes', () => {
         contract.validatesResponse ? ['r'] : []
       ]);
     }
+    // A route that returns its result checks it. A raw route checks it only
+    // when its one 2xx documents a JSON body, so the CSV routes do not.
+    const rawOperationIds = routes
+      .split(/\n(?=router\.\w+\()/)
+      .filter((route) => route.includes('runOpenApiRawOperation('))
+      .map((route) => /openApiOperation\('([^']+)'\)/.exec(route)?.[1] ?? '');
+    expect(rawOperationIds.length).toBeGreaterThan(0);
+    for (const operationId of rawOperationIds) {
+      const contract = openApiOperationContracts[operationId];
+      expect([operationId, contract.validatesResponse]).toEqual([
+        operationId,
+        documentsJsonSuccess(spec, contract.route, contract.method)
+      ]);
+    }
     expect(contracts.filter(([, c]) => c.validatesResponse).length).toBe(
-      routes.match(/runOpenApiOperation\(req, res/g)?.length
+      (routes.match(/runOpenApiOperation\(req, res/g)?.length ?? 0) +
+        rawOperationIds.filter(
+          (operationId) =>
+            openApiOperationContracts[operationId].validatesResponse
+        ).length
     );
   });
 

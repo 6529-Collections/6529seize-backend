@@ -1,38 +1,22 @@
 import { ApiResponse } from '@/api/api-response';
 import { asyncRouter } from '@/api/async.router';
-import {
-  maybeAuthenticatedUser,
-  needsAuthenticatedUser
-} from '@/api/auth/auth';
-import type { ApiMintingClaimsPhaseTotalItem } from '@/api/generated/models/ApiMintingClaimsPhaseTotalItem';
+import { needsAuthenticatedUser } from '@/api/auth/auth';
 import type { MintingClaim } from '@/api/generated/models/MintingClaim';
 import type { MintingClaimUpdateRequest } from '@/api/generated/models/MintingClaimUpdateRequest';
-import type { MintingClaimsProofsResponse } from '@/api/generated/models/MintingClaimsProofsResponse';
-import type { MintingClaimsRootItem } from '@/api/generated/models/MintingClaimsRootItem';
 import {
-  doesMintingMerkleRootExistForCard,
-  fetchMintingAirdrops,
-  fetchMintingAllowlists,
   fetchMintingClaimByClaimId,
-  fetchMintingMerkleProofs,
-  fetchMintingMerkleRoots,
   type MintingClaimRow,
   updateMintingClaim,
   updateMintingClaimIfNotUploading
 } from '@/api/minting-claims/api.minting-claims.db';
 import mintingClaimActionsRoutes from '@/api/minting-claims/api.minting-claims.actions.routes';
 import {
-  ContractCardParamsSchema,
   ContractClaimParamsSchema,
-  ProofsPathParamsSchema,
-  type ContractCardParams,
-  type ContractClaimParams,
-  type ProofsPathParams
+  type ContractClaimParams
 } from '@/api/minting-claims/minting-claims.validation';
 import { rowToMintingClaim } from '@/api/minting-claims/api.minting-claims.mappers';
 import { patchMintingClaim } from '@/api/minting-claims/api.minting-claims.service';
 import { enqueueClaimMediaArweaveUpload } from '@/api/minting-claims/claims-media-arweave-upload-publisher';
-import { cacheRequest } from '@/api/request-cache';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { DbPoolName } from '@/db-query.options';
 import { CustomApiCompliantException, ForbiddenException } from '@/exceptions';
@@ -42,7 +26,6 @@ import {
   validateMintingClaimReadyForArweaveUpload
 } from '@/minting-claims/claims-media-arweave-upload';
 import { isMemesContract } from '@/minting-claims/external-url';
-import { numbers } from '@/numbers';
 import {
   adminWriteSpec,
   MINT_ADMIN_ROUTES,
@@ -58,92 +41,6 @@ import { isDistributionAdmin } from '@/api/minting-claims/minting-claims-access'
 
 const router = asyncRouter();
 const logger = Logger.get('api.minting-claims.routes');
-
-router.get(
-  '/:contract/:card_id/roots',
-  cacheRequest(),
-  async function (
-    req: Request<ContractCardParams, any, any, any, any>,
-    res: Response<ApiResponse<MintingClaimsRootItem[]>>
-  ) {
-    const params = getValidatedByJoiOrThrow(
-      req.params,
-      ContractCardParamsSchema
-    );
-    const cardId = numbers.parseIntOrNull(params.card_id);
-    if (cardId === null || cardId < 0) {
-      return res.status(400).json({
-        error: 'card_id must be a non-negative integer'
-      });
-    }
-
-    const rows = await fetchMintingMerkleRoots(cardId, params.contract);
-    const response: MintingClaimsRootItem[] = rows.map((row) => ({
-      phase: row.phase,
-      merkle_root: row.merkle_root,
-      addresses_count: row.addresses_count ?? 0,
-      total_spots: row.total_spots ?? 0
-    }));
-
-    return res.json(response);
-  }
-);
-
-router.get(
-  '/:contract/:card_id/airdrops',
-  async function (
-    req: Request<ContractCardParams, any, any, any, any>,
-    res: Response<ApiResponse<ApiMintingClaimsPhaseTotalItem[]>>
-  ) {
-    const params = getValidatedByJoiOrThrow(
-      req.params,
-      ContractCardParamsSchema
-    );
-    const cardId = numbers.parseIntOrNull(params.card_id);
-    if (cardId === null || cardId < 0) {
-      return res.status(400).json({
-        error: 'card_id must be a non-negative integer'
-      });
-    }
-
-    const rows = await fetchMintingAirdrops(cardId, params.contract);
-    const response: ApiMintingClaimsPhaseTotalItem[] = rows.map((row) => ({
-      phase: row.phase,
-      addresses: row.addresses ?? 0,
-      total: row.total ?? 0
-    }));
-
-    return res.json(response);
-  }
-);
-
-router.get(
-  '/:contract/:card_id/allowlists',
-  async function (
-    req: Request<ContractCardParams, any, any, any, any>,
-    res: Response<ApiResponse<ApiMintingClaimsPhaseTotalItem[]>>
-  ) {
-    const params = getValidatedByJoiOrThrow(
-      req.params,
-      ContractCardParamsSchema
-    );
-    const cardId = numbers.parseIntOrNull(params.card_id);
-    if (cardId === null || cardId < 0) {
-      return res.status(400).json({
-        error: 'card_id must be a non-negative integer'
-      });
-    }
-
-    const rows = await fetchMintingAllowlists(cardId, params.contract);
-    const response: ApiMintingClaimsPhaseTotalItem[] = rows.map((row) => ({
-      phase: row.phase,
-      addresses: row.addresses ?? 0,
-      total: row.total ?? 0
-    }));
-
-    return res.json(response);
-  }
-);
 
 const MintingClaimAttributeSchema = Joi.object({
   trait_type: Joi.string().trim().min(1).required(),
@@ -191,34 +88,6 @@ const RelaxedMintingClaimUpdateRequestSchema = Joi.object({
   attributes: Joi.array().optional(),
   animation_url: Joi.string().allow(null, '').optional()
 }).unknown(true);
-
-router.get(
-  '/:contract/claims/:claim_id',
-  needsAuthenticatedUser(),
-  async function (
-    req: Request<ContractClaimParams, any, any, any, any>,
-    res: Response<ApiResponse<MintingClaim>>
-  ) {
-    if (!isDistributionAdmin(req)) {
-      throw new ForbiddenException(
-        'Only distribution admins can access minting claims'
-      );
-    }
-
-    const params = getValidatedByJoiOrThrow(
-      req.params,
-      ContractClaimParamsSchema
-    );
-    const claimId = Number.parseInt(params.claim_id, 10);
-
-    const row = await fetchMintingClaimByClaimId(params.contract, claimId);
-    if (row) {
-      return res.json(rowToMintingClaim(row));
-    }
-
-    return res.status(404).json({ error: 'Claim not found' });
-  }
-);
 
 router.patch(
   '/:contract/claims/:claim_id',
@@ -406,48 +275,6 @@ router.post(
         media_uploading: true
       })
     );
-  }
-);
-
-router.get(
-  '/:contract/:card_id/:merkle_root/proofs/:address',
-  maybeAuthenticatedUser(),
-  cacheRequest({ authDependent: true }),
-  async function (
-    req: Request<ProofsPathParams, any, any, any, any>,
-    res: Response<ApiResponse<MintingClaimsProofsResponse>>
-  ) {
-    const params = getValidatedByJoiOrThrow(req.params, ProofsPathParamsSchema);
-    const cardId = numbers.parseIntOrNull(params.card_id);
-    if (cardId === null || cardId < 0) {
-      return res.status(400).json({
-        error: 'card_id must be a non-negative integer'
-      });
-    }
-
-    const merkleRoot = params.merkle_root;
-    const rootExists = await doesMintingMerkleRootExistForCard(
-      cardId,
-      params.contract,
-      merkleRoot
-    );
-
-    if (!rootExists) {
-      return res.status(404).json({
-        error:
-          'No merkle root found for the given contract, card_id and merkle_root'
-      });
-    }
-
-    const proofs = await fetchMintingMerkleProofs(merkleRoot, params.address);
-    const response: MintingClaimsProofsResponse = {
-      proofs: (proofs ?? []).map((proof) => ({
-        merkle_proof: proof.merkleProof,
-        value: proof.value
-      }))
-    };
-
-    return res.json(response);
   }
 );
 

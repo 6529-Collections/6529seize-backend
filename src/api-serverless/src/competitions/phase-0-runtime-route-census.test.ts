@@ -69,6 +69,10 @@ const GENERATED_ROUTE_SOURCE =
 // Keeps only GET /waves/:id and its logs, far from their baseline lines since
 // the wave writes moved to generated routes; matched by mounted path instead.
 const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
+// Keeps seven subscription reads far from their baseline lines since the other
+// subscription reads moved to generated routes; matched by mounted path instead.
+const SUBSCRIPTIONS_ROUTE_SOURCE =
+  'src/api-serverless/src/subscriptions/api.subscriptions.routes.ts';
 
 const ROUTER_PREFIXES_BY_SOURCE = new Map([
   [
@@ -80,7 +84,8 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
   ],
   [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
-  [WAVES_ROUTE_SOURCE, new Map([['router', '/api/waves']])]
+  [WAVES_ROUTE_SOURCE, new Map([['router', '/api/waves']])],
+  [SUBSCRIPTIONS_ROUTE_SOURCE, new Map([['router', '/api/subscriptions']])]
 ]);
 
 // The address-only Alchemy migration retains this route as an uncached 410.
@@ -232,13 +237,33 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/minting-claims/:contract/claims', GENERATED_ROUTE_SOURCE],
   ['/api/minting-claims/actions/:contract/types', GENERATED_ROUTE_SOURCE],
   ['/api/minting-claims/actions/:contract/:claim_id', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/:card_id/roots', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/:card_id/airdrops', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/:card_id/allowlists', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/claims/:claim_id', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/minting-claims/:contract/:card_id/:merkle_root/proofs/:address',
+    GENERATED_ROUTE_SOURCE
+  ],
   ['/api/push-notifications/devices', GENERATED_ROUTE_SOURCE],
   ['/api/push-notifications/settings/:device_id', GENERATED_ROUTE_SOURCE],
   ['/api/subscriptions/memes/:token_id/count', GENERATED_ROUTE_SOURCE],
   ['/api/subscriptions/redeemed-memes-counts', GENERATED_ROUTE_SOURCE],
   ['/api/subscriptions/redeemed-memes-counts/download', GENERATED_ROUTE_SOURCE],
   ['/api/subscriptions/upcoming-memes-counts', GENERATED_ROUTE_SOURCE],
-  ['/api/subscriptions/uploads', GENERATED_ROUTE_SOURCE]
+  ['/api/subscriptions/uploads', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/subscriptions/consolidation/upcoming-memes/:meme_id/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/final/:contract/:token_id/phases/:phase_name',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/final/:consolidation_key/:contract/:token_id',
+    GENERATED_ROUTE_SOURCE
+  ]
 ]);
 
 // The manifest still names app.ts for the /api routes it used to declare.
