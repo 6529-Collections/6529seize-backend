@@ -57,8 +57,8 @@ describe('ActivityRecorder', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('leaves out the wave event of a drop in a wave made on the 6529 Network, keeping the author event', async () => {
-    expect(CHAIN_WAVE.length).toBeGreaterThan(
+  it('writes the wave event and the reply event of drops with chain ids, now that the column holds them', async () => {
+    expect(CHAIN_WAVE.length).toBeLessThanOrEqual(
       ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH
     );
     const { recorder, execute } = aRecorder();
@@ -72,17 +72,6 @@ describe('ActivityRecorder', () => {
       },
       CONNECTION
     );
-    // Before the fix the insert also named the wave as a target, and MySQL
-    // refused the 66-character value, failing the drop.
-    expect(targetsOf(execute)).toEqual([[`IDENTITY DROP_CREATED alice`]]);
-    // The author's event still names the wave in its wave_id column.
-    expect(execute.mock.calls[0][0]).toContain(`'${CHAIN_WAVE}'`);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(warn.mock.calls[0][0]).toContain(`WAVE target ${CHAIN_WAVE}`);
-  });
-
-  it('leaves out the reply event of a reply to a drop made on the 6529 Network', async () => {
-    const { recorder, execute } = aRecorder();
     await recorder.recordDropCreated(
       {
         drop_id: DROP,
@@ -93,7 +82,29 @@ describe('ActivityRecorder', () => {
       },
       CONNECTION
     );
+    expect(targetsOf(execute)).toEqual([
+      [`IDENTITY DROP_CREATED alice`, `WAVE DROP_CREATED ${CHAIN_WAVE}`],
+      [`IDENTITY DROP_CREATED alice`, `DROP DROP_REPLIED ${CHAIN_DROP}`]
+    ]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('leaves out an event whose target is longer than the column, keeping the author event', async () => {
+    const tooLong = 'x'.repeat(ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH + 1);
+    const { recorder, execute } = aRecorder();
+    await recorder.recordDropCreated(
+      {
+        drop_id: DROP,
+        wave_id: WAVE,
+        creator_id: 'alice',
+        visibility_group_id: null,
+        reply_to: { drop_id: tooLong, part_id: 1 }
+      },
+      CONNECTION
+    );
     expect(targetsOf(execute)).toEqual([[`IDENTITY DROP_CREATED alice`]]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toContain(`DROP target ${tooLong}`);
 
     const short = aRecorder();
     await short.recorder.recordDropCreated(
@@ -123,7 +134,9 @@ describe('ActivityRecorder', () => {
       visibility_group_id: null,
       action_author_id: 'alice'
     });
-    await recorder.recordEvents([event(CHAIN_WAVE)]);
+    await recorder.recordEvents([
+      event('x'.repeat(ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH + 1))
+    ]);
     expect(execute).not.toHaveBeenCalled();
 
     const atWidth = 'w'.repeat(ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH);

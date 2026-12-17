@@ -1,3 +1,7 @@
+import {
+  CHAIN_POLL_METADATA_KEY,
+  CHAIN_POLL_METADATA_KEYS
+} from '@/drops/chain-poll-pointer';
 import { inSequence } from '@/db/in-sequence';
 import { collapsedDropReplyExistsSql } from '@/drops/collapsed-drop-reply.sql';
 import {
@@ -1755,11 +1759,34 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     if (dropIds.length === 0) {
       return [];
     }
+    // A poll's reserved pointer rows (chain-poll-pointer.ts) are never shown.
+    // Keys compared exactly (the cast), as the mirror reads them: the
+    // column's collation ignores case and accents, and any other spelling is
+    // ordinary metadata.
     return this.db.execute(
-      `select * from ${DROP_METADATA_TABLE} where drop_id in (:dropIds)`,
-      { dropIds },
+      `select * from ${DROP_METADATA_TABLE}
+        where drop_id in (:dropIds)
+          and cast(data_key as binary) not in (:reservedKeys)`,
+      { dropIds, reservedKeys: CHAIN_POLL_METADATA_KEYS },
       connection ? { wrappedConnection: connection } : undefined
     );
+  }
+
+  /**
+   * Whether the drop names a poll made on the 6529 chain
+   * (chain-poll-pointer.ts), by the reserved key exactly (the cast), as the
+   * mirror reads it.
+   */
+  async hasChainPollPointer(dropId: string, ctx: RequestContext) {
+    const row = await this.db.oneOrNull<{ drop_id: string }>(
+      `select drop_id from ${DROP_METADATA_TABLE}
+        where drop_id = :dropId and data_key = :key
+          and cast(data_key as binary) = :key
+        limit 1`,
+      { dropId, key: CHAIN_POLL_METADATA_KEY },
+      { wrappedConnection: ctx.connection }
+    );
+    return row !== null;
   }
 
   async findMetadataByDropId(
@@ -1770,8 +1797,11 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     ctx.timer?.start(timerKey);
     try {
       return await this.db.execute<DropMetadataEntity>(
-        `select * from ${DROP_METADATA_TABLE} where drop_id = :dropId order by id asc`,
-        { dropId },
+        `select * from ${DROP_METADATA_TABLE}
+          where drop_id = :dropId
+            and cast(data_key as binary) not in (:reservedKeys)
+          order by id asc`,
+        { dropId, reservedKeys: CHAIN_POLL_METADATA_KEYS },
         { wrappedConnection: ctx.connection }
       );
     } finally {

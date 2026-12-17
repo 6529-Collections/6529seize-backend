@@ -10627,6 +10627,12 @@ paths:
         Requires the user to be authenticated. To sign the drop with a device
         key, add device_signature (see ApiDeviceSignature).
       operationId: createDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleCreateDrop
       requestBody:
         required: true
         content:
@@ -10647,6 +10653,8 @@ paths:
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, a drop in a wave that moved to
@@ -10669,6 +10677,20 @@ paths:
             decision (drop_type PARTICIPATORY) or carries a poll. The code is
             WAVES_FROZEN while the wave is frozen before the move and
             WAVES_ON_CHAIN after it. Chat drops without a poll are not refused.
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /drop-ids:
     get:
       tags:
@@ -10732,6 +10754,12 @@ paths:
         - Drops
       summary: Boost drop
       operationId: boostDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleBoostDrop
       parameters:
         - name: dropId
           in: path
@@ -10742,17 +10770,34 @@ paths:
             Also takes the chain id (0x + 64 hex digits) of a drop entered in a
             competition.
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or the caller cannot boost this drop
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Drops
       summary: Delete drop boost
       operationId: deleteDropBoost
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleDeleteDropBoost
       parameters:
         - name: dropId
           in: path
@@ -10763,10 +10808,21 @@ paths:
             Also takes the chain id (0x + 64 hex digits) of a drop entered in a
             competition.
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or the caller cannot remove this boost
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/bookmark:
     post:
       tags:
@@ -10774,6 +10830,12 @@ paths:
       summary: Bookmark a drop
       description: Requires the user to be authenticated
       operationId: bookmarkDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleBookmarkDrop
       parameters:
         - name: dropId
           in: path
@@ -10792,14 +10854,26 @@ paths:
                 $ref: "#/components/schemas/ApiDrop"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Drops
       summary: Remove bookmark from drop
       description: Requires the user to be authenticated
       operationId: unbookmarkDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleUnbookmarkDrop
       parameters:
         - name: dropId
           in: path
@@ -10816,8 +10890,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDrop"
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops-bookmarked/status:
     get:
       tags:
@@ -10916,6 +10996,12 @@ paths:
         - Drops
       summary: Update drop by ID
       operationId: updateDropById
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleUpdateDropById
       parameters:
         - name: dropId
           in: path
@@ -10932,7 +11018,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiUpdateDropRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -10943,6 +11029,8 @@ paths:
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, an edit in a wave that moved to
@@ -10958,11 +11046,19 @@ paths:
             The drop is an entry in a decision of a wave that moved to the 6529
             Network. The code is WAVES_FROZEN while the wave is frozen before
             the move and WAVES_ON_CHAIN after it.
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Drops
       summary: Delete drop by ID
       operationId: deleteDropById
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleDeleteDropById
       parameters:
         - name: dropId
           in: path
@@ -10979,13 +11075,20 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiDeviceSignedWriteRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
         "400":
           description: >-
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, a delete in a wave that moved
@@ -11001,6 +11104,20 @@ paths:
             The drop is an entry in a decision, or carries a poll, in a wave
             that moved to the 6529 Network. The code is WAVES_FROZEN while the
             wave is frozen before the move and WAVES_ON_CHAIN after it.
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /drops/{dropId}/ratings:
     post:
       tags:
@@ -11008,6 +11125,12 @@ paths:
       summary: Rate a drop
       description: Requires the user to be authenticated
       operationId: rateDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleRateDrop
       parameters:
         - name: dropId
           in: path
@@ -11024,7 +11147,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiDropRatingRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
@@ -11032,8 +11155,26 @@ paths:
                 $ref: "#/components/schemas/ApiDrop"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to rate drops
         "404":
           description: Drop not found
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /drops/{dropId}/curations:
     get:
       tags:
@@ -11080,29 +11221,12 @@ paths:
         - Drops
       summary: Add a drop to a curation
       operationId: addDropCuration
-      parameters:
-        - name: dropId
-          in: path
-          required: true
-          schema:
-            type: string
-          description: >-
-            Also takes the chain id (0x + 64 hex digits) of a drop entered in a
-            competition.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ApiDropCurationRequest"
-      responses:
-        "201":
-          description: successful operation
-    delete:
-      tags:
-        - Drops
-      summary: Remove a drop from a curation
-      operationId: removeDropCuration
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleAddDropCuration
       parameters:
         - name: dropId
           in: path
@@ -11121,12 +11245,77 @@ paths:
       responses:
         "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller cannot curate in this curation
+        "404":
+          description: Drop or curation not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
+    delete:
+      tags:
+        - Drops
+      summary: Remove a drop from a curation
+      operationId: removeDropCuration
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleRemoveDropCuration
+      parameters:
+        - name: dropId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: >-
+            Also takes the chain id (0x + 64 hex digits) of a drop entered in a
+            competition.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiDropCurationRequest"
+      responses:
+        "200":
+          description: successful operation
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller cannot curate in this curation
+        "404":
+          description: Drop or curation not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/reaction:
     post:
       tags:
         - Drops
       summary: React to a drop
       operationId: reactToDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleReactToDrop
       parameters:
         - name: dropId
           in: path
@@ -11143,13 +11332,19 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiAddReactionToDropRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiDrop"
         "400":
           description: >-
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, a reaction in a wave that moved
@@ -11158,11 +11353,33 @@ paths:
             waves that stay on 6529.io (stays_on_site true) never require a
             signature. A proxy cannot sign for the profile it acts for. The body
             is {"error": "...", "code": "..."}.
+        "404":
+          description: Drop not found
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     delete:
       tags:
         - Drops
       summary: Remove reaction from a drop
       operationId: removeReactionFromDrop
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleRemoveReactionFromDrop
       parameters:
         - name: dropId
           in: path
@@ -11179,13 +11396,19 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiAddReactionToDropRequest"
       responses:
-        "201":
+        "200":
           description: successful operation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiDrop"
         "400":
           description: >-
             Invalid request. A rejected device_signature returns code
             INVALID_DEVICE_SIGNATURE and a message starting with "Invalid device
             signature:".
+        "401":
+          description: Authentication required
         "403":
           description: >-
             Forbidden. Without device_signature, removing a reaction in a wave
@@ -11194,6 +11417,22 @@ paths:
             messages and waves that stay on 6529.io (stays_on_site true) never
             require a signature. A proxy cannot sign for the profile it acts
             for. The body is {"error": "...", "code": "..."}.
+        "404":
+          description: Drop not found
+        "503":
+          description: >-
+            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
+            when membership eligibility cannot be read, or WRITE_BUSY, with a
+            Retry-After header, when the write gave up before committing.
+          headers:
+            Retry-After:
+              description: Seconds to wait before retrying
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /drops/signed-events:
     get:
       tags:
@@ -11300,6 +11539,12 @@ paths:
         - Drops
       summary: Subscribe authenticated user to drop actions.
       operationId: subscribeToDropActions
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleSubscribeToDropActions
       parameters:
         - name: dropId
           in: path
@@ -11316,21 +11561,33 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiDropSubscriptionActions"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropSubscriptionActions"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Wave not found
-        "409":
-          description: The drop was made on the 6529 Network, and following such drops isn't open yet (code CHAIN_DROP_FOLLOW_NOT_OPEN).
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Drops
       summary: Unsubscribe authenticated user from drop actions.
       operationId: unsubscribeFromDropActions
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleUnsubscribeFromDropActions
       parameters:
         - name: dropId
           in: path
@@ -11347,14 +11604,22 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiDropSubscriptionActions"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDropSubscriptionActions"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or a proxy without the right to read waves
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/mark-unread:
     post:
       tags:
@@ -11364,6 +11629,12 @@ paths:
         Sets the user's latest_read_timestamp to just before this drop's
         created_at, making this drop and all newer drops unread.
       operationId: markDropUnread
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleMarkDropUnread
       parameters:
         - name: dropId
           in: path
@@ -11380,8 +11651,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiMarkDropUnreadResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: The caller has no profile, or cannot read the wave
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /dm-drops/unread:
     get:
       tags:
@@ -11489,6 +11766,12 @@ paths:
         or sets it to the provided value. Only the author can call this
         endpoint.
       operationId: toggleHideLinkPreview
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/drops/drops-writes.handlers"
+          name: handleToggleHideLinkPreview
       parameters:
         - name: dropId
           in: path
@@ -11511,10 +11794,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiDrop"
+        "400":
+          description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Only the author can toggle hide link preview
         "404":
           description: Drop not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drop-media/proposal-frame:
     post:
       tags:
@@ -15602,6 +15891,12 @@ paths:
         every score at 0.
       operationId: getIdentityByKey
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleGetIdentityByKey
       parameters:
         - name: identity_key
           in: path
@@ -15620,6 +15915,46 @@ paths:
                 $ref: "#/components/schemas/ApiIdentity"
         "404":
           description: No identity has this handle, ENS name or `id`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /identities/{identity_key}/completed:
+    get:
+      tags:
+        - Identities
+      summary: Look up a completed Network identity for display
+      description: >-
+        Returns public scores and the principal for Network history at one
+        canonical head. Refresh on every change and discard on failure or
+        replacement. Never use this projection for authorization or as a
+        site profile binding.
+      operationId: getCompletedIdentity
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/identities/completed-identity.handler"
+          name: handleGetCompletedIdentity
+      parameters:
+        - name: identity_key
+          in: path
+          required: true
+          description: A Network principal, handle or bound wallet address.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Active public Network identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompletedIdentity"
+        "404":
+          description: Unknown or unavailable identity.
+        "503":
+          description: No verified canonical head available.
   /identities/by-wallet/{wallet}:
     get:
       tags:
@@ -15705,6 +16040,12 @@ paths:
         - Identities
       summary: Subscribe authenticated user to identities actions.
       operationId: subscribeToIdentityActions
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleSubscribeToIdentityActions
       parameters:
         - name: id
           in: path
@@ -15719,19 +16060,48 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiIdentitySubscriptionActions"
       responses:
-        "201":
+        "200":
           description: successful operation
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiIdentitySubscriptionActions"
+        "400":
+          description: >-
+            The body has no `actions`, names an unknown action or has another
+            key, or the caller has blocked the identity ("You can't follow a
+            profile you have blocked").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Identity not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     delete:
       tags:
         - Identities
       summary: Unsubscribe authenticated user from identity actions.
       operationId: unsubscribeFromIdentityActions
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleUnsubscribeFromIdentityActions
       parameters:
         - name: id
           in: path
@@ -15746,12 +16116,38 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiIdentitySubscriptionActions"
       responses:
-        "201":
-          description: successful operation
+        "200":
+          description: >-
+            The actions the caller still follows. `DROP_VOTED` in the request
+            is ignored.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiIdentitySubscriptionActions"
+        "400":
+          description: >-
+            The body has no `actions`, names an unknown action or has another
+            key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Identity not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /identities/{id}/artwork-alerts:
     get:
       tags:
@@ -15915,6 +16311,12 @@ paths:
         - Identities
       summary: Mute identity notifications for authenticated user.
       operationId: muteIdentity
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleMuteIdentity
       parameters:
         - name: id
           in: path
@@ -15930,18 +16332,38 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiIdentityMuteState"
         "400":
-          description: Invalid request
+          description: The identity is the caller's own.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "401":
           description: Unauthorized
         "403":
-          description: Forbidden
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Identity not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     delete:
       tags:
         - Identities
       summary: Unmute identity notifications for authenticated user.
       operationId: unmuteIdentity
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/identities/identities.handlers"
+          name: handleUnmuteIdentity
       parameters:
         - name: id
           in: path
@@ -15956,12 +16378,28 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiIdentityMuteState"
+        "400":
+          description: The identity is the caller's own.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "401":
           description: Unauthorized
         "403":
-          description: Forbidden
+          description: >-
+            The caller has no profile yet ("Please create a profile first"), or
+            is acting as a proxy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Identity not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /identities/{id}/activity:
     get:
       tags:
@@ -16000,6 +16438,118 @@ paths:
                 $ref: "#/components/schemas/ApiIdentityActivity"
         "404":
           description: No profile matches the key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /identity-content/capabilities:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentCapabilities
+      description: Whether screened image and profile document uploads are configured.
+      operationId: getIdentityContentCapabilities
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentCapabilities
+      responses:
+        "200":
+          description: Whether screened image and profile document uploads are configured.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiIdentityContentCapabilities"
+  /identity-content/blocked.deny:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentDenylist
+      description: Compact double-hash denylist without moderator details.
+      operationId: getIdentityContentDenylist
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentDenylist
+      responses:
+        "200":
+          description: Compact double-hash denylist without moderator details.
+          content:
+            text/plain:
+              schema:
+                type: string
+        "503":
+          description: Identity content service unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /identity-content/{cid}:
+    get:
+      tags:
+        - Identity Content
+      summary: getIdentityContentImage
+      description: A screened and pinned image matching the supplied CID, encoded in base64.
+      operationId: getIdentityContentImage
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: false
+        typeImportGroup: identity-content
+        handler:
+          import: "@/api/identity-content/identity-content.handlers"
+          name: handleGetIdentityContentImage
+      parameters:
+        - name: cid
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: format
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - base64
+      responses:
+        "200":
+          description: A screened and pinned image matching the supplied CID, encoded in base64.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiIdentityContentImage"
+        "400":
+          description: Invalid CID or format.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: No screened image is available.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "451":
+          description: The content has been blocked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          description: Identity content service unavailable.
           content:
             application/json:
               schema:
@@ -19305,15 +19855,43 @@ paths:
         - Notifications
       summary: Mark all notifications as read
       operationId: markAllNotificationsAsRead
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications.handlers"
+          name: handleMarkAllNotificationsAsRead
       responses:
         "200":
-          description: successful operation
+          description: An empty object.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("You need to create a profile before
+            you can access notifications"), or is acting as a proxy
+            ("Proxies cannot access notifications").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /notifications/{id}/read:
     post:
       tags:
         - Notifications
       summary: Mark notification as read
       operationId: markNotificationAsRead
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications.handlers"
+          name: handleMarkNotificationAsRead
       parameters:
         - name: id
           in: path
@@ -19322,14 +19900,44 @@ paths:
             type: string
           description: Notification ID
       responses:
-        "201":
-          description: successful operation
+        "200":
+          description: >-
+            An empty object. An id that is not one of the caller's
+            notifications changes nothing.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+        "400":
+          description: The id is not a number ("Invalid notification id").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("You need to create a profile before
+            you can access notifications"), or is acting as a proxy
+            ("Proxies cannot access notifications").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /notifications/wave/{wave_id}/read:
     post:
       tags:
         - Notifications
       summary: Mark wave notifications as read
       operationId: markWaveNotificationsAsRead
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications.handlers"
+          name: handleMarkWaveNotificationsAsRead
       parameters:
         - name: wave_id
           in: path
@@ -19350,6 +19958,34 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiMarkWaveReadResponse"
+        "400":
+          description: >-
+            The body has a key other than `read_through_serial_no` and
+            `request_dm_unread_state`, or `read_through_serial_no` is not a
+            whole number from 0.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("You need to create a profile before
+            you can access notifications"), or is acting as a proxy
+            ("Proxies cannot access notifications").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: The wave is not found or the caller cannot read it.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /notifications/wave-subscription/{wave_id}:
     get:
       tags:
@@ -19390,6 +20026,12 @@ paths:
         - Notifications
       summary: Subscribe to wave notifications
       operationId: subscribeToWaveNotifications
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications.handlers"
+          name: handleSubscribeToWaveNotifications
       parameters:
         - name: wave_id
           in: path
@@ -19410,11 +20052,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveNotificationPreferences"
+        "400":
+          description: >-
+            The body has an unknown key, `subscribed` is not a boolean, or
+            `enabled_group_notifications` names an unknown group. The wave id
+            `read` is answered as `POST /notifications/{id}/read` with the id
+            `wave-subscription`: 400 "Invalid notification id", or that
+            route's 403.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("You need to create a profile before
+            you can access notifications"), or is acting as a proxy
+            ("Proxies cannot manage wave notification subscriptions").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     delete:
       tags:
         - Notifications
       summary: Unsubscribe from wave notifications
       operationId: unsubscribeFromWaveNotifications
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/notifications/notifications.handlers"
+          name: handleUnsubscribeFromWaveNotifications
       parameters:
         - name: wave_id
           in: path
@@ -19429,6 +20099,17 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveNotificationPreferences"
+        "401":
+          description: Authentication required
+        "403":
+          description: >-
+            The caller has no profile yet ("You need to create a profile before
+            you can access notifications"), or is acting as a proxy
+            ("Proxies cannot manage wave notification subscriptions").
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v2/notifications:
     get:
       tags:
@@ -22871,6 +23552,12 @@ paths:
       tags:
         - Profiles
       summary: Set explicit profile wave
+      description: >-
+        After the Network move the owner must select a curation on their public
+        native wave. Send both expected fields from the most recent profile wave
+        GET, using null for absent values. Confirm replacement of any existing
+        preference before creating the new wave. The previous wave and its
+        content are preserved.
       operationId: setProfileWave
       parameters:
         - name: identity
@@ -22898,10 +23585,19 @@ paths:
           description: Forbidden
         "404":
           description: Profile or wave not found
+        "409":
+          description: >-
+            The profile wave or curation selection changed. Refresh before
+            replacing it.
+        "423":
+          description: Profile wave changes are frozen.
     delete:
       tags:
         - Profiles
       summary: Clear explicit profile wave
+      description: >-
+        After the Network move only the owner can clear a native wave
+        preference. This leaves the wave and its content intact.
       operationId: clearProfileWave
       parameters:
         - name: identity
@@ -28132,8 +28828,6 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Wave not found
-        "409":
-          description: The wave was made on the 6529 Network, and joining such waves isn't open yet (code CHAIN_WAVE_JOIN_NOT_OPEN).
         "503":
           $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
@@ -28992,6 +29686,77 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "503":
           $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
+  /v2/waves/{id}/completed:
+    get:
+      tags:
+        - WavesV2
+      summary: Read a public Wave revision at the latest completed block
+      description: >-
+        Replace on every read and discard on failure or rollback. This status
+        grants no rights. Only validated public display fields may be present.
+      operationId: getCompletedWaveV2
+      security:
+        - bearerAuth: []
+        - {}
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/waves/wave-revision.handler"
+          name: handleGetCompletedWaveV2
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Read-only Wave revision status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCompletedWave"
+        "404":
+          description: Wave unavailable
+        "503":
+          description: A complete Network view is temporarily unavailable
+  /v2/waves/{id}/pending-entries:
+    get:
+      tags:
+        - WavesV2
+      summary: List completed Network submissions awaiting the Wave feed
+      description: >-
+        Replace this read-only view on every refresh. Entries may disappear
+        after a branch change or when the site publishes the corresponding drop.
+        Match by chain_id. The view grants no rights.
+      operationId: getWavePendingEntriesV2
+      security:
+        - bearerAuth: []
+        - {}
+      x-6529-router:
+        enabled: true
+        auth: optional
+        handler:
+          import: "@/api/waves/wave-pending-entries.handler"
+          name: handleGetWavePendingEntriesV2
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Current completed submissions visible to this viewer
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiWavePendingEntries"
+        "404":
+          description: Wave unavailable
+        "503":
+          description: A complete Network view is temporarily unavailable
   /v2/waves/{id}/polls:
     get:
       tags:
@@ -29794,21 +30559,25 @@ paths:
         - xTDH
       summary: Create xTDH grant
       operationId: grantXTdh
+      deprecated: true
+      security: []
+      description: >-
+        xTDH is disabled, so grants can no longer be created. Every request is
+        refused with 423 and code XTDH_DISABLED, before authentication or body
+        validation. xTDH reads keep serving the last figures and grants.
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/ApiXTdhCreateGrant"
       responses:
-        "201":
-          description: successful operation
+        "423":
+          description: xTDH is disabled (code XTDH_DISABLED).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ApiXTdhGrant"
-        "400":
-          description: Invalid request
+                $ref: "#/components/schemas/ApiXTdhDisabledError"
   /xtdh/grants/{id}:
     get:
       tags:
@@ -29835,6 +30604,13 @@ paths:
         - xTDH
       summary: Update xTDH grant
       operationId: updateXTdhGrant
+      deprecated: true
+      security: []
+      description: >-
+        xTDH is disabled, so grants can no longer be changed or stopped. Every
+        request is refused with 423 and code XTDH_DISABLED, before
+        authentication or body validation. xTDH reads keep serving the last
+        figures and grants.
       parameters:
         - name: id
           in: path
@@ -29842,22 +30618,18 @@ paths:
           schema:
             type: string
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/ApiXTdhGrantUpdateRequest"
       responses:
-        "201":
-          description: successful operation
+        "423":
+          description: xTDH is disabled (code XTDH_DISABLED).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ApiXTdhGrant"
-        "403":
-          description: Invalid input
-        "404":
-          description: Not Found
+                $ref: "#/components/schemas/ApiXTdhDisabledError"
   /xtdh/grants/{id}/tokens:
     get:
       tags:
@@ -37153,6 +37925,38 @@ components:
           items:
             type: number
             format: int64
+    ApiCompletedIdentity:
+      type: object
+      required:
+        - chain_id
+        - network
+        - height
+        - root
+        - finalized_height
+        - created_height
+        - rep
+        - cic
+        - level
+      properties:
+        chain_id:
+          type: string
+        network:
+          type: string
+        height:
+          type: integer
+        root:
+          type: string
+        finalized_height:
+          type: integer
+        created_height:
+          type: integer
+        rep:
+          type: integer
+        cic:
+          type: integer
+        level:
+          type: integer
+          nullable: true
     ApiCompetition:
       type: object
       additionalProperties: false
@@ -45526,6 +46330,16 @@ components:
           nullable: true
           maxLength: 500
           description: For moderators only. Never published.
+    ApiIdentityContentCapabilities:
+      type: object
+      required:
+        - images
+        - documents
+      properties:
+        images:
+          type: boolean
+        documents:
+          type: boolean
     ApiIdentityContentDocumentUpload:
       type: object
       required:
@@ -45535,6 +46349,15 @@ components:
           type: string
           format: byte
           description: The document's bytes, base64.
+    ApiIdentityContentImage:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          type: string
+          format: byte
+          description: The verified image bytes, encoded in padded base64.
     ApiIdentityContentImageUpload:
       type: object
       required:
@@ -55429,6 +56252,22 @@ components:
       required:
         - wave_id
       properties:
+        expected_profile_wave_id:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 100
+          description: >-
+            Current profile_wave_id from GET, including null. Required after the
+            Network move.
+        expected_profile_curation_id:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 50
+          description: >-
+            Current profile_curation_id from GET, including null. Required after
+            the Network move.
         wave_id:
           type: string
           minLength: 1
@@ -58583,6 +59422,93 @@ components:
       type: string
       enum:
         - IDENTITY
+    ApiCompletedWave:
+      type: object
+      required:
+        - wave_id
+        - chain_id
+        - root
+        - height
+        - policy_version
+        - site_state
+      properties:
+        wave_id:
+          type: string
+        chain_id:
+          type: string
+        root:
+          type: string
+        height:
+          type: integer
+          format: int64
+        policy_version:
+          type: integer
+          format: int64
+        site_state:
+          type: string
+          enum:
+            - CREATING
+            - UPDATING
+            - CURRENT
+        name:
+          type: string
+          minLength: 1
+          maxLength: 250
+          description: Validated public Wave name for display as plain text.
+        picture:
+          type: string
+          format: uri
+          description: Verified ready Wave image on the platform media origin.
+    ApiWavePendingEntries:
+      type: object
+      required:
+        - wave_id
+        - height
+        - root
+        - data
+      properties:
+        wave_id:
+          type: string
+        height:
+          type: integer
+          format: int64
+        root:
+          type: string
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/ApiWavePendingEntry"
+    ApiWavePendingEntry:
+      type: object
+      required:
+        - chain_id
+        - competition_id
+        - created_at
+        - title
+        - text
+        - image_url
+        - author_handle
+      properties:
+        chain_id:
+          type: string
+        competition_id:
+          type: string
+        created_at:
+          type: integer
+          format: int64
+          description: Network creation time in Unix milliseconds
+        title:
+          type: string
+          nullable: true
+        text:
+          type: string
+          nullable: true
+        image_url:
+          type: string
+          nullable: true
+        author_handle:
+          type: string
+          nullable: true
     ApiWavePoll:
       type: object
       required:
@@ -59434,6 +60360,20 @@ components:
         outgoing_tokens_count:
           type: number
           format: int64
+    ApiXTdhDisabledError:
+      type: object
+      additionalProperties: false
+      description: The body of a refused xTDH grant write.
+      required:
+        - error
+        - code
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+          enum:
+            - XTDH_DISABLED
     ApiXTdhGrant:
       type: object
       required:

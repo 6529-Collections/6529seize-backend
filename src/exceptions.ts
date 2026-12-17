@@ -51,6 +51,30 @@ export class UnauthorisedException extends ApiCompliantException {
   }
 }
 
+/**
+ * An error answered with exactly this status and body, sent as `res.send`
+ * sends it. For a generated route whose handler keeps a legacy error body
+ * that is not `{ error }`, such as `{}`, the text `Not found` or
+ * `{ success: false, error }`.
+ */
+export class ExactErrorResponseException extends ApiCompliantException {
+  constructor(
+    private readonly status: number,
+    readonly body: unknown
+  ) {
+    super(`Exact ${status} response`);
+    if (!Number.isInteger(status) || status < 400 || status > 599) {
+      throw new Error(
+        `An exact error response needs a 4xx or 5xx status, not ${status}`
+      );
+    }
+  }
+
+  getStatusCode(): number {
+    return this.status;
+  }
+}
+
 /** Extra scalar fields an error response may carry next to `error` and `code`. */
 export type ApiErrorDetails = Readonly<
   Record<string, string | number | boolean | null>
@@ -75,7 +99,9 @@ export class CustomApiCompliantException extends ApiCompliantException {
 
 /**
  * The JSON body for an API-compliant error: `{ error, code? }` plus any
- * details. Details never override `error` or `code`.
+ * details. Details never override `error` or `code`. Not for
+ * `ExactErrorResponseException`, which keeps its own body: send API errors
+ * with `sendApiError`, which handles both.
  */
 export function apiCompliantErrorBody(
   err: ApiCompliantException

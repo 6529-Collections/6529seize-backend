@@ -303,6 +303,18 @@ Network profile document. The shared identity freeze guard rejects legacy
 profile writes, including the legacy IPFS upload and requests to the retired
 `POST /profiles/{identity}/pfp` URL.
 
+Once both identities and Waves have switched on, a fully authenticated owner
+can use `POST /profiles/{identity}/wave` to select a curation on a public
+Network Wave they created. The site stores this display choice in
+`profile_waves`. It grants no Wave roles and leaves the signed profile
+document unchanged. To replace a preference, including an imported one,
+the owner confirms the existing Wave and curation shown by `GET`. Both
+expected IDs must still match at write time. A stale choice returns 409
+and leaves the preference intact. `DELETE` on the same route clears the owner's native
+Wave selection, even if its curation was removed. Proxies cannot manage
+these links. Explicit freezes and the original migration window still block
+the changes.
+
 A new `pfp_url` on `POST /profiles` must be an image URL on the media host,
 checked exactly (`https`, that host name, no userinfo or port, a non-empty
 path), or an `ipfs://` link. Profile edits resend the stored picture URL, so a
@@ -369,27 +381,66 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   version 1), a header with `name` and `sequence`, then one rule per CID,
   sorted, as a `//` double hash by default (or `/ipfs/<CID>`). It carries
   no reasons, notes or moderator ids, and no unblock lines: a lifted block
-  is left out of the next list. Nothing publishes the file yet.
+  is left out of the next list. When both `FEATURE_IDENTITY_CONTENT_API` and
+  `FEATURE_IDENTITY_CONTENT_DENYLIST` are true, `GET /identity-content/blocked.deny`
+  returns a double-hash list cached for up to 15 seconds per worker. Both flags default off. No moderation
+  metadata is returned. A node feed pointing to the list requires separate
+  publication.
 - The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
   GIF of at most 1 MiB, refused if any metadata block remains) and profile
   documents (at most 512 KiB, the uploader's own principal, every picture they
   name already screened, a raw CID or an `ipfs://` link to one; any other
   `ipfs://` link is refused). It fails closed: content is pinned, and its CID
   answered, only when the `ScreeningGate` says pass with a verdict it can
-  record. The default gate passes nothing, so every upload is answered 503
-  and nothing is stored. Each upload that reaches screening is recorded in
+  record. Disabled uploads return 503 and store no bytes. Each upload that reaches screening is recorded in
   `identity_content_uploads` with its verdict before anything is pinned, and
   marked once pinned; the bytes of content that did not pass are not kept.
 
 The four tables are created only by the `identity-content` schema scope of
 `dbMigrationsLoop` (additive). Their entities are not in
 `src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
-the test and rebuild schemas built from it. A schema built from that registry
+the rebuild schemas built from it. The disposable MySQL test fixture
+adds these four entities separately. A schema built from that registry
 lacks the four tables until the `identity-content` scope runs on it; until
 then, with its flag on, the watcher fails and logs
 `[IDENTITY CONTENT WATCHER FAILED]` on every run. Deploy order:
 `dbMigrationsLoop` with `db_schema_scope=identity-content`, then
 `delegationsLoop` with the flag on.
+
+### Screened identity upload rollout
+
+`GET /identity-content/capabilities` reports configured availability only.
+The image and document routes stay closed until the API, denylist and
+`FEATURE_IDENTITY_CONTENT_UPLOADS` flags are true and the pin and read
+endpoints are configured. Each accepted upload pins its own bytes directly.
+The independent historical watcher flag `FEATURE_IDENTITY_CONTENT_PINNING`
+can stay off. Verify scoped tables, API rate limiting and moderation
+controls before activation. Read back exact bytes over the API in staging.
+The first denylist is version 1, named 6529, sequence 1 with zero rules on
+an empty database. Existing records take precedence. Each later sequence
+comes from the latest moderation timestamp, including removals.
+
+`IPFS_API_ENDPOINT` takes adds only. The HTTPS user-content media gateway
+supplies `/ipfs/{cid}?format=raw` unless `IDENTITY_CONTENT_IMAGE_GATEWAY`
+overrides the origin. With the API and denylist enabled, the image
+route returns pinned, format-validated image uploads as base64 in JSON so the
+API front door can transmit them without a binary integration. A blocked CID returns
+451. Each worker can reuse eight verified immutable image blocks, and
+checks moderation before every read and before sending bytes.
+Disabling uploads preserves reads and moderation.
+
+Enabling uploads publishes format-validated images without reviewing what
+they depict. Moderators can block content by CID. Confirm that this policy
+is intended before enabling uploads. The audit records identify the
+validation policy and the existing bio moderation check applies to text.
+
+The API package includes the same Sharp decoder as the media services,
+built for Linux arm64. It decodes every frame, bounded at 16,777,216 pixels
+in total and four seconds of processing. Signature, content type, metadata
+and size checks precede decode. Documents go through the mirror's field
+checks, with raw image CIDs checked against the upload table. Bio text uses
+the existing bio moderation service. Only a pass permits pinning and the
+content CID is always computed over the original submitted bytes.
 
 ## Profile collecting and marketplace operations
 
@@ -2848,6 +2899,21 @@ Wave creators and wave admins can attach one inline poll to a chat drop through 
 
 Wave poll listing is exposed through `/v2/waves/{id}/polls`, returning paginated `ApiDropV2` data for drops that have inline polls, ordered by drop `created_at` descending by default, with optional `sort=closing_time` and `state=OPEN|CLOSED` filtering.
 
+In a wave that moved to the 6529 chain, a poll is made on the chain (POLL_CREATE) and shown on 6529.io by the waves chain mirror (`src/waves-chain-mirror/waves-chain-mirror.polls.ts`). The chain's poll holds only a commitment (`optionsHash`) to a poll document (class 11) with the question and choices. The website signs POLL_CREATE first, then posts the chat drop with two reserved metadata rows, `chain_poll` (the poll id) and `chain_poll_document` (the document's CID) (`src/drops/chain-poll-pointer.ts`). Drop creation takes them only with `FEATURE_WAVES_CHAIN_POLLS=true` and after the switch-on, and only in lower case. A key that differs only in case is refused, so a mis-cased pointer fails when posted instead of never linking. The API's reads and the mirror compare the keys exactly, so any other spelling, an accented one say, is ordinary metadata. The drop must be a chat drop with no `poll` field, in a wave that moved. An edit can't add them. In a frozen wave an edit of a drop that has them is refused like one with a poll. A delete goes through, since anyone who can post can name a poll; once the poll is linked, its poll row refuses the delete as for any poll. No response shows them. The mirror links a chain poll to the oldest such drop in its wave whose document matches the poll: the commitment, the wave, the choice count and the most-choices rule. The drop's author must be the document's author, by the identity mirror's principal map. A drop whose document isn't read yet doesn't hold up later drops. A drop whose document no store holds 15 minutes after it was posted is refused. Each run reads each document once, and stops reading a poll's messages when its time is up. Poll documents are copied into `chain_docs` only once they pass the check. The question shown is the drop's own text; the mirror doesn't compare it with the document's `question`, which only the drop's author wrote. It writes `drop_polls` (id = the chain poll id) and `drop_poll_options`. It keeps `drop_poll_votes` equal to the chain's ballots. Each TDH cluster's latest ballot counts, under the profile of its transaction's principal. The chain index logs the ballot's `txId`, and the gateway's `GET /v1/tx/{id}` gives the principal from release 0.31.13. When one identity has more than one ballot, its latest stands. Counts for chain polls come from `chain_polls.data.tallies`, not from the vote rows, so a ballot whose identity can't be read yet is missing from who answered, not from the counts. The mirror writes polls only with `WAVES_CHAIN_MIRROR_WRITE=true` and `FEATURE_WAVES_CHAIN_POLLS=true` in the wave decision loop's environment; otherwise it reports what it would write. Turning the flag on follows the list below. Polls open at the freeze in a moved wave stay closed at the freeze (`src/waves-freeze/waves-moved-polls.ts`); a chain poll's drop is posted after the move, so that rule never closes it.
+
+Drops that other apps send through the relays are written by `webSocketDeliveryLoop` (`src/wave-drop-index/relay-drop-applier.ts`), through the same drop creation, so the same rule applies there. While that loop takes no chain polls (the flag off in its environment, or before the switch-on), a relayed drop that names one waits, and is tried again every five minutes, for a day. Then it's refused. The applier checks for the pointer before the grant, the signature and the reservation, so a waiting drop costs one read of its wave a try. If a run is out of time before it has read the principal of every ballot of a poll, the mirror leaves that poll's votes as they were. The next read of that poll goes on from the principals this run read.
+
+The mirror saves its next unlinked poll and pending ballot refreshes in the `polls:` rows of `waves_chain_mirror_state`. Each write run tries up to 100 unlinked polls in order, then resumes with the next page on the following run. A failed or unfinished refresh stays pending even after the poll closes. The mirror looks up only the latest ballot per cluster, including withdrawals. If a transaction or profile is temporarily unavailable, it keeps the previous voter list until it can refresh the whole poll.
+
+Turning chain polls on:
+
+1. Before the deploy, count the drop metadata rows that already use the two reserved keys ([ops/runbooks/chain-polls-reserved-keys.md](../ops/runbooks/chain-polls-reserved-keys.md)). After the deploy no response shows such rows.
+2. Deploy the gateway at 0.31.13 or later.
+3. Deploy `waveDecisionExecutionLoop`, then `api`, then `webSocketDeliveryLoop`, with the flag off.
+4. Check that the loop already runs with `WAVES_CHAIN_MIRROR_WRITE=true`, then set `FEATURE_WAVES_CHAIN_POLLS=true` in the environments of all three. `WAVES_CHAIN_MIRROR_WRITE` turns on every write the mirror makes, so don't turn it on as part of this.
+
+The chain index logs a ballot's `txId` from this release. A POLL_BALLOT event logged before it has none, and nothing fills it in later. The mirror can't read the principal of such a ballot, so that vote is missing from who answered; the poll's counts still include it.
+
 ## Database Boundary
 
 There are two DB access modes:
@@ -3292,10 +3358,19 @@ waves is the voter's TDH alone, the same as a `TDH` wave. That holds in the
 API's vote range and budgets, the WebSocket credit-left lookup, competition
 credit reconciliation and TDH overvote revocation; votes above it are reduced
 the usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alone
-since the identity switch-on. Grants created through `POST /xtdh/grants`, where
-`FEATURE_XTDH` allows it, stay pending: nothing reviews them. The Lambda stacks,
-the queue and the xTDH tables remain; the paragraphs below describe how the loop
-worked while it ran.
+since the identity switch-on. Grants can no longer be created or changed:
+`POST /xtdh/grants` and `POST /xtdh/grants/{id}` refuse every request with 423
+and code `XTDH_DISABLED`, before authentication, the status identity writes get
+now that identities live on the chain. The grant create and update services
+refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
+pending. The Lambda stacks, the queue and the xTDH tables remain; the
+paragraphs below describe how the loop worked while it ran.
+
+New groups, including inline curation groups, can set TDH thresholds only.
+The API rejects xTDH and combined thresholds and grant requirements with 400.
+Without thresholds, it stores TDH even if an older client sends `BOTH`.
+Existing groups keep their original rules for membership and visibility.
+Previews still evaluate those rules so owners can check existing criteria.
 
 Deploy `api` first, so it stops accepting votes above TDH before revocation
 reduces them, then `delegationsLoop` (the sync and its revocation),
@@ -4238,12 +4313,13 @@ ids than the recorded supply, results are unchanged; a grant without a recorded
 supply still pays nothing. This applies to identity xTDH, rates and the grant
 and token stats alike; `xTdhLoop` computes it.
 
-Grant creation (`POST /xtdh/grants`) checks the token list as strings before
-any range is expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
+Until xTDH was retired ([xTDH retirement](#xtdh-retirement)), grant creation
+(`POST /xtdh/grants`) checked the token list as strings before any range was
+expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
 the web token picker's own limit) and `XTDH_GRANT_MAX_RANGE_WIDTH` per range
 (default 10,000), with range ends no larger than the largest safe integer;
-larger requests get 400. An identity may have at most `XTDH_MAX_PENDING_GRANTS`
-grants waiting for review (default 50); the next one gets 409
+larger requests got 400. An identity could have at most `XTDH_MAX_PENDING_GRANTS`
+grants waiting for review (default 50); the next one got 409
 `PENDING_GRANT_LIMIT`.
 
 ### Transfer reconciliation after late indexing
@@ -5150,3 +5226,55 @@ environment's database that the mirror is current. Its
 close to the gateway's finalized height (`/v1/status`), and an `updated_at`
 (ms) from the last few minutes. `identity_chain_wallets` and
 `identity_chain_principals` have rows.
+
+### Completed 6529 Network profile reads
+
+For identities on the 6529 Network, public identity detail responses copy
+REP, NIC and level from the mapped principal's uncached head read. The shared
+identity fetcher retains its authoritative semantics. Profile ratings start
+at the ratings mirror cursor and history starts at the independent event
+ledger cursor. The API reads the gateway feed with the mirror network id
+and validates the finalized boundary, every subsequent parent link and the
+head marker. It replaces each changed rating key before sorting and paging.
+A zero removes the rating. Missing pages, changed cursors and unavailable
+gateway reads leave the finalized view intact. A fresh request reconstructs
+the branch, including after a same-height replacement. No provisional row
+is written to the database or published as a notification.
+
+Rating detail reads can project up to 10,000 feed records. Only a change
+for the requested profile, direction and matter requires reading the base
+positions. Outgoing REP supports up to 25,000 nonzero positions across
+all categories. Other directions and matters support up to 10,000.
+One extra row triggers the same finalized fallback as an incomplete
+branch. No partial list contributes to scores or badges. These limits
+do not cap the durable event history.
+
+Profile logs preserve visibility filters and pagination across the finalized
+event ledger and the request-local suffix. Ratings and identity details expose
+`X-6529-Display: completed` when the canonical read succeeds, or
+`X-6529-Display: finalized` when serving the existing fallback. The header
+describes the displayed scores or events only. Available credit and permissions
+remain authoritative on both paths.
+
+Before a native identity has a site mapping, `GET /identities/{identity_key}/completed`
+accepts its principal, handle or bound wallet. The response contains public
+scores, a history principal and a canonical read stamp only. Clients must
+discard it on failure, replacement or site resolution. Imported identities,
+held or merged principals and existing site bindings are excluded. This
+uncached lookup never grants access, resolves a session or writes a profile.
+
+Waves uses its own switch and expected network. After the existing site
+visibility checks, Wave REP, poll and competition responses can read
+completed totals at one root per projection. Inconsistent reads, oversized
+lists or timeouts preserve the existing response. A mixed feed shares a
+16-page gateway limit across bulk and individual lookups. Exhausting it
+discards the entire projection. Display routes send private, no-store
+responses so a replacement at the same height takes effect on refresh.
+Wave responses mark displayed totals with `X-6529-Display`. The value is
+`completed` after a successful projection or `finalized` when the site response
+is used. A response with separate projections from both sources uses `mixed`.
+Competition leaderboards return `X-6529-Leaderboard-Order: finalized`.
+Rank, page membership and the cursor follow the site's authorized query
+even when a completed score crosses another score. Clients should keep the
+returned order when paging. Winners, voter identities and settlement remain
+unchanged.

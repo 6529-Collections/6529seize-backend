@@ -1020,3 +1020,34 @@ describe('DropsDb', () => {
     });
   });
 });
+
+describe('DropsDb metadata reads', () => {
+  it("leave out a poll's reserved pointer rows, by many drops or one", async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repo = new DropsDb(() => ({ execute }) as any);
+
+    await repo.findMetadataByDropIds(['drop-1', 'drop-2']);
+    await repo.findMetadataByDropId('drop-1', {});
+
+    for (const [sql, params] of execute.mock.calls) {
+      // Exactly, not by the column's collation, which ignores case and accents.
+      expect(sql).toContain('cast(data_key as binary) not in (:reservedKeys)');
+      expect(params.reservedKeys).toEqual([
+        'chain_poll',
+        'chain_poll_document'
+      ]);
+    }
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('finds a chain poll pointer by its reserved key exactly', async () => {
+    const oneOrNull = jest.fn().mockResolvedValue(null);
+    const repo = new DropsDb(() => ({ oneOrNull }) as any);
+
+    expect(await repo.hasChainPollPointer('drop-1', {})).toBe(false);
+
+    const [sql, params] = oneOrNull.mock.calls[0];
+    expect(sql).toContain('cast(data_key as binary) = :key');
+    expect(params).toEqual({ dropId: 'drop-1', key: 'chain_poll' });
+  });
+});

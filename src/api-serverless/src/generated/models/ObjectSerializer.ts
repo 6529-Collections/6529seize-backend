@@ -315,6 +315,8 @@ export * from '../models/ApiCompleteAttachmentMultipartUploadRequest';
 export * from '../models/ApiCompleteMultipartUploadRequest';
 export * from '../models/ApiCompleteMultipartUploadRequestPart';
 export * from '../models/ApiCompleteMultipartUploadResponse';
+export * from '../models/ApiCompletedIdentity';
+export * from '../models/ApiCompletedWave';
 export * from '../models/ApiConsolidatedTdh';
 export * from '../models/ApiConsolidatedTdhMetrics';
 export * from '../models/ApiConsolidatedTdhMetricsCollector';
@@ -606,7 +608,9 @@ export * from '../models/ApiIdentityActivity';
 export * from '../models/ApiIdentityAndSubscriptionActions';
 export * from '../models/ApiIdentityContentBlock';
 export * from '../models/ApiIdentityContentBlockRequest';
+export * from '../models/ApiIdentityContentCapabilities';
 export * from '../models/ApiIdentityContentDocumentUpload';
+export * from '../models/ApiIdentityContentImage';
 export * from '../models/ApiIdentityContentImageUpload';
 export * from '../models/ApiIdentityContentUploadResult';
 export * from '../models/ApiIdentityMuteState';
@@ -1064,6 +1068,8 @@ export * from '../models/ApiWaveParticipationRequirement';
 export * from '../models/ApiWaveParticipationSubmissionStrategy';
 export * from '../models/ApiWaveParticipationSubmissionStrategyIdentityConf';
 export * from '../models/ApiWaveParticipationSubmissionStrategyType';
+export * from '../models/ApiWavePendingEntries';
+export * from '../models/ApiWavePendingEntry';
 export * from '../models/ApiWavePoll';
 export * from '../models/ApiWaveRepCategoriesPage';
 export * from '../models/ApiWaveRepCategory';
@@ -1104,6 +1110,7 @@ export * from '../models/ApiXTdhCollectionsPage';
 export * from '../models/ApiXTdhContribution';
 export * from '../models/ApiXTdhContributionsPage';
 export * from '../models/ApiXTdhCreateGrant';
+export * from '../models/ApiXTdhDisabledError';
 export * from '../models/ApiXTdhGlobalStats';
 export * from '../models/ApiXTdhGrant';
 export * from '../models/ApiXTdhGrantStatus';
@@ -1486,6 +1493,8 @@ import { ApiCompleteAttachmentMultipartUploadRequest } from '../models/ApiComple
 import { ApiCompleteMultipartUploadRequest } from '../models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadRequestPart } from '../models/ApiCompleteMultipartUploadRequestPart';
 import { ApiCompleteMultipartUploadResponse      } from '../models/ApiCompleteMultipartUploadResponse';
+import { ApiCompletedIdentity } from '../models/ApiCompletedIdentity';
+import { ApiCompletedWave     , ApiCompletedWaveSiteStateEnum     } from '../models/ApiCompletedWave';
 import { ApiConsolidatedTdh } from '../models/ApiConsolidatedTdh';
 import { ApiConsolidatedTdhMetrics                   } from '../models/ApiConsolidatedTdhMetrics';
 import { ApiConsolidatedTdhMetricsCollector } from '../models/ApiConsolidatedTdhMetricsCollector';
@@ -1777,7 +1786,9 @@ import { ApiIdentityActivity } from '../models/ApiIdentityActivity';
 import { ApiIdentityAndSubscriptionActions } from '../models/ApiIdentityAndSubscriptionActions';
 import { ApiIdentityContentBlock } from '../models/ApiIdentityContentBlock';
 import { ApiIdentityContentBlockRequest , ApiIdentityContentBlockRequestReasonEnum    } from '../models/ApiIdentityContentBlockRequest';
+import { ApiIdentityContentCapabilities } from '../models/ApiIdentityContentCapabilities';
 import { ApiIdentityContentDocumentUpload } from '../models/ApiIdentityContentDocumentUpload';
+import { ApiIdentityContentImage } from '../models/ApiIdentityContentImage';
 import { ApiIdentityContentImageUpload, ApiIdentityContentImageUploadContentTypeEnum    } from '../models/ApiIdentityContentImageUpload';
 import { ApiIdentityContentUploadResult, ApiIdentityContentUploadResultStatusEnum       } from '../models/ApiIdentityContentUploadResult';
 import { ApiIdentityMuteState } from '../models/ApiIdentityMuteState';
@@ -2235,6 +2246,8 @@ import { ApiWaveParticipationRequirement } from '../models/ApiWaveParticipationR
 import { ApiWaveParticipationSubmissionStrategy   } from '../models/ApiWaveParticipationSubmissionStrategy';
 import { ApiWaveParticipationSubmissionStrategyIdentityConf   } from '../models/ApiWaveParticipationSubmissionStrategyIdentityConf';
 import { ApiWaveParticipationSubmissionStrategyType } from '../models/ApiWaveParticipationSubmissionStrategyType';
+import { ApiWavePendingEntries } from '../models/ApiWavePendingEntries';
+import { ApiWavePendingEntry } from '../models/ApiWavePendingEntry';
 import { ApiWavePoll } from '../models/ApiWavePoll';
 import { ApiWaveRepCategoriesPage } from '../models/ApiWaveRepCategoriesPage';
 import { ApiWaveRepCategory } from '../models/ApiWaveRepCategory';
@@ -2275,6 +2288,7 @@ import { ApiXTdhCollectionsPage } from '../models/ApiXTdhCollectionsPage';
 import { ApiXTdhContribution } from '../models/ApiXTdhContribution';
 import { ApiXTdhContributionsPage } from '../models/ApiXTdhContributionsPage';
 import { ApiXTdhCreateGrant       } from '../models/ApiXTdhCreateGrant';
+import { ApiXTdhDisabledError , ApiXTdhDisabledErrorCodeEnum   } from '../models/ApiXTdhDisabledError';
 import { ApiXTdhGlobalStats } from '../models/ApiXTdhGlobalStats';
 import { ApiXTdhGrant                 } from '../models/ApiXTdhGrant';
 import { ApiXTdhGrantStatus } from '../models/ApiXTdhGrantStatus';
@@ -2475,6 +2489,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiCompetitionRulesInputTypeEnum",
     "ApiCompetitionSortDirection",
     "ApiCompetitionType",
+    "ApiCompletedWaveSiteStateEnum",
     "ApiConsolidatedTdhMetricsCollector",
     "ApiConsolidatedTdhMetricsContent",
     "ApiConsolidatedTdhMetricsSort",
@@ -2706,6 +2721,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWavesOverviewType",
     "ApiWavesPinFilter",
     "ApiWavesV2ListType",
+    "ApiXTdhDisabledErrorCodeEnum",
     "ApiXTdhGrantStatus",
     "ApiXTdhGrantTargetChain",
     "ApiXTdhGrantTargetTokenMode",
@@ -3016,6 +3032,8 @@ let typeMap: {[index: string]: any} = {
     "ApiCompleteMultipartUploadRequest": ApiCompleteMultipartUploadRequest,
     "ApiCompleteMultipartUploadRequestPart": ApiCompleteMultipartUploadRequestPart,
     "ApiCompleteMultipartUploadResponse": ApiCompleteMultipartUploadResponse,
+    "ApiCompletedIdentity": ApiCompletedIdentity,
+    "ApiCompletedWave": ApiCompletedWave,
     "ApiConsolidatedTdh": ApiConsolidatedTdh,
     "ApiConsolidatedTdhMetrics": ApiConsolidatedTdhMetrics,
     "ApiConsolidatedTdhMetricsPage": ApiConsolidatedTdhMetricsPage,
@@ -3283,7 +3301,9 @@ let typeMap: {[index: string]: any} = {
     "ApiIdentityAndSubscriptionActions": ApiIdentityAndSubscriptionActions,
     "ApiIdentityContentBlock": ApiIdentityContentBlock,
     "ApiIdentityContentBlockRequest": ApiIdentityContentBlockRequest,
+    "ApiIdentityContentCapabilities": ApiIdentityContentCapabilities,
     "ApiIdentityContentDocumentUpload": ApiIdentityContentDocumentUpload,
+    "ApiIdentityContentImage": ApiIdentityContentImage,
     "ApiIdentityContentImageUpload": ApiIdentityContentImageUpload,
     "ApiIdentityContentUploadResult": ApiIdentityContentUploadResult,
     "ApiIdentityMuteState": ApiIdentityMuteState,
@@ -3703,6 +3723,8 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveParticipationConfig": ApiWaveParticipationConfig,
     "ApiWaveParticipationSubmissionStrategy": ApiWaveParticipationSubmissionStrategy,
     "ApiWaveParticipationSubmissionStrategyIdentityConf": ApiWaveParticipationSubmissionStrategyIdentityConf,
+    "ApiWavePendingEntries": ApiWavePendingEntries,
+    "ApiWavePendingEntry": ApiWavePendingEntry,
     "ApiWavePoll": ApiWavePoll,
     "ApiWaveRepCategoriesPage": ApiWaveRepCategoriesPage,
     "ApiWaveRepCategory": ApiWaveRepCategory,
@@ -3736,6 +3758,7 @@ let typeMap: {[index: string]: any} = {
     "ApiXTdhContribution": ApiXTdhContribution,
     "ApiXTdhContributionsPage": ApiXTdhContributionsPage,
     "ApiXTdhCreateGrant": ApiXTdhCreateGrant,
+    "ApiXTdhDisabledError": ApiXTdhDisabledError,
     "ApiXTdhGlobalStats": ApiXTdhGlobalStats,
     "ApiXTdhGrant": ApiXTdhGrant,
     "ApiXTdhGrantToken": ApiXTdhGrantToken,

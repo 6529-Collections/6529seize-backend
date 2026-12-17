@@ -1,16 +1,29 @@
+import { displayIdentityScores } from './display-identity-scores';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import type {
   GetIdentityActivityRequest,
   GetIdentityActivityResponse,
+  GetIdentityByKeyRequest,
+  GetIdentityByKeyResponse,
   GetIdentityByWalletRequest,
   GetIdentityByWalletResponse,
   GetIdentityMuteStateRequest,
   GetIdentityMuteStateResponse,
   GetIdentitySubscriptionsRequest,
   GetIdentitySubscriptionsResponse,
+  MuteIdentityRequest,
+  MuteIdentityResponse,
   SearchIdentitiesRequest,
-  SearchIdentitiesResponse
+  SearchIdentitiesResponse,
+  SubscribeToIdentityActionsRequest,
+  SubscribeToIdentityActionsResponse,
+  UnmuteIdentityRequest,
+  UnmuteIdentityResponse,
+  UnsubscribeFromIdentityActionsRequest,
+  UnsubscribeFromIdentityActionsResponse
 } from '@/api/generated/routes/operations';
+import { ApiIdentitySubscriptionActions } from '@/api/generated/models/ApiIdentitySubscriptionActions';
+import { ApiIdentitySubscriptionTargetAction } from '@/api/generated/models/ApiIdentitySubscriptionTargetAction';
 import { identitiesActivityApiService } from '@/api/identities/identities.activity.api.service';
 import { identitiesService } from '@/api/identities/identities.service';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
@@ -95,6 +108,27 @@ export async function handleSearchIdentities(
   );
 }
 
+export async function handleGetIdentityByKey(
+  req: GetIdentityByKeyRequest
+): Promise<GetIdentityByKeyResponse> {
+  const identityKey = req.params.identity_key.toLowerCase();
+  const timer = Timer.getFromRequest(req);
+  const identity =
+    await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
+      { identityKey },
+      { timer }
+    );
+  if (!identity) {
+    throw new NotFoundException(`Identity ${identityKey} not found`);
+  }
+  const visible = await displayIdentityScores(identity);
+  req.res?.setHeader(
+    'X-6529-Display',
+    visible === identity ? 'finalized' : 'completed'
+  );
+  return visible;
+}
+
 export async function handleGetIdentityByWallet(
   req: GetIdentityByWalletRequest
 ): Promise<GetIdentityByWalletResponse> {
@@ -110,7 +144,12 @@ export async function handleGetIdentityByWallet(
   if (!identity) {
     throw new NotFoundException(`Identity ${wallet} not found`);
   }
-  return identity;
+  const visible = await displayIdentityScores(identity);
+  req.res?.setHeader(
+    'X-6529-Display',
+    visible === identity ? 'finalized' : 'completed'
+  );
+  return visible;
 }
 
 export async function handleGetIdentityActivity(
@@ -171,4 +210,104 @@ export async function handleGetIdentitySubscriptions(
     actions: overviews[profileId]?.subscribed_actions ?? [],
     follows_viewer: reverseActions.length > 0
   };
+}
+
+export async function handleMuteIdentity(
+  req: MuteIdentityRequest
+): Promise<MuteIdentityResponse> {
+  const authenticationContext = await getAuthenticationContext(req);
+  const timer = Timer.getFromRequest(req);
+  return identityMutesApiService.muteIdentity(req.params.id, {
+    authenticationContext,
+    timer
+  });
+}
+
+export async function handleUnmuteIdentity(
+  req: UnmuteIdentityRequest
+): Promise<UnmuteIdentityResponse> {
+  const authenticationContext = await getAuthenticationContext(req);
+  const timer = Timer.getFromRequest(req);
+  return identityMutesApiService.unmuteIdentity(req.params.id, {
+    authenticationContext,
+    timer
+  });
+}
+
+const IdentitySubscriptionActionsSchema =
+  Joi.object<ApiIdentitySubscriptionActions>({
+    actions: Joi.array()
+      .items(
+        Joi.string().valid(
+          ...Object.values(ApiIdentitySubscriptionTargetAction)
+        )
+      )
+      .required()
+  });
+
+/**
+ * The caller's profile id, the validated actions and the target's primary
+ * wallet: what subscribing and unsubscribing both start with.
+ */
+async function prepareIdentitySubscriptionChange(
+  req: SubscribeToIdentityActionsRequest | UnsubscribeFromIdentityActionsRequest
+): Promise<{
+  subscriber: string;
+  actions: ApiIdentitySubscriptionTargetAction[];
+  identityAddress: string;
+}> {
+  const authenticationContext = await getAuthenticationContext(req);
+  const timer = Timer.getFromRequest(req);
+  const subscriber = authenticationContext.getActingAsId();
+  if (!subscriber) {
+    throw new ForbiddenException(`Please create a profile first`);
+  }
+  rejectProxySession(
+    authenticationContext,
+    `Proxies cannot manage identity subscriptions`
+  );
+  const request = getValidatedByJoiOrThrow(
+    req.body as unknown,
+    IdentitySubscriptionActionsSchema
+  );
+  const identityKey = req.params.id;
+  const identityAddress = await identityFetcher
+    .getIdentityAndConsolidationsByIdentityKey(
+      { identityKey },
+      { timer, authenticationContext }
+    )
+    .then((it) => it?.primary_wallet);
+  if (!identityAddress) {
+    throw new NotFoundException(`Identity ${identityKey} not found`);
+  }
+  return { subscriber, actions: request.actions, identityAddress };
+}
+
+export async function handleSubscribeToIdentityActions(
+  req: SubscribeToIdentityActionsRequest
+): Promise<SubscribeToIdentityActionsResponse> {
+  const { subscriber, actions, identityAddress } =
+    await prepareIdentitySubscriptionChange(req);
+  const activeActions = await identitiesService.addIdentitySubscriptionActions({
+    identityAddress,
+    subscriber,
+    actions
+  });
+  return { actions: activeActions };
+}
+
+export async function handleUnsubscribeFromIdentityActions(
+  req: UnsubscribeFromIdentityActionsRequest
+): Promise<UnsubscribeFromIdentityActionsResponse> {
+  const { subscriber, actions, identityAddress } =
+    await prepareIdentitySubscriptionChange(req);
+  const activeActions =
+    await identitiesService.removeIdentitySubscriptionActions({
+      identityAddress,
+      subscriber,
+      actions: actions.filter(
+        (it) => it !== ApiIdentitySubscriptionTargetAction.DropVoted
+      )
+    });
+  return { actions: activeActions };
 }

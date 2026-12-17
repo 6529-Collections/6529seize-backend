@@ -66,8 +66,6 @@ const APP_SOURCE = 'src/api-serverless/src/app.ts';
 const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
-const NOTIFICATIONS_ROUTE_SOURCE =
-  'src/api-serverless/src/notifications/notifications.routes.ts';
 // Keeps only GET /waves/:id and its logs, far from their baseline lines since
 // the wave writes moved to generated routes; matched by mounted path instead.
 const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
@@ -82,7 +80,6 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
   ],
   [API_ROUTES_SOURCE, new Map([['apiRouter', '/api']])],
   [GENERATED_ROUTE_SOURCE, new Map([['router', '/api']])],
-  [NOTIFICATIONS_ROUTE_SOURCE, new Map([['router', '/api/notifications']])],
   [WAVES_ROUTE_SOURCE, new Map([['router', '/api/waves']])]
 ]);
 
@@ -225,6 +222,7 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/identities/:id/mute', GENERATED_ROUTE_SOURCE],
   ['/api/identities/:id/subscriptions', GENERATED_ROUTE_SOURCE],
   ['/api/identities/by-wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/identities/:identity_key', GENERATED_ROUTE_SOURCE],
   ['/api/notifications/wave-subscription/:wave_id', GENERATED_ROUTE_SOURCE],
   ['/api/distribution_photos/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
@@ -378,17 +376,28 @@ describe('Phase 0 permanent mounted GET route census', () => {
   });
 
   it('keeps the profile drop feed mounted and the four retired drop reads unmounted', () => {
-    const dropGets = getCalls(
-      path.join(repositoryRoot, 'src/api-serverless/src/drops/drops.routes.ts')
-    ).flatMap(({ paths }) => paths);
     const generatedGets = getCalls(
       path.join(repositoryRoot, GENERATED_ROUTE_SOURCE)
     ).flatMap(({ paths }) => paths);
-    // Wave 3 S4 moved the feed (GET /drops) to the generated router.
+    // Wave 3 S4 moved the feed (GET /drops) to the generated router, and
+    // batch 6 deleted drops.routes.ts with the last drop writes.
     expect(generatedGets).toContain('/drops');
-    expect(dropGets).not.toContain('/');
-    expect(dropGets).not.toContain('/:drop_id');
-    expect(dropGets).not.toContain('/:drop_id/boosts');
+    expect(
+      fs.existsSync(
+        path.join(
+          repositoryRoot,
+          'src/api-serverless/src/drops/drops.routes.ts'
+        )
+      )
+    ).toBe(false);
+    // Only GETs: the generated POST and DELETE routes on these paths are
+    // the drop writes and are expected; the retired drop reads must not
+    // come back as generated GETs.
+    expect(
+      generatedGets.filter((route) =>
+        /^\/drops\/:[^/]+(\/boosts)?$/.test(route)
+      )
+    ).toEqual([]);
     expect(appSource).not.toMatch(
       /['"`]\/(?:boosted-drops|curated-profile-wave-drops)\/?['"`]/
     );

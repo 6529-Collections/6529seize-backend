@@ -346,11 +346,14 @@ describe('generated deployment source guard', () => {
         'market-depth-collection-activity-index',
         'market-depth-token-kind-activity-index',
         'market-depth-kind-first-activity-index',
+        'profile-rating-rater-index',
         'transactions-address-date-indexes',
         'voting-credit-returns',
         'validator-wallets',
         'validator-accounts',
         'identity-content',
+        'wave-id-columns',
+        'wave-creator-follows',
         'wave-score-input-index',
         'profile-groups-collation',
         'profile-groups-collation-revert',
@@ -379,6 +382,20 @@ describe('generated deployment source guard', () => {
       }).status
     ).toBe(1);
   });
+
+  it.each(['wave-id-columns', 'wave-creator-follows'])(
+    'limits %s to the database migration service',
+    (name) => {
+      const scope = { DB_SCHEMA_SCOPE: name };
+      expect(
+        validateDispatch(sourceSha, 'prod', {
+          ...scope,
+          INPUT_SERVICE: 'dbMigrationsLoop'
+        }).status
+      ).toBe(0);
+      expect(validateDispatch(sourceSha, 'prod', scope).status).toBe(1);
+    }
+  );
 
   it.each([
     'competition-history-preparation',
@@ -431,6 +448,7 @@ describe('generated deployment source guard', () => {
     'market-depth-collection-activity-index',
     'market-depth-token-kind-activity-index',
     'market-depth-kind-first-activity-index',
+    'profile-rating-rater-index',
     'transactions-address-date-indexes'
   ])('restricts %s to dbMigrationsLoop before credentials', (scope) => {
     expect(

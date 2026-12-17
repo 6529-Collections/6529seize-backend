@@ -619,7 +619,8 @@ function getResponseType(
   }
 
   const csvSchema = successResponse?.content?.['text/csv']?.schema;
-  if (csvSchema?.type === 'string') {
+  const textSchema = successResponse?.content?.['text/plain']?.schema;
+  if (csvSchema?.type === 'string' || textSchema?.type === 'string') {
     return {
       modelImports: [],
       responseMode: 'raw',
