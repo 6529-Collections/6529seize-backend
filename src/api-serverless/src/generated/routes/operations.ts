@@ -159,6 +159,8 @@ import { ApiDropForgePreparation } from '@/api/generated/models/ApiDropForgePrep
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { ApiDropForgeSettings } from '@/api/generated/models/ApiDropForgeSettings';
 import { ApiDropForgeSettingsRequest } from '@/api/generated/models/ApiDropForgeSettingsRequest';
+import { ApiDropMediaIpfsPinRequest } from '@/api/generated/models/ApiDropMediaIpfsPinRequest';
+import { ApiDropMediaIpfsPinResponse } from '@/api/generated/models/ApiDropMediaIpfsPinResponse';
 import { ApiDropMetadataV2 } from '@/api/generated/models/ApiDropMetadataV2';
 import { ApiDropPartV2 } from '@/api/generated/models/ApiDropPartV2';
 import { ApiDropPollsPage } from '@/api/generated/models/ApiDropPollsPage';
@@ -332,6 +334,7 @@ import { ApiRefreshPushInstallationBadgeRequest } from '@/api/generated/models/A
 import { ApiRefreshPushInstallationBadgeResponse } from '@/api/generated/models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '@/api/generated/models/ApiRegisterDeviceGrantRequest';
 import { ApiRememesUploadsPage } from '@/api/generated/models/ApiRememesUploadsPage';
+import { ApiRemoveReactionFromDropRequest } from '@/api/generated/models/ApiRemoveReactionFromDropRequest';
 import { ApiRenameDeviceRequest } from '@/api/generated/models/ApiRenameDeviceRequest';
 import { ApiReviewProfileCmsAgentProposalRequest } from '@/api/generated/models/ApiReviewProfileCmsAgentProposalRequest';
 import { ApiRevokePushInstallationRequest } from '@/api/generated/models/ApiRevokePushInstallationRequest';
@@ -2273,6 +2276,20 @@ export type RecoverDropForgeLaunchRequest = Request<
   Record<string, never>
 >;
 
+export type PinDropMediaToIpfsPathParams = Record<string, never>;
+
+export type PinDropMediaToIpfsQuery = Record<string, never>;
+
+export type PinDropMediaToIpfsResponse = ApiDropMediaIpfsPinResponse;
+
+export type PinDropMediaToIpfsRequest = Request<
+  PinDropMediaToIpfsPathParams,
+  ApiResponse<PinDropMediaToIpfsResponse>,
+  ApiDropMediaIpfsPinRequest,
+  PinDropMediaToIpfsQuery,
+  Record<string, never>
+>;
+
 export type CreateMultipartDropMediaUrlPathParams = Record<string, never>;
 
 export type CreateMultipartDropMediaUrlQuery = Record<string, never>;
@@ -2482,6 +2499,22 @@ export type DeleteDropByIdRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDropByIdPathParams {
+  "dropId": string;
+}
+
+export type GetDropByIdQuery = Record<string, never>;
+
+export type GetDropByIdResponse = ApiDrop;
+
+export type GetDropByIdRequest = Request<
+  GetDropByIdPathParams,
+  ApiResponse<GetDropByIdResponse>,
+  never,
+  GetDropByIdQuery,
+  Record<string, never>
+>;
+
 export interface UpdateDropByIdPathParams {
   "dropId": string;
 }
@@ -2653,7 +2686,7 @@ export type RemoveReactionFromDropResponse = ApiDrop;
 export type RemoveReactionFromDropRequest = Request<
   RemoveReactionFromDropPathParams,
   ApiResponse<RemoveReactionFromDropResponse>,
-  ApiAddReactionToDropRequest,
+  ApiRemoveReactionFromDropRequest,
   RemoveReactionFromDropQuery,
   Record<string, never>
 >;

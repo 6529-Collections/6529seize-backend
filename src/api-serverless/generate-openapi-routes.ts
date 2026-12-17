@@ -81,6 +81,7 @@ type RouteGenerationConfig = {
   middleware?: RouteMiddlewareStagesConfig;
   handler?: RouteHandlerConfig;
   typeImportGroup?: string;
+  responseMode?: 'raw';
 };
 
 type SecurityRequirement = Record<string, string[]>;
@@ -125,6 +126,8 @@ type GeneratedOperation = {
   requestBodyTypeExpression: string;
   requestTypeName: string;
   responseMode: 'json' | 'raw';
+  /** Raw because `x-6529-router.responseMode` says so, not because of CSV. */
+  declaredRawResponse: boolean;
   responseModelImports: string[];
   responseTypeExpression: string;
   responseTypeName: string;
@@ -359,12 +362,13 @@ function toGeneratedOperation({
   }
   seenRoutes.add(routeKey);
 
-  const successStatus = getSuccessStatus(operation);
-  const responseType = getSuccessResponseType(
-    operation,
-    componentSchemas,
-    successStatus
-  );
+  const declaredRawResponse = config.responseMode !== undefined;
+  const successStatus = declaredRawResponse
+    ? getRawSuccessStatus(operation, config.responseMode)
+    : getSuccessStatus(operation);
+  const responseType = declaredRawResponse
+    ? getDeclaredRawResponseType(operation, componentSchemas, successStatus)
+    : getSuccessResponseType(operation, componentSchemas, successStatus);
   const requestBodyType = getRequestBodyType(operation);
   const typePrefix = toPascalCase(operation.operationId);
   const parameters = resolveParameters(operation, componentParameters);
@@ -399,6 +403,7 @@ function toGeneratedOperation({
     requestBodyTypeExpression: requestBodyType.typeExpression,
     requestTypeName: `${typePrefix}Request`,
     responseMode: responseType.responseMode,
+    declaredRawResponse,
     responseModelImports: responseType.modelImports,
     responseTypeExpression: responseType.typeExpression,
     responseTypeName: `${typePrefix}Response`,
@@ -713,6 +718,109 @@ function getSuccessResponseType(
     );
   }
   return responseType;
+}
+
+const RAW_RESPONSE_MODE = 'raw';
+const JSON_MEDIA_TYPE = 'application/json';
+
+/**
+ * The success status of a route declared with `x-6529-router.responseMode:
+ * raw`: its one documented 2xx. The route sets no status, the handler sends
+ * it itself, and this response's JSON body is the one validated. Unlike
+ * `getSuccessStatus`, a 200 next to another 2xx is refused, and any 2xx goes.
+ */
+function getRawSuccessStatus(
+  operation: OpenApiOperation,
+  responseMode: unknown
+): string {
+  if (responseMode !== RAW_RESPONSE_MODE) {
+    throw new Error(
+      `Cannot generate route for ${operation.operationId}: unsupported responseMode ${JSON.stringify(
+        responseMode
+      )}, the only one is raw`
+    );
+  }
+  const statuses = Object.keys(operation.responses ?? {})
+    .filter((status) => SUCCESS_STATUS_PATTERN.test(status))
+    .sort(compareStrings);
+  if (statuses.length !== 1) {
+    throw new Error(
+      `Cannot generate route for ${operation.operationId}: a raw response needs exactly one documented 2xx, found ${
+        statuses.join(', ') || 'none'
+      }`
+    );
+  }
+  return statuses[0];
+}
+
+/**
+ * `x-6529-router.responseMode: raw`: the handler gets `(req, res)` and sends
+ * the whole response itself (status, headers, body), while the responses stay
+ * declared in the spec. The response type is what the success status holds:
+ * its JSON body, typed as a JSON route types it, and `string` for a text body
+ * such as `text/csv`, in a union when it documents both; `void` for a `204`.
+ */
+function getDeclaredRawResponseType(
+  operation: OpenApiOperation,
+  componentSchemas: Record<string, unknown>,
+  successStatus: string
+): JsonResponseType {
+  const content = operation.responses?.[successStatus]?.content ?? {};
+  if (successStatus === NO_CONTENT_STATUS) {
+    if (Object.keys(content).length) {
+      throw new Error(
+        `Cannot generate route for ${operation.operationId}: a 204 response has no content`
+      );
+    }
+    return { modelImports: [], responseMode: 'raw', typeExpression: 'void' };
+  }
+  const jsonContent = content[JSON_MEDIA_TYPE];
+  // Only the JSON part, so a text body next to it does not make it raw.
+  const jsonType = jsonContent
+    ? getResponseType(
+        {
+          operationId: operation.operationId,
+          responses: {
+            [successStatus]: { content: { [JSON_MEDIA_TYPE]: jsonContent } }
+          }
+        },
+        componentSchemas,
+        successStatus
+      )
+    : undefined;
+  const typeExpressions = [
+    jsonType?.typeExpression,
+    getRawTextResponseType(operation, content)
+  ].filter((value): value is string => !!value);
+  if (!typeExpressions.length) {
+    throw new Error(
+      `Cannot generate route for ${operation.operationId}: the ${successStatus} response documents no content`
+    );
+  }
+  return {
+    modelImports: jsonType?.modelImports ?? [],
+    responseMode: 'raw',
+    typeExpression: typeExpressions.join(' | ')
+  };
+}
+
+/** `string` when the response documents a body other than JSON; it must be a string. */
+function getRawTextResponseType(
+  operation: OpenApiOperation,
+  content: Record<string, { schema?: OpenApiSchema }>
+): string | undefined {
+  const mediaTypes = Object.keys(content).filter(
+    (mediaType) => mediaType !== JSON_MEDIA_TYPE
+  );
+  const notString = mediaTypes.find(
+    (mediaType) => content[mediaType]?.schema?.type !== 'string'
+  );
+  if (notString) {
+    throw new Error(
+      `Cannot generate route for ${operation.operationId}: a raw ${notString} response needs schema type: string`
+    );
+  }
+  return mediaTypes.length ? 'string' : undefined;
 }
 
 function getRequestBodyType(operation: OpenApiOperation): {
