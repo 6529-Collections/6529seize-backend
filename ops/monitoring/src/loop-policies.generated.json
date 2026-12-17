@@ -166,29 +166,6 @@
       ]
     },
     {
-      "service": "externalCollectionLiveTailingLoop",
-      "intervalSeconds": 60,
-      "reservedConcurrency": 1,
-      "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "externalCollectionSnapshottingLoop",
-      "intervalSeconds": 60,
-      "expectedOverlap": false,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
       "service": "gradientsTransactionsLoop",
       "intervalSeconds": 60,
       "reservedConcurrency": 1,
@@ -932,29 +909,6 @@
       "intervalSeconds": 300,
       "reservedConcurrency": 1,
       "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "externalCollectionLiveTailingLoop",
-      "intervalSeconds": 60,
-      "reservedConcurrency": 1,
-      "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "externalCollectionSnapshottingLoop",
-      "intervalSeconds": 60,
-      "expectedOverlap": false,
       "delaySeconds": 600,
       "stallSeconds": 1200,
       "freshSeconds": 1020,

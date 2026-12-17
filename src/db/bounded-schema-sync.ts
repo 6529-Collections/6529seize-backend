@@ -49,6 +49,12 @@ export interface SchemaSyncOptions {
   readonly acknowledgedDestructivePlanSha256?: string | null;
   /** Test seam; defaults to information_schema on the sync connection. */
   readonly catalog?: SchemaCatalog;
+  /**
+   * For a run that knows its whole plan: every planned statement must pass
+   * this check, or the plan is refused before any of it is applied
+   * (SchemaSyncUnexpectedPlanError). An empty plan always passes.
+   */
+  readonly allowStatement?: (statement: PlannedSchemaStatement) => boolean;
 }
 
 /**
@@ -69,6 +75,21 @@ export class SchemaSyncDestructivePlanRefusedError extends Error {
       this,
       SchemaSyncDestructivePlanRefusedError.prototype
     );
+  }
+}
+
+/**
+ * The plan held statements the caller does not allow; nothing from it was
+ * applied.
+ */
+export class SchemaSyncUnexpectedPlanError extends Error {
+  constructor(public readonly unexpectedStatements: readonly string[]) {
+    super(
+      `Schema sync plan has ${unexpectedStatements.length} statement(s) this run does not allow and was not applied: ${unexpectedStatements.join('; ')}`
+    );
+    this.name = 'SchemaSyncUnexpectedPlanError';
+    // Keeps instanceof working for the ES5 build target.
+    Object.setPrototypeOf(this, SchemaSyncUnexpectedPlanError.prototype);
   }
 }
 
@@ -102,6 +123,16 @@ function statementTarget(sql: string): string {
     /\b(?:table|on|into|update)\s+(?:`[^`]+`\.)?`([^`]+)`/i.exec(sql) ??
     /\b(?:table|on|into|update)\s+(\S+)/i.exec(sql);
   return match?.[1] ?? 'unknown table';
+}
+
+function refuseUnexpectedStatements(
+  planned: readonly PlannedSchemaStatement[],
+  allowStatement: (statement: PlannedSchemaStatement) => boolean
+): void {
+  const unexpected = planned
+    .filter((statement) => !allowStatement(statement))
+    .map((statement) => shortSql(statement.query));
+  if (unexpected.length) throw new SchemaSyncUnexpectedPlanError(unexpected);
 }
 
 /** MySQL's own default, used if the session value can't be read back. */
@@ -157,6 +188,8 @@ function emitMetric(
  *   plan), including its typeorm_metadata bookkeeping for generated columns.
  *   Planning only reads the catalog, so it never blocks other sessions.
  * - No statements: no DDL at all.
+ * - A caller that knows its whole plan passes allowStatement: a plan with
+ *   any other statement is refused before anything is applied.
  * - Classify the plan (schema-sync-plan-check.ts) before applying any of it.
  *   A plan that drops columns, tables or unique keys is logged in full with
  *   the SHA-256 of its destructive statements. With
@@ -208,6 +241,8 @@ export async function synchronizeSchemaBounded(
         statements: planned.length,
         sql: planned.map((it) => shortSql(it.query))
       });
+      if (options.allowStatement)
+        refuseUnexpectedStatements(planned, options.allowStatement);
       if (planned.length) {
         destructivePlanSha256 = await guardDestructivePlan(
           planned,
