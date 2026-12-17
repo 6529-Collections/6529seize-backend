@@ -326,5 +326,43 @@ describeWithSeed(
         )
       ).toEqual([false, false, true, true]);
     });
+
+    it('answers with the JSON-only statement when the index check fails', async () => {
+      let now = 1_000_000;
+      jest.spyOn(Time, 'currentMillis').mockImplementation(() => now);
+      const execute = sqlExecutor.execute.bind(sqlExecutor);
+      const spy = jest
+        .spyOn(sqlExecutor, 'execute')
+        .mockImplementation((sql, ...rest) =>
+          String(sql).includes('information_schema.statistics')
+            ? Promise.reject(new Error('read pool unavailable'))
+            : execute(sql, ...rest)
+        );
+      const indexChecks = () =>
+        spy.mock.calls.filter(([sql]) =>
+          String(sql).includes('information_schema.statistics')
+        ).length;
+      const repository = new CompetitionEntryRepository(() => sqlExecutor);
+
+      expect(await originsOf(repository)).toEqual(expected);
+      expect(
+        await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+          repository.lockDropMemberships('drop-shared', { connection })
+        )
+      ).toEqual(await repository.findDropEntries('drop-shared', {}));
+      expect(indexChecks()).toBe(1);
+      expect(
+        findDropEntriesSql(spy).some((sql) => sql.includes('created_entry_id='))
+      ).toBe(false);
+
+      now += CREATED_ENTRY_INDEX_RECHECK_MS;
+      spy.mockImplementation(execute);
+      await repository.findDropEntries('drop-migrated', {});
+      expect(indexChecks()).toBe(2);
+      const statements = findDropEntriesSql(spy);
+      expect(statements[statements.length - 1]).toContain(
+        'event.created_entry_id=e.id and '
+      );
+    });
   }
 );

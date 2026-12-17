@@ -33,6 +33,7 @@ import { withoutLegacyCompetitionGetFacade } from '@/competitions/legacy-competi
 import { DbPoolName } from '@/db-query.options';
 import { COMPETITION_OUTBOX_CREATED_ENTRY_INDEX } from '@/entities/ICompetitionRuntime';
 import { Time } from '@/time';
+import { Logger } from '@/logging';
 
 export type CompetitionEntryContent = Pick<
   CreateOrUpdateDropModel,
@@ -74,6 +75,7 @@ function legacyOriginSql(useCreatedEntryIndex: boolean): string {
 }
 
 export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
+  private readonly logger = Logger.get(this.constructor.name);
   private createdEntryIndex = {
     usable: false,
     checkedAt: Number.NEGATIVE_INFINITY
@@ -86,7 +88,9 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
    * collation conflict), the origin check keeps its JSON-only form, so this
    * code can deploy before or after the migration. A usable index is
    * remembered for the process; a missing one is looked for again at most
-   * once a minute, on the read pool, outside the caller's transaction.
+   * once a minute, on the read pool, outside the caller's transaction. The
+   * check only picks the faster form, so a failed check counts as "not
+   * usable" and never fails the caller.
    */
   private async createdEntryIndexUsable(): Promise<boolean> {
     if (this.createdEntryIndex.usable) return true;
@@ -94,6 +98,19 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
     if (now - this.createdEntryIndex.checkedAt < CREATED_ENTRY_INDEX_RECHECK_MS)
       return false;
     this.createdEntryIndex = { usable: false, checkedAt: now };
+    try {
+      const usable = await this.createdEntryIndexVisible();
+      this.createdEntryIndex = { usable, checkedAt: now };
+      return usable;
+    } catch (error) {
+      this.logger.warn('competition_outbox_created_entry_index_check_failed', {
+        error: error instanceof Error ? error.message : String(error)
+      });
+      return false;
+    }
+  }
+
+  private async createdEntryIndexVisible(): Promise<boolean> {
     const rows = await this.db.execute<{ usable: number }>(
       `select 1 as usable from information_schema.statistics s
        join information_schema.columns created on created.table_schema=s.table_schema and created.table_name=s.table_name and created.column_name=s.column_name
@@ -109,8 +126,7 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
       },
       { forcePool: DbPoolName.READ }
     );
-    this.createdEntryIndex = { usable: rows.length > 0, checkedAt: now };
-    return this.createdEntryIndex.usable;
+    return rows.length > 0;
   }
 
   private async rows<T>(
