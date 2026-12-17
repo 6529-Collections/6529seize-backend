@@ -60,9 +60,10 @@ Options:
                       the signed records wave, which stays on 6529.io (or
                       SIGNED_RECORDS_WAVE_ID; both given must agree); none
                       when 6529.io has no records wave
-  --both-metric       count TDH plus xTDH as a clause the chain evaluates
-                      (the snapshot tooling's --both-metric), so such groups
-                      are not written as their members
+  --both-metric       accepted for older scripts. A moving group with a
+                      bounded BOTH or XTDH rule or a grant condition stops
+                      the export even with this flag. Review the group
+                      before restarting in a fresh directory.
   --resume            keep each wave's drops file an earlier run into this
                       DIR finished, and nothing else. After a stopped run,
                       rerun from the stage it stopped in, into the same DIR:
