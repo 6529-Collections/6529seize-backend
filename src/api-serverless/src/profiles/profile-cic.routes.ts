@@ -28,7 +28,6 @@ import { ApiChangeProfileCicRating } from '../generated/models/ApiChangeProfileC
 import { ApiCicContributorsPage } from '../generated/models/ApiCicContributorsPage';
 import { ApiCicOverview } from '../generated/models/ApiCicOverview';
 import { ApiRepDirection } from '../generated/models/ApiRepDirection';
-import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
 import { ApiCreateProfileCicStatement } from '@/api/generated/models/ApiCreateProfileCicStatement';
 import type { ApiProfileRaterCicState } from '@/api/generated/models/ApiProfileRaterCicState';
 import { ApiRatingWithProfileInfoAndLevelPage } from '../generated/models/ApiRatingWithProfileInfoAndLevelPage';
@@ -38,7 +37,6 @@ import { ApiIdentity } from '../generated/models/ApiIdentity';
 import { ProfileClassification } from '../../../entities/IProfile';
 import { enums } from '../../../enums';
 import { profileCicOverviewApiService } from './profile-cic-overview.api.service';
-import { moderationPresentationService } from '@/content-moderation/moderation-presentation.service';
 import { ApiCreateOrUpdateProfileCicStatementSchema } from '@/api/profiles/profile-cic.schemas';
 import { toApiCicStatement } from '@/api/profiles/profiles.handlers';
 
@@ -221,39 +219,6 @@ router.post(
     );
     await giveReadReplicaTimeToCatchUp();
     res.status(201).send({});
-  }
-);
-
-router.get(
-  `/statements`,
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiCicStatement[]>>
-  ) {
-    const identity = req.params.identity.toLowerCase();
-    const resolvedProfileId = await identityFetcher.getProfileIdByIdentityKey(
-      { identityKey: identity },
-      { timer: Timer.getFromRequest(req) }
-    );
-    if (resolvedProfileId) {
-      const statements =
-        await cicService.getCicStatementsByProfileId(resolvedProfileId);
-      const visibleStatements =
-        await moderationPresentationService.cicStatements(statements, {
-          timer: Timer.getFromRequest(req)
-        });
-      res.status(200).send(visibleStatements.map(toApiCicStatement));
-    } else {
-      res.status(200).send([]);
-    }
   }
 );
 
