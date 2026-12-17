@@ -2,9 +2,19 @@ import { Logger } from '@/logging';
 import * as operationalErrors from '@/operational-errors';
 import {
   isRetriedConflict,
-  logTransactionFailure
+  logTransactionFailure,
+  RetriedConflict
 } from '@/db/transaction-failure-log';
-import { XTdhIdentitySnapshotChangedError } from '@/xtdh/xtdh-identity-snapshot-changed-error';
+
+/** A sample retried conflict: no production code throws one at present. */
+class SampleRetriedConflict extends Error implements RetriedConflict {
+  public readonly retriedConflict = true as const;
+
+  public constructor() {
+    super('Sample conflict; the caller retries the work');
+    this.name = 'SampleRetriedConflict';
+  }
+}
 
 function fakeLogger() {
   return { warn: jest.fn(), error: jest.fn() };
@@ -13,12 +23,12 @@ function fakeLogger() {
 describe('transaction failure log', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('logs the xTDH snapshot conflict as a warning, not an error', () => {
+  it('logs a retried conflict as a warning, not an error', () => {
     const logger = fakeLogger();
-    logTransactionFailure(new XTdhIdentitySnapshotChangedError(), logger);
+    logTransactionFailure(new SampleRetriedConflict(), logger);
     expect(logger.error).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith(
-      'Database transaction hit a retried conflict; rolling back [XTdhIdentitySnapshotChangedError: Identity consolidation changed during xTDH calculation; retry the universe]'
+      'Database transaction hit a retried conflict; rolling back [SampleRetriedConflict: Sample conflict; the caller retries the work]'
     );
   });
 
@@ -39,9 +49,7 @@ describe('transaction failure log', () => {
   });
 
   it('marks only errors that say they are a retried conflict', () => {
-    expect(isRetriedConflict(new XTdhIdentitySnapshotChangedError())).toBe(
-      true
-    );
+    expect(isRetriedConflict(new SampleRetriedConflict())).toBe(true);
     expect(isRetriedConflict(new Error('x'))).toBe(false);
     expect(isRetriedConflict({ retriedConflict: true })).toBe(true);
     expect(isRetriedConflict(undefined)).toBe(false);
@@ -56,7 +64,7 @@ describe('transaction failure log', () => {
       .mockImplementation(() => undefined);
     try {
       const logger = Logger.get('DB');
-      logTransactionFailure(new XTdhIdentitySnapshotChangedError(), logger);
+      logTransactionFailure(new SampleRetriedConflict(), logger);
       expect(operationalError).not.toHaveBeenCalled();
       logTransactionFailure(new Error('deadlock'), logger);
       expect(operationalError).toHaveBeenCalledTimes(1);
