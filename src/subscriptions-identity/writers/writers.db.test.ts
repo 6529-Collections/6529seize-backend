@@ -109,6 +109,7 @@ import {
 import { creditIdentityTopUps } from './identity-top-ups';
 import {
   fetchDetailsForConsolidationKey,
+  fetchMemeSubscriptionCount,
   fetchUpcomingMemeSubscriptions,
   fetchUpcomingMemeSubscriptionCounts,
   updateSubscriptionCount,
@@ -594,7 +595,7 @@ describeWithSeed('identity writers after the switch', [], () => {
   );
 
   it.each(['legacy', 'identity'])(
-    'matches the public report to opening forecasts for stored and implicit automatic subscriptions in the %s path',
+    'caps public estimates without changing manual requests during rollover in the %s path',
     async (path) => {
       await seedLegacy();
       await execute(
@@ -611,7 +612,8 @@ describeWithSeed('identity writers after the switch', [], () => {
          VALUES (:a, :c, 596, true, 3, true, :time, :time),
                 (:a, :c, 598, true, 10, true, :time, :time),
                 (:a, :c, 600, false, 1, false, :time, :time),
-                (:a, :c, 601, true, 4, false, :time, :time)`,
+                (:a, :c, 601, true, 4, false, :time, :time),
+                (:a, :c, 602, true, 7, false, :time, :time)`,
         { a: A, c: MEMES_CONTRACT, time: NOV_21 }
       );
       if (path === 'identity') await cutAndLoad(true);
@@ -649,13 +651,16 @@ describeWithSeed('identity writers after the switch', [], () => {
         .mockResolvedValue(595);
       try {
         const check = async (quantity: number) => {
-          const report = await fetchUpcomingMemeSubscriptionCounts(6);
-          const rows = await fetchUpcomingMemeSubscriptions(A, 6);
+          const report = await fetchUpcomingMemeSubscriptionCounts(7);
+          const rows = await fetchUpcomingMemeSubscriptions(A, 7);
           const expected = [10, 10, quantity, quantity, 0, 4];
-          expect(report.map((row) => row.count)).toEqual(expected);
+          expect(report.map((row) => row.count)).toEqual([
+            ...expected,
+            Math.min(7, quantity)
+          ]);
           expect(
             rows.map((row) => (row.subscribed ? row.subscribed_count : 0))
-          ).toEqual(expected);
+          ).toEqual([...expected, 7]);
         };
         await check(5);
         await execute(
@@ -672,8 +677,8 @@ describeWithSeed('identity writers after the switch', [], () => {
             ? SUBSCRIPTIONS_ID_BALANCES_TABLE
             : SUBSCRIPTIONS_BALANCES_TABLE;
         await execute(`UPDATE ${balances} SET balance = 0.14`);
-        const capped = await fetchUpcomingMemeSubscriptionCounts(6);
-        expect(capped.map((row) => row.count)).toEqual([2, 2, 2, 2, 0, 2]);
+        const capped = await fetchUpcomingMemeSubscriptionCounts(7);
+        expect(capped.map((row) => row.count)).toEqual([2, 2, 2, 2, 0, 2, 2]);
       } finally {
         maxMemeId.mockRestore();
       }
@@ -733,6 +738,9 @@ describeWithSeed('identity writers after the switch', [], () => {
         await execute(
           `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 300 WHERE id = 1`
         );
+        await expect(fetchMemeSubscriptionCount(104)).resolves.toMatchObject({
+          count: 8
+        });
         await updateSubscriptions();
         expect(uploadFile).toHaveBeenCalledTimes(1);
         const [final] = await execute(

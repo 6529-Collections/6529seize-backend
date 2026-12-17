@@ -948,7 +948,7 @@ function getEffectiveSubscriptionCount(
   return Math.min(requestedCount, Math.max(0, affordableCount));
 }
 
-function projectedAutomaticCount(
+function projectedEligibility(
   tokenId: number,
   forecast: SubscriptionEligibilityForecast | undefined
 ): number {
@@ -972,15 +972,16 @@ function countUpcomingSubscriptions(
     // A saved opt-out also takes precedence over automatic mode.
     explicit.add(key);
     if (!sub.subscribed) continue;
+    const eligibility = projectedEligibility(tokenId, forecasts.get(key));
     const requested = followsAutomaticQuantity(sub, modes.get(key))
-      ? projectedAutomaticCount(tokenId, forecasts.get(key))
-      : (sub.subscribed_count ?? 1);
+      ? eligibility
+      : Math.min(sub.subscribed_count ?? 1, eligibility);
     total += getEffectiveSubscriptionCount(balances.get(key) ?? 0, requested);
   }
   modes.forEach((mode, key) => {
     if (explicit.has(key)) return;
     const requested = mode.subscribe_all_editions
-      ? projectedAutomaticCount(tokenId, forecasts.get(key))
+      ? projectedEligibility(tokenId, forecasts.get(key))
       : 1;
     total += getEffectiveSubscriptionCount(balances.get(key) ?? 0, requested);
   });
@@ -1041,12 +1042,22 @@ async function fetchEffectiveUpcomingMemeSubscriptionCounts(
   const modes = new Map(
     autoSubs.map((mode) => [mode.consolidation_key.toLowerCase(), mode])
   );
-  const forecasts = await forecastsByRowKey(
+  const forecastKeys = new Set(
     autoSubs
       .filter((mode) => mode.subscribe_all_editions)
-      .map((mode) => mode.consolidation_key),
-    tables
+      .map((mode) => mode.consolidation_key.toLowerCase())
   );
+  // A single edition always fits the minimum eligibility.
+  for (const sub of subs) {
+    if (
+      sub.token_id > cutoffMemeId &&
+      sub.subscribed &&
+      sub.subscribed_count > 1
+    ) {
+      forecastKeys.add(sub.consolidation_key.toLowerCase());
+    }
+  }
+  const forecasts = await forecastsByRowKey(Array.from(forecastKeys), tables);
 
   const counts: SubscriptionCounts[] = [];
   for (const id of tokenIds) {
