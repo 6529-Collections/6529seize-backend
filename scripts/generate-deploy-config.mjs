@@ -376,9 +376,10 @@ jobs:
       - name: Install api dependencies
         if: github.event.inputs.service == 'api'
         run: pushd src/api-serverless && ../../bin/6529 ci && popd
-      # The API build runs the OpenAPI generator, which downloads its jar from
-      # Maven Central when the jar is missing. Keep the jar between runs; on a
-      # cache miss the generator downloads it as before.
+      # The API build runs the OpenAPI generator, which needs its jar from
+      # Maven Central. Keep the jar between runs. On a cache miss, fetch it
+      # through the same CLI before the build, and retry with growing waits
+      # when Maven Central rate-limits the runner or times out.
       - name: Locate the OpenAPI generator jar
         id: openapi_generator_jar
         if: github.event.inputs.service == 'api'
@@ -396,16 +397,18 @@ jobs:
         with:
           path: \${{ steps.openapi_generator_jar.outputs.path }}
           key: \${{ runner.os }}-openapi-generator-cli-\${{ steps.openapi_generator_jar.outputs.version }}
-      # On a cache miss, fetch the jar through the same CLI before the build
-      # and retry with growing waits when Maven Central rate-limits the runner
-      # or times out. With the jar restored, the CLI only prints its version.
       - name: Fetch the OpenAPI generator jar
         if: github.event.inputs.service == 'api'
         working-directory: src/api-serverless
         run: |
           set -euo pipefail
+          jar="$(node -p 'const path = require("path"); path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions", require("./openapitools.json")["generator-cli"].version + ".jar")')"
           attempt=1
-          until timeout 180 ../../bin/6529 exec openapi-generator-cli version; do
+          until timeout 90 ../../bin/6529 exec openapi-generator-cli version; do
+            if [ -f "$jar" ]; then
+              echo "::error::The OpenAPI generator jar is present but the generator CLI failed. Not retrying, since this is not a download failure."
+              exit 1
+            fi
             if [ "$attempt" -ge 5 ]; then
               echo "::error::Could not download the OpenAPI generator jar after $attempt attempts."
               exit 1
