@@ -6,12 +6,12 @@ import { ForbiddenException, UnauthorisedException } from '../../../exceptions';
 import { ApiResponse } from '../api-response';
 import { asyncRouter } from '../async.router';
 import { getAuthenticationContext, needsAuthenticatedUser } from '../auth/auth';
-import { ApiPushNotificationDevice } from '../generated/models/ApiPushNotificationDevice';
 import { ApiRegisterPushNotificationTokenRequest } from '../generated/models/ApiRegisterPushNotificationTokenRequest';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { pushNotificationSettingsDb } from './push-notification-settings.db';
-import { deleteDevice, getDevicesForProfile } from './push-notifications.db';
+import { deleteDevice } from './push-notifications.db';
 import { rejectProxySession } from '@/api/proxy-session-guard';
+import { PROXY_PUSH_NOTIFICATIONS_MESSAGE } from '@/api/push-notifications/push-notifications-proxy';
 
 import { requestInstallationBadgeRefresh } from './push-notifications.service';
 import { registerInstallationDevice } from './push-installation.db';
@@ -19,9 +19,6 @@ import { registerInstallationDevice } from './push-installation.db';
 import { registerPushNotificationTokenRequestSchema } from './register-push-notification.schema';
 
 const router = asyncRouter();
-
-const PROXY_PUSH_NOTIFICATIONS_MESSAGE =
-  'Proxies cannot manage push notifications';
 
 router.post(
   `/register`,
@@ -99,27 +96,6 @@ const settingsSchema: Joi.ObjectSchema<Partial<PushNotificationSettingsData>> =
     subscription_coverage: Joi.boolean().optional()
   });
 
-router.get(
-  `/devices`,
-  needsAuthenticatedUser(),
-  async function (
-    req: Request<any, any, any, any, any>,
-    res: Response<ApiResponse<ApiPushNotificationDevice[]>>
-  ) {
-    const authenticationContext = await getAuthenticationContext(req);
-    const profileId = authenticationContext.getActingAsId();
-    if (!profileId) {
-      throw new ForbiddenException(
-        'You need to create a profile to view devices'
-      );
-    }
-    rejectProxySession(authenticationContext, PROXY_PUSH_NOTIFICATIONS_MESSAGE);
-
-    const devices = await getDevicesForProfile(profileId);
-    res.send(devices);
-  }
-);
-
 router.delete(
   `/devices/:device_id`,
   needsAuthenticatedUser(),
@@ -139,33 +115,6 @@ router.delete(
     const deviceId = req.params.device_id;
     await deleteDevice(profileId, deviceId);
     res.status(204).send();
-  }
-);
-
-router.get(
-  `/settings/:device_id`,
-  needsAuthenticatedUser(),
-  async function (
-    req: Request<{ device_id: string }, any, any, any, any>,
-    res: Response<ApiResponse<PushNotificationSettingsData>>
-  ) {
-    const authenticationContext = await getAuthenticationContext(req);
-    const profileId = authenticationContext.getActingAsId();
-    if (!profileId) {
-      throw new ForbiddenException(
-        'You need to create a profile to access push notification settings'
-      );
-    }
-    rejectProxySession(authenticationContext, PROXY_PUSH_NOTIFICATIONS_MESSAGE);
-
-    const deviceId = req.params.device_id;
-    const settings =
-      await pushNotificationSettingsDb.getPushNotificationSettings(
-        profileId,
-        deviceId
-      );
-
-    res.send(settings);
   }
 );
 

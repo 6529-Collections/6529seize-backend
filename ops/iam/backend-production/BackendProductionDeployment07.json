@@ -111,9 +111,7 @@
         "arn:aws:events:us-east-1:987989283142:rule/dbMigrationsLoop-prod-DbMigrationsLoopEventsRuleSch-CxFXH2GjXcgy",
         "arn:aws:events:us-east-1:987989283142:rule/delegationsLoop-prod-DelegationsLoopEventsRuleSched-RHUr8EJtNmVd",
         "arn:aws:events:us-east-1:987989283142:rule/discoverEnsLoop-prod-DiscoverEnsLoopEventsRuleSched-3r9chlXKR7uy",
-        "arn:aws:events:us-east-1:987989283142:rule/ethPriceLoop-prod-EthPriceLoopEventsRuleSchedule1-RhNCyZtXmydk",
-        "arn:aws:events:us-east-1:987989283142:rule/externalCollectionLiveTai-ExternalCollectionLiveTai-OzWzPb2NV6dv",
-        "arn:aws:events:us-east-1:987989283142:rule/externalCollectionSnapsho-ExternalCollectionSnapsho-n2iH0xODVtur"
+        "arn:aws:events:us-east-1:987989283142:rule/ethPriceLoop-prod-EthPriceLoopEventsRuleSchedule1-RhNCyZtXmydk"
       ],
       "Condition": {
         "StringEquals": {

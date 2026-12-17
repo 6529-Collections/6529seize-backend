@@ -22,10 +22,12 @@ import {
   MetricsConsolidatedTdhView,
   MetricsContent
 } from '@/api/tdh/api.tdh.db';
-import router, {
+import {
   MAX_TDH_CSV_ROWS,
   MAX_TDH_JSON_PAGE_SIZE,
-  MAX_TDH_SEARCH_TERMS,
+  MAX_TDH_SEARCH_TERMS
+} from '@/api/tdh/api.tdh.limits';
+import router, {
   resolveMetricsCollector,
   resolveMetricsContent,
   resolveMetricsTdhView

@@ -155,6 +155,7 @@ export class MarketValidationError extends Error {
   constructor(
     readonly code:
       | 'INVALID_INTENT'
+      | 'OFFER_EXPIRY_TOO_SOON'
       | 'UNSUPPORTED_PROTOCOL'
       | 'UNSUPPORTED_ACTION'
       | 'UNSUPPORTED_ZONE'
