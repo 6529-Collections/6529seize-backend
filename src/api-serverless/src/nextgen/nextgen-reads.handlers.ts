@@ -244,8 +244,11 @@ export async function handleGetNextgenCollectionTraitSets(
 
   const pageSize = getPageSize(req);
   const page = getPage(req);
-  const search = rawQueryOf(req).search;
-  if (search !== undefined && typeof search !== 'string') {
+  const rawSearch = rawQueryOf(req).search;
+  let search: string | undefined;
+  if (typeof rawSearch === 'string') {
+    search = rawSearch;
+  } else if (rawSearch !== undefined) {
     // A repeated or nested search has always failed in the ENS lookup with
     // a 500. Fail the same way before the lookup.
     throw new TypeError('search must be a single value');
@@ -256,7 +259,8 @@ export async function handleGetNextgenCollectionTraitSets(
     trait,
     pageSize,
     page,
-    search
+    // Undefined when absent, as before; the lookup treats it as no search.
+    search as string
   )) as unknown as GetNextgenCollectionTraitSetsResponse;
 }
 
