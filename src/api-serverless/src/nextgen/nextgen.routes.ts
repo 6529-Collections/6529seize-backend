@@ -29,6 +29,7 @@ import { asyncRouter } from '../async.router';
 import { initMulterSingleMiddleware } from '../multer-middleware';
 import { cacheRequest } from '../request-cache';
 import * as db from './nextgen.db-api';
+import { endWithJson } from '@/api/nextgen/nextgen-proof-reads.handlers';
 import {
   NextGenAllowlistType,
   validateNextgen,
@@ -140,13 +141,6 @@ router.post(
   }
 );
 
-/** Writes a JSON body the way these allowlist routes always have. */
-function endWithJson(res: any, result: unknown) {
-  res.setHeader(CONTENT_TYPE_HEADER, JSON_HEADER_VALUE);
-  res.setHeader(ACCESS_CONTROL_ALLOW_ORIGIN_HEADER, corsOptions.origin);
-  res.end(JSON.stringify(result));
-}
-
 router.get(`/merkle_roots/:merkle_root`, async function (req: any, res: any) {
   const merkleRoot = req.params.merkle_root;
 
@@ -178,32 +172,6 @@ router.get(
       pageSize,
       page
     );
-    endWithJson(res, result);
-  }
-);
-
-router.get(
-  `/proofs/:merkle_root/:address`,
-  async function (req: any, res: any) {
-    const merkleRoot = req.params.merkle_root;
-    const address = req.params.address;
-
-    const result = await db.fetchNextGenAllowlist(merkleRoot, address);
-    endWithJson(res, result);
-  }
-);
-
-router.get(
-  `/burn_proofs/:merkle_root/:tokenId`,
-  async function (req: any, res: any) {
-    const merkleRoot = req.params.merkle_root;
-    const tokenId = numbers.parseIntOrNull(req.params.tokenId);
-
-    if (tokenId === null) {
-      return res.status(400).send({});
-    }
-
-    const result = await db.fetchNextGenBurnAllowlist(merkleRoot, tokenId);
     endWithJson(res, result);
   }
 );

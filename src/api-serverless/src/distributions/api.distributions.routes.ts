@@ -24,6 +24,7 @@ import {
 import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { isMemesContract } from '@/minting-claims/external-url';
 import { githubDistributionService } from '@/api/distributions/github-distribution.service';
+import { validateSubscriptionAdminAndParams } from '@/api/distributions/distribution-airdrops.handlers';
 import {
   adminWriteSpec,
   MINT_ADMIN_ROUTES,
@@ -145,31 +146,6 @@ async function invalidateDistributionOverviewCache(
   ]);
 }
 
-function validateSubscriptionAdminAndParams(
-  req: Request<any, any, any, any>,
-  res: Response
-): { contract: string; cardId: number } | null {
-  const authenticated = authenticateSubscriptionsAdmin(req);
-  if (!authenticated) {
-    throw new ForbiddenException(
-      'Only Subscription Admins can perform this action'
-    );
-  }
-
-  const contract = req.params.contract;
-  const cardId = numbers.parseIntOrNull(req.params.id);
-
-  if (cardId === null) {
-    res.status(400).send({
-      success: false,
-      error: 'Invalid id parameter'
-    });
-    return null;
-  }
-
-  return { contract, cardId };
-}
-
 async function uploadAutomaticAirdropsForPhase(
   req: Request<any, any, any, any>,
   res: Response,
@@ -250,47 +226,6 @@ async function uploadAutomaticAirdropsForPhase(
   });
 }
 
-async function downloadAutomaticAirdropsForPhase(
-  req: Request<any, any, any, any>,
-  res: Response,
-  phase:
-    | typeof DISTRIBUTION_PHASE_AIRDROP_ARTIST
-    | typeof DISTRIBUTION_PHASE_AIRDROP_TEAM,
-  filenamePrefix: string
-): Promise<void> {
-  const params = validateSubscriptionAdminAndParams(req, res);
-  if (!params) {
-    return;
-  }
-  const { contract, cardId } = params;
-
-  const airdrops = await fetchDistributionPhaseAirdrops(
-    contract,
-    cardId,
-    phase
-  );
-  const sortedAirdrops = [...airdrops].sort(
-    (a, b) => b.amount - a.amount || a.wallet.localeCompare(b.wallet)
-  );
-
-  res.vary('Accept');
-
-  const acceptHeader = req.get('accept')?.toLowerCase() ?? '';
-  if (acceptHeader.includes('text/csv')) {
-    await returnCSVResult(
-      `${filenamePrefix}_${cardId}`,
-      sortedAirdrops.map((airdrop) => ({
-        address: airdrop.wallet,
-        count: airdrop.amount
-      })),
-      res
-    );
-    return;
-  }
-
-  res.json(sortedAirdrops);
-}
-
 // This internal Subscription Admin endpoint is intentionally omitted from
 // the public OpenAPI spec (openapi.yaml).
 router.post(
@@ -345,19 +280,6 @@ router.post(
   }
 );
 
-router.get(
-  `/distributions/:contract/:id/artist-airdrops`,
-  needsAuthenticatedUser(),
-  async function (req: Request<any, any, any, any>, res: Response) {
-    await downloadAutomaticAirdropsForPhase(
-      req,
-      res,
-      DISTRIBUTION_PHASE_AIRDROP_ARTIST,
-      'artist_airdrops'
-    );
-  }
-);
-
 router.post(
   `/distributions/:contract/:id/team-airdrops`,
   needsAuthenticatedUser(),
@@ -367,19 +289,6 @@ router.post(
       res,
       DISTRIBUTION_PHASE_AIRDROP_TEAM,
       'team airdrops'
-    );
-  }
-);
-
-router.get(
-  `/distributions/:contract/:id/team-airdrops`,
-  needsAuthenticatedUser(),
-  async function (req: Request<any, any, any, any>, res: Response) {
-    await downloadAutomaticAirdropsForPhase(
-      req,
-      res,
-      DISTRIBUTION_PHASE_AIRDROP_TEAM,
-      'team_airdrops'
     );
   }
 );
