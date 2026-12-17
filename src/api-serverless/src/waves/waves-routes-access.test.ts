@@ -1,22 +1,3 @@
-const mockRoutes: { method: string; path: string; handler: any }[] = [];
-
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: () => {
-    const register =
-      (method: string) =>
-      (path: string, ...handlers: any[]) => {
-        mockRoutes.push({ method, path, handler: handlers.at(-1) });
-      };
-    return {
-      get: register('get'),
-      post: register('post'),
-      put: register('put'),
-      delete: register('delete'),
-      use: jest.fn()
-    };
-  }
-}));
-
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser: () => jest.fn(),
@@ -41,12 +22,7 @@ import { NotFoundException } from '@/exceptions';
 import { aWave } from '@/tests/fixtures/wave.fixture';
 import { waveApiService } from './wave.api.service';
 import { wavesApiDb } from './waves.api.db';
-import './waves.routes';
-
-function route(method: string, path: string) {
-  return mockRoutes.find((it) => it.method === method && it.path === path)!
-    .handler;
-}
+import { handleGetWaveById } from './wave-by-id.handler';
 
 describe('GET /waves/:id', () => {
   afterEach(() => jest.restoreAllMocks());
@@ -68,11 +44,11 @@ describe('GET /waves/:id', () => {
     jest
       .mocked(getAuthenticationContext)
       .mockResolvedValueOnce(AuthenticationContext.notAuthenticated());
-    const res = { send: jest.fn() };
+    const res = { locals: {} as Record<string, unknown> };
 
     await expect(
-      route('get', '/:id')({ params: { id: wave.id } }, res)
+      handleGetWaveById({ params: { id: wave.id }, res } as never)
     ).rejects.toBeInstanceOf(NotFoundException);
-    expect(res.send).not.toHaveBeenCalled();
+    expect(res.locals).toEqual({});
   });
 });

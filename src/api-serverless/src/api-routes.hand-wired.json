@@ -456,11 +456,6 @@
   },
   {
     "method": "GET",
-    "path": "/waves/:id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/xtdh/collections",
     "reason": "xTDH is being retired"
   },
