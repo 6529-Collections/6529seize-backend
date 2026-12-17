@@ -10,11 +10,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/attachments/:attachment_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/attachments/multipart-upload",
     "reason": "legacy, migrate"
@@ -145,11 +140,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/content-moderation/blocked-profiles",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/content-moderation/drops/:drop_id/decision",
     "reason": "legacy, migrate"
@@ -175,11 +165,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/content-moderation/moderator-access",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "DELETE",
     "path": "/content-moderation/profiles/:profile_id/block",
     "reason": "legacy, migrate"
@@ -192,21 +177,6 @@
   {
     "method": "POST",
     "path": "/content-moderation/profiles/:profile_id/status",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/content-moderation/profiles/suspended",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/content-moderation/reports",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/content-moderation/reports/mine",
     "reason": "legacy, migrate"
   },
   {
@@ -280,11 +250,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/mention-aliases",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/mention-aliases",
     "reason": "legacy, migrate"
@@ -321,11 +286,6 @@
   },
   {
     "method": "GET",
-    "path": "/minting-claims/:contract/claims",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/minting-claims/:contract/claims/:claim_id",
     "reason": "legacy, migrate"
   },
@@ -340,18 +300,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/minting-claims/actions/:contract/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/minting-claims/actions/:contract/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/minting-claims/actions/:contract/types",
     "reason": "legacy, migrate"
   },
   {
@@ -570,11 +520,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/push-notifications/devices",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "DELETE",
     "path": "/push-notifications/devices/:device_id",
     "reason": "legacy, migrate"
@@ -582,11 +527,6 @@
   {
     "method": "POST",
     "path": "/push-notifications/register",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/push-notifications/settings/:device_id",
     "reason": "legacy, migrate"
   },
   {
@@ -687,31 +627,6 @@
   {
     "method": "GET",
     "path": "/subscriptions/final/:contract/:token_id/phases/:phase_name",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/memes/:token_id/count",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/redeemed-memes-counts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/redeemed-memes-counts/download",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/upcoming-memes-counts",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/uploads",
     "reason": "legacy, migrate"
   },
   {
