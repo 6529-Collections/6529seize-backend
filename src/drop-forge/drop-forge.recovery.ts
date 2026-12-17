@@ -489,8 +489,13 @@ export class DropForgeRecovery {
       await this.repository.change(
         launch,
         (record) => {
-          if (activeHash && this.deferSpeedUp(record, activeHash, error))
-            return;
+          const action = activeHash
+            ? record.data.actions.find((item) => item.hash === activeHash)
+            : undefined;
+          if (action && this.deferSpeedUp(record, action, error)) return;
+          // The failed wallet transaction rolled back. Clear the wait on the
+          // freshly locked action while retaining its settlement reservation.
+          delete action?.supply_evidence?.wait_for;
           setLaunchState(
             record,
             'BLOCKED',
@@ -507,12 +512,11 @@ export class DropForgeRecovery {
   // Preserve the original transaction and let a cancellation supersede the wait.
   private deferSpeedUp(
     record: LaunchRecord,
-    hash: string,
+    action: LaunchAction,
     error: unknown
   ): boolean {
-    const action = record.data.actions.find((item) => item.hash === hash);
     if (
-      !action?.recovery ||
+      !action.recovery ||
       action.recovery.outcome ||
       action.recovery.cancel_requested
     )

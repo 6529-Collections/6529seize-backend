@@ -206,6 +206,8 @@ it.each([true, false])(
         expect(f.pending.launch_id).toBeNull();
       } else {
         expect(f.record.error).toContain('receipt disappeared');
+        expect(f.action.supply_evidence?.wait_for).toBeUndefined();
+        expect(f.action.settlement_retry_at).toBe(1060);
         expect(f.pending.launch_id).toBe('launch');
       }
       expect(f.action.hash).toBe(hash);

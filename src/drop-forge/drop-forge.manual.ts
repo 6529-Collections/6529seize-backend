@@ -78,35 +78,39 @@ async function assertRecoveryCanonical(
   }
 }
 
-async function assertLatestManualCanonical(
-  record: LaunchRecord,
+export async function assertManualProofCanonical(
+  proof: ManualProof,
   chain: LaunchChain,
-  config: DropForgeConfig
+  config: DropForgeConfig,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<void> {
-  const latest = [...(record.data.manual_transactions ?? [])]
-    .filter((it) => it.state === 'CONFIRMED' || it.state === 'FAILED')
-    .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))[0];
-  if (!latest) return;
-  const receipt = await chain.receipt(latest.hash);
-  const expectedStatus = latest.state === 'FAILED' ? 0 : 1;
+  const receipt =
+    verifiedReceipts?.get(proof.hash) ?? (await chain.receipt(proof.hash));
+  const expectedStatus = proof.state === 'FAILED' ? 0 : 1;
   if (
     receipt?.status !== expectedStatus ||
-    receipt.blockHash !== latest.block_hash ||
+    receipt.blockHash !== proof.block_hash ||
     receipt.confirmations <
-      manualClaimConfirmations(latest.method, config.confirmations)
+      manualClaimConfirmations(proof.method, config.confirmations)
   )
     throw new LaunchSafetyError(
       'A confirmed manual transaction is no longer canonical'
     );
+  verifiedReceipts?.set(proof.hash, receipt);
 }
 
 export async function assertCanonicalManualHistory(
   record: LaunchRecord,
   chain: LaunchChain,
-  config: DropForgeConfig
+  config: DropForgeConfig,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<void> {
   await assertRecoveryCanonical(record, chain, config);
-  await assertLatestManualCanonical(record, chain, config);
+  const latest = [...(record.data.manual_transactions ?? [])]
+    .filter((it) => it.state === 'CONFIRMED' || it.state === 'FAILED')
+    .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))[0];
+  if (latest)
+    await assertManualProofCanonical(latest, chain, config, verifiedReceipts);
 }
 
 function manualAllocations(
@@ -482,10 +486,11 @@ export async function reconcileManual(
   record: LaunchRecord,
   chain: LaunchChain,
   config: DropForgeConfig,
-  publishedMetadata: string = record.data.metadata
+  publishedMetadata: string = record.data.metadata,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<boolean> {
   if (record.data.manual_lease) return false;
-  await assertCanonicalManualHistory(record, chain, config);
+  await assertCanonicalManualHistory(record, chain, config, verifiedReceipts);
   const pending = (record.data.manual_transactions ?? []).filter(
     (proof) => proof.state === 'PENDING'
   );

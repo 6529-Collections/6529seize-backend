@@ -404,8 +404,12 @@ describe('Drop Forge durable worker', () => {
     expect(blocked.state).toBe('BLOCKED');
     expect(blocked.error).toContain('receipt disappeared');
     expect(
+      mapLaunch(blocked).actions.find((item) => item.id === research.id)
+        ?.waiting_for_finalized_supply
+    ).toBeUndefined();
+    expect(
       blocked.data.actions.find((item) => item.id === research.id)
-    ).toMatchObject({ hash, state: 'SIGNED' });
+    ).toMatchObject({ hash, state: 'SIGNED', settlement_retry_at: 20060 });
     await repository.wallet(
       walletId,
       async (pending) => {

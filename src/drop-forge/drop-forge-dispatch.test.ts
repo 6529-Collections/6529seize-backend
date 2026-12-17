@@ -116,14 +116,29 @@ it('schedules a supply recheck independently from new receipt polling while auto
     })
   );
 });
+it('does not requeue a manual proof awaiting review because another has a retry time', async () => {
+  const launch = record();
+  launch.state = 'PAUSED';
+  launch.data.events = [];
+  launch.data.manual_transactions = [
+    { hash: 'review', state: 'PENDING', verification_error: 'Needs review' },
+    { hash: 'retry', state: 'PENDING', verification_retry_at: 1060 }
+  ];
+  expect(launchNeedsContinuation(launch, 1000, true)).toBe(false);
+  await continueLaunch(launch, 1000, true);
+  expect(SQSClient.prototype.send).not.toHaveBeenCalled();
+});
 it.each(['preview', 'payment'])(
   'backs off when the %s recheck is overdue',
   async (kind) => {
     const launch = record();
     launch.state = 'PAUSED';
     launch.data.events = [];
-    if (kind === 'preview') launch.data.preview_retry_at = 999;
-    else
+    if (kind === 'preview') {
+      launch.data.preview_retry_at = 999;
+      launch.data.actions[0].state = 'SIGNED';
+      launch.data.actions[0].retry_at = 1060;
+    } else
       launch.data.manual_transactions = [
         {
           hash: 'payment',

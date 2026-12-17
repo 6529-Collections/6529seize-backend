@@ -425,10 +425,19 @@ Use Launch's Pause/recovery controls for operational intervention. Disabling fla
 does not cancel signed transactions, and disabling both automation and recovery also
 stops receipt reconciliation. Never release an uncertain nonce with a database reset.
 
-An unavailable RPC receipt block defers reconciliation to a later invocation while
-retaining the signed transaction and nonce reservation. A confirmed block-hash
-mismatch still requires reorg investigation; unavailable RPC data alone does not
-mean that the transaction disappeared or should be sent again with a fresh nonce.
+The worker stops submitting signed actions two minutes before their execution
+deadline. If the RPC provider acknowledged a broadcast, the worker continues
+checking for its receipt without rebroadcasting or paging Ops during those two
+minutes. An unresolved transaction with no acknowledgement at the cutoff or
+no receipt at the deadline requires review. The signer stays reserved.
+
+An unavailable RPC receipt block defers reconciliation to a later invocation.
+If a previously confirmed receipt disappears during settlement verification,
+Launch flags the transaction for review and retains its hash and reservation.
+Investigate any confirmed block-hash mismatch before continuing. Never resend
+with a fresh nonce based on unavailable RPC data alone. Before an inactive
+launch is marked complete, the worker rechecks every confirmed manual receipt,
+including partial deliveries.
 
 ## 8. Configure the Launch Automation panel
 

@@ -95,6 +95,8 @@ export interface LaunchAction {
   signed_tx?: string;
   // An older signed action without this field may already have been submitted.
   broadcast_possible?: boolean;
+  // Only an RPC acknowledgement of this signed transaction sets this flag.
+  broadcast_accepted?: true;
   hash?: string;
   confirmations?: number;
   block_number?: number;

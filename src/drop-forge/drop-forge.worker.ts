@@ -22,7 +22,10 @@ import {
   mirrorCompletion,
   recordObservedCompletion
 } from '@/drop-forge/drop-forge.completion';
-import { reconcileManual } from '@/drop-forge/drop-forge.manual';
+import {
+  assertManualProofCanonical,
+  reconcileManual
+} from '@/drop-forge/drop-forge.manual';
 import { recordWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
 import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
@@ -426,11 +429,13 @@ export class DropForgeWorker {
         ctx
       );
       checkingReceipts = true;
+      const verifiedReceipts = new Map<string, ChainReceipt>();
       const ready = await reconcileManual(
         record,
         this.chain,
         this.config,
-        metadata
+        metadata,
+        verifiedReceipts
       );
       await this.observeVerifiedManualConfiguration(record, ready);
       if (ready) {
@@ -440,7 +445,7 @@ export class DropForgeWorker {
       const canCloseLaunch = ready && canFinalizeInactive(record);
       if (canCloseLaunch) {
         assertPhaseScopedPlan(record.data);
-        await this.assertCanonical(record, 'all');
+        await this.assertCanonical(record, verifiedReceipts);
       }
       checkingReceipts = false;
       await mirrorCompletion(record, ctx);
@@ -521,10 +526,7 @@ export class DropForgeWorker {
     return { record, action };
   }
 
-  private async assertCanonical(
-    record: LaunchRecord,
-    receipts: 'latest' | 'all' = 'latest'
-  ): Promise<void> {
+  private async assertRecoveryWinners(record: LaunchRecord): Promise<void> {
     for (const action of record.data.actions) {
       for (const recovery of [
         ...(action.recovery_history ?? []),
@@ -541,14 +543,34 @@ export class DropForgeWorker {
           );
       }
     }
+  }
+
+  private async assertCanonical(
+    record: LaunchRecord,
+    closingReceipts?: Map<string, ChainReceipt>
+  ): Promise<void> {
+    await this.assertRecoveryWinners(record);
+    // At closure, also verify earlier partial credits that have no action hash.
+    // Reuse reads only within this tick and still check each proof's metadata.
+    if (closingReceipts) {
+      for (const proof of record.data.manual_transactions ?? []) {
+        if (proof.state === 'CONFIRMED')
+          await assertManualProofCanonical(
+            proof,
+            this.chain,
+            this.config,
+            closingReceipts
+          );
+      }
+    }
     const confirmed = record.data.actions.filter(
       (it) => it.state === 'CONFIRMED' && !!it.hash
     );
     // Closing an inactive launch can include receipts mined out of plan order.
-    for (const previous of receipts === 'all'
-      ? confirmed
-      : confirmed.slice(-1)) {
-      const receipt = await this.chain.receipt(previous.hash!);
+    for (const previous of closingReceipts ? confirmed : confirmed.slice(-1)) {
+      const receipt =
+        closingReceipts?.get(previous.hash!) ??
+        (await this.chain.receipt(previous.hash!));
       if (
         !receipt ||
         receipt.blockHash !== previous.block_hash ||
@@ -1137,6 +1159,7 @@ export class DropForgeWorker {
         action.hash = signed.hash!;
         delete action.confirmations;
         action.broadcast_possible = false;
+        delete action.broadcast_accepted;
         action.state = 'SIGNED';
         addLaunchEvent(record, `Signed ${action.id}: ${action.hash}`);
         await this.repository.save(record, ctx);
@@ -1279,6 +1302,7 @@ export class DropForgeWorker {
     if (!receipt && action.settlement_retry_at !== undefined) {
       // We already saw a confirmed transaction. A missing receipt is never
       // permission to broadcast it again while verifying delivery.
+      delete action.supply_evidence?.wait_for;
       setLaunchState(
         record,
         'BLOCKED',
@@ -1351,6 +1375,16 @@ export class DropForgeWorker {
     now: number
   ): Promise<boolean> {
     if (now < action.deadline - SUBMISSION_CUTOFF_SECONDS) return false;
+    // Stop all submissions at the cutoff. An acknowledged transaction can
+    // still land during the confirmation window, so keep watching its hash.
+    if (action.broadcast_accepted && now < action.deadline) {
+      if (action.retry_at !== undefined || action.supply_evidence?.wait_for) {
+        delete action.retry_at;
+        delete action.supply_evidence?.wait_for;
+        await this.repository.save(record, ctx);
+      }
+      return true;
+    }
     action.window_reported = true;
     delete action.supply_evidence?.wait_for;
     delete action.retry_at;
@@ -1403,6 +1437,7 @@ export class DropForgeWorker {
     attempt.enter('broadcast_transaction');
     try {
       await this.chain.broadcast(action.signed_tx!);
+      action.broadcast_accepted = true;
       if (record.data.wallet_blocks)
         delete record.data.wallet_blocks[launchGroup(action)];
     } catch (error) {
@@ -1434,6 +1469,16 @@ export class DropForgeWorker {
     await this.repository.save(record, ctx);
   }
 
+  private async supplyWaitClock(previous: number): Promise<number> {
+    try {
+      return await this.chain.now();
+    } catch (error) {
+      if (!isTemporaryLaunchRead(error)) throw error;
+      // Only used to persist a wait. Sending still requires a fresh clock.
+      return previous;
+    }
+  }
+
   private async verifyBeforeBroadcast(
     record: LaunchRecord,
     { action, pending }: { action: LaunchAction; pending: PendingSigner },
@@ -1447,7 +1492,7 @@ export class DropForgeWorker {
     } catch (error) {
       // Finality and indexing reads can cross the cutoff while we wait.
       if (isSupplyWait(error)) {
-        const checkedAt = await this.chain.now();
+        const checkedAt = await this.supplyWaitClock(now);
         if (await this.stopExpiredBroadcast(record, action, ctx, checkedAt))
           return false;
         this.deferBeforeSubmission(record, action, error, checkedAt);

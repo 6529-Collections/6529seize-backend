@@ -65,23 +65,39 @@ it('posts one untagged preview at close plus fifteen minutes and never repeats i
   expect(event.content).not.toContain('@');
   expect(event.content).not.toMatch(/^#/m);
 });
-it('records a mismatch once for the operations outbox with no calculation retry', async () => {
-  const f = fixture();
-  f.chain.previewPostMint.mockRejectedValue(
-    new SupplyEvidenceError(
-      { status: 'WAITING', checked_at: 1, rpc_total: 287, db_total: 286 },
-      'Mint accounting mismatch'
-    )
-  );
-  await f.run();
-  await f.run();
-  expect(f.chain.previewPostMint).toHaveBeenCalledTimes(1);
-  expect(f.record.data.events.at(-1)).toMatchObject({
-    error: true,
-    formatted: true
-  });
-  expect(f.record.data.post_mint_preview?.error).toContain('mismatch');
-});
+it.each([false, true])(
+  'records a mismatch once with no calculation retry (after indexing wait: %s)',
+  async (afterWait) => {
+    const f = fixture();
+    if (afterWait) {
+      f.chain.previewPostMint.mockRejectedValueOnce(
+        new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: 1 },
+          'Waiting for indexing',
+          'INDEXING'
+        )
+      );
+      await f.run();
+      expect(f.record.data.events).toEqual([]);
+    }
+    f.chain.previewPostMint.mockRejectedValue(
+      new SupplyEvidenceError(
+        { status: 'WAITING', checked_at: 1, rpc_total: 287, db_total: 286 },
+        'Mint accounting mismatch'
+      )
+    );
+    await f.run(7960);
+    await f.run(8020);
+    expect(f.chain.previewPostMint).toHaveBeenCalledTimes(afterWait ? 2 : 1);
+    expect(f.record.data.preview_retry_at).toBeUndefined();
+    expect(f.record.data.events).toHaveLength(1);
+    expect(f.record.data.events.at(-1)).toMatchObject({
+      error: true,
+      formatted: true
+    });
+    expect(f.record.data.post_mint_preview?.error).toContain('mismatch');
+  }
+);
 it('silently retries the preview after a scan gap, preserving the single preview notice', async () => {
   const f = fixture();
   f.chain.previewPostMint.mockRejectedValueOnce(

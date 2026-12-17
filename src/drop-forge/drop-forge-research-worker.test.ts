@@ -640,6 +640,97 @@ it('immediately flags a real manual Research accounting discrepancy', async () =
   expect(chain.prepare).not.toHaveBeenCalled();
 });
 
+it('preserves the supply wait when the pre-broadcast clock refresh fails', async () => {
+  const f = setup();
+  f.start();
+  await f.worker.tick();
+  f.acknowledge();
+  const verify = f.chain.verify.getMockImplementation()!;
+  f.chain.verify.mockImplementation(async () => {
+    if (f.research.state !== 'SIGNED') return verify();
+    f.chain.now.mockRejectedValueOnce(
+      new LaunchRpcReadError('Clock unavailable')
+    );
+    throw new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: Date.now() },
+      'Waiting for indexing',
+      'INDEXING'
+    );
+  });
+  await f.worker.tick();
+  expect(f.research).toMatchObject({
+    state: 'SIGNED',
+    retry_at: (await f.chain.now()) + 60,
+    supply_evidence: { wait_for: 'INDEXING' }
+  });
+  expect(f.pending.launch_id).toBe(f.record.id);
+  expect(f.chain.broadcast).not.toHaveBeenCalled();
+  expect(f.data.events.filter((event) => event.error)).toEqual([]);
+});
+
+it.each([true, false])(
+  'watches an acknowledged broadcast through the cutoff without resending (mined: %s)',
+  async (mined) => {
+    const f = setup();
+    f.start();
+    await f.worker.tick();
+    f.acknowledge();
+    f.advance(
+      f.research.deadline -
+        SUBMISSION_CUTOFF_SECONDS -
+        (await f.chain.now()) -
+        10
+    );
+    await f.worker.tick();
+    expect(f.chain.broadcast).toHaveBeenCalledTimes(1);
+    const hash = f.research.hash;
+    f.acknowledge();
+    f.advance(10);
+    await f.restart().tick();
+    f.advance(61);
+    await f.restart().tick();
+    expect(f.research).toMatchObject({ state: 'SIGNED', hash });
+    expect(f.pending.launch_id).toBe(f.record.id);
+    expect(f.research.retry_at).toBeUndefined();
+    expect(f.record.state).toBe('RUNNING');
+    expect(f.data.events.filter((event) => event.error)).toEqual([]);
+    if (mined) f.confirm();
+    f.advance(f.research.deadline - (await f.chain.now()));
+    await f.restart().tick();
+    if (mined) {
+      expect(f.research.state).toBe('CONFIRMED');
+      expect(f.pending.launch_id).toBeNull();
+    } else {
+      expect(f.record.state).toBe('BLOCKED');
+      expect(f.record.error).toContain('Execution deadline reached');
+      expect(f.pending.launch_id).toBe(f.record.id);
+    }
+    expect(f.chain.broadcast).toHaveBeenCalledTimes(1);
+    expect(f.signer.sign).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('does not treat an unacknowledged broadcast as an accepted submission at cutoff', async () => {
+  const f = setup();
+  f.start();
+  await f.worker.tick();
+  f.acknowledge();
+  f.chain.broadcast.mockRejectedValueOnce(new Error('RPC timed out'));
+  await f.worker.tick();
+  expect(f.research.broadcast_possible).toBe(true);
+  expect(f.research.broadcast_accepted).toBeUndefined();
+  f.acknowledge();
+  f.advance(
+    f.research.deadline - SUBMISSION_CUTOFF_SECONDS - (await f.chain.now())
+  );
+  await f.restart().tick();
+  expect(f.record.state).toBe('BLOCKED');
+  expect(f.record.error).toContain('Execution deadline reached');
+  expect(f.pending.launch_id).toBe(f.record.id);
+  expect(f.chain.broadcast).toHaveBeenCalledTimes(1);
+  expect(f.signer.sign).toHaveBeenCalledTimes(1);
+});
+
 it.each(['INDEXING', 'FINALITY', 'READY'] as const)(
   'closes the window when pre-broadcast verification reaches the cutoff (%s)',
   async (result) => {
@@ -753,6 +844,67 @@ it('leaves other blocked reasons in place when all actions are settled', async (
   expect(chain.receipt).not.toHaveBeenCalled();
   expect(save).not.toHaveBeenCalled();
 });
+
+it.each([
+  { reason: 'missing', receipt: null },
+  {
+    reason: 'reverted',
+    receipt: { status: 0, blockHash: 'first', confirmations: 12 }
+  },
+  {
+    reason: 'replaced',
+    receipt: { status: 1, blockHash: 'other', confirmations: 12 }
+  },
+  {
+    reason: 'shallow',
+    receipt: { status: 1, blockHash: 'first', confirmations: 5 }
+  },
+  {
+    reason: 'verified',
+    receipt: { status: 1, blockHash: 'first', confirmations: 6 }
+  }
+])(
+  'checks an earlier manual partial credit at closure ($reason)',
+  async ({ reason, receipt }) => {
+    const { worker, research, record, data, chain, signer } =
+      expiredManualResearch(305);
+    record.state = 'PAUSED';
+    research.state = 'CONFIRMED';
+    research.hash = 'manual-research';
+    research.block_hash = 'canonical';
+    research.manual_hashes!.unshift('first-credit');
+    data.manual_transactions!.unshift({
+      hash: 'first-credit',
+      action: 'RESEARCH_AIRDROP',
+      method: 'airdrop',
+      state: 'CONFIRMED',
+      block_number: 80,
+      block_hash: 'first'
+    });
+    chain.receipt.mockImplementation(async (hash) =>
+      hash === 'first-credit'
+        ? receipt && { ...receipt, blockNumber: 80 }
+        : {
+            status: 1,
+            blockNumber: 100,
+            blockHash: 'canonical',
+            confirmations: 12
+          }
+    );
+    await worker.tick(record.id);
+    expect(chain.receipt).toHaveBeenCalledWith('first-credit');
+    expect(chain.receipt).toHaveBeenCalledTimes(2);
+    if (reason === 'verified') expect(record.state).toBe('COMPLETED');
+    else {
+      expect(record.state).toBe('BLOCKED');
+      expect(record.error).toContain(
+        'manual transaction is no longer canonical'
+      );
+    }
+    expect(signer.sign).not.toHaveBeenCalled();
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  }
+);
 
 it('detects a removed Research receipt mined after the artist payment', async () => {
   const { worker, research, record, data, chain, signer, save } =
