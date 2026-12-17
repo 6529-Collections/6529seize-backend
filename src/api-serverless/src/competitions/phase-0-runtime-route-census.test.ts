@@ -256,7 +256,18 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/tdh/nft/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
-  ['/api/v2/notifications', GENERATED_ROUTE_SOURCE]
+  ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
+  ['/api/attachments/:attachment_id', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/:contract/claims', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/actions/:contract/types', GENERATED_ROUTE_SOURCE],
+  ['/api/minting-claims/actions/:contract/:claim_id', GENERATED_ROUTE_SOURCE],
+  ['/api/push-notifications/devices', GENERATED_ROUTE_SOURCE],
+  ['/api/push-notifications/settings/:device_id', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/memes/:token_id/count', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/redeemed-memes-counts', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/redeemed-memes-counts/download', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/upcoming-memes-counts', GENERATED_ROUTE_SOURCE],
+  ['/api/subscriptions/uploads', GENERATED_ROUTE_SOURCE]
 ]);
 
 // The manifest still names app.ts for the /api routes it used to declare.
