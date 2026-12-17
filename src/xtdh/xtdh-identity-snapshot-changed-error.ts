@@ -1,9 +1,10 @@
 import type { RetriedConflict } from '@/db/transaction-failure-log';
 
 /**
- * The identities changed while the xTDH universe was calculated. The caller
- * retries the universe, so the transaction layer logs it as a warning rather
- * than an operational error.
+ * The identities changed while the xTDH universe was calculated. Thrown by the
+ * identity snapshot publication, which nothing calls since xTDH was retired.
+ * It marks a retried conflict, so the transaction layer logs it as a warning
+ * rather than an operational error.
  */
 export class XTdhIdentitySnapshotChangedError
   extends Error

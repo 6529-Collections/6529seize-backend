@@ -3358,12 +3358,13 @@ now that identities live on the chain. The grant create and update services
 refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
 pending.
 
-The two xTDH Lambdas are gone. `xTdhLoop` recalculated the xTDH universe and
-stats from the `xtdh-start.fifo` queue, and `xTdhGrantsReviewerLoop` reviewed
-pending grants. Their code, their deploy catalog entries and their stacks
-(`xTdhLoop-{env}`, `xTdhGrantsReviewerLoop-{env}`, which also held
-`xtdh-start.fifo` and `xtdh-dead-letter.fifo`) were deleted in both
-environments in December 2026. The xTDH tables and data remain. The external
+The two xTDH Lambdas are removed. `xTdhLoop` recalculated the xTDH universe
+and stats from the `xtdh-start.fifo` queue, and `xTdhGrantsReviewerLoop`
+reviewed pending grants. Their code and deploy catalog entries are gone. Their
+stacks (`xTdhLoop-{env}`, `xTdhGrantsReviewerLoop-{env}`, which also hold
+`xtdh-start.fifo` and `xtdh-dead-letter.fifo`) are deleted by hand in each
+environment once the removal reaches that environment's branch (December 2026).
+The xTDH tables and data remain. The external
 collection indexers (`externalCollectionSnapshottingLoop`,
 `externalCollectionLiveTailingLoop`) also stay: group rules that use
 `is_beneficiary_of_grant_id` read live ownership from their tables.
