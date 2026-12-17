@@ -76,6 +76,11 @@ import {
 } from './profile-rating-rater-index';
 import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
 import {
+  applyCompetitionOutboxCreatedEntryIndex,
+  COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE
+} from './competition-outbox-created-entry-index';
+import { CompetitionOutboxEntity } from '@/entities/ICompetitionRuntime';
+import {
   applyTransactionsAddressDateIndexes,
   TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE
 } from './transactions-address-date-indexes';
@@ -176,6 +181,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
       scope !== PROFILE_RATING_RATER_INDEX_SCOPE &&
+      scope !== COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE &&
       scope !== TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'competition-entry-edit-window' &&
@@ -525,6 +531,25 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE) {
+    // Syncing the outbox entity adds the virtual created_entry_id column (a
+    // metadata-only change, with TypeORM's own bookkeeping); the step then
+    // builds its index online.
+    const changedIndexes = await doInDbContext(
+      applyCompetitionOutboxCreatedEntryIndex,
+      {
+        logger,
+        entities: [CompetitionOutboxEntity],
+        syncEntities: true,
+        skipRedis: true,
+        ...schemaSync
+      }
+    );
+    logger.info(
+      `[FINISHED COMPETITION OUTBOX CREATED ENTRY INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE) {
     const changedIndexes = await doInDbContext(
       applyTransactionsAddressDateIndexes,
@@ -602,6 +627,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyMarketDepthTokenKindActivityIndex();
         await applyMarketDepthKindFirstActivityIndex();
         await applyProfileRatingRaterIndex();
+        await applyCompetitionOutboxCreatedEntryIndex();
         await applyTransactionsAddressDateIndexes();
       }
       if (scope === 'full') {

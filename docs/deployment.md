@@ -312,6 +312,52 @@ Verify the index is absent. To restore it, rerun the scoped migration
 from the version containing it. Running that scope or a full schema sync
 with this version will also re-enable a hidden index.
 
+### Competition entry origin lookup
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=competition-outbox-created-entry-index`, in staging and
+then in production. The scope syncs only `competition_outbox`. Sync adds
+the VIRTUAL generated column `created_entry_id`, a metadata-only
+`ALGORITHM=INSTANT` change that waits at most three seconds for its
+metadata lock. The scope then builds
+`idx_competition_outbox_created_entry (created_entry_id, competition_id)`
+with `ALGORITHM=INPLACE, LOCK=NONE` and a two-second metadata lock wait.
+Writes continue while it builds. The build reads every outbox row once.
+The scope reports one change for creation or visibility restoration and
+zero on repeat. A later `full` run also ensures both. If the build stops
+with error 1406 (data too long), a stored `COMPETITION_ENTRY_CREATED`
+event names an entry id longer than 36 characters. No index is created,
+and the API keeps the JSON-only check.
+
+The API needs no order. Until the index exists and is visible, it keeps the
+JSON-only form of the entry-origin check. A running API looks again at most
+once a minute and switches to the index on its own. Check it on the writer:
+
+```sql
+SHOW INDEX FROM competition_outbox
+WHERE Key_name = 'idx_competition_outbox_created_entry';
+```
+
+Expect two visible, ascending, non-unique BTREE entries in the column
+order above, with no prefix lengths.
+
+#### Rollback
+
+Keep the column and index during an API rollback; older code ignores
+both. To take the index out of plans, hide it in a dedicated writer
+session. The API then falls back to scanning the competition's outbox, as
+before.
+
+```sql
+SET SESSION lock_wait_timeout = 2;
+ALTER TABLE competition_outbox
+  ALTER INDEX idx_competition_outbox_created_entry INVISIBLE,
+  ALGORITHM=INPLACE, LOCK=NONE;
+```
+
+Roll back the API before dropping the column. A process that has seen the
+index keeps using `created_entry_id` until it is replaced.
+
 ### Member list last activity
 
 Deploy `dbMigrationsLoop` with

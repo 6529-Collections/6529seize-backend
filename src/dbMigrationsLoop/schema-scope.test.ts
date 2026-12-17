@@ -69,6 +69,12 @@ jest.mock('./profile-rating-rater-index', () => ({
   applyProfileRatingRaterIndex: jest.fn().mockResolvedValue(1)
 }));
 import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
+import { applyCompetitionOutboxCreatedEntryIndex } from './competition-outbox-created-entry-index';
+jest.mock('./competition-outbox-created-entry-index', () => ({
+  ...jest.requireActual('./competition-outbox-created-entry-index'),
+  applyCompetitionOutboxCreatedEntryIndex: jest.fn().mockResolvedValue(1)
+}));
+import { CompetitionOutboxEntity } from '@/entities/ICompetitionRuntime';
 import { applyTransactionsAddressDateIndexes } from './transactions-address-date-indexes';
 jest.mock('./transactions-address-date-indexes', () => ({
   ...jest.requireActual('./transactions-address-date-indexes'),
@@ -375,6 +381,43 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
   });
 
+  it('syncs only the outbox, builds its created entry index and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'competition-outbox-created-entry-index' })
+    ).resolves.toEqual({
+      schema_scope: 'competition-outbox-created-entry-index',
+      changed_indexes: 1
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [CompetitionOutboxEntity],
+      syncEntities: true,
+      skipRedis: true
+    });
+    expect(applyCompetitionOutboxCreatedEntryIndex).toHaveBeenCalledTimes(1);
+    expect(applyProfileRatingRaterIndex).not.toHaveBeenCalled();
+    expect(applyTransactionsAddressDateIndexes).not.toHaveBeenCalled();
+    expect(applyWaveScoreInputIndexSchema).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('passes an approved plan hash to the outbox sync of the created entry index scope', async () => {
+    const approved = 'd'.repeat(64);
+    await invoke({
+      schema_scope: 'competition-outbox-created-entry-index',
+      approved_destructive_plan_sha256: approved
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [CompetitionOutboxEntity],
+      syncEntities: true,
+      skipRedis: true,
+      schemaSync: { acknowledgedDestructivePlanSha256: approved }
+    });
+  });
+
   it('applies only the transactions address date indexes and reports the change', async () => {
     await expect(
       invoke({ schema_scope: 'transactions-address-date-indexes' })
@@ -673,6 +716,13 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthKindFirstActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyProfileRatingRaterIndex).toHaveBeenCalledTimes(1);
+      expect(applyCompetitionOutboxCreatedEntryIndex).toHaveBeenCalledTimes(1);
+      expect(
+        jest.mocked(getDataSource().synchronize).mock.invocationCallOrder[0]
+      ).toBeLessThan(
+        jest.mocked(applyCompetitionOutboxCreatedEntryIndex).mock
+          .invocationCallOrder[0]
+      );
       expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade

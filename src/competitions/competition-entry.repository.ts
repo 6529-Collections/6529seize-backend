@@ -31,6 +31,10 @@ import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import { competitionConflict } from '@/competitions/competition-command.repository';
 import { moderationFingerprint } from '@/content-moderation/moderation-review.types';
 import { withoutLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
+import { DbPoolName } from '@/db-query.options';
+import { COMPETITION_OUTBOX_CREATED_ENTRY_INDEX } from '@/entities/ICompetitionRuntime';
+import { Time } from '@/time';
+import { Logger } from '@/logging';
 
 export type CompetitionEntryContent = Pick<
   CreateOrUpdateDropModel,
@@ -49,7 +53,86 @@ export type NativeDropEntry = CompetitionEntry & {
   readonly legacy_origin?: boolean;
 };
 
+/** How long a process waits before looking for a missing created-entry index again. */
+export const CREATED_ENTRY_INDEX_RECHECK_MS = 60_000;
+
+/**
+ * An entry of a migrated (legacy) competition is legacy-origin unless the
+ * outbox holds the event that created it natively. The two JSON comparisons
+ * decide that. With the created-entry index, `event.created_entry_id=e.id`
+ * comes first: MySQL then reads that one event through
+ * (created_entry_id, competition_id) instead of decoding every outbox row of
+ * the competition. created_entry_id is the event's competition_entry_id when
+ * its event_type is COMPETITION_ENTRY_CREATED (the same comparison as below)
+ * and NULL otherwise, so the extra equality matches every row the JSON
+ * comparisons match, and those comparisons still decide. Both forms return
+ * the same value.
+ */
+function legacyOriginSql(useCreatedEntryIndex: boolean): string {
+  const createdEntryLookup = useCreatedEntryIndex
+    ? 'event.created_entry_id=e.id and '
+    : '';
+  return `c.legacy_wave_id is not null and not exists(select 1 from ${COMPETITION_OUTBOX_TABLE} event where ${createdEntryLookup}event.competition_id=c.id and json_unquote(json_extract(event.event,'$.competition_entry_id'))=e.id and json_unquote(json_extract(event.event,'$.event_type'))='COMPETITION_ENTRY_CREATED')`;
+}
+
 export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
+  private readonly logger = Logger.get(this.constructor.name);
+  private createdEntryIndex = {
+    usable: false,
+    checkedAt: Number.NEGATIVE_INFINITY
+  };
+
+  /**
+   * Whether the outbox's created-entry index is there to use. dbMigrationsLoop
+   * adds the created_entry_id column and builds the index online; until both
+   * exist (and the column compares with competition_entries.id without a
+   * collation conflict), the origin check keeps its JSON-only form, so this
+   * code can deploy before or after the migration. A usable index is
+   * remembered for the process; a missing one is looked for again at most
+   * once a minute, on the read pool, outside the caller's transaction. The
+   * check only picks the faster form, so a failed check counts as "not
+   * usable" and never fails the caller.
+   */
+  private async createdEntryIndexUsable(): Promise<boolean> {
+    if (this.createdEntryIndex.usable) return true;
+    const now = Time.currentMillis();
+    if (now - this.createdEntryIndex.checkedAt < CREATED_ENTRY_INDEX_RECHECK_MS)
+      return false;
+    this.createdEntryIndex = { usable: false, checkedAt: now };
+    try {
+      const usable = await this.createdEntryIndexVisible();
+      this.createdEntryIndex = { usable, checkedAt: now };
+      // Once per process: shows when a running API starts using the index.
+      if (usable)
+        this.logger.info('competition_outbox_created_entry_index_in_use');
+      return usable;
+    } catch (error) {
+      this.logger.warn('competition_outbox_created_entry_index_check_failed', {
+        error: error instanceof Error ? error.message : String(error)
+      });
+      return false;
+    }
+  }
+
+  private async createdEntryIndexVisible(): Promise<boolean> {
+    const rows = await this.db.execute<{ usable: number }>(
+      `select 1 as usable from information_schema.statistics s
+       join information_schema.columns created on created.table_schema=s.table_schema and created.table_name=s.table_name and created.column_name=s.column_name
+       join information_schema.columns entry on entry.table_schema=s.table_schema and entry.table_name=:entriesTable and entry.column_name='id'
+       where s.table_schema=database() and s.table_name=:outboxTable and s.index_name=:index
+         and s.seq_in_index=1 and s.column_name='created_entry_id' and s.is_visible='YES'
+         and created.collation_name=entry.collation_name
+       limit 1`,
+      {
+        entriesTable: COMPETITION_ENTRIES_TABLE,
+        outboxTable: COMPETITION_OUTBOX_TABLE,
+        index: COMPETITION_OUTBOX_CREATED_ENTRY_INDEX.name
+      },
+      { forcePool: DbPoolName.READ }
+    );
+    return rows.length > 0;
+  }
+
   private async rows<T>(
     name: string,
     sql: string,
@@ -186,10 +269,11 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
     currentRead: boolean,
     ctx: RequestContext
   ): Promise<NativeDropEntry[]> {
+    const legacyOrigin = legacyOriginSql(await this.createdEntryIndexUsable());
     const rows = await withoutLegacyCompetitionGetFacade(() =>
       this.rows<NativeDropEntry>(
         'findDropEntries',
-        `select e.*, c.legacy_wave_id is not null and not exists(select 1 from ${COMPETITION_OUTBOX_TABLE} event where event.competition_id=c.id and json_unquote(json_extract(event.event,'$.competition_entry_id'))=e.id and json_unquote(json_extract(event.event,'$.event_type'))='COMPETITION_ENTRY_CREATED') as legacy_origin, exists(select 1 from ${COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} v where v.entry_id=e.id and v.signature is not null) as signed
+        `select e.*, ${legacyOrigin} as legacy_origin, exists(select 1 from ${COMPETITION_ENTRY_CONTENT_VERSIONS_TABLE} v where v.entry_id=e.id and v.signature is not null) as signed
        from ${COMPETITION_ENTRIES_TABLE} e join ${COMPETITIONS_TABLE} c on c.id=e.competition_id
        where e.drop_id=:dropId order by e.competition_id,e.id${currentRead ? ' for update' : ''}`,
         { dropId },
