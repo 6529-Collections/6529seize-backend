@@ -228,6 +228,18 @@ export function identitySourceHeaderMiddleware() {
         if (context.identitySource === 'mirror' && !this.headersSent) {
           this.setHeader(IDENTITY_SOURCE_HEADER, 'mirror');
         }
+        if (context.waveDisplay && !this.headersSent && this.statusCode < 400) {
+          if (!this.hasHeader('X-6529-Display')) {
+            this.setHeader('X-6529-Display', context.waveDisplay);
+          }
+          this.append('Access-Control-Expose-Headers', 'X-6529-Display');
+          if (this.hasHeader('X-6529-Leaderboard-Order')) {
+            this.append(
+              'Access-Control-Expose-Headers',
+              'X-6529-Leaderboard-Order'
+            );
+          }
+        }
         return writeHead.apply(this, args);
       } as Response['writeHead'];
     }

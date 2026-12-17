@@ -641,3 +641,16 @@ export interface ChainTdhQuery {
   /** With `day`: `wallets`, `identities` or `tokens` lists that day's rows. */
   readonly list?: 'wallets' | 'identities' | 'tokens';
 }
+
+/** Request-local presentation only. Never advance a durable cursor from this. */
+export interface ChainCompletedBlock extends ChainFeedBlock {
+  readonly final: false;
+  readonly parentRoot: string;
+}
+
+export interface ChainCompletedChanges {
+  readonly read: ChainReadStamp;
+  readonly blocks: ChainFeedBlock[];
+  /** Null means incomplete. Discard the whole page in that case. */
+  readonly head: ChainCompletedBlock[] | null;
+}
