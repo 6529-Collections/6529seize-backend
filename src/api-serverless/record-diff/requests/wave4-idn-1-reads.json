@@ -301,7 +301,7 @@
       }
     },
     {
-      "name": "no token (401): content-moderation/reports",
+      "name": "no token (401): content-moderation/reports with query",
       "path": "/api/content-moderation/reports?view=RESOLVED&limit=5",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-idn-1"
@@ -350,7 +350,7 @@
       }
     },
     {
-      "name": "no token (401): minting-claims/{memes}/claims",
+      "name": "no token (401): minting-claims/{memes}/claims with query",
       "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims?page=2&page_size=20",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-idn-1"
