@@ -464,17 +464,23 @@ describe('x-6529-router.registerAfter', () => {
     });
 
     it('compares literal segments without case, as Express does', async () => {
-      const operations: Operation[] = [
-        {
-          operationId: 'getUpperItems',
-          path: '/things/Items/{id}',
-          registerAfter: ['getItems']
-        },
-        { operationId: 'getItems', path: '/things/items/{id}' }
-      ];
-      expect(await winners(operations, ['/things/ITEMS/1'])).toEqual({
+      const upperItems: Operation = {
+        operationId: 'getUpperItems',
+        path: '/things/Items/{id}'
+      };
+      const items: Operation = {
+        operationId: 'getItems',
+        path: '/things/items/{id}'
+      };
+      expect(await winners([upperItems, items], ['/things/ITEMS/1'])).toEqual({
         '/things/ITEMS/1': 'getItems'
       });
+      expect(
+        await winners(
+          [upperItems, { ...items, registerAfter: ['getUpperItems'] }],
+          ['/things/ITEMS/1']
+        )
+      ).toEqual({ '/things/ITEMS/1': 'getUpperItems' });
     });
   });
 
