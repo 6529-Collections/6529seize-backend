@@ -1,3 +1,4 @@
+import { assertOfferExpiry } from '@/marketplace/offer-expiry';
 import { z } from 'zod';
 import { TypedDataEncoder } from 'ethers';
 import { collectingService } from '@/collecting/collecting.service';
@@ -229,6 +230,8 @@ export class MarketPreparation {
       intent.minNetWei = (BigInt(request.amount_wei) - fees).toString();
       intent.includeOptionalCreatorFees = request.kind === 'LIST';
       const expiry = request.expires_at;
+      if (request.kind === 'OFFER' && expiry !== undefined)
+        assertOfferExpiry(expiry, snapshot.block_timestamp);
       if (
         !expiry ||
         expiry < snapshot.block_timestamp + 300 ||
@@ -236,7 +239,9 @@ export class MarketPreparation {
       )
         throw new MarketValidationError(
           'INVALID_INTENT',
-          'Choose an order expiry between five minutes and thirty days.'
+          request.kind === 'OFFER'
+            ? 'Choose an offer expiry between one hour and thirty days.'
+            : 'Choose an order expiry between five minutes and thirty days.'
         );
       intent.startTime = String(snapshot.block_timestamp);
       intent.endTime = String(expiry);
