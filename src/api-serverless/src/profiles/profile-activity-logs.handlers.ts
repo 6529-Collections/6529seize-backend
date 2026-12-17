@@ -124,8 +124,10 @@ export async function handleGetProfileActivityLogs(
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const profileActivityLogsSearchRequest = await getBaseSearchRequest(req);
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   return await profileActivityLogsApiService.getProfileActivityLogsFiltered(
     profileActivityLogsSearchRequest,
-    { timer, authenticationContext }
+    { timer, authenticationContext },
+    (status) => req.res?.setHeader('X-6529-Display', status)
   );
 }

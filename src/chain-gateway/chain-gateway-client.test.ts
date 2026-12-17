@@ -4832,3 +4832,143 @@ describe('proxy TDH grants', () => {
     expect(calls).toHaveLength(0);
   });
 });
+
+describe('completed display branch', () => {
+  const network = stamp(1).network;
+  const finalized = { height: 6, root: '0x' + '33'.repeat(32) };
+  const read = { ...stamp(7, 'head'), finalizedHeight: 6, headHeight: 7 };
+  const block = {
+    height: 7,
+    slot: 17,
+    root: read.root,
+    time: read.time,
+    recordsFrom: 0,
+    complete: true,
+    final: false,
+    parentRoot: finalized.root,
+    records: []
+  };
+  const page = {
+    from: 5,
+    through: 7,
+    finalized,
+    head: { height: 7, root: read.root },
+    blocks: [block]
+  };
+  const make = (data: unknown) =>
+    setup((call) =>
+      path(call) === '/v1/status'
+        ? status(6)
+        : { status: 200, json: { read, data, next: '7' } }
+    );
+  it('returns the complete branch, including empty blocks, uncached', async () => {
+    const { client, calls } = make(page);
+    for (let i = 0; i < 2; i++)
+      expect((await client.getCompletedChanges(5, { network })).head).toEqual([
+        block
+      ]);
+    expect(calls.filter((call) => call.url.includes('at=head'))).toHaveLength(
+      2
+    );
+  });
+  it.each([
+    ['wallet', WALLET1, { wallets: [WALLET1] }, { wallets: [] }],
+    ['handle', 'alpha', { handle: 'alpha' }, { handle: 'beta' }]
+  ] as const)(
+    'verifies the exact completed %s and preserves its stamp',
+    async (kind, key, data, wrong) => {
+      const ask = (value: unknown, next: string | null = null) =>
+        setup((call) =>
+          path(call) === '/v1/status'
+            ? status(6)
+            : {
+                status: 200,
+                json: { read, data: value, next }
+              }
+        ).client.getCompletedIdentityRead(kind, key, network);
+      await expect(ask(data)).resolves.toMatchObject({ read, data });
+      await expect(ask(wrong)).rejects.toThrow();
+      await expect(ask(data, 'incomplete')).rejects.toThrow();
+    }
+  );
+
+  it('does not use identity scores from a stale node or a finalized response', async () => {
+    const principal = '0x' + '44'.repeat(32);
+    const makeIdentity = (floor: number, stampValue: unknown) =>
+      setup((call) =>
+        path(call) === '/v1/status'
+          ? status(floor)
+          : {
+              status: 200,
+              json: { read: stampValue, data: { principalId: principal } }
+            }
+      ).client.getCompletedIdentity(principal, network);
+    await expect(makeIdentity(6, read)).resolves.toEqual({
+      principalId: principal
+    });
+    await expect(makeIdentity(8, read)).rejects.toThrow();
+    await expect(
+      makeIdentity(6, { ...read, at: 'finalized' })
+    ).rejects.toThrow();
+  });
+  it('pins completed identity finality while allowing a head rollback', async () => {
+    const principalId = '0x' + '44'.repeat(32);
+    let current = { ...stamp(10, 'head'), headHeight: 10, finalizedHeight: 8 };
+    const { client } = setup((call) =>
+      path(call) === '/v1/status'
+        ? status(6)
+        : { status: 200, json: { read: current, data: { principalId } } }
+    );
+    const lookup = () => client.getCompletedIdentity(principalId, network);
+    await expect(lookup()).resolves.toEqual({ principalId });
+    expect(await client.getHead()).toMatchObject({
+      finalizedHeight: 8,
+      finalizedTime: null
+    });
+    current = { ...stamp(9, 'head'), headHeight: 9, finalizedHeight: 8 };
+    await expect(lookup()).resolves.toEqual({ principalId });
+    current = read;
+    await expect(lookup()).rejects.toMatchObject({ code: 'bad_answer' });
+  });
+
+  it('only pins the finalized height of a fully validated branch', async () => {
+    let data = { ...page, blocks: [{ ...block, complete: false }] };
+    const { client } = setup((call) =>
+      path(call) === '/v1/status'
+        ? status(5)
+        : { status: 200, json: { read, data, next: '7' } }
+    );
+    const lookup = () => client.getCompletedChanges(5, { network });
+    await expect(lookup()).rejects.toThrow();
+    expect((await client.getHead()).finalizedHeight).toBe(5);
+    data = page;
+    await expect(lookup()).resolves.toMatchObject({ head: [block] });
+    expect(await client.getHead()).toMatchObject({
+      finalizedHeight: 6,
+      finalizedTime: null
+    });
+  });
+
+  it('discards a partial page', async () => {
+    expect(
+      (
+        await make({ ...page, head: undefined }).client.getCompletedChanges(5, {
+          network
+        })
+      ).head
+    ).toBeNull();
+  });
+  it.each([
+    { parentRoot: read.root },
+    { root: finalized.root },
+    { complete: false },
+    { final: true }
+  ])('rejects a broken branch %j', async (patch) => {
+    await expect(
+      make({
+        ...page,
+        blocks: [{ ...block, ...patch }]
+      }).client.getCompletedChanges(5, { network })
+    ).rejects.toThrow();
+  });
+});

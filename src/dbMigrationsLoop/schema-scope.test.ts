@@ -62,6 +62,12 @@ jest.mock('./market-depth-kind-first-activity-index', () => ({
   ...jest.requireActual('./market-depth-kind-first-activity-index'),
   applyMarketDepthKindFirstActivityIndex: jest.fn().mockResolvedValue(1)
 }));
+import { applyProfileRatingRaterIndex } from './profile-rating-rater-index';
+jest.mock('./profile-rating-rater-index', () => ({
+  ...jest.requireActual('./profile-rating-rater-index'),
+  applyProfileRatingRaterIndex: jest.fn().mockResolvedValue(1)
+}));
+import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
 import { applyTransactionsAddressDateIndexes } from './transactions-address-date-indexes';
 jest.mock('./transactions-address-date-indexes', () => ({
   ...jest.requireActual('./transactions-address-date-indexes'),
@@ -331,6 +337,28 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(applyMarketDepthKindFirstActivityIndex).not.toHaveBeenCalled();
     expect(applyMarketDepthCollectionActivityIndex).not.toHaveBeenCalled();
     expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('applies only the profile rating rater index and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'profile-rating-rater-index' })
+    ).resolves.toEqual({
+      schema_scope: 'profile-rating-rater-index',
+      changed_indexes: 1
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [IdentityChainRatingEventEntity],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyProfileRatingRaterIndex).toHaveBeenCalledTimes(1);
+    expect(applyTransactionsAddressDateIndexes).not.toHaveBeenCalled();
+    expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
+    expect(applyWaveScoreInputIndexSchema).not.toHaveBeenCalled();
     expect(getDataSource().synchronize).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
@@ -629,6 +657,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(applyMarketDepthCollectionActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthKindFirstActivityIndex).toHaveBeenCalledTimes(1);
+      expect(applyProfileRatingRaterIndex).toHaveBeenCalledTimes(1);
       expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
