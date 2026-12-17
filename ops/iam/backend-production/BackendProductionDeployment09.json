@@ -41,9 +41,7 @@
         "arn:aws:sqs:us-east-1:987989283142:wave-drop-metrics-refresh-dirty.fifo",
         "arn:aws:sqs:us-east-1:987989283142:wave-score-refresh-dirty-dlq.fifo",
         "arn:aws:sqs:us-east-1:987989283142:wave-score-refresh-dirty.fifo",
-        "arn:aws:sqs:us-east-1:987989283142:wave-score-refresh-start.fifo",
-        "arn:aws:sqs:us-east-1:987989283142:xtdh-dead-letter.fifo",
-        "arn:aws:sqs:us-east-1:987989283142:xtdh-start.fifo"
+        "arn:aws:sqs:us-east-1:987989283142:wave-score-refresh-start.fifo"
       ],
       "Condition": {
         "StringEquals": {
@@ -66,8 +64,7 @@
           "sns:Protocol": "sqs",
           "sns:Endpoint": [
             "arn:aws:sqs:us-east-1:987989283142:over-rates-revocation-start.fifo",
-            "arn:aws:sqs:us-east-1:987989283142:wave-score-refresh-start.fifo",
-            "arn:aws:sqs:us-east-1:987989283142:xtdh-start.fifo"
+            "arn:aws:sqs:us-east-1:987989283142:wave-score-refresh-start.fifo"
           ]
         }
       }

@@ -52,9 +52,6 @@
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:waveDropMetricsRefreshLoop-prod-waveDropMetricsRefreshLoop-OOM",
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:waveLeaderboardSnapshotterLoop-prod-waveLeaderboardSnapshotterLoop-OOM",
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:waveScoreRefreshLoop-prod-waveScoreRefreshLoop-OOM",
-        "arn:aws:cloudwatch:us-east-1:987989283142:alarm:xTdhGrantsReviewerLoop-prod-xTdhGrantsReviewerLoop-OOM",
-        "arn:aws:cloudwatch:us-east-1:987989283142:alarm:xTdhLoop-prod-xTdhLoop-DeadLetters",
-        "arn:aws:cloudwatch:us-east-1:987989283142:alarm:xTdhLoop-prod-xTdhLoop-OOM",
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:claimsMediaArweaveUploader-prod-claimsMediaArweaveUploader-Failures"
       ],
       "Condition": {
