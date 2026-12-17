@@ -41,6 +41,11 @@ const SUBMISSION_CREATE = 0x0604;
 const VOTE = 0x0606;
 const LOOKBACK = 32;
 const MAX_CANDIDATES = 64;
+const MAX_FEED_RECORDS = 1024;
+// The alias query can include the same list twice. Keep it below the SQL budget.
+const DECISIONS_PER_QUERY = 64;
+
+type Creation = { id: string; time: number; decisionId: string };
 
 type Candidate = {
   entryId: string;
@@ -58,10 +63,12 @@ function requireView(ok: unknown): asserts ok {
 /** A creation committed in a canonical block. Ordinary votes also touch
  * Entry rows. An edit is never a fresh drop, even on a later block. */
 export function createdEntries(blocks: readonly ChainFeedBlock[]) {
-  const created = new Map<string, number>();
+  const created = new Map<string, Creation>();
+  let scanned = 0;
   const edits = new Set<string>();
   for (const block of blocks) {
-    requireView(block.complete === true);
+    scanned += block.records.length;
+    requireView(block.complete === true && scanned <= MAX_FEED_RECORDS);
     for (const row of block.records) {
       const id = row.keyFields?.entryId;
       requireView(word(id));
@@ -78,26 +85,62 @@ export function createdEntries(blocks: readonly ChainFeedBlock[]) {
         word(row.writer.txId)
       ) {
         const op = Number(row.writer.opType);
-        if (op === SUBMISSION_CREATE) {
-          requireView(!created.has(id) || created.get(id) === block.time);
-          created.set(id, block.time);
-        } else if (op === VOTE && !created.has(id)) {
-          // The feed records the last writer. A same-block vote can obscure
-          // creation. loadCandidate independently verifies the creation time.
+        // A vote may be the last writer in the creation block.
+        if (op === VOTE) {
           const ms = row.valueFields?.createdMs;
-          if (ms == null || Number(ms) === block.time)
-            created.set(id, block.time);
+          if (created.has(id) || (ms != null && Number(ms) !== block.time))
+            continue;
+        } else if (op !== SUBMISSION_CREATE) {
+          continue;
         }
+        const decisionId = row.valueFields?.decisionId;
+        requireView(word(decisionId));
+        const previous = created.get(id);
+        requireView(
+          !previous ||
+            (previous.time === block.time && previous.decisionId === decisionId)
+        );
+        created.set(id, { id, time: block.time, decisionId });
       }
     }
   }
   edits.forEach((id) => created.delete(id));
-  requireView(created.size <= MAX_CANDIDATES);
-  return Array.from(created.entries());
+  return Array.from(created.values());
+}
+
+// Scope the expensive entry and content reads to published Decisions of this
+// Wave. The feed is network-wide and can contain unrelated busy Waves.
+async function publishedDecisions(
+  creators: Creation[],
+  waveId: string,
+  ctx: RequestContext,
+  deadline: number
+) {
+  const decisions = Array.from(new Set(creators.map((c) => c.decisionId)));
+  const allowed = new Map<string, string>();
+  for (let i = 0; i < decisions.length; i += DECISIONS_PER_QUERY) {
+    requireView(Date.now() < deadline);
+    const aliases = await chainIdResolver.toSiteIds(
+      'competition',
+      decisions.slice(i, i + DECISIONS_PER_QUERY),
+      ctx
+    );
+    if (!aliases.size) continue;
+    const rows = await dbSupplier().execute<{ id: string }>(
+      `select id from ${COMPETITIONS_TABLE}
+       where wave_id=:waveId and lifecycle='PUBLISHED' and id in (:ids)`,
+      { waveId, ids: Array.from(aliases.values()) }
+    );
+    const ids = new Set(rows.map((row) => row.id));
+    aliases.forEach((id, decision) => {
+      if (ids.has(id)) allowed.set(decision, id);
+    });
+  }
+  return allowed;
 }
 
 async function loadCandidate(
-  [id, time]: [string, number],
+  { id, time, decisionId }: Creation,
   stamp: ChainReadStamp
 ) {
   const a = await gateway.read<Candidate & { status: string; origin: string }>(
@@ -115,7 +158,9 @@ async function loadCandidate(
   );
   const entry = a.data;
   requireView(
-    entry.entryId === id && word(entry.decisionId) && word(entry.author)
+    entry.entryId === id &&
+      entry.decisionId === decisionId &&
+      word(entry.author)
   );
   if (
     entry.status !== 'active' ||
@@ -300,24 +345,12 @@ export async function pendingEntries(
     await chainIdResolver.toChainIds('wave', [waveId], ctx)
   ).get(waveId);
   if (!word(chainWave)) return result;
-  const active = (
-    await batches(creators, (c) => loadCandidate(c, read), deadline)
+  const aliases = await publishedDecisions(creators, waveId, ctx, deadline);
+  const scoped = creators.filter((c) => aliases.has(c.decisionId));
+  requireView(scoped.length <= MAX_CANDIDATES);
+  const eligible = (
+    await batches(scoped, (c) => loadCandidate(c, read), deadline)
   ).filter((e): e is NonNullable<typeof e> => e !== null);
-  const aliases = await chainIdResolver.toSiteIds(
-    'competition',
-    active.map((e) => e.decisionId),
-    ctx
-  );
-  if (!aliases.size) return result;
-  const allowed = await dbSupplier().execute<{ id: string }>(
-    `select id from ${COMPETITIONS_TABLE}
-   where wave_id=:waveId and lifecycle='PUBLISHED' and id in (:ids)`,
-    { waveId, ids: Array.from(aliases.values()) }
-  );
-  const ids = new Set(allowed.map((c) => c.id));
-  const eligible = active.filter((e) =>
-    ids.has(aliases.get(e.decisionId) ?? '')
-  );
   if (!eligible.length) return result;
   const held = await mirror.heldEntries(eligible.map((e) => e.entryId));
   const cards = await batches(

@@ -7,6 +7,7 @@ import {
   mappedChanges
 } from '@/identity-chain-mirror/completed-ratings';
 import { isHelpBotCreditCategory } from '@/identity-chain-mirror/help-bot-credit-category';
+import { calculateLevel } from '@/profiles/profile-level';
 import { RATINGS_TABLE } from '@/constants';
 import { dbSupplier } from '@/sql-executor';
 import type { RepDirection } from './profile-rep-overview.db';
@@ -19,8 +20,8 @@ type Row = {
 };
 type Viewer = { authenticatedProfileId: string | null };
 type Pagination = { page: number; page_size: number };
-const fold = (name: string) => name.trim().toLowerCase();
-const key = (row: Row) => JSON.stringify([row.profile_id, fold(row.category)]);
+// The finalized ratings key uses utf8_bin. Keep category case on every read.
+const key = (row: Row) => JSON.stringify([row.profile_id, row.category]);
 function paginate<T>(rows: T[], { page, page_size }: Pagination) {
   const start = (page - 1) * page_size;
   return {
@@ -43,7 +44,7 @@ export class ProfileRatingDisplay {
       { profile_id: string; contribution: number; modified: number }
     >();
     for (const row of this.rows) {
-      if (category && fold(row.category) !== fold(category)) continue;
+      if (category && row.category !== category) continue;
       const old = grouped.get(row.profile_id);
       grouped.set(row.profile_id, {
         profile_id: row.profile_id,
@@ -94,7 +95,7 @@ export class ProfileRatingDisplay {
       }
     >();
     for (const row of this.rows) {
-      const name = fold(row.category);
+      const name = row.category;
       const group = groups.get(name) ?? {
         category: row.category,
         total_rep: 0,
@@ -170,10 +171,15 @@ export class ContributorScores {
       (!this.cic.has(profile.id) && !this.rep.has(profile.id))
     )
       return profile;
+    const rep = this.rep.get(profile.id) ?? profile.rep;
     return {
       ...profile,
       cic: this.cic.get(profile.id) ?? profile.cic,
-      rep: this.rep.get(profile.id) ?? profile.rep
+      rep,
+      level:
+        rep === profile.rep
+          ? profile.level
+          : calculateLevel({ tdh: profile.tdh, rep })
     };
   }
 }
@@ -215,7 +221,8 @@ export async function profileRatingDisplay(
     if (
       !state?.chain_id ||
       state.next_height === null ||
-      state.sync_phase !== null
+      state.sync_phase !== null ||
+      state.events_rebuild_height !== null
     )
       return null;
     const blocks = await completedRatingBlocks(
@@ -272,7 +279,8 @@ export async function profileRatingDisplay(
     if (
       after?.chain_id !== state.chain_id ||
       after.next_height !== state.next_height ||
-      after.sync_phase !== null
+      after.sync_phase !== null ||
+      after.events_rebuild_height !== null
     )
       return null;
     if (!updates.length) {

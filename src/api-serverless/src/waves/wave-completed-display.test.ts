@@ -1,3 +1,4 @@
+import { loggerContext } from '@/logger-context';
 import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import type { ApiProfileMin } from '@/api/generated/models/ApiProfileMin';
@@ -558,4 +559,123 @@ it('bounds gateway pages across both lanes and discards a partial feed', async (
   });
   expect(await displayDrops(mixed)).toBe(mixed);
   expect(read).toHaveBeenCalledTimes(16);
+});
+
+it('marks completed scores while preserving site order across a score inversion', async () => {
+  const next = { ...row, entry_id: 'second', chain_id: id('8'), rank: 6 };
+  const page = {
+    data: [row, next],
+    next_cursor: 'site-cursor',
+    has_more: true
+  } as unknown as ApiCompetitionLeaderboardPage;
+  read.mockResolvedValueOnce(active).mockResolvedValueOnce(
+    answer({
+      decisionId,
+      rows: [
+        { entryId: next.chain_id, total: '80', score: '75' },
+        ...board.rows
+      ]
+    })
+  );
+  await loggerContext.run({}, async () => {
+    const updated = await displayLeaderboard(page);
+    expect(loggerContext.get()?.waveDisplay).toBe('completed');
+    expect(updated).toMatchObject({
+      data: [
+        { entry_id: row.entry_id, rank: 5, rating: 3 },
+        { entry_id: next.entry_id, rank: 6, rating: 75 }
+      ],
+      next_cursor: 'site-cursor',
+      has_more: true
+    });
+  });
+});
+
+it.each([
+  { entryId: id('9') },
+  { status: 'inactive' },
+  { decisionId: 'invalid' },
+  { total: 'not-a-number' }
+])(
+  'rejects an invalid secondary entry for the entire feed %#',
+  async (change) => {
+    const other = { ...entry, chain_id: id('8') };
+    const data = [entry, other];
+    read
+      .mockResolvedValueOnce(active)
+      .mockResolvedValueOnce(answer(board))
+      .mockResolvedValueOnce(
+        answer({
+          ...active.data,
+          entryId: other.chain_id,
+          score: '4',
+          total: '8',
+          ...change
+        })
+      );
+    await loggerContext.run({}, async () => {
+      expect(await displayDrops(data)).toBe(data);
+      expect(loggerContext.get()?.waveDisplay).toBe('finalized');
+    });
+  }
+);
+
+it('rejects a mismatched first entry without using a second lookup', async () => {
+  const data = [entry];
+  read.mockResolvedValueOnce(answer({ ...active.data, entryId: id('1') }));
+  expect(await displayDrops(data)).toBe(data);
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it('rejects a board for a different Decision even with valid rows', async () => {
+  const data = [entry];
+  read
+    .mockResolvedValueOnce(active)
+    .mockResolvedValueOnce(answer({ ...board, decisionId: id('9') }));
+  expect(await displayDrops(data)).toBe(data);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('discards both lanes for incomplete poll totals', async () => {
+  const data = [entry, poll];
+  read.mockImplementation(async (path) => {
+    if (path.startsWith('/v1/entries/')) return active;
+    if (path.startsWith('/v1/decisions/')) return answer(board);
+    return answer({ ...result, tallies: [7] });
+  });
+  expect(await displayDrops(data)).toBe(data);
+});
+
+it('retains all site REP fields when the signed-in alias is unresolved', async () => {
+  const overview = {
+    authenticated_user_contribution: 4,
+    contributors: { page: 1, next: false, data: [] }
+  } as unknown as ApiWaveRepOverview;
+  jest.mocked(toChainIdsForOutput).mockResolvedValue(new Map([['w', waveId]]));
+  read.mockResolvedValue(answer([]));
+  await loggerContext.run({}, async () => {
+    expect(await displayRepOverview(overview, 'w', 'p', {}, 1)).toBe(overview);
+    expect(loggerContext.get()?.waveDisplay).toBe('finalized');
+  });
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('does not relabel a fallback on late gateway completion', async () => {
+  jest.useFakeTimers();
+  try {
+    await loggerContext.run({}, async () => {
+      const data = [poll];
+      read.mockImplementationOnce(async () => {
+        await new Promise<void>((resolve) => setTimeout(resolve, 1300));
+        return answer(result);
+      });
+      const pending = displayDrops(data);
+      await jest.advanceTimersByTimeAsync(1200);
+      expect(await pending).toBe(data);
+      await jest.advanceTimersByTimeAsync(101);
+      expect(loggerContext.get()?.waveDisplay).toBe('finalized');
+    });
+  } finally {
+    jest.useRealTimers();
+  }
 });

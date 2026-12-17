@@ -4911,6 +4911,44 @@ describe('completed display branch', () => {
       makeIdentity(6, { ...read, at: 'finalized' })
     ).rejects.toThrow();
   });
+  it('pins completed identity finality while allowing a head rollback', async () => {
+    const principalId = '0x' + '44'.repeat(32);
+    let current = { ...stamp(10, 'head'), headHeight: 10, finalizedHeight: 8 };
+    const { client } = setup((call) =>
+      path(call) === '/v1/status'
+        ? status(6)
+        : { status: 200, json: { read: current, data: { principalId } } }
+    );
+    const lookup = () => client.getCompletedIdentity(principalId, network);
+    await expect(lookup()).resolves.toEqual({ principalId });
+    expect(await client.getHead()).toMatchObject({
+      finalizedHeight: 8,
+      finalizedTime: null
+    });
+    current = { ...stamp(9, 'head'), headHeight: 9, finalizedHeight: 8 };
+    await expect(lookup()).resolves.toEqual({ principalId });
+    current = read;
+    await expect(lookup()).rejects.toMatchObject({ code: 'bad_answer' });
+  });
+
+  it('only pins the finalized height of a fully validated branch', async () => {
+    let data = { ...page, blocks: [{ ...block, complete: false }] };
+    const { client } = setup((call) =>
+      path(call) === '/v1/status'
+        ? status(5)
+        : { status: 200, json: { read, data, next: '7' } }
+    );
+    const lookup = () => client.getCompletedChanges(5, { network });
+    await expect(lookup()).rejects.toThrow();
+    expect((await client.getHead()).finalizedHeight).toBe(5);
+    data = page;
+    await expect(lookup()).resolves.toMatchObject({ head: [block] });
+    expect(await client.getHead()).toMatchObject({
+      finalizedHeight: 6,
+      finalizedTime: null
+    });
+  });
+
   it('discards a partial page', async () => {
     expect(
       (

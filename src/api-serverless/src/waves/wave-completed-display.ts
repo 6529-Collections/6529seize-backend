@@ -1,3 +1,4 @@
+import { loggerContext } from '@/logger-context';
 import type { ApiCompetitionEntryContext } from '@/api/generated/models/ApiCompetitionEntryContext';
 import type { ApiCompetitionEntryContextPage } from '@/api/generated/models/ApiCompetitionEntryContextPage';
 import type { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
@@ -40,6 +41,10 @@ function validStamp(s: ChainReadStamp, network: string): boolean {
  * If the head moves between constituent reads discard the whole overlay. */
 class DisplayRead {
   private stamp?: ChainReadStamp;
+  get hasRead(): boolean {
+    return this.stamp !== undefined;
+  }
+
   // Bound bulk pages and both mixed-feed lanes together. Fall back to the
   // entire original page on exhaustion rather than splicing partial scores.
   private pagesLeft = 16;
@@ -99,20 +104,29 @@ export async function displayOnly<T>(
   fallback: T,
   project: (r: DisplayRead) => Promise<T>
 ): Promise<T> {
-  const network = expectedChainNetwork();
-  if (!word(network) || !isWavesSwitchedOn()) return fallback;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let source: 'completed' | 'finalized' = 'finalized';
   try {
-    return await Promise.race([
-      project(new DisplayRead(network)),
-      new Promise<T>((resolve) => {
-        timer = setTimeout(() => resolve(fallback), 1200);
+    const network = expectedChainNetwork();
+    if (!word(network) || !isWavesSwitchedOn()) return fallback;
+    const reader = new DisplayRead(network);
+    const value = await Promise.race([
+      project(reader),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Wave display timeout')),
+          1200
+        );
       })
     ]);
+    if (reader.hasRead) source = 'completed';
+    return value;
   } catch {
     return fallback;
   } finally {
     clearTimeout(timer);
+    // Mark only the winning path. A late gateway response cannot change this.
+    loggerContext.setWaveDisplay(source);
   }
 }
 
@@ -123,32 +137,39 @@ type Score = { total: number; score: number };
 async function fillMissing<T>(
   ids: readonly string[],
   values: Map<string, T>,
-  read: (id: string) => Promise<T | null>
+  read: (id: string) => Promise<T>
 ) {
   const missing = Array.from(new Set(ids.filter((id) => !values.has(id))));
   for (let i = 0; i < missing.length; i += 2) {
     await Promise.all(
       missing.slice(i, i + 2).map(async (id) => {
-        const v = await read(id);
-        if (v !== null) values.set(id, v);
+        values.set(id, await read(id));
       })
     );
   }
   return values;
 }
-async function entryScore(
+async function activeDecisionEntry(
   r: DisplayRead,
   id: string,
   decision?: string | null
-): Promise<Score | null> {
+) {
   const live = await r.get('/v1/entries/' + id);
   if (
     live.entryId !== id ||
     live.status !== 'active' ||
     !word(live.decisionId) ||
-    (decision && decision !== live.decisionId)
+    (decision != null && decision !== live.decisionId)
   )
-    return null;
+    throw new Error('Unexpected Wave entry');
+  return live;
+}
+async function entryScore(
+  r: DisplayRead,
+  id: string,
+  decision?: string | null
+): Promise<Score> {
+  const live = await activeDecisionEntry(r, id, decision);
   const total = integer(live.total),
     score = integer(live.score);
   if (total === null || score === null) throw new Error('Invalid live entry');
@@ -169,21 +190,14 @@ async function board(
   id: string,
   decision?: string | null
 ): Promise<Map<string, Score>> {
-  const entry = await r.get('/v1/entries/' + id);
+  const entry = await activeDecisionEntry(r, id, decision);
   const values = new Map<string, Score>();
-  if (
-    entry.entryId !== id ||
-    entry.status !== 'active' ||
-    (decision && decision !== entry.decisionId) ||
-    !word(entry.decisionId)
-  )
-    return values;
   const page = await r.get(
     '/v1/decisions/' + entry.decisionId + '/leaderboard',
     { limit: 1024 }
   );
   if (page.decisionId !== entry.decisionId || !Array.isArray(page.rows))
-    return values;
+    throw new Error('Unexpected Wave board');
   for (const row of page.rows) {
     const total = integer(row.total),
       score = integer(row.score);
@@ -208,7 +222,7 @@ function pollDisplay(p: ApiDropPoll, current: RecordValue): ApiDropPoll {
     tallies?.length !== p.options.length ||
     p.options.some((o, i) => o.option_no !== i + 1)
   )
-    return p;
+    throw new Error('Inconsistent Wave poll totals');
   return { ...p, options: withChainTallies(p.options, tallies) };
 }
 
@@ -372,9 +386,7 @@ export function displayDropContext(
     )
       return context;
     const live = await entryScore(r, entry.chain_id!, competition.chain_id);
-    return live
-      ? { ...context, vote_summary: displaySummary(vote_summary, live) }
-      : context;
+    return { ...context, vote_summary: displaySummary(vote_summary, live) };
   });
 }
 

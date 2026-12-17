@@ -5369,5 +5369,11 @@ lists or timeouts preserve the existing response. A mixed feed shares a
 16-page gateway limit across bulk and individual lookups. Exhausting it
 discards the entire projection. Display routes send private, no-store
 responses so a replacement at the same height takes effect on refresh.
-Entry membership, final rank, winners, voter identities and settlement
-stay on the original path.
+Wave responses mark displayed totals with `X-6529-Display`. The value is
+`completed` after a successful projection or `finalized` when the site response
+is used. A response with separate projections from both sources uses `mixed`.
+Competition leaderboards return `X-6529-Leaderboard-Order: finalized`.
+Rank, page membership and the cursor follow the site's authorized query
+even when a completed score crosses another score. Clients should keep the
+returned order when paging. Winners, voter identities and settlement remain
+unchanged.
