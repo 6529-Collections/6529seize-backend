@@ -292,40 +292,6 @@
       "default_dependencies": []
     },
     {
-      "name": "externalCollectionLiveTailingLoop",
-      "allowed_environments": [
-        "staging",
-        "prod"
-      ],
-      "deploy_adapter": "serverless",
-      "aws_region": {
-        "staging": "eu-west-1",
-        "prod": "us-east-1"
-      },
-      "verification_targets": [
-        "externalCollectionLiveTailingLoop"
-      ],
-      "validation_profile": "lambda-version",
-      "default_dependencies": []
-    },
-    {
-      "name": "externalCollectionSnapshottingLoop",
-      "allowed_environments": [
-        "staging",
-        "prod"
-      ],
-      "deploy_adapter": "serverless",
-      "aws_region": {
-        "staging": "eu-west-1",
-        "prod": "us-east-1"
-      },
-      "verification_targets": [
-        "externalCollectionSnapshottingLoop"
-      ],
-      "validation_profile": "lambda-version",
-      "default_dependencies": []
-    },
-    {
       "name": "helpBotReplyLoop",
       "allowed_environments": [
         "staging",

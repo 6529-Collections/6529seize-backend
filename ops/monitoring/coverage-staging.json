@@ -192,30 +192,6 @@
       ]
     },
     {
-      "service": "externalCollectionLiveTailingLoop",
-      "region": "eu-west-1",
-      "functions": [
-        "externalCollectionLiveTailingLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
-      "service": "externalCollectionSnapshottingLoop",
-      "region": "eu-west-1",
-      "functions": [
-        "externalCollectionSnapshottingLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "helpBotReplyLoop",
       "region": "eu-west-1",
       "functions": [
