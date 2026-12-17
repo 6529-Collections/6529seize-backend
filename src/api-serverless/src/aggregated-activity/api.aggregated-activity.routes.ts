@@ -1,30 +1,18 @@
-import { Request, Response } from 'express';
+import { Request } from 'express';
 import * as Joi from 'joi';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
-import type { ApiWalletAggregatedActivity } from '@/api/generated/models/ApiWalletAggregatedActivity';
-import type { ApiWalletAggregatedActivityMemes } from '@/api/generated/models/ApiWalletAggregatedActivityMemes';
 import { asyncRouter } from '../async.router';
 
 import { enums } from '../../../enums';
-import { NotFoundException } from '../../../exceptions';
 import {
   resolveSortDirection,
   returnCSVResult,
   returnPaginatedResult
 } from '../api-helpers';
-import { ApiResponse } from '../api-response';
-import { ApiAggregatedActivity } from '../generated/models/ApiAggregatedActivity';
-import { ApiAggregatedActivityMemes } from '../generated/models/ApiAggregatedActivityMemes';
 import { DEFAULT_PAGE_SIZE } from '../page-request';
 import { cacheRequest } from '../request-cache';
 import { MetricsCollector, MetricsContent } from '../tdh/api.tdh.db';
-import {
-  fetchAggregatedActivity,
-  fetchAggregatedActivityForConsolidationKey,
-  fetchAggregatedActivityForWallet,
-  fetchMemesAggregatedActivityForConsolidationKey,
-  fetchMemesAggregatedActivityForWallet
-} from './api.aggregated-activity.db';
+import { fetchAggregatedActivity } from './api.aggregated-activity.db';
 
 const router = asyncRouter();
 
@@ -124,110 +112,5 @@ router.get(
         return returnPaginatedResult(result, req, res);
       }
     });
-  }
-);
-
-router.get(
-  '/consolidation/:consolidation_key',
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiAggregatedActivity>>
-  ) {
-    const consolidationKey = req.params.consolidation_key;
-
-    const result =
-      await fetchAggregatedActivityForConsolidationKey(consolidationKey);
-    if (result) {
-      return res.json(result);
-    }
-    throw new NotFoundException(
-      `Consolidated Aggregated activity for ${consolidationKey} not found`
-    );
-  }
-);
-
-router.get(
-  '/consolidation/:consolidation_key/memes',
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiAggregatedActivityMemes[]>>
-  ) {
-    const consolidationKey = req.params.consolidation_key;
-    const result =
-      await fetchMemesAggregatedActivityForConsolidationKey(consolidationKey);
-    if (result) {
-      return res.json(result);
-    }
-    throw new NotFoundException(
-      `Consolidated Memes Aggregated activity for ${consolidationKey} not found`
-    );
-  }
-);
-
-router.get(
-  '/wallet/:wallet',
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        wallet: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiWalletAggregatedActivity>>
-  ) {
-    const wallet = req.params.wallet;
-
-    const result = await fetchAggregatedActivityForWallet(wallet);
-    if (result) {
-      return res.json(result);
-    }
-    throw new NotFoundException(
-      `Wallet Aggregated activity for ${wallet} not found`
-    );
-  }
-);
-
-router.get(
-  '/wallet/:wallet/memes',
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        wallet: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiWalletAggregatedActivityMemes[]>>
-  ) {
-    const wallet = req.params.wallet;
-
-    const result = await fetchMemesAggregatedActivityForWallet(wallet);
-    if (result) {
-      return res.json(result);
-    }
-    throw new NotFoundException(
-      `Wallet Memes Aggregated activity for ${wallet} not found`
-    );
   }
 );
