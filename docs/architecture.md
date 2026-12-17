@@ -280,6 +280,45 @@ interactive-art submission model without fetching arbitrary source content on
 the server. The template applies attribute escaping before every media branch;
 its separate URL guard also protects local previews, which do not use this API.
 
+## Drop media IPFS pins
+
+Authenticated `POST /drop-media/ipfs-pin` pins the published file of the
+caller's own, ready drop-media upload to IPFS and returns
+`{ ipfs_url, cid, sha256, size_bytes, mime_type }`. The request names the upload
+by its public URL, which must be an https URL on an accepted media origin with no
+query or fragment. An unknown upload and another profile's upload both get 403;
+an upload that is not `READY` gets 400. The service then reads the stored
+`public_url` from the media CDN, never the caller's spelling of it, with no
+redirect followed, a 15 second limit and at most 50,000,000 bytes (413 above
+that), which sits under the IPFS node's 50 MiB add limit. A partial response,
+interrupted read or declared size mismatch returns 502 before the pin request.
+After an interrupted pin response, retry with the same ready media URL. The
+service recomputes and checks the CID again.
+
+The address is a CIDv1 under one fixed import profile: sha2-256, raw leaves,
+262,144-byte chunks and the balanced UnixFS layout with at most 174 links per
+node. A file of at most one chunk is a raw block (`bafkrei...`), a larger one a
+dag-pb root (`bafybei...`). `src/decentralized-media/ipfs-fixed-profile-cid.ts`
+computes it from the bytes, and the uploader adds the file on its own (the
+configured `IPFS_API_UPLOAD_PATH` without `wrap-with-directory`, with
+`cid-version=1`, `raw-leaves=true` and `chunker=size-262144`). The API answers
+502 `DROP_MEDIA_IPFS_PIN_ADDRESS_MISMATCH` when the node's CID differs from the
+computed one, so a node set up with other import defaults cannot hand out an
+address that the bytes do not reproduce. The first consumer is the 6529 Stream
+create page: the Stream contracts accept an `ipfs://` location only in this form.
+
+The endpoint adds no upload path. The file's type allowlist, size budget and
+image sanitizing are those of the drop-media upload flow, and the pin holds
+whatever that flow published: a chat upload after privacy stripping, a
+`decision_entry` upload with the artist's original bytes. IPFS pins are
+permanent. A pin is not counted against the upload budget again: it re-reads one
+budgeted upload, and pinning the same file again returns the same address. The
+API rate limiter and the IPFS node's own add limit bound repeated calls. The
+read and the add run inside one API request, so a file near the size limit can
+run into the API's request timeout; retrying is safe. This endpoint writes
+nothing to Arweave. No new service, database schema, or migration is required;
+deploy `api`.
+
 ## Profile picture uploads
 
 Authenticated `POST /profiles/pfp/ipfs` accepts one multipart `pfp` file of at
@@ -5226,3 +5265,55 @@ environment's database that the mirror is current. Its
 close to the gateway's finalized height (`/v1/status`), and an `updated_at`
 (ms) from the last few minutes. `identity_chain_wallets` and
 `identity_chain_principals` have rows.
+
+### Completed 6529 Network profile reads
+
+For identities on the 6529 Network, public identity detail responses copy
+REP, NIC and level from the mapped principal's uncached head read. The shared
+identity fetcher retains its authoritative semantics. Profile ratings start
+at the ratings mirror cursor and history starts at the independent event
+ledger cursor. The API reads the gateway feed with the mirror network id
+and validates the finalized boundary, every subsequent parent link and the
+head marker. It replaces each changed rating key before sorting and paging.
+A zero removes the rating. Missing pages, changed cursors and unavailable
+gateway reads leave the finalized view intact. A fresh request reconstructs
+the branch, including after a same-height replacement. No provisional row
+is written to the database or published as a notification.
+
+Rating detail reads can project up to 10,000 feed records. Only a change
+for the requested profile, direction and matter requires reading the base
+positions. Outgoing REP supports up to 25,000 nonzero positions across
+all categories. Other directions and matters support up to 10,000.
+One extra row triggers the same finalized fallback as an incomplete
+branch. No partial list contributes to scores or badges. These limits
+do not cap the durable event history.
+
+Profile logs preserve visibility filters and pagination across the finalized
+event ledger and the request-local suffix. Ratings and identity details expose
+`X-6529-Display: completed` when the canonical read succeeds, or
+`X-6529-Display: finalized` when serving the existing fallback. The header
+describes the displayed scores or events only. Available credit and permissions
+remain authoritative on both paths.
+
+Before a native identity has a site mapping, `GET /identities/{identity_key}/completed`
+accepts its principal, handle or bound wallet. The response contains public
+scores, a history principal and a canonical read stamp only. Clients must
+discard it on failure, replacement or site resolution. Imported identities,
+held or merged principals and existing site bindings are excluded. This
+uncached lookup never grants access, resolves a session or writes a profile.
+
+Waves uses its own switch and expected network. After the existing site
+visibility checks, Wave REP, poll and competition responses can read
+completed totals at one root per projection. Inconsistent reads, oversized
+lists or timeouts preserve the existing response. A mixed feed shares a
+16-page gateway limit across bulk and individual lookups. Exhausting it
+discards the entire projection. Display routes send private, no-store
+responses so a replacement at the same height takes effect on refresh.
+Wave responses mark displayed totals with `X-6529-Display`. The value is
+`completed` after a successful projection or `finalized` when the site response
+is used. A response with separate projections from both sources uses `mixed`.
+Competition leaderboards return `X-6529-Leaderboard-Order: finalized`.
+Rank, page membership and the cursor follow the site's authorized query
+even when a completed score crosses another score. Clients should keep the
+returned order when paging. Winners, voter identities and settlement remain
+unchanged.

@@ -106,6 +106,8 @@ import { ApiCompetitionOutcomePage } from '@/api/generated/models/ApiCompetition
 import { ApiCompetitionPage } from '@/api/generated/models/ApiCompetitionPage';
 import { ApiCompetitionPausePage } from '@/api/generated/models/ApiCompetitionPausePage';
 import { ApiCompetitionVoterPage } from '@/api/generated/models/ApiCompetitionVoterPage';
+import { ApiCompletedIdentity } from '@/api/generated/models/ApiCompletedIdentity';
+import { ApiCompletedWave } from '@/api/generated/models/ApiCompletedWave';
 import { ApiCompleteMultipartUploadRequest } from '@/api/generated/models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadResponse } from '@/api/generated/models/ApiCompleteMultipartUploadResponse';
 import { ApiConsolidationsForWalletResponse } from '@/api/generated/models/ApiConsolidationsForWalletResponse';
@@ -157,6 +159,8 @@ import { ApiDropForgePreparation } from '@/api/generated/models/ApiDropForgePrep
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { ApiDropForgeSettings } from '@/api/generated/models/ApiDropForgeSettings';
 import { ApiDropForgeSettingsRequest } from '@/api/generated/models/ApiDropForgeSettingsRequest';
+import { ApiDropMediaIpfsPinRequest } from '@/api/generated/models/ApiDropMediaIpfsPinRequest';
+import { ApiDropMediaIpfsPinResponse } from '@/api/generated/models/ApiDropMediaIpfsPinResponse';
 import { ApiDropMetadataV2 } from '@/api/generated/models/ApiDropMetadataV2';
 import { ApiDropPartV2 } from '@/api/generated/models/ApiDropPartV2';
 import { ApiDropPollsPage } from '@/api/generated/models/ApiDropPollsPage';
@@ -393,6 +397,7 @@ import { ApiWaveOutcomeDistributionItemsPage } from '@/api/generated/models/ApiW
 import { ApiWaveOutcomesPage } from '@/api/generated/models/ApiWaveOutcomesPage';
 import { ApiWaveOverview } from '@/api/generated/models/ApiWaveOverview';
 import { ApiWaveOverviewPage } from '@/api/generated/models/ApiWaveOverviewPage';
+import { ApiWavePendingEntries } from '@/api/generated/models/ApiWavePendingEntries';
 import { ApiWaveRepCategoriesPage } from '@/api/generated/models/ApiWaveRepCategoriesPage';
 import { ApiWaveRepContributorsPage } from '@/api/generated/models/ApiWaveRepContributorsPage';
 import { ApiWaveRepOverview } from '@/api/generated/models/ApiWaveRepOverview';
@@ -2271,6 +2276,20 @@ export type RecoverDropForgeLaunchRequest = Request<
   Record<string, never>
 >;
 
+export type PinDropMediaToIpfsPathParams = Record<string, never>;
+
+export type PinDropMediaToIpfsQuery = Record<string, never>;
+
+export type PinDropMediaToIpfsResponse = ApiDropMediaIpfsPinResponse;
+
+export type PinDropMediaToIpfsRequest = Request<
+  PinDropMediaToIpfsPathParams,
+  ApiResponse<PinDropMediaToIpfsResponse>,
+  ApiDropMediaIpfsPinRequest,
+  PinDropMediaToIpfsQuery,
+  Record<string, never>
+>;
+
 export type CreateMultipartDropMediaUrlPathParams = Record<string, never>;
 
 export type CreateMultipartDropMediaUrlQuery = Record<string, never>;
@@ -3684,6 +3703,22 @@ export type GetIdentityByKeyRequest = Request<
   ApiResponse<GetIdentityByKeyResponse>,
   never,
   GetIdentityByKeyQuery,
+  Record<string, never>
+>;
+
+export interface GetCompletedIdentityPathParams {
+  "identity_key": string;
+}
+
+export type GetCompletedIdentityQuery = Record<string, never>;
+
+export type GetCompletedIdentityResponse = ApiCompletedIdentity;
+
+export type GetCompletedIdentityRequest = Request<
+  GetCompletedIdentityPathParams,
+  ApiResponse<GetCompletedIdentityResponse>,
+  never,
+  GetCompletedIdentityQuery,
   Record<string, never>
 >;
 
@@ -6221,6 +6256,22 @@ export type GetWaveCompetitionDropsV2Request = Request<
   Record<string, never>
 >;
 
+export interface GetCompletedWaveV2PathParams {
+  "id": string;
+}
+
+export type GetCompletedWaveV2Query = Record<string, never>;
+
+export type GetCompletedWaveV2Response = ApiCompletedWave;
+
+export type GetCompletedWaveV2Request = Request<
+  GetCompletedWaveV2PathParams,
+  ApiResponse<GetCompletedWaveV2Response>,
+  never,
+  GetCompletedWaveV2Query,
+  Record<string, never>
+>;
+
 export interface ListWaveCurationDropsV2PathParams {
   "id": string;
   "curation_id": string;
@@ -6358,6 +6409,22 @@ export type DeleteWaveMetadataRequest = Request<
   ApiResponse<DeleteWaveMetadataResponse>,
   never,
   DeleteWaveMetadataQuery,
+  Record<string, never>
+>;
+
+export interface GetWavePendingEntriesV2PathParams {
+  "id": string;
+}
+
+export type GetWavePendingEntriesV2Query = Record<string, never>;
+
+export type GetWavePendingEntriesV2Response = ApiWavePendingEntries;
+
+export type GetWavePendingEntriesV2Request = Request<
+  GetWavePendingEntriesV2PathParams,
+  ApiResponse<GetWavePendingEntriesV2Response>,
+  never,
+  GetWavePendingEntriesV2Query,
   Record<string, never>
 >;
 
