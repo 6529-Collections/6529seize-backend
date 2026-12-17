@@ -1,17 +1,37 @@
+import { Response } from 'express';
 import * as Joi from 'joi';
 import { getAuthenticatedWalletOrNull } from '@/api/auth/auth';
+import type { ApiMintingClaimsPhaseTotalItem } from '@/api/generated/models/ApiMintingClaimsPhaseTotalItem';
 import type { MintingClaimsPageResponse } from '@/api/generated/models/MintingClaimsPageResponse';
+import type { MintingClaimsProofsResponse } from '@/api/generated/models/MintingClaimsProofsResponse';
+import type { MintingClaimsRootItem } from '@/api/generated/models/MintingClaimsRootItem';
 import {
   GetMintingClaimActionTypesRequest,
   GetMintingClaimActionTypesResponse,
   GetMintingClaimActionsRequest,
   GetMintingClaimActionsResponse,
+  GetMintingClaimByIdRequest,
+  GetMintingClaimByIdResponse,
+  GetMintingClaimsAirdropsRequest,
+  GetMintingClaimsAirdropsResponse,
+  GetMintingClaimsAllowlistsRequest,
+  GetMintingClaimsAllowlistsResponse,
+  GetMintingClaimsProofsRequest,
+  GetMintingClaimsProofsResponse,
   GetMintingClaimsRequest,
-  GetMintingClaimsResponse
+  GetMintingClaimsResponse,
+  GetMintingClaimsRootsRequest,
+  GetMintingClaimsRootsResponse
 } from '@/api/generated/routes/operations';
 import {
+  doesMintingMerkleRootExistForCard,
+  fetchMintingAirdrops,
+  fetchMintingAllowlists,
+  fetchMintingClaimByClaimId,
   fetchMintingClaimsPage,
-  fetchMintingClaimsTotalCount
+  fetchMintingClaimsTotalCount,
+  fetchMintingMerkleProofs,
+  fetchMintingMerkleRoots
 } from '@/api/minting-claims/api.minting-claims.db';
 import { rowToMintingClaim } from '@/api/minting-claims/api.minting-claims.mappers';
 import {
@@ -26,12 +46,16 @@ import {
 } from '@/api/minting-claims/minting-claim-actions.route-helpers';
 import { isDistributionAdmin } from '@/api/minting-claims/minting-claims-access';
 import {
+  ContractCardParamsSchema,
   ContractClaimParamsSchema,
-  ContractOnlyParamsSchema
+  ContractOnlyParamsSchema,
+  ProofsPathParamsSchema
 } from '@/api/minting-claims/minting-claims.validation';
+import { sendJsonError } from '@/api/raw-route-answers';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { findDropForgePolicy } from '@/drop-forge/drop-forge.policy';
 import { ForbiddenException } from '@/exceptions';
+import { numbers } from '@/numbers';
 import { equalIgnoreCase } from '@/strings';
 import { Timer } from '@/time';
 
@@ -137,4 +161,131 @@ export async function handleGetMintingClaimActions(
   );
 
   return response;
+}
+
+export async function handleGetMintingClaimsRoots(
+  req: GetMintingClaimsRootsRequest,
+  res: Response<GetMintingClaimsRootsResponse>
+): Promise<void> {
+  const params = getValidatedByJoiOrThrow(req.params, ContractCardParamsSchema);
+  const cardId = numbers.parseIntOrNull(params.card_id);
+  if (cardId === null || cardId < 0) {
+    sendJsonError(res, 400, 'card_id must be a non-negative integer');
+    return;
+  }
+
+  const rows = await fetchMintingMerkleRoots(cardId, params.contract);
+  const response: MintingClaimsRootItem[] = rows.map((row) => ({
+    phase: row.phase,
+    merkle_root: row.merkle_root,
+    addresses_count: row.addresses_count ?? 0,
+    total_spots: row.total_spots ?? 0
+  }));
+
+  res.json(response);
+}
+
+export async function handleGetMintingClaimsAirdrops(
+  req: GetMintingClaimsAirdropsRequest,
+  res: Response<GetMintingClaimsAirdropsResponse>
+): Promise<void> {
+  const params = getValidatedByJoiOrThrow(req.params, ContractCardParamsSchema);
+  const cardId = numbers.parseIntOrNull(params.card_id);
+  if (cardId === null || cardId < 0) {
+    sendJsonError(res, 400, 'card_id must be a non-negative integer');
+    return;
+  }
+
+  const rows = await fetchMintingAirdrops(cardId, params.contract);
+  const response: ApiMintingClaimsPhaseTotalItem[] = rows.map((row) => ({
+    phase: row.phase,
+    addresses: row.addresses ?? 0,
+    total: row.total ?? 0
+  }));
+
+  res.json(response);
+}
+
+export async function handleGetMintingClaimsAllowlists(
+  req: GetMintingClaimsAllowlistsRequest,
+  res: Response<GetMintingClaimsAllowlistsResponse>
+): Promise<void> {
+  const params = getValidatedByJoiOrThrow(req.params, ContractCardParamsSchema);
+  const cardId = numbers.parseIntOrNull(params.card_id);
+  if (cardId === null || cardId < 0) {
+    sendJsonError(res, 400, 'card_id must be a non-negative integer');
+    return;
+  }
+
+  const rows = await fetchMintingAllowlists(cardId, params.contract);
+  const response: ApiMintingClaimsPhaseTotalItem[] = rows.map((row) => ({
+    phase: row.phase,
+    addresses: row.addresses ?? 0,
+    total: row.total ?? 0
+  }));
+
+  res.json(response);
+}
+
+export async function handleGetMintingClaimById(
+  req: GetMintingClaimByIdRequest,
+  res: Response<GetMintingClaimByIdResponse>
+): Promise<void> {
+  if (!isDistributionAdmin(req)) {
+    throw new ForbiddenException(
+      'Only distribution admins can access minting claims'
+    );
+  }
+
+  const params = getValidatedByJoiOrThrow(
+    req.params,
+    ContractClaimParamsSchema
+  );
+  const claimId = Number.parseInt(params.claim_id, 10);
+
+  const row = await fetchMintingClaimByClaimId(params.contract, claimId);
+  if (row) {
+    res.json(rowToMintingClaim(row));
+    return;
+  }
+
+  sendJsonError(res, 404, 'Claim not found');
+}
+
+export async function handleGetMintingClaimsProofs(
+  req: GetMintingClaimsProofsRequest,
+  res: Response<GetMintingClaimsProofsResponse>
+): Promise<void> {
+  const params = getValidatedByJoiOrThrow(req.params, ProofsPathParamsSchema);
+  const cardId = numbers.parseIntOrNull(params.card_id);
+  if (cardId === null || cardId < 0) {
+    sendJsonError(res, 400, 'card_id must be a non-negative integer');
+    return;
+  }
+
+  const merkleRoot = params.merkle_root;
+  const rootExists = await doesMintingMerkleRootExistForCard(
+    cardId,
+    params.contract,
+    merkleRoot
+  );
+
+  if (!rootExists) {
+    sendJsonError(
+      res,
+      404,
+      'No merkle root found for the given contract, card_id and merkle_root'
+    );
+    return;
+  }
+
+  const proofs = await fetchMintingMerkleProofs(merkleRoot, params.address);
+  const response: MintingClaimsProofsResponse = {
+    proofs: (proofs ?? []).map((proof) => ({
+      merkle_proof: proof.merkleProof,
+      value: proof.value
+    }))
+  };
+
+  res.json(response);
 }

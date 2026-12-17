@@ -1,0 +1,102 @@
+{
+  "description": "Wave 4 quiet batch Q2, signed in as nativeqa0929: GET /api/waves/{id}/undiscovered-drop on rank, approve and chat waves, an unknown wave and bad offsets, plus two NextGen reads with a token. GETs only: nothing is voted, skipped or marked read. The answer depends on what nativeqa0929 may vote on. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "undiscovered drop: rank wave",
+      "path": "/api/waves/a28b3ec4-7193-4b89-be41-fb7036af1563/undiscovered-drop",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: rank wave, skip 1",
+      "path": "/api/waves/a28b3ec4-7193-4b89-be41-fb7036af1563/undiscovered-drop?skip=1",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: rank wave, skip 50",
+      "path": "/api/waves/a28b3ec4-7193-4b89-be41-fb7036af1563/undiscovered-drop?skip=50",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: rank wave, trailing slash",
+      "path": "/api/waves/a28b3ec4-7193-4b89-be41-fb7036af1563/undiscovered-drop/",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: another rank wave",
+      "path": "/api/waves/fd3bea71-a542-4c38-a4a3-0f446e75adcf/undiscovered-drop",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: approve wave",
+      "path": "/api/waves/60e70c86-45b8-40c2-b13b-c6477670f89f/undiscovered-drop",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: chat wave",
+      "path": "/api/waves/a2fec189-8de6-4252-bec2-dc54b84e9f02/undiscovered-drop",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: unknown wave",
+      "path": "/api/waves/00000000-0000-0000-0000-000000000000/undiscovered-drop",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: skip -1",
+      "path": "/api/waves/a28b3ec4-7193-4b89-be41-fb7036af1563/undiscovered-drop?skip=-1",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "undiscovered drop: skip not a number",
+      "path": "/api/waves/a28b3ec4-7193-4b89-be41-fb7036af1563/undiscovered-drop?skip=bad",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "nextgen token, signed in",
+      "path": "/api/nextgen/tokens/10000000315",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    },
+    {
+      "name": "nextgen collection, signed in",
+      "path": "/api/nextgen/collections/1",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q2-signed-in"
+      }
+    }
+  ]
+}

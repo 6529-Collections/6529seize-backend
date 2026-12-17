@@ -19,10 +19,7 @@ import { getPage, getPageSize } from '@/api/api-helpers';
 import { asyncRouter } from '@/api/async.router';
 import { getWalletOrThrow, needsAuthenticatedUser } from '@/api/auth/auth';
 import { populateDistribution } from '@/api/distributions/api.distributions.service';
-import { ApiUpcomingMemeSubscriptionStatus } from '@/api/generated/models/ApiUpcomingMemeSubscriptionStatus';
-import { NFTFinalSubscription } from '@/api/generated/models/NFTFinalSubscription';
 import { NFTSubscription } from '@/api/generated/models/NFTSubscription';
-import { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 import { RedeemedSubscription } from '@/api/generated/models/RedeemedSubscription';
 import { SubscriptionDetails } from '@/api/generated/models/SubscriptionDetails';
 import { SubscriptionTopUp } from '@/api/generated/models/SubscriptionTopUp';
@@ -57,13 +54,10 @@ import {
 import {
   fetchConsolidationAddresses,
   fetchDetailsForConsolidationKey,
-  fetchFinalSubscription,
-  fetchFinalSubscriptionsByPhase,
   fetchLogsForConsolidationKey,
   fetchRedeemedSubscriptionsForConsolidationKey,
   fetchTopUpsForConsolidationKey,
-  fetchUpcomingMemeSubscriptions,
-  fetchUpcomingMemeSubscriptionStatusForConsolidationKey
+  fetchUpcomingMemeSubscriptions
 } from '@/api/subscriptions/api.subscriptions.db';
 import { SIGNED_RECORDS_HEADER } from '@/signed-records/record-event';
 import { isPrincipalId } from '@/subscriptions-identity/identity/identity-directory';
@@ -134,25 +128,6 @@ async function invalidateSubscriptionCache(consolidationKey: string) {
 const router = asyncRouter();
 
 export default router;
-
-function normalizeFinalSubscriptionPhaseName(phaseName: string): string {
-  const trimmedPhaseName = phaseName.trim();
-  const compactPhaseName = trimmedPhaseName.toLowerCase().replace(/\s+/g, '');
-
-  switch (compactPhaseName) {
-    case 'phase0':
-      return 'Phase 0';
-    case 'phase1':
-      return 'Phase 1';
-    case 'phase2':
-      return 'Phase 2';
-    case 'public':
-    case 'publicphase':
-      return 'Public';
-    default:
-      return trimmedPhaseName;
-  }
-}
 
 router.get(
   `/consolidation/details/:consolidation_key`,
@@ -375,35 +350,6 @@ router.get(
   }
 );
 
-router.get(
-  `/consolidation/upcoming-memes/:meme_id/:consolidation_key`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        meme_id: string;
-        consolidation_key: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiUpcomingMemeSubscriptionStatus | string>
-  ) {
-    const memeId = numbers.parseIntOrNull(req.params.meme_id);
-    if (memeId === null || memeId < 1) {
-      return res.status(400).send('Invalid meme ID');
-    }
-
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    const result = await fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
-      consolidationKey,
-      memeId
-    );
-    return res.json(result);
-  }
-);
-
 router.post(
   `/:consolidation_key/subscription`,
   needsAuthenticatedUser(),
@@ -598,74 +544,6 @@ router.get(
         ens: ensAirdrop[0]?.display ?? ''
       }
     });
-  }
-);
-
-router.get(
-  `/final/:contract/:token_id/phases/:phase_name`,
-  async function (
-    req: Request<
-      {
-        contract: string;
-        token_id: string;
-        phase_name: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<PhaseAirdrop[] | string>
-  ) {
-    const contract = req.params.contract;
-    const tokenId = numbers.parseIntOrNull(req.params.token_id);
-    if (tokenId === null) {
-      return res.status(400).send('Invalid token ID');
-    }
-
-    const phaseName = normalizeFinalSubscriptionPhaseName(
-      req.params.phase_name
-    );
-    const results = await fetchFinalSubscriptionsByPhase(
-      contract,
-      tokenId,
-      phaseName
-    );
-    return res.json(results);
-  }
-);
-
-router.get(
-  `/consolidation/final/:consolidation_key/:contract/:token_id`,
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-        contract: string;
-        token_id: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<NFTFinalSubscription | string>
-  ) {
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    const contract = req.params.contract;
-    const tokenId = numbers.parseIntOrNull(req.params.token_id);
-    if (tokenId === null) {
-      return res.status(400).send('Invalid token ID');
-    }
-
-    const result = await fetchFinalSubscription(
-      consolidationKey,
-      contract,
-      tokenId
-    );
-    if (result) {
-      return res.json(result);
-    } else {
-      return res.status(404).send('Not found');
-    }
   }
 );
 

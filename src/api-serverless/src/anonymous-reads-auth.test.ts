@@ -20,6 +20,7 @@ const ANONYMOUS_READS = [
   'getProxiesReceived',
   'getProxiesGranted',
   'getProfileCicStatement',
+  'getProfileCicStatements',
   'getProfileWave',
   'getProfileCollected'
 ];
