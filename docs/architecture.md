@@ -747,9 +747,7 @@ flowchart TD
     NftHistoryLoop ~~~ DelegationsLoop["delegationsLoop"]
     DelegationsLoop ~~~ NextgenContractLoop["nextgenContractLoop"]
     NextgenContractLoop ~~~ NextgenMetadataLoop["nextgenMetadataLoop"]
-    NextgenMetadataLoop ~~~ ExternalSnapshotLoop["externalCollectionSnapshottingLoop"]
-    ExternalSnapshotLoop ~~~ ExternalLiveTailLoop["externalCollectionLiveTailingLoop"]
-    ExternalLiveTailLoop ~~~ TransactionsProcessingLoop["transactionsProcessingLoop"]
+    NextgenMetadataLoop ~~~ TransactionsProcessingLoop["transactionsProcessingLoop"]
     TransactionsProcessingLoop ~~~ TdhLoop["tdhLoop"]
     TdhLoop ~~~ TdhHistoryLoop["tdhHistoryLoop"]
     TdhHistoryLoop ~~~ OwnersBalancesLoop["ownersBalancesLoop"]
@@ -844,8 +842,6 @@ flowchart TD
 | `delegationsLoop`                        | Sync delegation.cash and consolidation data.                                                                                                                        |
 | `nextgenContractLoop`                    | Index NextGen contract events.                                                                                                                                      |
 | `nextgenMetadataLoop`                    | Refresh NextGen metadata.                                                                                                                                           |
-| `externalCollectionSnapshottingLoop`     | Snapshot external collection ownership.                                                                                                                             |
-| `externalCollectionLiveTailingLoop`      | Live-tail external collection transfers.                                                                                                                            |
 | `transactionsProcessingLoop`             | Normalize raw transactions into processed state.                                                                                                                    |
 | `tdhLoop`                                | Calculate wallet, consolidated and per-NFT TDH before guarded Arweave CSV exports; announce completion after identities sync.                                       |
 | `tdhHistoryLoop`                         | Write historical TDH snapshots.                                                                                                                                     |
@@ -1846,8 +1842,8 @@ the existing persistence behavior. Refresh stops after 500 unavailable lookups
 per invocation to bound retry-exclusion query size during an outage. Discovery and other ENS callers keep their
 existing lookup contract.
 
-`NFT_INDEXER_RPC` remains the independently configured external-indexing/NFT-link
-capacity boundary. The unused API-root AWS Managed Blockchain `/rpc` proxy,
+`NFT_INDEXER_RPC` remains the independently configured NFT-link capacity
+boundary (the external collection indexers that also used it are removed). The unused API-root AWS Managed Blockchain `/rpc` proxy,
 including `/rpc/test` and all sub-paths, has been removed; requests fall through
 to the normal 404 response. The separate `rpc1.6529.io` endpoint, still used for
 app-wallet fallback and mainnet tracing, is not deployed from this repository
@@ -3410,10 +3406,38 @@ reviewed pending grants. Their code and deploy catalog entries are gone. Their
 stacks (`xTdhLoop-{env}`, `xTdhGrantsReviewerLoop-{env}`, which also hold
 `xtdh-start.fifo` and `xtdh-dead-letter.fifo`) are deleted by hand in each
 environment once the removal reaches that environment's branch (December 2026).
-The xTDH tables and data remain. The external
-collection indexers (`externalCollectionSnapshottingLoop`,
-`externalCollectionLiveTailingLoop`) also stay: group rules that use
-`is_beneficiary_of_grant_id` read live ownership from their tables.
+The xTDH tables and data remain.
+
+The two external collection indexers are removed as well.
+`externalCollectionSnapshottingLoop` snapshotted the ownership of each
+collection a grant targets, and `externalCollectionLiveTailingLoop` followed
+its transfers every minute. Only grant creation added a collection to index,
+and it is refused. Their code and deploy catalog entries are gone, and their
+stacks (`externalCollectionSnapshottingLoop-{env}`,
+`externalCollectionLiveTailingLoop-{env}`) are deleted by hand in each
+environment once the removal reaches that environment's branch (December
+2026).
+
+In each environment, the order is:
+
+1. Disable both stacks' EventBridge schedule rules and let any running
+   invocation finish (the function timeout is 900 seconds).
+2. Empty each stack's Serverless deployment bucket and delete both stacks with
+   administrator credentials, not the GitHub deploy role. Check that the
+   functions, schedule rules, log groups, alarms and buckets are gone.
+3. Only then deploy the operational monitoring templates, which no longer
+   watch these Lambdas, and install the trimmed production deploy-role
+   policies, which no longer cover their stacks.
+
+The `external_indexed_*` tables keep their data, so external ownership is
+frozen at the last indexed state. Group rules that use
+`is_beneficiary_of_grant_id` and the xTDH read endpoints still read those
+tables, so they count the holders as last indexed; which identity a wallet
+belongs to still follows live consolidation. A collection still waiting for
+or in the middle of its snapshot keeps that status, and its owner rows may be
+incomplete. Group rules count only `GRANTED` grants, and a grant became
+`GRANTED` only after its collection's snapshot completed and live tailing
+began, so such collections affect no group.
 
 New groups, including inline curation groups, can set TDH thresholds only.
 The API rejects xTDH and combined thresholds and grant requirements with 400.
