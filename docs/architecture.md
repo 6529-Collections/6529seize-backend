@@ -5265,3 +5265,55 @@ environment's database that the mirror is current. Its
 close to the gateway's finalized height (`/v1/status`), and an `updated_at`
 (ms) from the last few minutes. `identity_chain_wallets` and
 `identity_chain_principals` have rows.
+
+### Completed 6529 Network profile reads
+
+For identities on the 6529 Network, public identity detail responses copy
+REP, NIC and level from the mapped principal's uncached head read. The shared
+identity fetcher retains its authoritative semantics. Profile ratings start
+at the ratings mirror cursor and history starts at the independent event
+ledger cursor. The API reads the gateway feed with the mirror network id
+and validates the finalized boundary, every subsequent parent link and the
+head marker. It replaces each changed rating key before sorting and paging.
+A zero removes the rating. Missing pages, changed cursors and unavailable
+gateway reads leave the finalized view intact. A fresh request reconstructs
+the branch, including after a same-height replacement. No provisional row
+is written to the database or published as a notification.
+
+Rating detail reads can project up to 10,000 feed records. Only a change
+for the requested profile, direction and matter requires reading the base
+positions. Outgoing REP supports up to 25,000 nonzero positions across
+all categories. Other directions and matters support up to 10,000.
+One extra row triggers the same finalized fallback as an incomplete
+branch. No partial list contributes to scores or badges. These limits
+do not cap the durable event history.
+
+Profile logs preserve visibility filters and pagination across the finalized
+event ledger and the request-local suffix. Ratings and identity details expose
+`X-6529-Display: completed` when the canonical read succeeds, or
+`X-6529-Display: finalized` when serving the existing fallback. The header
+describes the displayed scores or events only. Available credit and permissions
+remain authoritative on both paths.
+
+Before a native identity has a site mapping, `GET /identities/{identity_key}/completed`
+accepts its principal, handle or bound wallet. The response contains public
+scores, a history principal and a canonical read stamp only. Clients must
+discard it on failure, replacement or site resolution. Imported identities,
+held or merged principals and existing site bindings are excluded. This
+uncached lookup never grants access, resolves a session or writes a profile.
+
+Waves uses its own switch and expected network. After the existing site
+visibility checks, Wave REP, poll and competition responses can read
+completed totals at one root per projection. Inconsistent reads, oversized
+lists or timeouts preserve the existing response. A mixed feed shares a
+16-page gateway limit across bulk and individual lookups. Exhausting it
+discards the entire projection. Display routes send private, no-store
+responses so a replacement at the same height takes effect on refresh.
+Wave responses mark displayed totals with `X-6529-Display`. The value is
+`completed` after a successful projection or `finalized` when the site response
+is used. A response with separate projections from both sources uses `mixed`.
+Competition leaderboards return `X-6529-Leaderboard-Order: finalized`.
+Rank, page membership and the cursor follow the site's authorized query
+even when a completed score crosses another score. Clients should keep the
+returned order when paging. Winners, voter identities and settlement remain
+unchanged.

@@ -106,6 +106,8 @@ import { ApiCompetitionOutcomePage } from '@/api/generated/models/ApiCompetition
 import { ApiCompetitionPage } from '@/api/generated/models/ApiCompetitionPage';
 import { ApiCompetitionPausePage } from '@/api/generated/models/ApiCompetitionPausePage';
 import { ApiCompetitionVoterPage } from '@/api/generated/models/ApiCompetitionVoterPage';
+import { ApiCompletedIdentity } from '@/api/generated/models/ApiCompletedIdentity';
+import { ApiCompletedWave } from '@/api/generated/models/ApiCompletedWave';
 import { ApiCompleteMultipartUploadRequest } from '@/api/generated/models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadResponse } from '@/api/generated/models/ApiCompleteMultipartUploadResponse';
 import { ApiConsolidationsForWalletResponse } from '@/api/generated/models/ApiConsolidationsForWalletResponse';
@@ -394,6 +396,7 @@ import { ApiWaveOutcomeDistributionItemsPage } from '@/api/generated/models/ApiW
 import { ApiWaveOutcomesPage } from '@/api/generated/models/ApiWaveOutcomesPage';
 import { ApiWaveOverview } from '@/api/generated/models/ApiWaveOverview';
 import { ApiWaveOverviewPage } from '@/api/generated/models/ApiWaveOverviewPage';
+import { ApiWavePendingEntries } from '@/api/generated/models/ApiWavePendingEntries';
 import { ApiWaveRepCategoriesPage } from '@/api/generated/models/ApiWaveRepCategoriesPage';
 import { ApiWaveRepContributorsPage } from '@/api/generated/models/ApiWaveRepContributorsPage';
 import { ApiWaveRepOverview } from '@/api/generated/models/ApiWaveRepOverview';
@@ -3702,6 +3705,22 @@ export type GetIdentityByKeyRequest = Request<
   Record<string, never>
 >;
 
+export interface GetCompletedIdentityPathParams {
+  "identity_key": string;
+}
+
+export type GetCompletedIdentityQuery = Record<string, never>;
+
+export type GetCompletedIdentityResponse = ApiCompletedIdentity;
+
+export type GetCompletedIdentityRequest = Request<
+  GetCompletedIdentityPathParams,
+  ApiResponse<GetCompletedIdentityResponse>,
+  never,
+  GetCompletedIdentityQuery,
+  Record<string, never>
+>;
+
 export interface GetIdentityByWalletPathParams {
   "wallet": string;
 }
@@ -6236,6 +6255,22 @@ export type GetWaveCompetitionDropsV2Request = Request<
   Record<string, never>
 >;
 
+export interface GetCompletedWaveV2PathParams {
+  "id": string;
+}
+
+export type GetCompletedWaveV2Query = Record<string, never>;
+
+export type GetCompletedWaveV2Response = ApiCompletedWave;
+
+export type GetCompletedWaveV2Request = Request<
+  GetCompletedWaveV2PathParams,
+  ApiResponse<GetCompletedWaveV2Response>,
+  never,
+  GetCompletedWaveV2Query,
+  Record<string, never>
+>;
+
 export interface ListWaveCurationDropsV2PathParams {
   "id": string;
   "curation_id": string;
@@ -6373,6 +6408,22 @@ export type DeleteWaveMetadataRequest = Request<
   ApiResponse<DeleteWaveMetadataResponse>,
   never,
   DeleteWaveMetadataQuery,
+  Record<string, never>
+>;
+
+export interface GetWavePendingEntriesV2PathParams {
+  "id": string;
+}
+
+export type GetWavePendingEntriesV2Query = Record<string, never>;
+
+export type GetWavePendingEntriesV2Response = ApiWavePendingEntries;
+
+export type GetWavePendingEntriesV2Request = Request<
+  GetWavePendingEntriesV2PathParams,
+  ApiResponse<GetWavePendingEntriesV2Response>,
+  never,
+  GetWavePendingEntriesV2Query,
   Record<string, never>
 >;
 

@@ -1,3 +1,4 @@
+import { displayLeaderboard } from '@/api/waves/wave-completed-display';
 import { readWaveHub } from '@/api/waves/wave-hub.handlers';
 import {
   toApiCompetitionInScope,
@@ -391,6 +392,7 @@ export async function handleListCompetitionEntryVotesV3(
 export async function handleListCompetitionLeaderboardV3(
   req: ListCompetitionLeaderboardV3Request
 ): Promise<ApiCompetitionLeaderboardPage> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { wave_id, competition_id } = getValidatedByJoiOrThrow(
     req.params,
     CompetitionPathSchema
@@ -413,8 +415,7 @@ export async function handleListCompetitionLeaderboardV3(
     ),
     ctx
   );
-  if (query.include !== 'cards') return page;
-  return withCompetitionCards(
+  const withCards = await withCompetitionCards(
     page,
     page.data.map((entry) => entry.entry_id),
     wave_id,
@@ -422,6 +423,10 @@ export async function handleListCompetitionLeaderboardV3(
     query.include,
     ctx
   );
+  // Only score fields can change. Rank, page membership and the next cursor
+  // come from one authorized site query, even when displayed scores cross.
+  req.res?.setHeader('X-6529-Leaderboard-Order', 'finalized');
+  return displayLeaderboard(withCards);
 }
 
 export async function handleListCompetitionVotersV3(

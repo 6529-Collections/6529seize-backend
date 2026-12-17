@@ -8,6 +8,8 @@ import {
   ChainDraftRequest,
   ChainFeedCursor,
   ChainFeedPage,
+  ChainCompletedBlock,
+  ChainCompletedChanges,
   ChainHandle,
   ChainHandleClaim,
   ChainHandleRules,
@@ -1938,6 +1940,79 @@ export class ChainGatewayClient {
 
   // Identities
 
+  /** Reject a warming node or a head below the known finalized floor.
+   * Head height may itself move backwards on a reorg. */
+  private async checkCompletedRead(path: string, read: ChainReadStamp) {
+    const status = await this.getHead();
+    if (
+      !status.ready ||
+      status.network !== lower(read.network) ||
+      read.at !== 'head' ||
+      read.height !== read.headHeight ||
+      read.height < read.finalizedHeight ||
+      read.finalizedHeight < status.finalizedHeight ||
+      !NETWORK_ID.test(read.root)
+    ) {
+      throw badAnswer(path, 'unavailable or stale canonical head');
+    }
+  }
+
+  private rememberCompletedFinality(path: string, read: ChainReadStamp) {
+    const network = lower(read.network);
+    // Another read may have advanced the floor while the status was in flight.
+    if (read.finalizedHeight < (this.pinFloors.get(network)?.height ?? 0)) {
+      throw badAnswer(path, 'unavailable or stale canonical head');
+    }
+    // Only accepted answers advance the pin. The stamp time belongs to
+    // the replaceable head, not necessarily to this finalized block.
+    this.raiseFloor(network, read.finalizedHeight);
+  }
+
+  /** Presentation only. Auth, resolution and wallet bindings use finalized reads. */
+  async getCompletedIdentity(principalId: string, network: string) {
+    const answer = await this.getCompletedIdentityRead(
+      'principal',
+      principalId,
+      network
+    );
+    return answer?.data ?? null;
+  }
+
+  /** Keep the stamp with the exact public lookup. Never establish a binding. */
+  async getCompletedIdentityRead(
+    kind: 'principal' | 'handle' | 'wallet',
+    key: string,
+    network: string
+  ) {
+    const base = '/v1/identities';
+    let path: string;
+    let matches: (identity: ChainIdentity) => boolean;
+    if (kind === 'wallet') {
+      const wallet = walletArg(key);
+      path = `${base}/by-wallet/${segment(wallet)}`;
+      matches = (it) => holdsWallet(it, wallet);
+    } else if (kind === 'handle') {
+      const handle = handleArg(key);
+      if (tooLongForHandle(handle)) return null;
+      path = `${base}/by-handle/${segment(handle)}`;
+      matches = (it) => lower(it.handle ?? '') === handle;
+    } else {
+      const principal = principalArg(key);
+      path = `${base}/${segment(principal)}`;
+      matches = (it) => lower(it.principalId ?? '') === principal;
+    }
+    const answer = await this.askedRead<ChainIdentity>(
+      path,
+      { at: 'head', network },
+      matches
+    );
+    if (!answer) return null;
+    if (answer.next != null) throw badAnswer(path, 'partial identity');
+    await this.checkCompletedRead(path, answer.read);
+    this.rememberCompletedFinality(path, answer.read);
+    return answer;
+  }
+
   async getIdentityByPrincipal(principalId: string, opts?: ChainReadOptions) {
     const asked = principalArg(principalId);
     return this.identityAnswer(
@@ -2674,6 +2749,95 @@ export class ChainGatewayClient {
       opts,
       (it) => lower(String((it as { key?: unknown }).key ?? '')) === asked
     );
+  }
+
+  /** Uncached display only. Never mix a partial branch into finalized rows. */
+  async getCompletedChanges(
+    from: number,
+    opts: { readonly network: string; readonly families?: string[] }
+  ): Promise<ChainCompletedChanges> {
+    const path = '/v1/feed';
+    const cursor = parseFeedCursor(from);
+    type Tip = Pick<ChainReadStamp, 'height' | 'root'>;
+    const page = await this.read<{
+      from: number;
+      through: number;
+      blocks: (ChainFeedPage['blocks'][number] & { final: boolean })[];
+      finalized: Tip;
+      head?: Tip;
+    }>(
+      path,
+      { from: String(from), limit: 1000, families: opts.families?.join(',') },
+      { at: 'head', network: opts.network }
+    );
+    if (!page) throw badAnswer(path, 'no completed page');
+    const { read, data, next } = page;
+    await this.checkCompletedRead(path, read);
+    const { head, finalized, blocks } = data;
+    if (!head) return { read, blocks: [], head: null };
+    if (
+      read.at !== 'head' ||
+      data.from !== from ||
+      finalized?.height !== read.finalizedHeight ||
+      !NETWORK_ID.test(finalized.root) ||
+      head.height !== read.height ||
+      head.height !== read.headHeight ||
+      head.root !== read.root ||
+      data.through !== head.height ||
+      from > finalized.height + 1 ||
+      next !== String(finalized.height + 1)
+    ) {
+      throw badAnswer(path, 'inconsistent completed page');
+    }
+    // The head cursor rewinds to finalized + 1. Validate the whole page
+    // against its logical end before checking each link above finality.
+    checkFeedPage(
+      path,
+      cursor,
+      data.through,
+      blocks,
+      String(head.height + 1),
+      !!opts.families?.length
+    );
+    const branch: ChainCompletedBlock[] = [];
+    let parent = finalized;
+    for (const block of blocks) {
+      if (
+        !block.complete ||
+        !NETWORK_ID.test(block.root) ||
+        !Number.isSafeInteger(block.time)
+      ) {
+        throw badAnswer(path, 'invalid completed block');
+      }
+      if (block.height <= finalized.height) {
+        if (
+          block.final !== true ||
+          (block.height === finalized.height && block.root !== finalized.root)
+        ) {
+          throw badAnswer(path, 'invalid finalized prefix');
+        }
+        continue;
+      }
+      if (
+        block.final !== false ||
+        block.height !== parent.height + 1 ||
+        !('parentRoot' in block) ||
+        block.parentRoot !== parent.root
+      ) {
+        throw badAnswer(path, 'disconnected completed branch');
+      }
+      branch.push({ ...block, final: false, parentRoot: parent.root });
+      parent = block;
+    }
+    if (parent.height !== head.height || parent.root !== head.root) {
+      throw badAnswer(path, 'wrong completed tip');
+    }
+    this.rememberCompletedFinality(path, read);
+    return {
+      read,
+      blocks: blocks.filter((block) => block.final),
+      head: branch
+    };
   }
 
   /**
