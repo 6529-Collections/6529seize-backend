@@ -53,6 +53,8 @@ function transferableTdh(value: unknown): boolean {
       strategy === 'XTDH'
     );
   }
+  // ApiGroupTdhFilter requires a strategy. The backend resolves it before
+  // export. A classifier default cannot prove which score a bound uses.
   return (
     tdh.inclusion_strategy === 'TDH' &&
     (tdh.min == null || tdh.max == null || Number(tdh.min) <= Number(tdh.max))
