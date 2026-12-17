@@ -303,6 +303,8 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/distributions/:contract/:id/team-airdrops', GENERATED_ROUTE_SOURCE],
   ['/api/nextgen/burn_proofs/:merkle_root/:tokenId', GENERATED_ROUTE_SOURCE],
   ['/api/nextgen/proofs/:merkle_root/:address', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q4.
+  ['/api/waves/:id/logs', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
