@@ -15,6 +15,7 @@ import express, { NextFunction, Request, Response } from 'express';
 import { sendApiError } from '@/api/api-error-middleware';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import * as db from '@/api/nextgen/nextgen.db-api';
+import nextgenRoutes from '@/api/nextgen/nextgen.routes';
 import { ApiCompliantException } from '@/exceptions';
 
 jest.mock('@/api/nextgen/nextgen.db-api', () => ({
@@ -25,8 +26,10 @@ jest.mock('@/api/nextgen/nextgen.db-api', () => ({
   fetchNextGenTokenTraits: jest.fn()
 }));
 
+// Mounted as in production: the hand-wired NextGen router first.
 function createTestApp() {
   const app = express();
+  app.use('/api/nextgen', nextgenRoutes);
   app.use('/api', generatedOpenApiRoutes);
   app.use((err: Error, _req: Request, res: Response, next: NextFunction) => {
     if (err instanceof ApiCompliantException) {
@@ -117,6 +120,18 @@ describe('NextGen item reads on the generated router', () => {
       expect(db.fetchNextGenTokenTraits).not.toHaveBeenCalled();
     }
   );
+
+  // The hand-wired /:collection_id/allowlist_merkle route answers these
+  // first, with 404 {} for a collection id that is not a number. The
+  // generated reads would have answered 400 or looked up a name.
+  it.each([
+    '/api/nextgen/tokens/allowlist_merkle',
+    '/api/nextgen/collections/allowlist_merkle'
+  ])('leaves %s to the hand-wired allowlist route', async (path) => {
+    expect(await get(path)).toEqual({ status: 404, body: {} });
+    expect(db.fetchNextGenToken).not.toHaveBeenCalled();
+    expect(db.fetchNextGenCollectionByName).not.toHaveBeenCalled();
+  });
 
   it('answers token traits as an array', async () => {
     jest
