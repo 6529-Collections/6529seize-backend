@@ -111,6 +111,12 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /nft-link.responses.200.content.application/json.schema',
     { $ref: '#/components/schemas/ApiNftLinkResponse' }
   ],
+  // GET /drops has always answered a limit above 20 with its default of 10;
+  // it never refused one, so the spec no longer states a maximum.
+  [
+    'GET /drops.parameters.query:limit.schema',
+    { type: 'integer', format: 'int64', minimum: 1 }
+  ],
   // These responses were always one page object, never a list of pages.
   [
     'GET /nfts.responses.200.content.application/json.schema',
