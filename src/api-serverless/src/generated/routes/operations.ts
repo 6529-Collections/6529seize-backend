@@ -2611,6 +2611,22 @@ export type DeleteDropByIdRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDropByIdPathParams {
+  "dropId": string;
+}
+
+export type GetDropByIdQuery = Record<string, never>;
+
+export type GetDropByIdResponse = ApiDrop;
+
+export type GetDropByIdRequest = Request<
+  GetDropByIdPathParams,
+  ApiResponse<GetDropByIdResponse>,
+  never,
+  GetDropByIdQuery,
+  Record<string, never>
+>;
+
 export interface UpdateDropByIdPathParams {
   "dropId": string;
 }
