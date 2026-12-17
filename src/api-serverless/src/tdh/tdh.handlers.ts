@@ -21,12 +21,15 @@ import { NotFoundException } from '@/exceptions';
 import { parseTdhDataFromDB } from '@/sql_helpers';
 import { Timer } from '@/time';
 
-/** The query as Express parsed it: validation works on a copy. */
+/**
+ * The query as Express parsed it (validation works on a copy), so the values
+ * are text or absent; normalizePage and normalizePageSize do the coercion.
+ */
 interface NftTdhRawQuery {
   sort?: string;
-  sort_direction: any;
-  page?: number;
-  page_size?: number;
+  sort_direction?: string;
+  page?: string;
+  page_size?: string;
   search?: string;
 }
 
