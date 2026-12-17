@@ -11,10 +11,7 @@ import { ApiResponse } from '../api-response';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { ForbiddenException, NotFoundException } from '../../../exceptions';
 import * as Joi from 'joi';
-import {
-  CicStatement,
-  CicStatementGroup
-} from '../../../entities/ICICStatement';
+import { CicStatementGroup } from '../../../entities/ICICStatement';
 import {
   GetProfileRatingsRequest,
   ratingsService
@@ -32,7 +29,6 @@ import { ApiCicContributorsPage } from '../generated/models/ApiCicContributorsPa
 import { ApiCicOverview } from '../generated/models/ApiCicOverview';
 import { ApiRepDirection } from '../generated/models/ApiRepDirection';
 import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
-import { ApiCicStatementGroup } from '@/api/generated/models/ApiCicStatementGroup';
 import { ApiCreateProfileCicStatement } from '@/api/generated/models/ApiCreateProfileCicStatement';
 import type { ApiProfileRaterCicState } from '@/api/generated/models/ApiProfileRaterCicState';
 import { ApiRatingWithProfileInfoAndLevelPage } from '../generated/models/ApiRatingWithProfileInfoAndLevelPage';
@@ -44,22 +40,13 @@ import { enums } from '../../../enums';
 import { profileCicOverviewApiService } from './profile-cic-overview.api.service';
 import { moderationPresentationService } from '@/content-moderation/moderation-presentation.service';
 import { ApiCreateOrUpdateProfileCicStatementSchema } from '@/api/profiles/profile-cic.schemas';
+import { toApiCicStatement } from '@/api/profiles/profiles.handlers';
 
 const router = asyncRouter({ mergeParams: true });
 router.use((req, res, next) => {
   if (req.method === 'GET') res.setHeader('X-6529-Display', 'finalized');
   next();
 });
-
-function toApiCicStatement(statement: CicStatement): ApiCicStatement {
-  return {
-    ...statement,
-    statement_group: enums.resolveOrThrow(
-      ApiCicStatementGroup,
-      statement.statement_group
-    )
-  };
-}
 
 function isAuthenticatedWalletProfileOwner(
   req: Request,
@@ -267,40 +254,6 @@ router.get(
     } else {
       res.status(200).send([]);
     }
-  }
-);
-
-router.get(
-  `/statements/:statementId`,
-  async function (
-    req: Request<
-      {
-        identity: string;
-        statementId: string;
-      },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiCicStatement>>
-  ) {
-    const identity = req.params.identity.toLowerCase();
-    const statementId = req.params.statementId;
-    const resolvedProfileId =
-      await identityFetcher.getProfileIdByIdentityKeyOrThrow(
-        { identityKey: identity },
-        { timer: Timer.getFromRequest(req) }
-      );
-    const statement = await cicService.getCicStatementByIdAndProfileIdOrThrow({
-      id: statementId,
-      profile_id: resolvedProfileId
-    });
-    const [visibleStatement] =
-      await moderationPresentationService.cicStatements([statement], {
-        timer: Timer.getFromRequest(req)
-      });
-    res.status(200).send(toApiCicStatement(visibleStatement));
   }
 );
 

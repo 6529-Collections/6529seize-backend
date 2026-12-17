@@ -115,6 +115,14 @@ paths:
         - Aggregated Activity
       summary: Get aggregated activity by consolidation key.
       operationId: getAggregatedActivityByConsolidationKey
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/aggregated-activity/aggregated-activity.handlers"
+          name: handleGetAggregatedActivityByConsolidationKey
       parameters:
         - name: consolidation_key
           in: path
@@ -130,12 +138,24 @@ paths:
                 $ref: "#/components/schemas/ApiAggregatedActivity"
         "404":
           description: Aggregated Activity for consolidation key not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /aggregated-activity/consolidation/{consolidation_key}/memes:
     get:
       tags:
         - Aggregated Activity
       summary: Get memes aggregated activity by consolidation key per season.
       operationId: getMemesAggregatedActivityByConsolidationKey
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/aggregated-activity/aggregated-activity.handlers"
+          name: handleGetMemesAggregatedActivityByConsolidationKey
       parameters:
         - name: consolidation_key
           in: path
@@ -163,6 +183,13 @@ paths:
         wallet.
       operationId: getAggregatedActivityByWallet
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/aggregated-activity/aggregated-activity.handlers"
+          name: handleGetAggregatedActivityByWallet
       parameters:
         - name: wallet
           in: path
@@ -190,6 +217,13 @@ paths:
       summary: Get a wallet's Memes activity by season
       operationId: getMemesAggregatedActivityByWallet
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/aggregated-activity/aggregated-activity.handlers"
+          name: handleGetMemesAggregatedActivityByWallet
       parameters:
         - name: wallet
           in: path
@@ -22945,6 +22979,15 @@ paths:
       summary: Get a profile identity statement
       operationId: getProfileCicStatement
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleGetProfileCicStatement
       parameters:
         - name: identity
           in: path
@@ -22966,6 +23009,10 @@ paths:
                 $ref: "#/components/schemas/ApiCicStatement"
         "404":
           description: Profile or statement not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     delete:
       tags:
         - ProfileCIC
@@ -24216,6 +24263,13 @@ paths:
         For legacy callers, a nonempty `identity` query value takes precedence
         over the path identity.
       operationId: getProfileCollected
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleGetProfileCollected
       parameters:
         - name: identity
           in: path
@@ -24315,6 +24369,13 @@ paths:
         - Profiles
       summary: Get profile wave
       operationId: getProfileWave
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleGetProfileWave
       parameters:
         - name: identity
           in: path
@@ -24331,6 +24392,10 @@ paths:
                 $ref: "#/components/schemas/ApiProfileWave"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     post:
       tags:
         - Profiles
@@ -24517,6 +24582,13 @@ paths:
         - Proxies
       summary: Get profile proxies
       operationId: getProfileProxies
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleGetProfileProxies
       parameters:
         - name: identity
           in: path
@@ -24535,12 +24607,23 @@ paths:
                   $ref: "#/components/schemas/ApiProfileProxy"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/proxies/received:
     get:
       tags:
         - Proxies
       summary: Get proxies received by a profile
       operationId: getProxiesReceived
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleGetProxiesReceived
       parameters:
         - name: identity
           in: path
@@ -24559,12 +24642,23 @@ paths:
                   $ref: "#/components/schemas/ApiProfileProxy"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/proxies/granted:
     get:
       tags:
         - Proxies
       summary: Get proxies granted by a profile
       operationId: getProxiesGranted
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleGetProxiesGranted
       parameters:
         - name: identity
           in: path
@@ -24583,6 +24677,10 @@ paths:
                   $ref: "#/components/schemas/ApiProfileProxy"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /proxies:
     post:
       tags:
@@ -25470,6 +25568,13 @@ paths:
       description: Returns a page of royalty export links, newest export date first.
       operationId: getRoyaltiesUploads
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/royalties/royalties.handlers"
+          name: handleGetRoyaltiesUploads
       parameters:
         - name: page
           in: query
@@ -26653,6 +26758,14 @@ paths:
         Returns the consolidated TDH data for a given identity. The identity can
         be a profile handle, wallet address, ENS name, or consolidation key.
       operationId: getConsolidatedTdh
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/tdh/tdh.handlers"
+          name: handleGetConsolidatedTdh
       parameters:
         - name: identity
           in: path
@@ -26671,6 +26784,10 @@ paths:
                 $ref: "#/components/schemas/ApiConsolidatedTdh"
         "404":
           description: Consolidated TDH not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /tdh/nft/{contract}/{nft_id}:
     get:
       tags:
@@ -26678,6 +26795,13 @@ paths:
       summary: List collectors and TDH for an NFT
       operationId: getNftTdh
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        handler:
+          import: "@/api/tdh/tdh.handlers"
+          name: handleGetNftTdh
       description: >-
         Returns consolidated collectors for the requested token, with per-token
         TDH, collector totals across TDH-eligible collections, and profile

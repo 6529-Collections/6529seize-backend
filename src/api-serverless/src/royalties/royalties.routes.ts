@@ -1,18 +1,9 @@
 import { Request, Response } from 'express';
-import { fetchRoyaltiesUploads } from '../../../db-api';
 import { Logger } from '../../../logging';
-import { PaginatedResponse } from '../api-constants';
-import {
-  getPage,
-  getPageSize,
-  returnCSVResult,
-  returnPaginatedResult
-} from '../api-helpers';
+import { returnCSVResult } from '../api-helpers';
 import { parseCollectionReportQuery } from '@/api/collection-report-query';
 import type { ApiCollectionRoyaltyRow } from '@/api/generated/models/ApiCollectionRoyaltyRow';
-import type { ApiRoyaltiesUploadItem } from '@/api/generated/models/ApiRoyaltiesUploadItem';
 import { asyncRouter } from '../async.router';
-import { cacheRequest } from '../request-cache';
 import { fetchRoyalties } from './royalties.db';
 
 const router = asyncRouter();
@@ -59,29 +50,6 @@ router.get(
     } else {
       return res.status(404).send('Not found');
     }
-  }
-);
-
-router.get(
-  `/uploads`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      any,
-      any,
-      any,
-      {
-        page_size?: number;
-        page?: number;
-      }
-    >,
-    res: Response<PaginatedResponse<ApiRoyaltiesUploadItem>>
-  ) {
-    const pageSize = getPageSize(req);
-    const page = getPage(req);
-    await fetchRoyaltiesUploads(pageSize, page).then((result) => {
-      return returnPaginatedResult<ApiRoyaltiesUploadItem>(result, req, res);
-    });
   }
 );
 

@@ -5,6 +5,8 @@ import { AcceptActionRequest as AcceptActionRequestModel } from '@/api/generated
 import { AddActionToProxyRequest as AddActionToProxyRequestModel } from '@/api/generated/models/AddActionToProxyRequest';
 import { ApiActiveWaveVotesPage } from '@/api/generated/models/ApiActiveWaveVotesPage';
 import { ApiAddReactionToDropRequest } from '@/api/generated/models/ApiAddReactionToDropRequest';
+import { ApiAggregatedActivity } from '@/api/generated/models/ApiAggregatedActivity';
+import { ApiAggregatedActivityMemes } from '@/api/generated/models/ApiAggregatedActivityMemes';
 import { ApiAllWavesPage } from '@/api/generated/models/ApiAllWavesPage';
 import { ApiArchiveProfileCmsPackageRequest } from '@/api/generated/models/ApiArchiveProfileCmsPackageRequest';
 import { ApiArtistArtworkAlert } from '@/api/generated/models/ApiArtistArtworkAlert';
@@ -61,6 +63,7 @@ import { ApiBulkRateRequest } from '@/api/generated/models/ApiBulkRateRequest';
 import { ApiBulkRateResponse } from '@/api/generated/models/ApiBulkRateResponse';
 import { ApiChangeGroupVisibility } from '@/api/generated/models/ApiChangeGroupVisibility';
 import { ApiChangeWaveRepRating } from '@/api/generated/models/ApiChangeWaveRepRating';
+import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
 import { ApiCollectAnalysis } from '@/api/generated/models/ApiCollectAnalysis';
 import { ApiCollectAnalysisRequest } from '@/api/generated/models/ApiCollectAnalysisRequest';
 import { ApiCollectAssetsPage } from '@/api/generated/models/ApiCollectAssetsPage';
@@ -68,6 +71,7 @@ import { ApiCollectCapabilities } from '@/api/generated/models/ApiCollectCapabil
 import { ApiCollectCatalog } from '@/api/generated/models/ApiCollectCatalog';
 import { ApiCollectDailyTdhPlan } from '@/api/generated/models/ApiCollectDailyTdhPlan';
 import { ApiCollectDailyTdhRequest } from '@/api/generated/models/ApiCollectDailyTdhRequest';
+import { ApiCollectedCardsPage } from '@/api/generated/models/ApiCollectedCardsPage';
 import { ApiCollectedStats } from '@/api/generated/models/ApiCollectedStats';
 import { ApiCollectOfferAnalysis } from '@/api/generated/models/ApiCollectOfferAnalysis';
 import { ApiCollectOfferAnalysisRequest } from '@/api/generated/models/ApiCollectOfferAnalysisRequest';
@@ -112,6 +116,7 @@ import { ApiCompletedIdentity } from '@/api/generated/models/ApiCompletedIdentit
 import { ApiCompletedWave } from '@/api/generated/models/ApiCompletedWave';
 import { ApiCompleteMultipartUploadRequest } from '@/api/generated/models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadResponse } from '@/api/generated/models/ApiCompleteMultipartUploadResponse';
+import { ApiConsolidatedTdh } from '@/api/generated/models/ApiConsolidatedTdh';
 import { ApiConsolidationsForWalletResponse } from '@/api/generated/models/ApiConsolidationsForWalletResponse';
 import { ApiConsolidationsPage } from '@/api/generated/models/ApiConsolidationsPage';
 import { ApiContentModerationBlockActivityItem } from '@/api/generated/models/ApiContentModerationBlockActivityItem';
@@ -306,6 +311,7 @@ import { ApiNftMedia } from '@/api/generated/models/ApiNftMedia';
 import { ApiNftOwnerPage } from '@/api/generated/models/ApiNftOwnerPage';
 import { ApiNftSearchResult } from '@/api/generated/models/ApiNftSearchResult';
 import { ApiNftsPage } from '@/api/generated/models/ApiNftsPage';
+import { ApiNftTdhPage } from '@/api/generated/models/ApiNftTdhPage';
 import { ApiNotificationsResponse } from '@/api/generated/models/ApiNotificationsResponse';
 import { ApiNotificationsResponseV2 } from '@/api/generated/models/ApiNotificationsResponseV2';
 import { ApiNotificationsUnreadCountV2 } from '@/api/generated/models/ApiNotificationsUnreadCountV2';
@@ -333,6 +339,7 @@ import { ApiProfileCmsWalletGallerySnapshot } from '@/api/generated/models/ApiPr
 import { ApiProfilePreferences } from '@/api/generated/models/ApiProfilePreferences';
 import { ApiProfileProxy } from '@/api/generated/models/ApiProfileProxy';
 import { ApiProfileProxyAction } from '@/api/generated/models/ApiProfileProxyAction';
+import { ApiProfileWave } from '@/api/generated/models/ApiProfileWave';
 import { ApiProfileWaveActivityPage } from '@/api/generated/models/ApiProfileWaveActivityPage';
 import { ApiProposalFrameRequest } from '@/api/generated/models/ApiProposalFrameRequest';
 import { ApiProposalFrameResponse } from '@/api/generated/models/ApiProposalFrameResponse';
@@ -351,6 +358,7 @@ import { ApiReviewProfileCmsAgentProposalRequest } from '@/api/generated/models/
 import { ApiRevokePushInstallationRequest } from '@/api/generated/models/ApiRevokePushInstallationRequest';
 import { ApiRevokePushInstallationResponse } from '@/api/generated/models/ApiRevokePushInstallationResponse';
 import { ApiRollbackProfileCmsPackageRequest } from '@/api/generated/models/ApiRollbackProfileCmsPackageRequest';
+import { ApiRoyaltiesUploadsPage } from '@/api/generated/models/ApiRoyaltiesUploadsPage';
 import { ApiSaveEulaConsentRequest } from '@/api/generated/models/ApiSaveEulaConsentRequest';
 import { ApiSaveEulaConsentResponse } from '@/api/generated/models/ApiSaveEulaConsentResponse';
 import { ApiSaveProfileCmsPackageDraftRequest } from '@/api/generated/models/ApiSaveProfileCmsPackageDraftRequest';
@@ -388,6 +396,8 @@ import { ApiValidateMainStageTraitsRequest } from '@/api/generated/models/ApiVal
 import { ApiValidateProfileCmsAgentCandidateRequest } from '@/api/generated/models/ApiValidateProfileCmsAgentCandidateRequest';
 import { ApiValidateProfileCmsAgentPatchRequest } from '@/api/generated/models/ApiValidateProfileCmsAgentPatchRequest';
 import { ApiValidateProfileCmsPackageRequest } from '@/api/generated/models/ApiValidateProfileCmsPackageRequest';
+import { ApiWalletAggregatedActivity } from '@/api/generated/models/ApiWalletAggregatedActivity';
+import { ApiWalletAggregatedActivityMemes } from '@/api/generated/models/ApiWalletAggregatedActivityMemes';
 import { ApiWalletDelegationPage } from '@/api/generated/models/ApiWalletDelegationPage';
 import { ApiWalletDistributionAllocations } from '@/api/generated/models/ApiWalletDistributionAllocations';
 import { ApiWalletOwnerBalance } from '@/api/generated/models/ApiWalletOwnerBalance';
@@ -428,6 +438,70 @@ import { MintingClaimsPageResponse } from '@/api/generated/models/MintingClaimsP
 import { NFTFinalSubscriptionUploadPage } from '@/api/generated/models/NFTFinalSubscriptionUploadPage';
 import { RedeemedSubscriptionCountsPage } from '@/api/generated/models/RedeemedSubscriptionCountsPage';
 import { SubscriptionCounts } from '@/api/generated/models/SubscriptionCounts';
+
+export interface GetAggregatedActivityByConsolidationKeyPathParams {
+  "consolidation_key": string;
+}
+
+export type GetAggregatedActivityByConsolidationKeyQuery = Record<string, never>;
+
+export type GetAggregatedActivityByConsolidationKeyResponse = ApiAggregatedActivity;
+
+export type GetAggregatedActivityByConsolidationKeyRequest = Request<
+  GetAggregatedActivityByConsolidationKeyPathParams,
+  ApiResponse<GetAggregatedActivityByConsolidationKeyResponse>,
+  never,
+  GetAggregatedActivityByConsolidationKeyQuery,
+  Record<string, never>
+>;
+
+export interface GetMemesAggregatedActivityByConsolidationKeyPathParams {
+  "consolidation_key": string;
+}
+
+export type GetMemesAggregatedActivityByConsolidationKeyQuery = Record<string, never>;
+
+export type GetMemesAggregatedActivityByConsolidationKeyResponse = ApiAggregatedActivityMemes[];
+
+export type GetMemesAggregatedActivityByConsolidationKeyRequest = Request<
+  GetMemesAggregatedActivityByConsolidationKeyPathParams,
+  ApiResponse<GetMemesAggregatedActivityByConsolidationKeyResponse>,
+  never,
+  GetMemesAggregatedActivityByConsolidationKeyQuery,
+  Record<string, never>
+>;
+
+export interface GetAggregatedActivityByWalletPathParams {
+  "wallet": string;
+}
+
+export type GetAggregatedActivityByWalletQuery = Record<string, never>;
+
+export type GetAggregatedActivityByWalletResponse = ApiWalletAggregatedActivity;
+
+export type GetAggregatedActivityByWalletRequest = Request<
+  GetAggregatedActivityByWalletPathParams,
+  ApiResponse<GetAggregatedActivityByWalletResponse>,
+  never,
+  GetAggregatedActivityByWalletQuery,
+  Record<string, never>
+>;
+
+export interface GetMemesAggregatedActivityByWalletPathParams {
+  "wallet": string;
+}
+
+export type GetMemesAggregatedActivityByWalletQuery = Record<string, never>;
+
+export type GetMemesAggregatedActivityByWalletResponse = ApiWalletAggregatedActivityMemes[];
+
+export type GetMemesAggregatedActivityByWalletRequest = Request<
+  GetMemesAggregatedActivityByWalletPathParams,
+  ApiResponse<GetMemesAggregatedActivityByWalletResponse>,
+  never,
+  GetMemesAggregatedActivityByWalletQuery,
+  Record<string, never>
+>;
 
 export interface ArtworkDocumentationGetDocumentationContextPathParams {
   "id": string;
@@ -5475,6 +5549,112 @@ export type PutProfilePreferencesRequest = Request<
   Record<string, never>
 >;
 
+export interface GetProfileCicStatementPathParams {
+  "identity": string;
+  "statement_id": string;
+}
+
+export type GetProfileCicStatementQuery = Record<string, never>;
+
+export type GetProfileCicStatementResponse = ApiCicStatement;
+
+export type GetProfileCicStatementRequest = Request<
+  GetProfileCicStatementPathParams,
+  ApiResponse<GetProfileCicStatementResponse>,
+  never,
+  GetProfileCicStatementQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileCollectedPathParams {
+  "identity": string;
+}
+
+export interface GetProfileCollectedQuery {
+  "collection"?: "MEMES" | "GRADIENTS" | "MEMELAB" | "NEXTGEN";
+  "account_for_consolidations"?: boolean;
+  "seized"?: "SEIZED" | "NOT_SEIZED" | "ALL";
+  "szn"?: string;
+  "page"?: number;
+  "page_size"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "sort"?: "token_id" | "tdh" | "rank";
+}
+
+export type GetProfileCollectedResponse = ApiCollectedCardsPage;
+
+export type GetProfileCollectedRequest = Request<
+  GetProfileCollectedPathParams,
+  ApiResponse<GetProfileCollectedResponse>,
+  never,
+  GetProfileCollectedQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileProxiesPathParams {
+  "identity": string;
+}
+
+export type GetProfileProxiesQuery = Record<string, never>;
+
+export type GetProfileProxiesResponse = ApiProfileProxy[];
+
+export type GetProfileProxiesRequest = Request<
+  GetProfileProxiesPathParams,
+  ApiResponse<GetProfileProxiesResponse>,
+  never,
+  GetProfileProxiesQuery,
+  Record<string, never>
+>;
+
+export interface GetProxiesGrantedPathParams {
+  "identity": string;
+}
+
+export type GetProxiesGrantedQuery = Record<string, never>;
+
+export type GetProxiesGrantedResponse = ApiProfileProxy[];
+
+export type GetProxiesGrantedRequest = Request<
+  GetProxiesGrantedPathParams,
+  ApiResponse<GetProxiesGrantedResponse>,
+  never,
+  GetProxiesGrantedQuery,
+  Record<string, never>
+>;
+
+export interface GetProxiesReceivedPathParams {
+  "identity": string;
+}
+
+export type GetProxiesReceivedQuery = Record<string, never>;
+
+export type GetProxiesReceivedResponse = ApiProfileProxy[];
+
+export type GetProxiesReceivedRequest = Request<
+  GetProxiesReceivedPathParams,
+  ApiResponse<GetProxiesReceivedResponse>,
+  never,
+  GetProxiesReceivedQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileWavePathParams {
+  "identity": string;
+}
+
+export type GetProfileWaveQuery = Record<string, never>;
+
+export type GetProfileWaveResponse = ApiProfileWave;
+
+export type GetProfileWaveRequest = Request<
+  GetProfileWavePathParams,
+  ApiResponse<GetProfileWaveResponse>,
+  never,
+  GetProfileWaveQuery,
+  Record<string, never>
+>;
+
 export type CreateProxyPathParams = Record<string, never>;
 
 export type CreateProxyQuery = Record<string, never>;
@@ -5863,6 +6043,23 @@ export type GetTopRepCategoriesRequest = Request<
   Record<string, never>
 >;
 
+export type GetRoyaltiesUploadsPathParams = Record<string, never>;
+
+export interface GetRoyaltiesUploadsQuery {
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetRoyaltiesUploadsResponse = ApiRoyaltiesUploadsPage;
+
+export type GetRoyaltiesUploadsRequest = Request<
+  GetRoyaltiesUploadsPathParams,
+  ApiResponse<GetRoyaltiesUploadsResponse>,
+  never,
+  GetRoyaltiesUploadsQuery,
+  Record<string, never>
+>;
+
 export type GetSettingsPathParams = Record<string, never>;
 
 export type GetSettingsQuery = Record<string, never>;
@@ -6092,6 +6289,45 @@ export type GetTdhEditionsByWalletRequest = Request<
   ApiResponse<GetTdhEditionsByWalletResponse>,
   never,
   GetTdhEditionsByWalletQuery,
+  Record<string, never>
+>;
+
+export interface GetConsolidatedTdhPathParams {
+  "identity": string;
+}
+
+export type GetConsolidatedTdhQuery = Record<string, never>;
+
+export type GetConsolidatedTdhResponse = ApiConsolidatedTdh;
+
+export type GetConsolidatedTdhRequest = Request<
+  GetConsolidatedTdhPathParams,
+  ApiResponse<GetConsolidatedTdhResponse>,
+  never,
+  GetConsolidatedTdhQuery,
+  Record<string, never>
+>;
+
+export interface GetNftTdhPathParams {
+  "contract": string;
+  "nft_id": number;
+}
+
+export interface GetNftTdhQuery {
+  "page"?: number;
+  "page_size"?: number;
+  "sort"?: string;
+  "sort_direction"?: string;
+  "search"?: string;
+}
+
+export type GetNftTdhResponse = ApiNftTdhPage;
+
+export type GetNftTdhRequest = Request<
+  GetNftTdhPathParams,
+  ApiResponse<GetNftTdhResponse>,
+  never,
+  GetNftTdhQuery,
   Record<string, never>
 >;
 
