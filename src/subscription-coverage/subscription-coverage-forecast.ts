@@ -1,3 +1,4 @@
+import { getSubscriptionCardCounts } from '@/subscriptionsDaily/subscription-eligibility';
 import { ceilingDivide, exactEthToWei } from './subscription-coverage-money';
 import {
   statusForConsecutiveFullyFundedDrops,
@@ -230,6 +231,17 @@ function sortedSchedule(
   );
 }
 
+function cardEligibility(
+  tokenId: number,
+  input: SubscriptionCoverageForecastInput,
+  nextEligibility: number
+): number {
+  return getSubscriptionCardCounts(tokenId, {
+    nextEligibility,
+    rollover: input.rollover
+  }).defaultCount;
+}
+
 function buildIntendedDrops(
   input: SubscriptionCoverageForecastInput,
   eligibilityCount: number
@@ -264,7 +276,7 @@ function buildIntendedDrops(
       selection,
       mode,
       input.subscribeAllEditions,
-      eligibilityCount
+      cardEligibility(schedule.tokenId, input, eligibilityCount)
     );
     if (drop) {
       drops.push(drop);
@@ -388,17 +400,15 @@ function fundedDropsAtCurrentSettings(
     if (selection && !selection.subscribed) {
       continue;
     }
+    const eligible = cardEligibility(tokenId, input, eligibilityCount);
     const requestedMints = selection
       ? requestedMintsForSelection(
           selection,
           input.mode,
           input.subscribeAllEditions,
-          eligibilityCount
+          eligible
         ).requestedMints
-      : implicitAutomaticRequestedMints(
-          input.subscribeAllEditions,
-          eligibilityCount
-        );
+      : implicitAutomaticRequestedMints(input.subscribeAllEditions, eligible);
     const requestedWei = BigInt(requestedMints) * input.mintPriceWei;
     if (requestedMints <= 0 || remainingWei < requestedWei) {
       return { count, capped: false };

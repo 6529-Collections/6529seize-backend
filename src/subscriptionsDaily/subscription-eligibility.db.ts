@@ -15,15 +15,23 @@ import {
   getMintNumberForMintDate,
   getSeasonIndexForDate,
   getSeasonStartDate,
-  nextMintDateOnOrAfter
+  nextMintDateOnOrAfter,
+  startOfUtcDay
 } from '@/memes-calendar/calendar';
 import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import {
   MINIMUM_SUBSCRIPTION_ELIGIBILITY,
-  normalizeSubscriptionEligibility
+  normalizeSubscriptionEligibility,
+  SUBSCRIPTION_OPENING_CARDS,
+  SubscriptionEligibilityForecast
 } from './subscription-eligibility';
 
-export const SUBSCRIPTION_OPENING_CARDS = 3;
+export {
+  SUBSCRIPTION_OPENING_CARDS,
+  getRolloverCardEligibility,
+  getSubscriptionCardCounts,
+  type SubscriptionEligibilityForecast
+} from './subscription-eligibility';
 const ELIGIBILITY_KEYS_CHUNK_SIZE = 5000;
 const PRIMARY = { forcePool: DbPoolName.WRITE };
 
@@ -36,61 +44,24 @@ interface IndexedSeason {
 
 export interface SubscriptionEligibilityBasis {
   readonly seasonId: number | null;
-  readonly openingCards?: OpeningCards;
+  readonly openingCards?: CardRange;
+  readonly verifySeason?: SeasonVerification;
 }
 
-interface OpeningCards {
+interface CardRange {
   readonly first: number;
   readonly last: number;
   readonly count: number;
 }
 
-interface SubscriptionRolloverForecast {
-  readonly firstTokenId: number;
-  readonly lastTokenId: number;
-  readonly nextCardPosition: number;
-  readonly previousSeasonEligibility: number;
-  readonly currentSeasonEligibility: number | null;
+interface SeasonVerification extends CardRange {
+  readonly ownershipVerified?: true;
 }
 
-interface SubscriptionEligibilityForecast {
-  readonly nextEligibility: number;
-  readonly rollover?: SubscriptionRolloverForecast;
-}
-
-export function getRolloverCardEligibility(
-  tokenId: number,
-  rollover: SubscriptionRolloverForecast | undefined
+export async function loadSubscriptionSeasons(
+  db: SqlExecutor,
+  options?: DbQueryOptions
 ) {
-  if (!rollover || tokenId < rollover.firstTokenId) return undefined;
-  const position = tokenId - rollover.firstTokenId + 1;
-  if (position <= SUBSCRIPTION_OPENING_CARDS) {
-    return { count: rollover.previousSeasonEligibility, estimated: false };
-  }
-  if (
-    rollover.nextCardPosition <= SUBSCRIPTION_OPENING_CARDS &&
-    tokenId <= rollover.lastTokenId
-  ) {
-    return { count: rollover.currentSeasonEligibility, estimated: true };
-  }
-  return undefined;
-}
-
-export function getSubscriptionCardCounts(
-  tokenId: number,
-  { nextEligibility, rollover }: SubscriptionEligibilityForecast
-) {
-  const defaultCount =
-    getRolloverCardEligibility(tokenId, rollover)?.count ?? nextEligibility;
-  return {
-    defaultCount,
-    // A projection can grow before cutoff. Keep the existing request range
-    // and also allow a request for editions the target card already projects.
-    requestLimit: Math.max(nextEligibility, defaultCount)
-  };
-}
-
-async function loadSeasons(db: SqlExecutor, options?: DbQueryOptions) {
   return db.execute<IndexedSeason>(
     `SELECT id, start_index, end_index, \`count\` FROM ${MEMES_SEASONS_TABLE}
      ORDER BY id DESC LIMIT 2`,
@@ -127,7 +98,7 @@ export async function fetchSubscriptionEligibilityBasis(
   db: SqlExecutor,
   options?: DbQueryOptions
 ): Promise<SubscriptionEligibilityBasis | null> {
-  const [latest, previous] = await loadSeasons(db, options);
+  const [latest, previous] = await loadSubscriptionSeasons(db, options);
   return latest ? selectBasis(latest, previous) : null;
 }
 
@@ -135,7 +106,10 @@ export async function fetchSubscriptionEligibilityBasis(
 export async function fetchDailySubscriptionEligibilityBasis(
   tokenId: number
 ): Promise<SubscriptionEligibilityBasis> {
-  const [latest, previous] = await loadSeasons(sqlExecutor, PRIMARY);
+  const [latest, previous] = await loadSubscriptionSeasons(
+    sqlExecutor,
+    PRIMARY
+  );
   if (!latest && tokenId === 1) return { seasonId: null };
   if (
     !latest ||
@@ -150,31 +124,54 @@ export async function fetchDailySubscriptionEligibilityBasis(
 
   const basis = selectBasis(latest, previous);
   if (basis.openingCards) {
-    await assertOpeningOwnershipReady(tokenId, basis.openingCards);
+    await assertOwnershipReady(sqlExecutor, tokenId, basis.openingCards);
+    return basis;
   }
-  return basis;
+  const season = basis.seasonId === Number(latest.id) ? latest : previous;
+  if (!season) return basis;
+
+  // Make one readiness decision before either writer can publish, even if
+  // only the rollback copy has accounts with inconsistent totals.
+  const cards = seasonRange(season);
+  await assertOwnershipReady(sqlExecutor, tokenId, lastCard(cards));
+  return { ...basis, verifySeason: { ...cards, ownershipVerified: true } };
 }
 
-async function assertOpeningOwnershipReady(
+function seasonRange(season: IndexedSeason): CardRange {
+  return {
+    first: Number(season.start_index),
+    last: Number(season.end_index),
+    count: Number(season.count)
+  };
+}
+
+function lastCard({ last }: CardRange): CardRange {
+  return { first: last, last, count: 1 };
+}
+
+async function assertOwnershipReady(
+  db: SqlExecutor,
   tokenId: number,
-  openingCards: OpeningCards
+  cards: CardRange
 ): Promise<void> {
   const { ready, indexedCards, mintBlock, ownerBlock, pendingMintOwner } =
-    await loadOpeningOwnership(openingCards, PRIMARY);
+    await loadOwnership(db, cards, PRIMARY);
   if (!ready) {
+    const label = cards.count === 1 ? `card #${cards.last}` : 'opening cards';
     throw new Error(
-      `Meme ownership index is not ready for subscription list #${tokenId} (indexed opening cards ${indexedCards}/${openingCards.count}, latest mint block ${mintBlock}, owner block ${ownerBlock}, pending mint owner ${pendingMintOwner})`
+      `Meme ownership index is not ready for subscription list #${tokenId} (indexed ${label} ${indexedCards}/${cards.count}, latest mint block ${mintBlock}, owner block ${ownerBlock}, pending mint owner ${pendingMintOwner})`
     );
   }
 }
 
-async function loadOpeningOwnership(
-  { first, last, count }: OpeningCards,
+async function loadOwnership(
+  db: SqlExecutor,
+  { first, last, count }: CardRange,
   options?: DbQueryOptions
 ) {
   // The owner loop commits its consolidated holdings before advancing the
   // checkpoint. It also queues late transfers below the checkpoint for replay.
-  const snapshot = await sqlExecutor.oneOrNull<OpeningOwnership>(
+  const snapshot = await db.oneOrNull<OwnershipSnapshot>(
     `SELECT COUNT(DISTINCT mint.token_id) AS indexed_cards,
             MAX(mint.block) AS mint_block, MAX(pending.wallet IS NOT NULL) AS pending_mint_owner,
             (SELECT block_reference FROM ${NFT_OWNERS_SYNC_STATE_TABLE} WHERE id = 1) AS owner_block
@@ -198,7 +195,7 @@ async function loadOpeningOwnership(
   return { indexedCards, mintBlock, ownerBlock, pendingMintOwner, ready };
 }
 
-interface OpeningOwnership {
+interface OwnershipSnapshot {
   readonly indexed_cards: number | string;
   readonly mint_block: number | string | null;
   readonly owner_block: number | string | null;
@@ -217,22 +214,7 @@ export async function fetchSubscriptionEligibility(
   );
 }
 
-async function readProfileEligibility(
-  key: string,
-  basis: SubscriptionEligibilityBasis | null,
-  options?: DbQueryOptions
-): Promise<number> {
-  const eligibility = await fetchSubscriptionSets(
-    sqlExecutor,
-    [key],
-    basis,
-    options
-  );
-  return eligibility.get(key) ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY;
-}
-
-function startsScheduledSeason(tokenId: number): boolean {
-  const mintDate = dateFromMintNumber(tokenId);
+function startsScheduledSeason(tokenId: number, mintDate: Date): boolean {
   const seasonStart = getSeasonStartDate(getSeasonIndexForDate(mintDate));
   return (
     tokenId === getMintNumberForMintDate(nextMintDateOnOrAfter(seasonStart))
@@ -245,22 +227,52 @@ function lastScheduledTokenInSeason(firstTokenId: number): number {
   return getMintNumberForMintDate(nextMintDateOnOrAfter(nextSeasonStart)) - 1;
 }
 
+function forecastWindow(latest: IndexedSeason | undefined) {
+  if (!latest || Number(latest.count) < 1) return;
+  if (Number(latest.count) <= SUBSCRIPTION_OPENING_CARDS) {
+    const firstTokenId = Number(latest.start_index);
+    return {
+      firstTokenId,
+      lastTokenId: lastScheduledTokenInSeason(firstTokenId),
+      nextCardPosition: Number(latest.count) + 1
+    };
+  }
+  const nextTokenId = Number(latest.end_index) + 1;
+  const mintDate = dateFromMintNumber(nextTokenId);
+  let firstTokenId = nextTokenId;
+  if (!startsScheduledSeason(nextTokenId, mintDate)) {
+    // Upcoming Drops shows next season from 00:00 UTC on the last mint
+    // day. Keep settings and the closing card on their existing basis.
+    if (+startOfUtcDay(mintDate) !== +startOfUtcDay(new Date())) return;
+    firstTokenId++;
+    if (!startsScheduledSeason(firstTokenId, dateFromMintNumber(firstTokenId)))
+      return;
+  }
+  return {
+    firstTokenId,
+    lastTokenId: lastScheduledTokenInSeason(firstTokenId),
+    nextCardPosition: firstTokenId === nextTokenId ? 1 : 0
+  };
+}
+
 async function projectOpeningEligibility(
-  key: string,
+  db: SqlExecutor,
+  keys: readonly string[],
   seasonId: number,
-  openingCards: OpeningCards,
+  openingCards: CardRange,
   options?: DbQueryOptions
-): Promise<number | null> {
+): Promise<Map<string, number> | null> {
   if (openingCards.count === 0) return null;
 
   // Keep the last complete projection if the season index advances before
   // the mint transactions or consolidated ownership for the newest card.
-  const { ready } = await loadOpeningOwnership(openingCards, options);
+  const { ready } = await loadOwnership(db, openingCards, options);
   if (ready) {
-    return readProfileEligibility(key, { seasonId, openingCards }, options);
+    return fetchSubscriptionSets(db, keys, { seasonId, openingCards }, options);
   }
   return projectOpeningEligibility(
-    key,
+    db,
+    keys,
     seasonId,
     {
       first: openingCards.first,
@@ -276,65 +288,90 @@ export async function fetchSubscriptionEligibilityForecast(
   options?: DbQueryOptions
 ): Promise<SubscriptionEligibilityForecast> {
   const key = consolidationKey.toLowerCase();
-  const [latest, previous] = await loadSeasons(sqlExecutor, options);
-  if (!latest) return { nextEligibility: MINIMUM_SUBSCRIPTION_ELIGIBILITY };
+  const forecasts = await fetchSubscriptionEligibilityForecasts([key], options);
+  return (
+    forecasts.get(key) ?? { nextEligibility: MINIMUM_SUBSCRIPTION_ELIGIBILITY }
+  );
+}
 
-  const basis = selectBasis(latest, previous);
-  const nextTokenId = Number(latest.end_index) + 1;
-  const indexedCount = Number(latest.count);
-  if (
-    indexedCount > SUBSCRIPTION_OPENING_CARDS &&
-    startsScheduledSeason(nextTokenId)
-  ) {
-    const nextEligibility = await readProfileEligibility(key, basis, options);
-    return {
-      nextEligibility,
-      rollover: {
-        firstTokenId: nextTokenId,
-        lastTokenId: lastScheduledTokenInSeason(nextTokenId),
-        nextCardPosition: 1,
-        previousSeasonEligibility: nextEligibility,
-        currentSeasonEligibility: null
-      }
-    };
-  }
-  if (indexedCount < 1 || indexedCount > SUBSCRIPTION_OPENING_CARDS) {
-    return {
-      nextEligibility: await readProfileEligibility(key, basis, options)
-    };
-  }
+// Profiles, quantity validation and the public report use the same two
+// groups. Read each group in batches regardless of the number of future drops.
+export async function fetchSubscriptionEligibilityForecasts(
+  consolidationKeys: readonly string[],
+  options?: DbQueryOptions
+): Promise<Map<string, SubscriptionEligibilityForecast>> {
+  const keys = distinctKeysOf(consolidationKeys);
+  if (!keys.length) return new Map();
+  const seasons = await loadSubscriptionSeasons(sqlExecutor, options);
+  return readSubscriptionEligibilityForecasts(
+    sqlExecutor,
+    keys,
+    seasons,
+    options
+  );
+}
 
-  const firstTokenId = Number(latest.start_index);
-  const readPrevious = () =>
-    readProfileEligibility(key, { seasonId: previous?.id ?? null }, options);
-  const readCurrent = () =>
-    projectOpeningEligibility(
-      key,
-      Number(latest.id),
-      {
-        first: firstTokenId,
-        last: firstTokenId + indexedCount - 1,
-        count: indexedCount
-      },
+// Coverage loads the season index once for all of its account batches.
+export async function readSubscriptionEligibilityForecasts(
+  db: SqlExecutor,
+  keys: readonly string[],
+  [latest, previous]: readonly IndexedSeason[],
+  options?: DbQueryOptions
+): Promise<Map<string, SubscriptionEligibilityForecast>> {
+  const forecasts = new Map<string, SubscriptionEligibilityForecast>();
+  const count = Number(latest?.count ?? 0);
+  const opening = count > 0 && count <= SUBSCRIPTION_OPENING_CARDS;
+  const season = opening ? previous : latest;
+  const readSeason = () =>
+    readSubscriptionSets(
+      db,
+      keys,
+      season
+        ? { seasonId: Number(season.id), verifySeason: seasonRange(season) }
+        : null,
       options
     );
-  const [previousSeasonEligibility, currentSeasonEligibility] =
-    options?.wrappedConnection
-      ? await inSequence([readPrevious, readCurrent])
-      : await Promise.all([readPrevious(), readCurrent()]);
-  return {
-    nextEligibility:
-      indexedCount < SUBSCRIPTION_OPENING_CARDS
-        ? previousSeasonEligibility
-        : (currentSeasonEligibility ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY),
-    rollover: {
-      firstTokenId,
-      lastTokenId: lastScheduledTokenInSeason(firstTokenId),
-      nextCardPosition: indexedCount + 1,
-      previousSeasonEligibility,
-      currentSeasonEligibility
+  const readOpening = () =>
+    opening
+      ? projectOpeningEligibility(
+          db,
+          keys,
+          Number(latest.id),
+          seasonRange(latest),
+          options
+        )
+      : Promise.resolve(null);
+  const [totals, current] = options?.wrappedConnection
+    ? await inSequence([readSeason, readOpening])
+    : await Promise.all([readSeason(), readOpening()]);
+
+  const rollover = forecastWindow(latest);
+  totals.counts.forEach((previousSeasonEligibility, key) => {
+    if (!rollover) {
+      forecasts.set(key, { nextEligibility: previousSeasonEligibility });
+      return;
     }
-  };
+    const currentSeasonEligibility = current?.get(key) ?? null;
+    forecasts.set(key, {
+      nextEligibility:
+        count === SUBSCRIPTION_OPENING_CARDS
+          ? (currentSeasonEligibility ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY)
+          : previousSeasonEligibility,
+      rollover: {
+        ...rollover,
+        previousSeasonEligibility,
+        previousSeasonEstimated: totals.unverified?.has(key),
+        currentSeasonEligibility
+      }
+    });
+  });
+  return forecasts;
+}
+
+function distinctKeysOf(keys: readonly string[]): string[] {
+  return Array.from(
+    new Set(keys.filter(Boolean).map((key) => key.toLowerCase()))
+  );
 }
 
 export async function fetchSubscriptionEligibilityForKeys(
@@ -342,9 +379,7 @@ export async function fetchSubscriptionEligibilityForKeys(
   options?: DbQueryOptions,
   basis?: SubscriptionEligibilityBasis
 ): Promise<Map<string, number>> {
-  const distinct = Array.from(
-    new Set(keys.filter(Boolean).map((key) => key.toLowerCase()))
-  );
+  const distinct = distinctKeysOf(keys);
   if (!distinct.length) return new Map();
   const selected =
     basis ?? (await fetchSubscriptionEligibilityBasis(sqlExecutor, options));
@@ -357,49 +392,114 @@ export async function fetchSubscriptionSets(
   basis: SubscriptionEligibilityBasis | null,
   options?: DbQueryOptions
 ): Promise<Map<string, number>> {
+  return (await readSubscriptionSets(db, distinctKeys, basis, options)).counts;
+}
+
+async function readSubscriptionSets(
+  db: SqlExecutor,
+  distinctKeys: readonly string[],
+  basis: SubscriptionEligibilityBasis | null,
+  options?: DbQueryOptions
+): Promise<{ counts: Map<string, number>; unverified?: Set<string> }> {
   const eligibility = new Map(
     distinctKeys.map((key) => [key, MINIMUM_SUBSCRIPTION_ELIGIBILITY])
   );
-  if (basis?.seasonId == null) return eligibility;
+  if (basis?.seasonId == null) return { counts: eligibility };
 
-  const { openingCards, seasonId } = basis;
-  // The season metadata can include card 3 while the cached set total still
-  // covers two cards. At the crossover, derive sets from all three holdings.
-  const sql = openingCards
-    ? `SELECT consolidation_key, MIN(balance) AS sets
-       FROM ${NFT_OWNERS_CONSOLIDATION_TABLE}
-       WHERE contract = :contract AND token_id BETWEEN :first AND :last
-         AND consolidation_key IN (:chunk) AND balance > 0
-       GROUP BY consolidation_key HAVING COUNT(*) = :openingCount`
-    : `SELECT consolidation_key, sets FROM ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
-       WHERE consolidation_key IN (:chunk) AND season = :seasonId`;
-  const params = openingCards
-    ? {
-        first: openingCards.first,
-        last: openingCards.last,
-        contract: MEMES_CONTRACT,
-        openingCount: openingCards.count
-      }
-    : { seasonId };
-  const tasks: (() => Promise<void>)[] = [];
+  const { openingCards, seasonId, verifySeason } = basis;
+  const suspect: string[] = [];
   for (let i = 0; i < distinctKeys.length; i += ELIGIBILITY_KEYS_CHUNK_SIZE) {
     const chunk = distinctKeys.slice(i, i + ELIGIBILITY_KEYS_CHUNK_SIZE);
-    tasks.push(async () => {
-      const rows = await db.execute<EligibilityRow>(
-        sql,
-        { ...params, chunk },
-        options
-      );
-      for (const row of rows) {
-        eligibility.set(
-          row.consolidation_key.toLowerCase(),
-          normalizeSubscriptionEligibility(row.sets)
-        );
+    // Card 4 always uses per-card holdings. For other cards only
+    // recheck accounts claiming multiple sets without all distinct cards.
+    if (openingCards) {
+      await readCompleteSets(db, chunk, openingCards, eligibility, options);
+      continue;
+    }
+    const rows = await db.execute<
+      EligibilityRow & { unique_cards: number | string }
+    >(
+      `SELECT consolidation_key, sets, \`unique\` AS unique_cards
+       FROM ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
+       WHERE consolidation_key IN (:chunk) AND season = :seasonId`,
+      { seasonId, chunk },
+      options
+    );
+    for (const row of rows) {
+      const key = row.consolidation_key.toLowerCase();
+      const sets = normalizeSubscriptionEligibility(row.sets);
+      eligibility.set(key, sets);
+      if (
+        verifySeason &&
+        sets > MINIMUM_SUBSCRIPTION_ELIGIBILITY &&
+        Number(row.unique_cards) !== verifySeason.count
+      ) {
+        suspect.push(key);
       }
-    });
+    }
   }
-  await inSequence(tasks);
-  return eligibility;
+  if (!verifySeason || !suspect.length) return { counts: eligibility };
+
+  return recheckSeasonTotals(db, suspect, verifySeason, eligibility, options);
+}
+
+async function recheckSeasonTotals(
+  db: SqlExecutor,
+  suspect: string[],
+  verifySeason: SeasonVerification,
+  eligibility: Map<string, number>,
+  options?: DbQueryOptions
+): Promise<{ counts: Map<string, number>; unverified?: Set<string> }> {
+  // During indexing a gap may still be temporary. Keep the last estimate
+  // until the owner's holdings can distinguish a skipped card from a delay.
+  if (!verifySeason.ownershipVerified) {
+    const { ready } = await loadOwnership(db, lastCard(verifySeason), options);
+    if (!ready) return { counts: eligibility, unverified: new Set(suspect) };
+  }
+  for (const key of suspect) {
+    eligibility.set(key, MINIMUM_SUBSCRIPTION_ELIGIBILITY);
+  }
+  for (let i = 0; i < suspect.length; i += ELIGIBILITY_KEYS_CHUNK_SIZE) {
+    const chunk = suspect.slice(i, i + ELIGIBILITY_KEYS_CHUNK_SIZE);
+    await readCompleteSets(db, chunk, verifySeason, eligibility, options);
+  }
+  return { counts: eligibility };
+}
+
+// Keys missing any card keep the minimum assigned when the map was created.
+async function readCompleteSets(
+  db: SqlExecutor,
+  chunk: readonly string[],
+  cards: CardRange,
+  eligibility: Map<string, number>,
+  options?: DbQueryOptions
+): Promise<void> {
+  // The primary key starts with token_id. Exact IDs let MySQL include
+  // contract and consolidation_key in the index lookup for sparse batches.
+  const tokenIds = Array.from(
+    { length: cards.last - cards.first + 1 },
+    (_, index) => cards.first + index
+  );
+  const rows = await db.execute<EligibilityRow>(
+    `SELECT consolidation_key, MIN(balance) AS sets
+       FROM ${NFT_OWNERS_CONSOLIDATION_TABLE}
+       WHERE contract = :contract AND token_id IN (:tokenIds)
+         AND consolidation_key IN (:chunk) AND balance > 0
+       GROUP BY consolidation_key HAVING COUNT(*) = :cardCount`,
+    {
+      tokenIds,
+      contract: MEMES_CONTRACT,
+      cardCount: cards.count,
+      chunk
+    },
+    options
+  );
+  for (const row of rows) {
+    eligibility.set(
+      row.consolidation_key.toLowerCase(),
+      normalizeSubscriptionEligibility(row.sets)
+    );
+  }
 }
 
 interface EligibilityRow {
