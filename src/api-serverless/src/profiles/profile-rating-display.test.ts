@@ -1,3 +1,4 @@
+import { totalKeyOf } from '@/identity-chain-mirror/rating-events';
 import {
   ContributorScores,
   ProfileRatingDisplay,
@@ -134,10 +135,38 @@ describe('completed rating input bounds', () => {
     });
   });
 
-  it('removes a rating from an exactly full base before counting', async () => {
-    mockBlocks.mockResolvedValue([
-      { records: Array.from({ length: 10_000 }) }
+  it('uses the overall REP badge for two categories in one block', async () => {
+    const target = { targetKind: 1, target: 'b', matterCode: 1 };
+    const key = (category: string) => totalKeyOf({ ...target, category });
+    const block = new Map([
+      [key('art'), 3],
+      [key('music'), 8],
+      [key('0x' + 'ff'.repeat(32)), 25]
     ]);
+    mockMapped.mockResolvedValue({
+      changes: ['art', 'music'].map((category) => ({
+        ...target,
+        matter: 'REP',
+        rater: 'a',
+        category,
+        categoryId: category,
+        height: 7,
+        blockTimeMs: 1,
+        value: 1
+      })),
+      mapped: new Map([['b', 'contributor']]),
+      totals: new Map([[7, block]])
+    });
+    await read();
+    expect(capture).toHaveBeenCalledWith(
+      new Map(),
+      new Map([['contributor', 25]])
+    );
+    expect(mockExecute).not.toHaveBeenCalled();
+  });
+
+  it('removes a rating from an exactly full base before counting', async () => {
+    mockBlocks.mockResolvedValue([{ records: Array.from({ length: 10_000 }) }]);
     mockExecute.mockResolvedValue(rows(10_000));
     const display = await read();
     expect(mockExecute).toHaveBeenCalledWith(
