@@ -191,7 +191,10 @@ export async function connect(
   entities: any[] = [],
   syncEntities = false,
   selection?: DbConnectionSelection,
-  schemaSync?: Pick<SchemaSyncOptions, 'acknowledgedDestructivePlanSha256'>
+  schemaSync?: Pick<
+    SchemaSyncOptions,
+    'acknowledgedDestructivePlanSha256' | 'allowStatement'
+  >
 ) {
   validateDbConnectionSelection(syncEntities, selection);
   // The TypeORM data source is write-side only; reads use the db-api pools.

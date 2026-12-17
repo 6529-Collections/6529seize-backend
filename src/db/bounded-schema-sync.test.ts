@@ -6,6 +6,7 @@ import {
   SCHEMA_SYNC_RETRY_DELAYS_MS,
   SchemaSyncDestructivePlanRefusedError,
   SchemaSyncLockedError,
+  SchemaSyncUnexpectedPlanError,
   synchronizeSchemaBounded
 } from './bounded-schema-sync';
 import {
@@ -128,6 +129,46 @@ describe('synchronizeSchemaBounded', () => {
       fake.queryRunner
     );
     expectSessionRestoredAndReleased(fake);
+  });
+
+  it('refuses a plan with a statement the caller does not allow, before applying any of it', async () => {
+    const fake = fakeDataSource({ plan: [{ query: ALTER }, { query: INDEX }] });
+    const allowStatement = jest.fn(
+      (statement: { query: string }) => statement.query === ALTER
+    );
+    const refused = synchronizeSchemaBounded(fake.dataSource, {
+      sleep: noSleep,
+      allowStatement
+    });
+    await expect(refused).rejects.toBeInstanceOf(SchemaSyncUnexpectedPlanError);
+    await expect(refused).rejects.toMatchObject({
+      unexpectedStatements: [INDEX]
+    });
+    expect(allowStatement).toHaveBeenCalledTimes(2);
+    expect(fake.ddl()).toEqual([]);
+    expectSessionRestoredAndReleased(fake);
+  });
+
+  it('applies a plan whose every statement the caller allows', async () => {
+    const fake = fakeDataSource({ plan: [{ query: ALTER }, { query: INDEX }] });
+    await expect(
+      synchronizeSchemaBounded(fake.dataSource, {
+        sleep: noSleep,
+        allowStatement: () => true
+      })
+    ).resolves.toEqual({ planned: 2, applied: 2 });
+    expect(fake.ddl()).toEqual([ALTER, INDEX]);
+  });
+
+  it('passes an empty plan whatever the caller allows', async () => {
+    const fake = fakeDataSource();
+    await expect(
+      synchronizeSchemaBounded(fake.dataSource, {
+        sleep: noSleep,
+        allowStatement: () => false
+      })
+    ).resolves.toEqual({ planned: 0, applied: 0 });
+    expect(fake.ddl()).toEqual([]);
   });
 
   it('retries a locked statement with backoff and then applies it', async () => {

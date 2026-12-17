@@ -69,7 +69,10 @@ jest.mock('./profile-rating-rater-index', () => ({
   applyProfileRatingRaterIndex: jest.fn().mockResolvedValue(1)
 }));
 import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
-import { applyCompetitionOutboxCreatedEntryIndex } from './competition-outbox-created-entry-index';
+import {
+  applyCompetitionOutboxCreatedEntryIndex,
+  isCompetitionOutboxCreatedEntryColumnStatement
+} from './competition-outbox-created-entry-index';
 jest.mock('./competition-outbox-created-entry-index', () => ({
   ...jest.requireActual('./competition-outbox-created-entry-index'),
   applyCompetitionOutboxCreatedEntryIndex: jest.fn().mockResolvedValue(1)
@@ -392,7 +395,10 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       logger: expect.anything(),
       entities: [CompetitionOutboxEntity],
       syncEntities: true,
-      skipRedis: true
+      skipRedis: true,
+      schemaSync: {
+        allowStatement: isCompetitionOutboxCreatedEntryColumnStatement
+      }
     });
     expect(applyCompetitionOutboxCreatedEntryIndex).toHaveBeenCalledTimes(1);
     expect(applyProfileRatingRaterIndex).not.toHaveBeenCalled();
@@ -414,7 +420,10 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       entities: [CompetitionOutboxEntity],
       syncEntities: true,
       skipRedis: true,
-      schemaSync: { acknowledgedDestructivePlanSha256: approved }
+      schemaSync: {
+        acknowledgedDestructivePlanSha256: approved,
+        allowStatement: isCompetitionOutboxCreatedEntryColumnStatement
+      }
     });
   });
 

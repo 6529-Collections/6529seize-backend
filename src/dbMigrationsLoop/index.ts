@@ -77,7 +77,8 @@ import {
 import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
 import {
   applyCompetitionOutboxCreatedEntryIndex,
-  COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE
+  COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE,
+  isCompetitionOutboxCreatedEntryColumnStatement
 } from './competition-outbox-created-entry-index';
 import { CompetitionOutboxEntity } from '@/entities/ICompetitionRuntime';
 import {
@@ -534,7 +535,8 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
   if (scope === COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE) {
     // Syncing the outbox entity adds the virtual created_entry_id column (a
     // metadata-only change, with TypeORM's own bookkeeping); the step then
-    // builds its index online.
+    // builds its index online. A plan with any other statement is refused
+    // before anything is applied.
     const changedIndexes = await doInDbContext(
       applyCompetitionOutboxCreatedEntryIndex,
       {
@@ -542,7 +544,12 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         entities: [CompetitionOutboxEntity],
         syncEntities: true,
         skipRedis: true,
-        ...schemaSync
+        schemaSync: {
+          ...(acknowledgedDestructivePlanSha256
+            ? { acknowledgedDestructivePlanSha256 }
+            : {}),
+          allowStatement: isCompetitionOutboxCreatedEntryColumnStatement
+        }
       }
     );
     logger.info(
