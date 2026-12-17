@@ -8832,6 +8832,28 @@ export type GetWaveLeaderboardRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDropLogsPathParams {
+  "id": string;
+}
+
+export interface GetDropLogsQuery {
+  "log_types"?: string;
+  "drop_id"?: string;
+  "offset"?: number;
+  "limit"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+}
+
+export type GetDropLogsResponse = ApiWaveLog[];
+
+export type GetDropLogsRequest = Request<
+  GetDropLogsPathParams,
+  ApiResponse<GetDropLogsResponse>,
+  never,
+  GetDropLogsQuery,
+  Record<string, never>
+>;
+
 export interface UnmuteWavePathParams {
   "id": string;
 }
