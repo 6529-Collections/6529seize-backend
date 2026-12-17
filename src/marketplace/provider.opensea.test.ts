@@ -543,6 +543,13 @@ describe('OpenSea boundary', () => {
     });
     const prepared = await provider.prepareOrder(baseIntent);
     expect(prepared.order).toEqual(base);
+    const shortened = {
+      ...baseIntent,
+      endTime: String(Number(baseIntent.endTime) - 300)
+    };
+    await expect(provider.prepareOrder(shortened)).rejects.toMatchObject({
+      code: 'ORDER_MISMATCH'
+    });
     const body = JSON.parse(mock.mock.calls[0][1].body);
     expect(body.use_creator_fee).toBe(false);
     const requested = {
@@ -643,6 +650,58 @@ describe('OpenSea boundary', () => {
       provider.discoverOrders(intent.asset, 'LISTING')
     ).rejects.toThrow(/provider/);
   });
+  it.each([
+    [
+      'OFFER',
+      400,
+      'BASIC_ITEM_OFFER_EXPIRATION_TOO_SOON',
+      'OFFER_EXPIRY_TOO_SOON'
+    ],
+    [
+      'LIST',
+      400,
+      'BASIC_ITEM_OFFER_EXPIRATION_TOO_SOON',
+      'PROVIDER_UNAVAILABLE'
+    ],
+    [
+      'OFFER',
+      503,
+      'BASIC_ITEM_OFFER_EXPIRATION_TOO_SOON',
+      'PROVIDER_UNAVAILABLE'
+    ],
+    [
+      'OFFER',
+      400,
+      'BASIC_ITEM_OFFER_MIN_OUTBID_INCREMENT',
+      'PROVIDER_UNAVAILABLE'
+    ]
+  ] as const)(
+    'limits expiry guidance to item offer rejection (%s %i %s)',
+    async (kind, status, code, expected) => {
+      const mock = jest.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            errors: ['private upstream details'],
+            codes: [code]
+          }),
+          { status }
+        )
+      );
+      const provider = new OpenSeaMarketplaceProvider({
+        apiKey: 'test-placeholder',
+        fetch: mock
+      });
+      const result = provider.prepareOrder({
+        ...intent,
+        kind,
+        currency: kind === 'OFFER' ? MARKET_WETH : MARKET_ZERO_ADDRESS
+      });
+      await expect(result).rejects.toMatchObject({ code: expected });
+      await expect(result).rejects.not.toThrow(/private upstream details/);
+      expect(mock).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('uses explicit quantities, fees and expiry and extracts only canonical typed data', async () => {
     const order = buildMarketOrder(intent, '0', '1').order;
     const mock = jest.fn().mockResolvedValue(

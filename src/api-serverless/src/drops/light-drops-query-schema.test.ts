@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import fc from 'fast-check';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { BadRequestException } from '@/exceptions';
-import { LightDropsQuerySchema } from './light-drops.routes';
+import { LightDropsQuerySchema } from './light-drops.handlers';
 
 function validate(query: Record<string, unknown>) {
   return getValidatedByJoiOrThrow(query, LightDropsQuerySchema);

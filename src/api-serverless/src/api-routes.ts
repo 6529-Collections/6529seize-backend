@@ -3,10 +3,6 @@ import aggregatedActivityRoutes from './aggregated-activity/api.aggregated-activ
 import authRoutes from './auth/auth.routes';
 import attachmentsRoutes from './attachments/attachments.routes';
 import distributionsRoutes from './distributions/api.distributions.routes';
-import bookmarkedDropsRoutes from './drops/bookmarked-drops.routes';
-import dropIdsRoutes from './drops/drop-ids.routes';
-import lightDropsRoutes from './drops/light-drops.routes';
-import feedRoutes from './feed/feed.routes';
 import gasRoutes from './gas/gas.routes';
 import generatedOpenApiRoutes from './generated/routes/openapi-generated.routes';
 import contentModerationRoutes from './content-moderation/content-moderation.routes';
@@ -25,7 +21,6 @@ import rememesRoutes from './rememes/rememes.routes';
 import royaltiesRoutes from './royalties/royalties.routes';
 import tdhRoutes from './tdh/api.tdh.routes';
 import cmsRoutes from './cms/cms.routes';
-import wavesOverviewRoutes from './waves/waves-overview.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
 
@@ -65,15 +60,11 @@ export function registerApiRoutes(apiRouter: Router): void {
   // freeze is on, wave, decision, entry, vote, wave REP and poll writes are
   // refused. Chat stays open.
   apiRouter.use(wavesFreezeMiddleware());
-  apiRouter.use(`/drop-ids`, dropIdsRoutes);
-  apiRouter.use(`/drops-bookmarked`, bookmarkedDropsRoutes);
-  apiRouter.use(`/feed`, feedRoutes);
   apiRouter.get([`/notifications`, `/v2/notifications`], (_req, res, next) => {
     setNoStoreHeaders(res);
     next();
   });
   apiRouter.use(`/mention-aliases`, mentionAliasesRoutes);
-  apiRouter.use(`/waves-overview`, wavesOverviewRoutes);
   apiRouter.use(`/content-moderation`, contentModerationRoutes);
   apiRouter.use(`/profiles`, profilesRoutes);
   apiRouter.use(`/auth`, authRoutes);
@@ -87,7 +78,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/bulk-rep`, bulkRepRoutes);
   apiRouter.use(`/chain`, chainRoutes);
   apiRouter.use(`/subscriptions`, subscriptionsRoutes);
-  apiRouter.use(`/light-drops`, lightDropsRoutes);
   apiRouter.use(`/attachments`, attachmentsRoutes);
   apiRouter.use(``, distributionsRoutes);
   apiRouter.use(`/minting-claims`, mintingClaimsRoutes);
