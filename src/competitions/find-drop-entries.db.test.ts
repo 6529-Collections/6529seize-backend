@@ -9,6 +9,7 @@ import { COMPETITION_OUTBOX_CREATED_ENTRY_INDEX } from '@/entities/ICompetitionR
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { Time } from '@/time';
+import { Logger } from '@/logging';
 import {
   CompetitionEntryRepository,
   CREATED_ENTRY_INDEX_RECHECK_MS,
@@ -297,6 +298,12 @@ describeWithSeed(
       let now = 1_000_000;
       jest.spyOn(Time, 'currentMillis').mockImplementation(() => now);
       const execute = jest.spyOn(sqlExecutor, 'execute');
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const inUse = () =>
+        info.mock.calls.filter(
+          ([message]) =>
+            message === 'competition_outbox_created_entry_index_in_use'
+        ).length;
       const indexChecks = () =>
         execute.mock.calls.filter(([sql]) =>
           String(sql).includes('information_schema.statistics')
@@ -309,6 +316,7 @@ describeWithSeed(
       await setIndexVisible(true);
       await repository.findDropEntries('drop-native', {});
       expect(indexChecks()).toBe(1);
+      expect(inUse()).toBe(0);
       expect(
         findDropEntriesSql(execute).map((sql) =>
           sql.includes('created_entry_id=')
@@ -320,6 +328,7 @@ describeWithSeed(
       now += 10 * CREATED_ENTRY_INDEX_RECHECK_MS;
       await repository.findDropEntries('drop-native', {});
       expect(indexChecks()).toBe(2);
+      expect(inUse()).toBe(1);
       expect(
         findDropEntriesSql(execute).map((sql) =>
           sql.includes('created_entry_id=')

@@ -101,6 +101,9 @@ export class CompetitionEntryRepository extends LazyDbAccessCompatibleService {
     try {
       const usable = await this.createdEntryIndexVisible();
       this.createdEntryIndex = { usable, checkedAt: now };
+      // Once per process: shows when a running API starts using the index.
+      if (usable)
+        this.logger.info('competition_outbox_created_entry_index_in_use');
       return usable;
     } catch (error) {
       this.logger.warn('competition_outbox_created_entry_index_check_failed', {
