@@ -3,6 +3,7 @@ import { Request } from 'express';
 import { ApiResponse } from '@/api/api-response';
 import { AcceptActionRequest as AcceptActionRequestModel } from '@/api/generated/models/AcceptActionRequest';
 import { AddActionToProxyRequest as AddActionToProxyRequestModel } from '@/api/generated/models/AddActionToProxyRequest';
+import { AirdropAddressResponse } from '@/api/generated/models/AirdropAddressResponse';
 import { ApiActiveWaveVotesPage } from '@/api/generated/models/ApiActiveWaveVotesPage';
 import { ApiAddReactionToDropRequest } from '@/api/generated/models/ApiAddReactionToDropRequest';
 import { ApiAggregatedActivity } from '@/api/generated/models/ApiAggregatedActivity';
@@ -439,9 +440,14 @@ import { MintingClaimsProofsResponse } from '@/api/generated/models/MintingClaim
 import { MintingClaimsRootItem } from '@/api/generated/models/MintingClaimsRootItem';
 import { NFTFinalSubscription } from '@/api/generated/models/NFTFinalSubscription';
 import { NFTFinalSubscriptionUploadPage } from '@/api/generated/models/NFTFinalSubscriptionUploadPage';
+import { NFTSubscription } from '@/api/generated/models/NFTSubscription';
 import { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 import { RedeemedSubscriptionCountsPage } from '@/api/generated/models/RedeemedSubscriptionCountsPage';
+import { RedeemedSubscriptionPage } from '@/api/generated/models/RedeemedSubscriptionPage';
 import { SubscriptionCounts } from '@/api/generated/models/SubscriptionCounts';
+import { SubscriptionDetails } from '@/api/generated/models/SubscriptionDetails';
+import { SubscriptionLogPage } from '@/api/generated/models/SubscriptionLogPage';
+import { SubscriptionTopUpPage } from '@/api/generated/models/SubscriptionTopUpPage';
 
 export interface GetAggregatedActivityByConsolidationKeyPathParams {
   "consolidation_key": string;
@@ -6211,6 +6217,22 @@ export type GetSignedRecordsOwnersRequest = Request<
   Record<string, never>
 >;
 
+export interface GetAirdropAddressPathParams {
+  "consolidation_key": string;
+}
+
+export type GetAirdropAddressQuery = Record<string, never>;
+
+export type GetAirdropAddressResponse = AirdropAddressResponse;
+
+export type GetAirdropAddressRequest = Request<
+  GetAirdropAddressPathParams,
+  ApiResponse<GetAirdropAddressResponse>,
+  never,
+  GetAirdropAddressQuery,
+  Record<string, never>
+>;
+
 export interface GetSubscriptionCoveragePathParams {
   "consolidation_key": string;
 }
@@ -6224,6 +6246,22 @@ export type GetSubscriptionCoverageRequest = Request<
   ApiResponse<GetSubscriptionCoverageResponse>,
   never,
   GetSubscriptionCoverageQuery,
+  Record<string, never>
+>;
+
+export interface GetSubscriptionDetailsPathParams {
+  "consolidation_key": string;
+}
+
+export type GetSubscriptionDetailsQuery = Record<string, never>;
+
+export type GetSubscriptionDetailsResponse = SubscriptionDetails;
+
+export type GetSubscriptionDetailsRequest = Request<
+  GetSubscriptionDetailsPathParams,
+  GetSubscriptionDetailsResponse,
+  never,
+  GetSubscriptionDetailsQuery,
   Record<string, never>
 >;
 
@@ -6242,6 +6280,81 @@ export type GetFinalSubscriptionRequest = Request<
   GetFinalSubscriptionResponse,
   never,
   GetFinalSubscriptionQuery,
+  Record<string, never>
+>;
+
+export interface GetSubscriptionLogsPathParams {
+  "consolidation_key": string;
+}
+
+export interface GetSubscriptionLogsQuery {
+  "page_size"?: number;
+  "page"?: number;
+}
+
+export type GetSubscriptionLogsResponse = SubscriptionLogPage;
+
+export type GetSubscriptionLogsRequest = Request<
+  GetSubscriptionLogsPathParams,
+  GetSubscriptionLogsResponse,
+  never,
+  GetSubscriptionLogsQuery,
+  Record<string, never>
+>;
+
+export interface GetRedeemedSubscriptionsPathParams {
+  "consolidation_key": string;
+}
+
+export interface GetRedeemedSubscriptionsQuery {
+  "page_size"?: number;
+  "page"?: number;
+}
+
+export type GetRedeemedSubscriptionsResponse = RedeemedSubscriptionPage;
+
+export type GetRedeemedSubscriptionsRequest = Request<
+  GetRedeemedSubscriptionsPathParams,
+  GetRedeemedSubscriptionsResponse,
+  never,
+  GetRedeemedSubscriptionsQuery,
+  Record<string, never>
+>;
+
+export interface GetSubscriptionTopUpsPathParams {
+  "consolidation_key": string;
+}
+
+export interface GetSubscriptionTopUpsQuery {
+  "page_size"?: number;
+  "page"?: number;
+}
+
+export type GetSubscriptionTopUpsResponse = SubscriptionTopUpPage;
+
+export type GetSubscriptionTopUpsRequest = Request<
+  GetSubscriptionTopUpsPathParams,
+  GetSubscriptionTopUpsResponse,
+  never,
+  GetSubscriptionTopUpsQuery,
+  Record<string, never>
+>;
+
+export interface GetUpcomingMemeSubscriptionsPathParams {
+  "consolidation_key": string;
+}
+
+export interface GetUpcomingMemeSubscriptionsQuery {
+  "card_count"?: number;
+}
+
+export type GetUpcomingMemeSubscriptionsResponse = NFTSubscription[];
+
+export type GetUpcomingMemeSubscriptionsRequest = Request<
+  GetUpcomingMemeSubscriptionsPathParams,
+  ApiResponse<GetUpcomingMemeSubscriptionsResponse>,
+  never,
+  GetUpcomingMemeSubscriptionsQuery,
   Record<string, never>
 >;
 
