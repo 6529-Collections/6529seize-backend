@@ -5,6 +5,7 @@ import { collectingDb } from '@/collecting/collecting.db';
 import { collectingAssetKey } from '@/collecting/collecting-analysis';
 import { CollectingAsset } from '@/collecting/collecting.types';
 import { CollectingWorkBudget } from '@/collecting/collecting-work-budget';
+import { MIN_OFFER_SECONDS } from '@/marketplace/offer-expiry';
 import { marketChain } from '@/marketplace/market-chain';
 import { marketUintSchema } from '@/marketplace/seaport.schema';
 import { MARKET_WETH } from '@/marketplace/seaport.registry';
@@ -110,11 +111,11 @@ function assertAnalysisActor(
     );
   const seconds = Math.floor(now / 1000);
   if (
-    request.expires_at < seconds + 300 ||
+    request.expires_at < seconds + MIN_OFFER_SECONDS ||
     request.expires_at > seconds + 86400 * 30
   )
     throw new BadRequestException(
-      'Choose an offer expiry between five minutes and thirty days.'
+      'Choose an offer expiry between one hour and thirty days.'
     );
   assertMarketEnabled();
   return actor;
