@@ -351,6 +351,26 @@ jobs:
       - name: Install api dependencies
         if: github.event.inputs.service == 'api'
         run: pushd src/api-serverless && ../../bin/6529 ci && popd
+      # The API build runs the OpenAPI generator, which downloads its jar from
+      # Maven Central when the jar is missing. Keep the jar between runs; on a
+      # cache miss the generator downloads it as before.
+      - name: Locate the OpenAPI generator jar
+        id: openapi_generator_jar
+        if: github.event.inputs.service == 'api'
+        working-directory: src/api-serverless
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
+          [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
+          jar_dir="$(node -p 'const path = require("path"); path.relative(process.env.GITHUB_WORKSPACE, path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions"))')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "path=$jar_dir" >> "$GITHUB_OUTPUT"
+      - name: Cache the OpenAPI generator jar
+        if: github.event.inputs.service == 'api'
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ steps.openapi_generator_jar.outputs.path }}
+          key: ${{ runner.os }}-openapi-generator-cli-${{ steps.openapi_generator_jar.outputs.version }}
       - name: Build service
         if: github.event.inputs.service != 'api'
         run: pushd src/${{ github.event.inputs.service }} && ../../bin/6529 run build && popd
