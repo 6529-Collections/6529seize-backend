@@ -68,13 +68,13 @@ export function toPublicRememeRow(row: any): any {
   return row;
 }
 
-/** `GET /rememes`: the handler body as the hand-wired route had it. */
 // The SQL keyword for a direction that passed the check: ORDER BY gets the
 // keyword, not the caller's text, and sorts the same way.
 function sqlSortDirection(direction: string): 'ASC' | 'DESC' {
   return direction.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
 }
 
+/** `GET /rememes`: the handler body as the hand-wired route had it. */
 export async function handleGetRememes(
   req: GetRememesRequest
 ): Promise<GetRememesResponse> {

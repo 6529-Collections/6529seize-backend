@@ -13,13 +13,12 @@ jest.mock('@/redis', () => ({
   redisSetJson: jest.fn(async () => undefined)
 }));
 
-import express, { NextFunction, Request, Response } from 'express';
-import { sendApiError } from '@/api/api-error-middleware';
+import express from 'express';
+import { customErrorMiddleware } from '@/api/api-error-middleware';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import * as db from '@/api/nextgen/nextgen.db-api';
 import nextgenRoutes from '@/api/nextgen/nextgen.routes';
 import { PageSortDirection } from '@/api/page-request';
-import { ApiCompliantException } from '@/exceptions';
 import { redisGet } from '@/redis';
 
 // Mounted as in production: the hand-wired NextGen router first.
@@ -27,18 +26,7 @@ function createTestApp() {
   const app = express();
   app.use('/api/nextgen', nextgenRoutes);
   app.use('/api', generatedOpenApiRoutes);
-  app.use((err: Error, _req: Request, res: Response, next: NextFunction) => {
-    if (err instanceof ApiCompliantException) {
-      sendApiError(err, res);
-      return;
-    }
-    if (err instanceof TypeError) {
-      // As customErrorMiddleware answers an error it does not know.
-      res.status(500).send({ error: 'Something went wrong...' });
-      return;
-    }
-    next(err);
-  });
+  app.use(customErrorMiddleware());
   return app;
 }
 
