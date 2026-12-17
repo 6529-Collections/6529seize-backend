@@ -18914,6 +18914,10 @@ paths:
       operationId: getMintingClaimById
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getMintingClaimsRoots
+          - getMintingClaimsAirdrops
+          - getMintingClaimsAllowlists
         auth: required
         responseMode: raw
         handler:
@@ -19058,6 +19062,8 @@ paths:
       operationId: getMintingClaimActionTypes
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getMintingClaimById
         auth: required
         handler:
           import: "@/api/minting-claims/minting-claims-reads.handlers"
@@ -19111,6 +19117,8 @@ paths:
       operationId: getMintingClaimActions
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getMintingClaimById
         auth: required
         handler:
           import: "@/api/minting-claims/minting-claims-reads.handlers"

@@ -1,5 +1,5 @@
 {
-  "description": "Wave 4 identities and notifications, PR 2 (8 reads with text bodies or an early status), anonymous requests. Upcoming meme status for one card (200, the JSON already-dropped 400, the plain text Invalid meme ID 400), final subscription airdrops by phase (phase names normalized, the plain text Invalid token ID 400), one consolidation's final subscription (200, the plain text Not found 404 and 400), minting claim roots, airdrops, allowlists and proofs (200, 400, 404; proofs use card 584 and a root production has, so staging, which has no roots, answers 404), the admin-only claim read without a token (401), route-order paths whose answering route changes (4xx before and after), and two neighbours that stay hand-wired. GETs only; every request names the tool in its user agent. The signed-in requests are in wave4-idn-2-signed-in.json.",
+  "description": "Wave 4 identities and notifications, PR 2 (8 reads with text bodies or an early status), anonymous requests. Upcoming meme status for one card (200, the JSON already-dropped 400, the plain text Invalid meme ID 400), final subscription airdrops by phase (phase names normalized, the plain text Invalid token ID 400), one consolidation's final subscription (200, the plain text Not found 404 and 400), minting claim roots, airdrops, allowlists and proofs (200, 400, 404; proofs use card 584 and a root production has, so staging, which has no roots, answers 404), the admin-only claim read without a token (401), route-order paths, which keep their answering route (registerAfter), and two neighbours that stay hand-wired. GETs only; every request names the tool in its user agent. The signed-in requests are in wave4-idn-2-signed-in.json.",
   "ignore": [],
   "requests": [
     {
@@ -314,42 +314,42 @@
       }
     },
     {
-      "name": "route order: actions/{x}/roots (today roots 400, after actions 401)",
+      "name": "route order: actions/{x}/roots (roots route, 400 contract, before and after)",
       "path": "/api/minting-claims/actions/p2/roots",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-idn-2"
       }
     },
     {
-      "name": "route order: actions/{x}/airdrops (today airdrops 400, after actions 401)",
+      "name": "route order: actions/{x}/airdrops (airdrops route, 400 contract, before and after)",
       "path": "/api/minting-claims/actions/p2/airdrops",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-idn-2"
       }
     },
     {
-      "name": "route order: actions/claims/types (401 both)",
+      "name": "route order: actions/claims/types (claim route, 401, before and after)",
       "path": "/api/minting-claims/actions/claims/types",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-idn-2"
       }
     },
     {
-      "name": "route order: actions/claims/5 (401 both)",
+      "name": "route order: actions/claims/5 (claim route, 401, before and after)",
       "path": "/api/minting-claims/actions/claims/5",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-idn-2"
       }
     },
     {
-      "name": "route order: {memes}/claims/roots (today roots 400, after claim 401)",
+      "name": "route order: {memes}/claims/roots (roots route, 400 card_id, before and after)",
       "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/roots",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-idn-2"
       }
     },
     {
-      "name": "route order: {memes}/claims/allowlists (today allowlists 400, after claim 401)",
+      "name": "route order: {memes}/claims/allowlists (allowlists route, 400 card_id, before and after)",
       "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/allowlists",
       "headers": {
         "user-agent": "6529-openapi-record-diff/wave4-idn-2"
