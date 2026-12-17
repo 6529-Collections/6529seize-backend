@@ -1,5 +1,7 @@
 import { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import express, { NextFunction, Request, Response } from 'express';
+import fc from 'fast-check';
 
 jest.mock('@/api/auth/auth', () => ({
   maybeAuthenticatedUser:
@@ -103,19 +105,77 @@ describe('TDH reads on the generated router', () => {
       );
     });
 
-    it('keeps a known sort as sent and clamps the page size', async () => {
+    it('takes a known sort in its listed spelling and clamps the page size', async () => {
       await get(
         `/tdh/nft/${MEMES}/42?sort=Boosted_TDH&sort_direction=asc&page=3&page_size=${MAX_TDH_JSON_PAGE_SIZE + 1}&search=0xabc,punk6529`
       );
       expect(fetchNftTdh).toHaveBeenCalledWith(
         MEMES,
         '42',
-        'Boosted_TDH',
-        'asc',
+        // MySQL reads these without regard to case: the same rows, same order.
+        'boosted_tdh',
+        'ASC',
         3,
         MAX_TDH_JSON_PAGE_SIZE,
         '0xabc,punk6529'
       );
+    });
+
+    it('passes any casing of a listed sort and direction in the listed spelling', async () => {
+      const casing = (text: string) =>
+        fc
+          .array(fc.boolean(), {
+            minLength: text.length,
+            maxLength: text.length
+          })
+          .map((upper) =>
+            text
+              .split('')
+              .map((char, i) => (upper[i] ? char.toUpperCase() : char))
+              .join('')
+          );
+      const sortAndDirection = fc
+        .tuple(fc.constantFrom(...NFT_TDH_SORT), fc.constantFrom('asc', 'desc'))
+        .chain(([sort, direction]) =>
+          fc.tuple(
+            fc.constant(sort),
+            fc.constant(direction.toUpperCase()),
+            casing(sort),
+            casing(direction)
+          )
+        );
+      // One server for every run.
+      const server = await new Promise<Server>((resolve) => {
+        const listening = createTestApp().listen(0, '127.0.0.1', () =>
+          resolve(listening)
+        );
+      });
+      const { port } = server.address() as AddressInfo;
+      try {
+        await fc.assert(
+          fc.asyncProperty(
+            sortAndDirection,
+            async ([sort, direction, sentSort, sentDirection]) => {
+              const response = await fetch(
+                `http://127.0.0.1:${port}/tdh/nft/${MEMES}/42?sort=${sentSort}&sort_direction=${sentDirection}`
+              );
+              expect(response.status).toBe(200);
+              expect(jest.mocked(fetchNftTdh).mock.lastCall).toEqual([
+                MEMES,
+                '42',
+                sort,
+                direction,
+                1,
+                DEFAULT_PAGE_SIZE,
+                undefined
+              ]);
+            }
+          ),
+          { numRuns: 25 }
+        );
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
     });
 
     it('falls back to the default sort for an unknown one', async () => {

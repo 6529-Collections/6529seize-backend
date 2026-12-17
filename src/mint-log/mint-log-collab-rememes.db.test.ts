@@ -213,7 +213,8 @@ const rememesUploads = Router().get('/rememes_uploads', async (_req, res) => {
 
 /**
  * GET /royalties/uploads, which the generated router serves, through its
- * handler.
+ * handler: this test compares the data before and after a rebuild. Validation
+ * and the response cache run in royalties-handlers.test.ts.
  */
 const royaltiesUploads = Router().get(
   '/royalties/uploads',
