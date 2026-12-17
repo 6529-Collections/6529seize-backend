@@ -195,8 +195,7 @@
       ],
       "validation_profile": "lambda-version",
       "default_dependencies": [
-        "dbMigrationsLoop",
-        "xTdhLoop"
+        "dbMigrationsLoop"
       ]
     },
     {
@@ -816,23 +815,6 @@
       ]
     },
     {
-      "name": "xTdhGrantsReviewerLoop",
-      "allowed_environments": [
-        "staging",
-        "prod"
-      ],
-      "deploy_adapter": "serverless",
-      "aws_region": {
-        "staging": "eu-west-1",
-        "prod": "us-east-1"
-      },
-      "verification_targets": [
-        "xTdhGrantsReviewerLoop"
-      ],
-      "validation_profile": "lambda-version",
-      "default_dependencies": []
-    },
-    {
       "name": "tdhHistoryLoop",
       "allowed_environments": [
         "staging",
@@ -865,8 +847,7 @@
       ],
       "validation_profile": "lambda-version",
       "default_dependencies": [
-        "dbMigrationsLoop",
-        "xTdhLoop"
+        "dbMigrationsLoop"
       ]
     },
     {
@@ -1052,23 +1033,6 @@
       },
       "verification_targets": [
         "waveScoreRefreshLoop"
-      ],
-      "validation_profile": "lambda-version",
-      "default_dependencies": []
-    },
-    {
-      "name": "xTdhLoop",
-      "allowed_environments": [
-        "staging",
-        "prod"
-      ],
-      "deploy_adapter": "serverless",
-      "aws_region": {
-        "staging": "eu-west-1",
-        "prod": "us-east-1"
-      },
-      "verification_targets": [
-        "xTdhLoop"
       ],
       "validation_profile": "lambda-version",
       "default_dependencies": []
