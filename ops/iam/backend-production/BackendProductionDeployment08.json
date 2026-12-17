@@ -53,8 +53,7 @@
         "arn:aws:events:us-east-1:987989283142:rule/waveDecisionExecutionLoop-WaveDecisionExecutionLoop-bQJfOMfSbUhR",
         "arn:aws:events:us-east-1:987989283142:rule/waveDropMetricsRefreshLoo-WaveDropMetricsRefreshLoo-da6m5GFJl6yb",
         "arn:aws:events:us-east-1:987989283142:rule/waveLeaderboardSnapshotte-WaveLeaderboardSnapshotte-UWtmc2PFlWsj",
-        "arn:aws:events:us-east-1:987989283142:rule/waveScoreRefreshLoop-prod-WaveScoreRefreshLoopEvent-QCw7Cn79af3D",
-        "arn:aws:events:us-east-1:987989283142:rule/xTdhGrantsReviewerLoop-pr-XTdhGrantsReviewerLoopEve-t1kv9Bv5pxLR"
+        "arn:aws:events:us-east-1:987989283142:rule/waveScoreRefreshLoop-prod-WaveScoreRefreshLoopEvent-QCw7Cn79af3D"
       ],
       "Condition": {
         "StringEquals": {
