@@ -32437,14 +32437,14 @@ components:
           type: string
           format: date-time
         primary_purchases_value:
-          type: integer
-          format: int64
+          type: number
+          format: double
         primary_purchases_count:
           type: integer
           format: int64
         secondary_purchases_value:
-          type: integer
-          format: int64
+          type: number
+          format: double
         secondary_purchases_count:
           type: integer
           format: int64
@@ -32452,8 +32452,8 @@ components:
           type: integer
           format: int64
         sales_value:
-          type: integer
-          format: int64
+          type: number
+          format: double
         sales_count:
           type: integer
           format: int64
@@ -32467,14 +32467,14 @@ components:
           type: integer
           format: int64
         primary_purchases_value_memes:
-          type: integer
-          format: int64
+          type: number
+          format: double
         primary_purchases_count_memes:
           type: integer
           format: int64
         secondary_purchases_value_memes:
-          type: integer
-          format: int64
+          type: number
+          format: double
         secondary_purchases_count_memes:
           type: integer
           format: int64
@@ -32482,8 +32482,8 @@ components:
           type: integer
           format: int64
         sales_value_memes:
-          type: integer
-          format: int64
+          type: number
+          format: double
         sales_count_memes:
           type: integer
           format: int64
@@ -32497,14 +32497,14 @@ components:
           type: integer
           format: int64
         primary_purchases_value_memelab:
-          type: integer
-          format: int64
+          type: number
+          format: double
         primary_purchases_count_memelab:
           type: integer
           format: int64
         secondary_purchases_value_memelab:
-          type: integer
-          format: int64
+          type: number
+          format: double
         secondary_purchases_count_memelab:
           type: integer
           format: int64
@@ -32512,8 +32512,8 @@ components:
           type: integer
           format: int64
         sales_value_memelab:
-          type: integer
-          format: int64
+          type: number
+          format: double
         sales_count_memelab:
           type: integer
           format: int64
@@ -32527,14 +32527,14 @@ components:
           type: integer
           format: int64
         primary_purchases_value_gradients:
-          type: integer
-          format: int64
+          type: number
+          format: double
         primary_purchases_count_gradients:
           type: integer
           format: int64
         secondary_purchases_value_gradients:
-          type: integer
-          format: int64
+          type: number
+          format: double
         secondary_purchases_count_gradients:
           type: integer
           format: int64
@@ -32542,8 +32542,8 @@ components:
           type: integer
           format: int64
         sales_value_gradients:
-          type: integer
-          format: int64
+          type: number
+          format: double
         sales_count_gradients:
           type: integer
           format: int64
@@ -32557,14 +32557,14 @@ components:
           type: integer
           format: int64
         primary_purchases_value_nextgen:
-          type: integer
-          format: int64
+          type: number
+          format: double
         primary_purchases_count_nextgen:
           type: integer
           format: int64
         secondary_purchases_value_nextgen:
-          type: integer
-          format: int64
+          type: number
+          format: double
         secondary_purchases_count_nextgen:
           type: integer
           format: int64
@@ -32572,8 +32572,8 @@ components:
           type: integer
           format: int64
         sales_value_nextgen:
-          type: integer
-          format: int64
+          type: number
+          format: double
         sales_count_nextgen:
           type: integer
           format: int64
@@ -32613,14 +32613,14 @@ components:
           type: string
           format: date-time
         primary_purchases_value:
-          type: integer
-          format: int64
+          type: number
+          format: double
         primary_purchases_count:
           type: integer
           format: int64
         secondary_purchases_value:
-          type: integer
-          format: int64
+          type: number
+          format: double
         secondary_purchases_count:
           type: integer
           format: int64
@@ -32628,8 +32628,8 @@ components:
           type: integer
           format: int64
         sales_value:
-          type: integer
-          format: int64
+          type: number
+          format: double
         sales_count:
           type: integer
           format: int64
@@ -40611,11 +40611,11 @@ components:
         nextgen:
           type: array
           items:
-            $ref: "#/components/schemas/ApiTokenTdh"
+            $ref: "#/components/schemas/ApiNextgenTokenTdh"
         nextgen_ranks:
           type: array
           items:
-            $ref: "#/components/schemas/ApiTokenTdhRank"
+            $ref: "#/components/schemas/ApiNextgenTokenTdhRank"
         boost_breakdown:
           type: object
     ApiConsolidatedTdhMetrics:
@@ -52532,6 +52532,42 @@ components:
           type: string
         metadata:
           type: string
+    ApiNextgenTokenTdh:
+      type: object
+      description: >-
+        TDH of one NextGen token. The same fields as ApiTokenTdh, but the
+        token id is sent as a string, such as "10000000123".
+      properties:
+        id:
+          type: string
+        balance:
+          type: integer
+          format: int64
+        hodl_rate:
+          type: number
+          format: double
+        tdh:
+          type: integer
+          format: int64
+        tdh__raw:
+          type: integer
+          format: int64
+        days_held_per_edition:
+          type: array
+          items:
+            type: integer
+            format: int64
+    ApiNextgenTokenTdhRank:
+      type: object
+      description: >-
+        Rank of one NextGen token. The same fields as ApiTokenTdhRank, but the
+        token id is sent as a string.
+      properties:
+        id:
+          type: string
+        rank:
+          type: integer
+          format: int64
     ApiNextgenTokenTrait:
       type: object
       additionalProperties: false

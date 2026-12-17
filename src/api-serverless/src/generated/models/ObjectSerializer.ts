@@ -762,6 +762,8 @@ export * from '../models/ApiNextgenTdhPage';
 export * from '../models/ApiNextgenToken';
 export * from '../models/ApiNextgenTokenData';
 export * from '../models/ApiNextgenTokenGenerator';
+export * from '../models/ApiNextgenTokenTdh';
+export * from '../models/ApiNextgenTokenTdhRank';
 export * from '../models/ApiNextgenTokenTrait';
 export * from '../models/ApiNextgenTraitSet';
 export * from '../models/ApiNextgenTraitSetOwner';
@@ -1956,6 +1958,8 @@ import { ApiNextgenTdhPage   , ApiNextgenTdhPageNextEnum   } from '../models/Api
 import { ApiNextgenToken } from '../models/ApiNextgenToken';
 import { ApiNextgenTokenData } from '../models/ApiNextgenTokenData';
 import { ApiNextgenTokenGenerator } from '../models/ApiNextgenTokenGenerator';
+import { ApiNextgenTokenTdh } from '../models/ApiNextgenTokenTdh';
+import { ApiNextgenTokenTdhRank } from '../models/ApiNextgenTokenTdhRank';
 import { ApiNextgenTokenTrait } from '../models/ApiNextgenTokenTrait';
 import { ApiNextgenTraitSet } from '../models/ApiNextgenTraitSet';
 import { ApiNextgenTraitSetOwner } from '../models/ApiNextgenTraitSetOwner';
@@ -3488,6 +3492,8 @@ let typeMap: {[index: string]: any} = {
     "ApiNextgenToken": ApiNextgenToken,
     "ApiNextgenTokenData": ApiNextgenTokenData,
     "ApiNextgenTokenGenerator": ApiNextgenTokenGenerator,
+    "ApiNextgenTokenTdh": ApiNextgenTokenTdh,
+    "ApiNextgenTokenTdhRank": ApiNextgenTokenTdhRank,
     "ApiNextgenTokenTrait": ApiNextgenTokenTrait,
     "ApiNextgenTraitSet": ApiNextgenTraitSet,
     "ApiNextgenTraitSetOwner": ApiNextgenTraitSetOwner,
