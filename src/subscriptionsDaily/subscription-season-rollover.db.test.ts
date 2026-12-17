@@ -98,7 +98,11 @@ describeWithSeed(
     },
     {
       table: TRANSACTIONS_TABLE,
-      rows: [mint(102, 200, 'wallet-2'), mint(103, 300, 'wallet-3')]
+      rows: [
+        mint(100, 90, 'wallet-0'),
+        mint(102, 200, 'wallet-2'),
+        mint(103, 300, 'wallet-3')
+      ]
     },
     {
       table: NFT_OWNERS_SYNC_STATE_TABLE,

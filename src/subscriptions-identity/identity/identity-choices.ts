@@ -8,11 +8,12 @@ import {
   SUBSCRIPTIONS_ID_NFTS_TABLE
 } from '@/constants';
 import { DbQueryOptions } from '@/db-query.options';
-import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { RecordRuleError } from '@/signed-records/record-index';
 import { sqlExecutor } from '@/sql-executor';
-import { fetchSubscriptionEligibilityForKeys } from '@/subscriptionsDaily/db.subscriptions';
-import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from '@/subscriptionsDaily/subscription-eligibility';
+import {
+  SUBSCRIPTION_OVER_ELIGIBILITY,
+  subscriptionOverEligibilityMessage
+} from '@/subscriptionsDaily/subscription-eligibility';
 import {
   fetchSubscriptionEligibilityForecast,
   getSubscriptionCardCounts
@@ -128,15 +129,6 @@ async function modeOf(
     : null;
 }
 
-async function eligibilityOf(scope: ChoiceScope): Promise<number> {
-  const key = scope.consolidationKey.toLowerCase();
-  return (
-    (await fetchSubscriptionEligibilityForKeys([key], scope.options)).get(
-      key
-    ) ?? MINIMUM_SUBSCRIPTION_ELIGIBILITY
-  );
-}
-
 async function cardRowsAfter(
   scope: ChoiceScope,
   tokenId: number
@@ -171,35 +163,34 @@ async function assertOpen(scope: ChoiceScope, tokenId: number): Promise<void> {
   }
 }
 
-/**
- * The legacy quantity sync for one identity: with automatic mode and all
- * editions on, its automatic rows for cards after the last one ingested
- * take the eligibility as their count, keeping their time.
- */
-function countSync(
+// Keep each automatic row's priority when its projected quantity changes.
+async function countSync(
+  scope: ChoiceScope,
   rows: readonly CardRow[],
-  mode: { automatic: boolean; subscribeAllEditions: boolean },
-  eligibility: number,
-  maxMemeId: number
-): CardEffect[] {
-  if (!mode.automatic || !mode.subscribeAllEditions) {
-    return [];
-  }
-  return rows
-    .filter(
-      (row) =>
-        row.tokenId > maxMemeId &&
-        row.subscribed &&
-        row.automaticSubscription &&
-        row.subscribedCount !== eligibility
-    )
-    .map((row) => ({
+  mode: { automatic: boolean; subscribeAllEditions: boolean }
+): Promise<CardEffect[]> {
+  if (!mode.automatic || !mode.subscribeAllEditions) return [];
+  const automatic = rows.filter(
+    (row) => row.subscribed && row.automaticSubscription
+  );
+  if (!automatic.length) return [];
+  const forecast = await fetchSubscriptionEligibilityForecast(
+    scope.consolidationKey,
+    scope.options
+  );
+  const updates: CardEffect[] = [];
+  for (const row of automatic) {
+    const { defaultCount } = getSubscriptionCardCounts(row.tokenId, forecast);
+    if (row.subscribedCount === defaultCount) continue;
+    updates.push({
       contract: MEMES_CONTRACT,
       tokenId: row.tokenId,
-      op: 'update' as const,
-      subscribedCount: eligibility,
+      op: 'update',
+      subscribedCount: defaultCount,
       touch: false
-    }));
+    });
+  }
+  return updates;
 }
 
 function effects(
@@ -232,21 +223,16 @@ async function modeEffects(
     }
   }
   const cutoff = await getSubscriptionCutoffMemeId(scope.options);
-  const maxMemeId = await getMaxMemeId(true, scope.options);
-  const rows = await cardRowsAfter(scope, Math.min(cutoff, maxMemeId));
-  const flips = rows.filter(
-    (row) => row.tokenId > cutoff && row.subscribed !== automatic
-  );
+  const rows = await cardRowsAfter(scope, cutoff);
+  const flips = rows.filter((row) => row.subscribed !== automatic);
   const after = rows.map((row) =>
     flips.includes(row) ? { ...row, subscribed: automatic } : row
   );
   const current = await modeOf(scope);
-  const sync = countSync(
-    after,
-    { automatic, subscribeAllEditions: current?.subscribeAllEditions ?? false },
-    await eligibilityOf(scope),
-    maxMemeId
-  );
+  const sync = await countSync(scope, after, {
+    automatic,
+    subscribeAllEditions: current?.subscribeAllEditions ?? false
+  });
   const line = automatic ? 'Subscribed to' : 'Unsubscribed from';
   return effects(scope, {
     mode: { automatic },
@@ -280,14 +266,12 @@ async function allEditionsEffects(
   scope: ChoiceScope,
   all: boolean
 ): Promise<ChoiceEffects> {
-  const maxMemeId = await getMaxMemeId(true, scope.options);
+  const cutoff = await getSubscriptionCutoffMemeId(scope.options);
   const current = await modeOf(scope);
-  const sync = countSync(
-    await cardRowsAfter(scope, maxMemeId),
-    { automatic: current?.automatic ?? false, subscribeAllEditions: all },
-    await eligibilityOf(scope),
-    maxMemeId
-  );
+  const sync = await countSync(scope, await cardRowsAfter(scope, cutoff), {
+    automatic: current?.automatic ?? false,
+    subscribeAllEditions: all
+  });
   return effects(scope, {
     mode: { subscribeAllEditions: all },
     cards: sync,
@@ -380,8 +364,8 @@ async function countEffects(
     }
     if (count > eligibility) {
       throw new RecordRuleError(
-        `Eligibility count for Meme #${tokenId} is ${eligibility}. You cannot increase the subscription count beyond this limit.`,
-        'OVER_ELIGIBILITY'
+        subscriptionOverEligibilityMessage(tokenId, eligibility),
+        SUBSCRIPTION_OVER_ELIGIBILITY
       );
     }
     const balance = await balanceOf(scope);

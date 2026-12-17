@@ -27,9 +27,10 @@ import {
   SqlExecutor
 } from '@/sql-executor';
 import {
-  fetchSubscriptionEligibilityBasis,
-  fetchSubscriptionSets
+  loadSubscriptionSeasons,
+  readSubscriptionEligibilityForecasts
 } from '@/subscriptionsDaily/subscription-eligibility.db';
+import type { SubscriptionRolloverForecast } from '@/subscriptionsDaily/subscription-eligibility';
 import { Time } from '@/time';
 import {
   decideSubscriptionCoverageAlert,
@@ -58,6 +59,7 @@ export interface SubscriptionCoverageSourceData {
     readonly subscribeAllEditions: boolean;
   } | null;
   readonly eligibilityCount: number | null;
+  readonly rollover?: SubscriptionRolloverForecast;
   readonly selections: SubscriptionCoverageSourceSelection[];
 }
 
@@ -491,7 +493,7 @@ export class SubscriptionCoverageRepository extends LazyDbAccessCompatibleServic
       }
 
       const options = queryOptions(ctx);
-      const basis = await fetchSubscriptionEligibilityBasis(this.db, options);
+      const seasons = await loadSubscriptionSeasons(this.db, options);
       const result = new Map<string, SubscriptionCoverageSourceData>();
       for (let offset = 0; offset < keys.length; offset += MAX_KEYS_PER_QUERY) {
         const chunk = keys.slice(offset, offset + MAX_KEYS_PER_QUERY);
@@ -501,15 +503,24 @@ export class SubscriptionCoverageRepository extends LazyDbAccessCompatibleServic
             this.fetchModes(chunk, ctx),
             this.fetchEvidenceKeys(chunk, ctx),
             this.fetchSelections(chunk, tokenIds, ctx),
-            basis ? fetchSubscriptionSets(this.db, chunk, basis, options) : null
+            seasons.length
+              ? readSubscriptionEligibilityForecasts(
+                  this.db,
+                  chunk,
+                  seasons,
+                  options
+                )
+              : null
           ]);
         for (const key of chunk) {
+          const forecast = eligibility?.get(key);
           result.set(key, {
             consolidationKey: key,
             hasDemonstratedIntent: evidenceKeys.has(key),
             balanceEth: balances.get(key) ?? '0',
             mode: modes.get(key) ?? null,
-            eligibilityCount: eligibility?.get(key) ?? null,
+            eligibilityCount: forecast?.nextEligibility ?? null,
+            rollover: forecast?.rollover,
             selections: selections.get(key) ?? []
           });
         }

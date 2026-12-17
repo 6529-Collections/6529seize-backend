@@ -56,22 +56,54 @@ required.
 
 The first three cards of a season use the preceding season's complete set
 count. Card 4 onward uses complete sets of the current season's released cards.
-An account without a qualifying set has a minimum eligibility of one. The
-funding forecast uses the next drop as its estimate. During rollover, the
-profile shows previous-season eligibility for the opening three cards and a
-separate estimate for card 4 onward. The estimate uses complete sets of the
+An account without a qualifying set has a minimum eligibility of one.
+During rollover, the profile shows the previous season's eligibility for
+the opening three cards and a separate estimate for card 4 onward.
+The estimate uses complete sets of the
 opening cards whose mints and ownership are indexed so far. Until card 1 is
 indexed, there is no current-season estimate.
-Finalization applies eligibility and available balance to the saved request.
-A lower estimate or allocation leaves a manually saved quantity intact.
 
-Both daily list paths use the same season selection. For card 4, the job reads
-the indexed holdings of all three opening cards directly since the cached
-season set totals may still reflect the first two. The job waits for mint
-transactions for all three cards, an ownership checkpoint through the latest
-of those transactions, and completion of any pending ownership replay for
-those mint recipients. The owner loop advances that checkpoint after saving
-the consolidated per-card holdings.
+On the final scheduled mint day, Upcoming Drops includes the next season
+from 00:00 UTC. Until the closing card is indexed, the first three rows of
+the next season show estimated quantities based on the closing season so far.
+Later rows show a dash. Minting settings keep one eligibility count during
+this preview. Once the closing card is indexed, settings show both groups.
+
+Automatic all-editions updates skip closed cards, even when a mint-day row
+remains visible. A reset checks the cutoff for each batch so it also skips
+cards that close while the reset runs. Open automatic rows follow their
+card's estimate when one is available. A lower estimate or allocation leaves
+a manual request intact.
+Finalization caps the request by eligibility and available balance.
+
+The profile, quantity checks, public report, funding forecast and automatic
+quantity updates use the same estimates for each card. Until card 4 has an
+estimate, calculations for later cards use the next drop's eligibility.
+Manual requests and opt-outs still take precedence. For example, with all
+eligible editions selected, a balance for 15 editions covers card 3 at 10
+and card 4 at 5. For a saved request of 7 on card 4, the forecast counts
+5 editions. The request stays at 7 unless the owner changes it.
+
+When an account reports multiple sets and its distinct card count differs
+from the season's released card count, forecasts and daily lists check that
+account's consolidated holdings. A missing card leaves eligibility at one.
+While ownership is catching up, forecasts retain the cached count and mark
+affected opening rows as estimates. A transfer that preserves the distinct
+count still depends on the normal balance refresh.
+
+Before either daily writer builds a list, the job checks the last released
+card of the season used for eligibility. Its mints must be indexed, the
+ownership checkpoint must cover its latest mint and its mint recipients
+must have no pending ownership replay. Both writers use this one result,
+even when the two lists include different accounts. Only the accounts with
+inconsistent totals need a per-card lookup.
+
+For card 4, the job reads the indexed holdings of all three opening cards
+directly since the cached season set totals may still reflect the first two.
+The job waits for mint transactions for all three cards, an ownership
+checkpoint through the latest of those transactions, and completion of any
+pending ownership replay for those mint recipients. The owner loop advances
+that checkpoint after saving the consolidated per-card holdings.
 
 If the season or owner index is behind, the job fails before publishing and
 the existing daily subscription priority alert reports which index is behind
@@ -91,16 +123,21 @@ the new season.
    saves the holdings.
 2. `ownersBalancesLoop` uses season-aware eligibility when it synchronizes
    automatic subscription quantities.
-3. `subscriptionsTopUpLoop` uses the same eligibility rule when a first top-up
+3. `delegationsLoop` applies the same cutoff when wallet consolidation
+   changes trigger balance and quantity updates.
+4. `subscriptionsTopUpLoop` uses the same eligibility rule when a first top-up
    enables automatic subscriptions.
-4. `api` (`seizeAPI`) exposes the rollover forecasts and validates manual
+5. `api` (`seizeAPI`) exposes the rollover forecasts and validates manual
    quantity edits.
-5. `subscriptionsDaily` applies rollover eligibility when it finalizes each
+6. `subscriptionsDaily` applies rollover eligibility when it finalizes each
    list. This deploy also updates `subscriptionCoverageReconciliationLoop`,
    which uses the same season rule for funding forecasts.
 
 The rollout uses the existing database schema and scheduled ownership indexing.
-Deploy the companion frontend after the backend services are healthy.
+Once the backend services are healthy, invalidate the subscription details
+and Upcoming Drops response caches, including the public upcoming counts
+and individual card count endpoints. Redis keys are shared across API releases.
+Then deploy the companion frontend and reload open Subscriptions pages.
 [Frontend PR #5339](https://github.com/6529-Collections/6529seize-frontend/pull/5339)
 
 Verify the forecast with holdings that differ between seasons. Before
@@ -108,5 +145,7 @@ distributing card 4, verify that the published list uses the indexed holdings
 of all three opening cards and caps saved requests by eligibility and available
 balance.
 
-To roll back, restore the previous service releases as a group. If an affected
-list has already been published, verify its quantities before distribution.
+To roll back, restore the previous service releases as a group and invalidate
+the same caches once the rollback is healthy. Reload any open Subscriptions pages
+so they read the restored API's eligibility. If an affected list has already
+been published, verify its quantities before distribution.
