@@ -240,11 +240,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/distributions/:contract/:id/artist-airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/distributions/:contract/:id/artist-airdrops",
     "reason": "legacy, migrate"
@@ -262,11 +257,6 @@
   {
     "method": "GET",
     "path": "/distributions/:contract/:id/overview",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/distributions/:contract/:id/team-airdrops",
     "reason": "legacy, migrate"
   },
   {
@@ -386,11 +376,6 @@
   },
   {
     "method": "GET",
-    "path": "/nextgen/burn_proofs/:merkle_root/:tokenId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/nextgen/collections",
     "reason": "legacy, migrate"
   },
@@ -442,11 +427,6 @@
   {
     "method": "GET",
     "path": "/nextgen/merkle_roots/:merkle_root",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/proofs/:merkle_root/:address",
     "reason": "legacy, migrate"
   },
   {

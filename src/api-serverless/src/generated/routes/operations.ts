@@ -290,6 +290,8 @@ import { ApiModerationCheckDetail } from '@/api/generated/models/ApiModerationCh
 import { ApiModerationCheckPage } from '@/api/generated/models/ApiModerationCheckPage';
 import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts';
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
+import { ApiNextgenBurnProofResponse } from '@/api/generated/models/ApiNextgenBurnProofResponse';
+import { ApiNextgenWalletProof } from '@/api/generated/models/ApiNextgenWalletProof';
 import { ApiNftActivityPage } from '@/api/generated/models/ApiNftActivityPage';
 import { ApiNftHistoryPage } from '@/api/generated/models/ApiNftHistoryPage';
 import { ApiNftLinkResponse } from '@/api/generated/models/ApiNftLinkResponse';
@@ -410,6 +412,7 @@ import { CreateDirectMessageWaveRequest as CreateDirectMessageWaveRequestModel }
 import { DistributionPhotoCompleteRequest } from '@/api/generated/models/DistributionPhotoCompleteRequest';
 import { DistributionPhotoCompleteResponse } from '@/api/generated/models/DistributionPhotoCompleteResponse';
 import { DistributionPhotosPage } from '@/api/generated/models/DistributionPhotosPage';
+import { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 
 export interface ArtworkDocumentationGetDocumentationContextPathParams {
   "id": string;
@@ -1995,6 +1998,40 @@ export type GetWalletDistributionAllocationsRequest = Request<
   ApiResponse<GetWalletDistributionAllocationsResponse>,
   never,
   GetWalletDistributionAllocationsQuery,
+  Record<string, never>
+>;
+
+export interface GetDistributionArtistAirdropsPathParams {
+  "contract": string;
+  "id": number;
+}
+
+export type GetDistributionArtistAirdropsQuery = Record<string, never>;
+
+export type GetDistributionArtistAirdropsResponse = PhaseAirdrop[] | string;
+
+export type GetDistributionArtistAirdropsRequest = Request<
+  GetDistributionArtistAirdropsPathParams,
+  GetDistributionArtistAirdropsResponse,
+  never,
+  GetDistributionArtistAirdropsQuery,
+  Record<string, never>
+>;
+
+export interface GetDistributionTeamAirdropsPathParams {
+  "contract": string;
+  "id": number;
+}
+
+export type GetDistributionTeamAirdropsQuery = Record<string, never>;
+
+export type GetDistributionTeamAirdropsResponse = PhaseAirdrop[] | string;
+
+export type GetDistributionTeamAirdropsRequest = Request<
+  GetDistributionTeamAirdropsPathParams,
+  GetDistributionTeamAirdropsResponse,
+  never,
+  GetDistributionTeamAirdropsQuery,
   Record<string, never>
 >;
 
@@ -4350,6 +4387,40 @@ export type GetNewMemesSeasonsRequest = Request<
   ApiResponse<GetNewMemesSeasonsResponse>,
   never,
   GetNewMemesSeasonsQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenBurnProofPathParams {
+  "merkle_root": string;
+  "tokenId": number;
+}
+
+export type GetNextgenBurnProofQuery = Record<string, never>;
+
+export type GetNextgenBurnProofResponse = ApiNextgenBurnProofResponse;
+
+export type GetNextgenBurnProofRequest = Request<
+  GetNextgenBurnProofPathParams,
+  GetNextgenBurnProofResponse,
+  never,
+  GetNextgenBurnProofQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenWalletProofsPathParams {
+  "merkle_root": string;
+  "address": string;
+}
+
+export type GetNextgenWalletProofsQuery = Record<string, never>;
+
+export type GetNextgenWalletProofsResponse = ApiNextgenWalletProof[];
+
+export type GetNextgenWalletProofsRequest = Request<
+  GetNextgenWalletProofsPathParams,
+  GetNextgenWalletProofsResponse,
+  never,
+  GetNextgenWalletProofsQuery,
   Record<string, never>
 >;
 
