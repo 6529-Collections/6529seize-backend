@@ -811,11 +811,6 @@
   },
   {
     "method": "GET",
-    "path": "/waves/:id/logs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/waves/:id/undiscovered-drop",
     "reason": "legacy, migrate"
   },
