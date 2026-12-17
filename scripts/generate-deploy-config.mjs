@@ -370,37 +370,50 @@ jobs:
       - name: Install api dependencies
         if: github.event.inputs.service == 'api'
         run: pushd src/api-serverless && ../../bin/6529 ci && popd
-      # The API build runs the OpenAPI generator, which needs its jar from
-      # Maven Central. Keep the jar between runs. On a cache miss, fetch it
-      # through the same CLI before the build, and retry with growing waits
-      # when Maven Central rate-limits the runner or times out.
+      # Before any generator command, openapi-jar.cjs checks the OpenAPI
+      # generator jar's size and SHA-256, and downloads and checks it when it
+      # is missing. Keep the checked jar between runs, and retry the download
+      # with growing waits when Maven Central rate-limits the runner or times
+      # out. The cache key follows openapi-jar.cjs, which holds the pin.
       - name: Locate the OpenAPI generator jar
         id: openapi_generator_jar
         if: github.event.inputs.service == 'api'
         working-directory: src/api-serverless
+        env:
+          JAR_CHECK_HASH: \${{ hashFiles('src/api-serverless/openapi-jar.cjs') }}
         run: |
           set -euo pipefail
           version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
           [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
+          [[ "$JAR_CHECK_HASH" =~ ^[0-9a-f]{64}$ ]]
           jar_dir="$(node -p 'const path = require("path"); path.relative(process.env.GITHUB_WORKSPACE, path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions"))')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "path=$jar_dir" >> "$GITHUB_OUTPUT"
+          echo "jar=$jar_dir/$version.jar" >> "$GITHUB_OUTPUT"
+          echo "key=$RUNNER_OS-openapi-generator-cli-$version-$JAR_CHECK_HASH" >> "$GITHUB_OUTPUT"
       - name: Cache the OpenAPI generator jar
         if: github.event.inputs.service == 'api'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: \${{ steps.openapi_generator_jar.outputs.path }}
-          key: \${{ runner.os }}-openapi-generator-cli-\${{ steps.openapi_generator_jar.outputs.version }}
-      - name: Fetch the OpenAPI generator jar
+          key: \${{ steps.openapi_generator_jar.outputs.key }}
+      - name: Verify or fetch the OpenAPI generator jar
         if: github.event.inputs.service == 'api'
         working-directory: src/api-serverless
+        env:
+          JAR: \${{ steps.openapi_generator_jar.outputs.jar }}
+          CACHE_KEY: \${{ steps.openapi_generator_jar.outputs.key }}
         run: |
           set -euo pipefail
-          jar="$(node -p 'const path = require("path"); path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions", require("./openapitools.json")["generator-cli"].version + ".jar")')"
+          jar="$GITHUB_WORKSPACE/$JAR"
+          if [ -f "$jar" ]; then
+            echo "Checking the OpenAPI generator jar restored from the cache."
+          else
+            echo "No OpenAPI generator jar yet. Downloading it from Maven Central."
+          fi
           attempt=1
-          until timeout 90 ../../bin/6529 exec openapi-generator-cli version; do
+          until timeout 120 node openapi-jar.cjs; do
             if [ -f "$jar" ]; then
-              echo "::error::The OpenAPI generator jar is present but the generator CLI failed. Not retrying, since this is not a download failure."
+              echo "::error::openapi-jar.cjs rejected the jar on disk (see its error above). That is not a download failure, so it is not retried. If the jar came from the Actions cache, delete the cache entry $CACHE_KEY (Settings, Actions, Caches) and rerun."
               exit 1
             fi
             if [ "$attempt" -ge 5 ]; then
@@ -412,6 +425,7 @@ jobs:
             sleep "$delay"
             attempt=$((attempt + 1))
           done
+          echo "OpenAPI generator jar $JAR passed its size and SHA-256 check."
       - name: Build service
         if: github.event.inputs.service != 'api'
         run: pushd src/\${{ github.event.inputs.service }} && ../../bin/6529 run build && popd
