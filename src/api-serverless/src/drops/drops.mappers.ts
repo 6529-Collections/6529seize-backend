@@ -243,7 +243,9 @@ export class DropsMappers {
             }
           : null
       })),
-      referenced_nfts: request.referenced_nfts.map((it) => ({
+      // Joi's defaults fill a missing referenced_nfts ([]) and signature
+      // (null) before this runs, so neither is undefined here.
+      referenced_nfts: request.referenced_nfts!.map((it) => ({
         contract: it.contract,
         token: it.token,
         name: it.name
