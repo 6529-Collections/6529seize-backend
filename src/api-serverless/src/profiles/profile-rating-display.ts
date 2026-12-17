@@ -181,14 +181,21 @@ export class ContributorScores {
 // Each input must fit in full. A partial base or branch changes totals,
 // contributor rankings and removals even on the first page.
 const MAX_DISPLAY_ROWS = 10_000;
+// Outgoing REP spans many targets and categories per giver.
+const MAX_OUTGOING_REP_ROWS = 25_000;
 
-function loadRatingBase(profileId: string, incoming: boolean, matter: string) {
+function loadRatingBase(
+  profileId: string,
+  incoming: boolean,
+  matter: string,
+  limit: number
+) {
   return dbSupplier().execute<Row>(
     `select ${incoming ? 'rater_profile_id' : 'matter_target_id'} as profile_id, matter_category as category,
       rating, unix_timestamp(last_modified)*1000 as modified from ${RATINGS_TABLE}
       where ${incoming ? 'matter_target_id' : 'rater_profile_id'}=:profileId and matter=:matter and rating<>0
       limit :limitPlusOne`,
-    { profileId, matter, limitPlusOne: MAX_DISPLAY_ROWS + 1 }
+    { profileId, matter, limitPlusOne: limit + 1 }
   );
 }
 
@@ -255,10 +262,12 @@ export async function profileRatingDisplay(
         modified: change.blockTimeMs
       });
     }
+    const limit =
+      !incoming && matter === 'REP' ? MAX_OUTGOING_REP_ROWS : MAX_DISPLAY_ROWS;
     const base = updates.length
-      ? await loadRatingBase(profileId, incoming, matter)
+      ? await loadRatingBase(profileId, incoming, matter, limit)
       : [];
-    if (base.length > MAX_DISPLAY_ROWS) return null;
+    if (base.length > limit) return null;
     const after = await identityChainMirrorDb.getState();
     if (
       after?.chain_id !== state.chain_id ||

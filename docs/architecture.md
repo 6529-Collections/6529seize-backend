@@ -5243,9 +5243,11 @@ is written to the database or published as a notification.
 
 Rating detail reads can project up to 10,000 feed records. Only a change
 for the requested profile, direction and matter requires reading the base
-positions. A sentinel after 10,000 nonzero positions triggers the same
-finalized fallback as an incomplete branch. No partial list contributes
-to scores or badges. These limits do not cap the durable event history.
+positions. Outgoing REP supports up to 25,000 nonzero positions across
+all categories. Other directions and matters support up to 10,000.
+One extra row triggers the same finalized fallback as an incomplete
+branch. No partial list contributes to scores or badges. These limits
+do not cap the durable event history.
 
 Profile logs preserve visibility filters and pagination across the finalized
 event ledger and the request-local suffix. Ratings and identity details expose

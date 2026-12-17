@@ -177,14 +177,21 @@ describe('completed rating input bounds', () => {
     expect(capture).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps large outgoing REP complete across categories', async () => {
+    mockExecute.mockResolvedValue([row('target', 1), ...rows(24_999)]);
+    const display = await profileRatingDisplay('0', 'outgoing', 'REP', capture);
+    expect(display?.total(null, null)).toBe(24_999);
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
   it('falls back before merging a deletion into an oversized base', async () => {
-    mockExecute.mockResolvedValue([row('target', 1), ...rows(10_000)]);
+    mockExecute.mockResolvedValue([row('target', 1), ...rows(25_000)]);
     await expect(
       profileRatingDisplay('0', 'outgoing', 'REP', capture)
     ).resolves.toBeNull();
     expect(mockExecute).toHaveBeenCalledWith(
       expect.stringContaining('rater_profile_id=:profileId'),
-      { profileId: '0', matter: 'REP', limitPlusOne: 10_001 }
+      { profileId: '0', matter: 'REP', limitPlusOne: 25_001 }
     );
     expect(capture).not.toHaveBeenCalled();
   });
