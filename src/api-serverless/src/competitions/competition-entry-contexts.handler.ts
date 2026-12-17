@@ -1,3 +1,4 @@
+import { displayEntryContexts } from '@/api/waves/wave-completed-display';
 import * as Joi from 'joi';
 import { GetCompetitionEntryContextsV3Request } from '@/api/generated/routes/operations';
 import { ApiCompetitionEntryContextPage } from '@/api/generated/models/ApiCompetitionEntryContextPage';
@@ -8,6 +9,7 @@ import { readCompetitionEntryContexts } from './competition-entry-context.reader
 export async function handleGetCompetitionEntryContextsV3(
   req: GetCompetitionEntryContextsV3Request
 ): Promise<ApiCompetitionEntryContextPage> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { wave_id, competition_id } = getValidatedByJoiOrThrow(
     req.params,
     Joi.object({
@@ -35,11 +37,13 @@ export async function handleGetCompetitionEntryContextsV3(
     })
   );
   const ctx = await getContext(req);
-  return readCompetitionEntryContexts(
-    wave_id,
-    competition_id,
-    ids,
-    ctx,
-    include === 'cards'
+  return displayEntryContexts(
+    await readCompetitionEntryContexts(
+      wave_id,
+      competition_id,
+      ids,
+      ctx,
+      include === 'cards'
+    )
   );
 }

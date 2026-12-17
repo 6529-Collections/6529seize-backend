@@ -1,3 +1,4 @@
+import { displayIdentityScores } from './display-identity-scores';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import type {
   GetIdentityActivityRequest,
@@ -120,7 +121,12 @@ export async function handleGetIdentityByKey(
   if (!identity) {
     throw new NotFoundException(`Identity ${identityKey} not found`);
   }
-  return identity;
+  const visible = await displayIdentityScores(identity);
+  req.res?.setHeader(
+    'X-6529-Display',
+    visible === identity ? 'finalized' : 'completed'
+  );
+  return visible;
 }
 
 export async function handleGetIdentityByWallet(
@@ -138,7 +144,12 @@ export async function handleGetIdentityByWallet(
   if (!identity) {
     throw new NotFoundException(`Identity ${wallet} not found`);
   }
-  return identity;
+  const visible = await displayIdentityScores(identity);
+  req.res?.setHeader(
+    'X-6529-Display',
+    visible === identity ? 'finalized' : 'completed'
+  );
+  return visible;
 }
 
 export async function handleGetIdentityActivity(

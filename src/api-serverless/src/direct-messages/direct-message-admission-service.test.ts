@@ -1,6 +1,9 @@
 import { CustomApiCompliantException } from '@/exceptions';
 import { ProfileDirectMessagePolicy } from '@/entities/IProfilePreferences';
-import { UserGroupEntity } from '@/entities/IUserGroup';
+import {
+  GroupTdhInclusionStrategy,
+  UserGroupEntity
+} from '@/entities/IUserGroup';
 import { DirectMessageRecipientPreference } from '@/profile-preferences/profile-preferences.db';
 import {
   DIRECT_MESSAGE_GROUP_MEMBERSHIP_CACHE_TTL_MS,
@@ -235,6 +238,85 @@ describe('DirectMessageAdmissionService', () => {
     expect(deps.groups.getGroupsUserIsEligibleForByIds).toHaveBeenCalledTimes(
       2
     );
+  });
+
+  it('does not reuse a probe when the same group adds a grant requirement', async () => {
+    const eligible = ['group-1'];
+    const groups = [group()];
+    const { service, deps } = createService({ groups, eligible });
+    const probe = () =>
+      service.canStartDirectMessage(SENDER, 'recipient-profile');
+    await expect(probe()).resolves.toMatchObject({ allowed: true });
+    groups[0] = group({ is_beneficiary_of_grant_id: 'grant' });
+    eligible.length = 0;
+    await expect(probe()).resolves.toMatchObject({ allowed: false });
+    eligible.push('group-1');
+    await expect(probe()).resolves.toMatchObject({ allowed: true });
+    expect(deps.groups.getGroupsUserIsEligibleForByIds).toHaveBeenCalledTimes(
+      3
+    );
+  });
+
+  it.each([
+    { tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH, tdh_min: 1 },
+    { tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH, tdh_max: 0 }
+  ])(
+    'checks $tdh_inclusion_strategy membership on both readers',
+    async (rule) => {
+      const eligible = ['group-1'];
+      const groups = [group({ ...rule, is_private: true })];
+      const readers = [
+        createService({ groups, eligible }),
+        createService({ groups, eligible })
+      ];
+      const probe = () =>
+        Promise.all(
+          readers.map(({ service }) =>
+            service.canStartDirectMessage(SENDER, 'recipient-profile')
+          )
+        );
+      expect((await probe()).every((result) => result.allowed)).toBe(true);
+      eligible.length = 0;
+      expect((await probe()).every((result) => !result.allowed)).toBe(true);
+      eligible.push('group-1');
+      expect((await probe()).every((result) => result.allowed)).toBe(true);
+      for (const { deps } of readers) {
+        expect(
+          deps.groups.getGroupsUserIsEligibleForByIds
+        ).toHaveBeenCalledTimes(3);
+        expect(deps.groupNames).not.toHaveBeenCalled();
+      }
+    }
+  );
+
+  it('batches fresh groups while keeping ordinary membership cached', async () => {
+    const groups = [
+      group({
+        tdh_inclusion_strategy: GroupTdhInclusionStrategy.TDH,
+        tdh_min: 1
+      }),
+      group({ id: 'group-2', is_beneficiary_of_grant_id: 'grant' }),
+      group({
+        id: 'group-3',
+        tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH,
+        tdh_max: 10
+      })
+    ];
+    const recipients = Array.from({ length: 60 }, (_, i) =>
+      recipient({
+        profile_id: 'r-' + i,
+        direct_message_group_id: groups[i % groups.length].id
+      })
+    );
+    const { service, deps } = createService({ groups });
+    const lookup = deps.groups.getGroupsUserIsEligibleForByIds;
+    await service.evaluateRecipients(SENDER, recipients);
+    await service.evaluateRecipients(SENDER, recipients);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(lookup.mock.calls.map(([, ids]) => ids)).toEqual([
+      ['group-1', 'group-2', 'group-3'],
+      ['group-2', 'group-3']
+    ]);
   });
 
   it('never reuses a cached membership inside a creation transaction', async () => {
