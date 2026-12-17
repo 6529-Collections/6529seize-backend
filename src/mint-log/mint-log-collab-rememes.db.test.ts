@@ -22,7 +22,8 @@ import { WaveType } from '@/entities/IWave';
 import { env } from '@/env';
 import { rememeAddSpec } from '@/api/rememes/rememe-add-log';
 import rememesRoutes from '@/api/rememes/rememes.routes';
-import royaltiesRoutes from '@/api/royalties/royalties.routes';
+import type { GetRoyaltiesUploadsRequest } from '@/api/generated/routes/operations';
+import { handleGetRoyaltiesUploads } from '@/api/royalties/royalties.handlers';
 import { getMemeCollaborationState } from '@/api/meme-collaborations/meme-collaborations.handlers';
 import { fetchRememesUploads } from '@/db-api';
 import { Router } from 'express';
@@ -209,6 +210,21 @@ const rememesUploads = Router().get('/rememes_uploads', async (_req, res) => {
   });
   res.json(result);
 });
+
+/**
+ * GET /royalties/uploads, which the generated router serves, through its
+ * handler.
+ */
+const royaltiesUploads = Router().get(
+  '/royalties/uploads',
+  async (req, res) => {
+    res.json(
+      await handleGetRoyaltiesUploads(
+        req as unknown as GetRoyaltiesUploadsRequest
+      )
+    );
+  }
+);
 
 const MATCH = {
   undeclared: [],
@@ -570,8 +586,8 @@ describeWithSeed(
         apiAnswers(
           [
             ['/rememes', rememesRoutes],
-            ['/royalties', royaltiesRoutes],
-            ['', rememesUploads]
+            ['', rememesUploads],
+            ['', royaltiesUploads]
           ],
           [
             // Without a sort the list comes in random order.
