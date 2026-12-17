@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse } from 'yaml';
-import { NewDropSchema } from '@/api/drops/drop.validator';
+import {
+  NewDropSchema,
+  NewWaveDropSchema,
+  UpdateDropSchema
+} from '@/api/drops/drop.validator';
 
 interface SchemaNode {
   readonly required?: readonly string[];
@@ -49,17 +53,30 @@ describe('drop request rules in the OpenAPI spec follow the code', () => {
       spec.components.schemas.ApiCreateWaveDropRequest.required ?? [];
     expect(required).not.toContain('referenced_nfts');
     expect(required).not.toContain('signature');
-
-    const { error, value } = NewDropSchema.validate({
-      wave_id: 'wave-1',
-      parts: [{ content: 'hello', media: [] }],
-      mentioned_users: [],
-      metadata: []
-    });
-    expect(error).toBeUndefined();
-    expect(value.referenced_nfts).toEqual([]);
-    expect(value.signature).toBeNull();
   });
+
+  // The five operations that take this body validate it with these three
+  // schemas: createDrop and createCompetitionEntryV3 with NewDropSchema,
+  // updateDropById with UpdateDropSchema, createWave and createWaveHubV3
+  // with NewWaveDropSchema.
+  it.each([
+    ['NewDropSchema', NewDropSchema, { wave_id: 'wave-1' }],
+    ['UpdateDropSchema', UpdateDropSchema, {}],
+    ['NewWaveDropSchema', NewWaveDropSchema, {}]
+  ] as const)(
+    '%s fills a missing referenced_nfts and signature',
+    (_name, schema, extra) => {
+      const { error, value } = schema.validate({
+        ...extra,
+        parts: [{ content: 'hello', media: [] }],
+        mentioned_users: [],
+        metadata: []
+      });
+      expect(error).toBeUndefined();
+      expect(value.referenced_nfts).toEqual([]);
+      expect(value.signature).toBeNull();
+    }
+  );
 
   it('documents no maximum for the latest drops limit', () => {
     const limit = operation('getLatestDrops').parameters?.find(
