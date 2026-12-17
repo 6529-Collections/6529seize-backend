@@ -1,3 +1,14 @@
+// The generated router builds its auth middleware on import; the endpoints
+// this test reads are public, so authentication passes through.
+jest.mock('@/api/auth/auth', () => {
+  const pass = () => (_req: unknown, _res: unknown, next: () => void) => next();
+  return {
+    ...jest.requireActual('@/api/auth/auth'),
+    needsAuthenticatedUser: pass,
+    maybeAuthenticatedUser: pass
+  };
+});
+
 import 'reflect-metadata';
 import { AuthenticationContext } from '@/auth-context';
 import { legacyCompetitionId } from '@/competitions/competition-id';
@@ -21,6 +32,7 @@ import { RememeSource } from '@/entities/IRememe';
 import { WaveType } from '@/entities/IWave';
 import { env } from '@/env';
 import { rememeAddSpec } from '@/api/rememes/rememe-add-log';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import rememesRoutes from '@/api/rememes/rememes.routes';
 import royaltiesRoutes from '@/api/royalties/royalties.routes';
 import { getMemeCollaborationState } from '@/api/meme-collaborations/meme-collaborations.handlers';
@@ -571,7 +583,8 @@ describeWithSeed(
           [
             ['/rememes', rememesRoutes],
             ['/royalties', royaltiesRoutes],
-            ['', rememesUploads]
+            ['', rememesUploads],
+            ['', generatedOpenApiRoutes]
           ],
           [
             // Without a sort the list comes in random order.

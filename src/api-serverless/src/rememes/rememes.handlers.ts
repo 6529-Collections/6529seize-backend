@@ -69,6 +69,12 @@ export function toPublicRememeRow(row: any): any {
 }
 
 /** `GET /rememes`: the handler body as the hand-wired route had it. */
+// The SQL keyword for a direction that passed the check: ORDER BY gets the
+// keyword, not the caller's text, and sorts the same way.
+function sqlSortDirection(direction: string): 'ASC' | 'DESC' {
+  return direction.toUpperCase() === 'ASC' ? 'ASC' : 'DESC';
+}
+
 export async function handleGetRememes(
   req: GetRememesRequest
 ): Promise<GetRememesResponse> {
@@ -91,7 +97,7 @@ export async function handleGetRememes(
   const sortDir =
     rawQuery.sort_direction &&
     SORT_DIRECTIONS.includes(rawQuery.sort_direction.toUpperCase())
-      ? rawQuery.sort_direction
+      ? sqlSortDirection(rawQuery.sort_direction)
       : 'desc';
   const result = await db.fetchRememes(
     memeIds,

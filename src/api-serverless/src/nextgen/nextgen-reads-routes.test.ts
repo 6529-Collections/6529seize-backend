@@ -32,6 +32,11 @@ function createTestApp() {
       sendApiError(err, res);
       return;
     }
+    if (err instanceof TypeError) {
+      // As customErrorMiddleware answers an error it does not know.
+      res.status(500).send({ error: 'Something went wrong...' });
+      return;
+    }
     next(err);
   });
   return app;
@@ -169,6 +174,28 @@ describe('NextGen reads on the generated router', () => {
         { trait: 'Eyes', values: ['x'], value_counts: [{ key: 'x', count: 1 }] }
       ]
     });
+  });
+
+  it('passes one trait set search on and answers 500 for a repeated one', async () => {
+    const traitSets = jest
+      .spyOn(db, 'fetchNextGenCollectionTraitSets')
+      .mockResolvedValue(page([]) as never);
+
+    await expect(
+      get('/collections/5/trait_sets/Hat?search=punk6529')
+    ).resolves.toEqual({ status: 200, body: page([]) });
+    expect(traitSets).toHaveBeenCalledWith(5, 'Hat', 50, 1, 'punk6529');
+
+    // The ENS lookup failed on a repeated search with a 500; it still does,
+    // before the lookup.
+    traitSets.mockClear();
+    await expect(
+      get('/collections/5/trait_sets/Hat?search=a&search=b')
+    ).resolves.toEqual({
+      status: 500,
+      body: { error: 'Something went wrong...' }
+    });
+    expect(traitSets).not.toHaveBeenCalled();
   });
 
   it('passes the TDH filters on as raw strings', async () => {
