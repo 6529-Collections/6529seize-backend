@@ -1,0 +1,362 @@
+{
+  "description": "Wave 4 identities and notifications, PR 3: the six consolidation reads that move from the hand-wired subscriptions router to x-6529-router (details, top-up, logs, redeemed, upcoming memes, airdrop address), anonymous. Real and unknown keys, a primary wallet, an upper-case and a percent-encoded key, a trailing slash, the path in other case, unreadable and out-of-range page and card_count values, the plain JSON bodies and the cached reads' X-Cache. Route-order paths shared with the airdrop read keep their answering route (coverage registerAfter getAirdropAddress). A token the API cannot read on each read, which none of them reads. Three generated neighbours, unchanged. GETs only; every request names the tool in its user agent. None of the six reads the caller, so there is no signed-in set.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: punk6529",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      },
+      "capture": {
+        "ckey": "/consolidation_key",
+        "wallet": "/primary_wallet"
+      }
+    },
+    {
+      "name": "seed: next card",
+      "path": "/api/subscriptions/upcoming-memes-counts",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      },
+      "capture": {
+        "token": "/0/token_id"
+      }
+    },
+    {
+      "name": "details: consolidation key",
+      "path": "/api/subscriptions/consolidation/details/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "details: primary wallet",
+      "path": "/api/subscriptions/consolidation/details/{wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "details: unknown upper-case wallet",
+      "path": "/api/subscriptions/consolidation/details/0xABCDEF0000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "details: trailing slash",
+      "path": "/api/subscriptions/consolidation/details/{ckey}/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "details: percent-encoded key",
+      "path": "/api/subscriptions/consolidation/details/0x%41BCDEF0000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "details: stray query",
+      "path": "/api/subscriptions/consolidation/details/{ckey}?page=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "details: path in other case",
+      "path": "/api/subscriptions/Consolidation/Details/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "top-up: default page",
+      "path": "/api/subscriptions/consolidation/top-up/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "top-up: page 2 of 2",
+      "path": "/api/subscriptions/consolidation/top-up/{ckey}?page_size=2&page=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "top-up: unreadable page values",
+      "path": "/api/subscriptions/consolidation/top-up/{ckey}?page_size=abc&page=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "top-up: page size over the cap",
+      "path": "/api/subscriptions/consolidation/top-up/{ckey}?page_size=1000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "top-up: unknown wallet",
+      "path": "/api/subscriptions/consolidation/top-up/0xABCDEF0000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "logs: default page",
+      "path": "/api/subscriptions/consolidation/logs/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "logs: page 2 of 3",
+      "path": "/api/subscriptions/consolidation/logs/{ckey}?page_size=3&page=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "logs: unreadable page size",
+      "path": "/api/subscriptions/consolidation/logs/{ckey}?page_size=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "logs: unknown wallet",
+      "path": "/api/subscriptions/consolidation/logs/0xABCDEF0000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "redeemed: default page",
+      "path": "/api/subscriptions/consolidation/redeemed/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "redeemed: page 3 of 2",
+      "path": "/api/subscriptions/consolidation/redeemed/{ckey}?page_size=2&page=3",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "redeemed: unreadable page",
+      "path": "/api/subscriptions/consolidation/redeemed/{ckey}?page=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "redeemed: unknown wallet",
+      "path": "/api/subscriptions/consolidation/redeemed/0xABCDEF0000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "upcoming: consolidation key",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "upcoming: primary wallet",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "upcoming: card_count=abc (default 3)",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{ckey}?card_count=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "upcoming: card_count=0 (raised to 1)",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{ckey}?card_count=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "upcoming: card_count=1000 (capped)",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{ckey}?card_count=1000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "upcoming: card_count=5",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{ckey}?card_count=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "upcoming: unknown wallet",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/0xABCDEF0000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "airdrop: consolidation key",
+      "path": "/api/subscriptions/consolidation/{ckey}/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "airdrop: primary wallet",
+      "path": "/api/subscriptions/consolidation/{wallet}/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "airdrop: unknown upper-case wallet",
+      "path": "/api/subscriptions/consolidation/0xABCDEF0000000000000000000000000000000001/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "route order: coverage/airdrop-address (airdrop read, before and after)",
+      "path": "/api/subscriptions/consolidation/coverage/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "route order: details/airdrop-address (details read)",
+      "path": "/api/subscriptions/consolidation/details/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "route order: top-up/airdrop-address (top-up read)",
+      "path": "/api/subscriptions/consolidation/top-up/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "route order: logs/airdrop-address (logs read)",
+      "path": "/api/subscriptions/consolidation/logs/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "route order: redeemed/airdrop-address (redeemed read)",
+      "path": "/api/subscriptions/consolidation/redeemed/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "route order: upcoming-memes/airdrop-address (upcoming read)",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/airdrop-address?card_count=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "route order: unknown key/airdrop-address (airdrop read)",
+      "path": "/api/subscriptions/consolidation/0xabc/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "route order: coverage for a key (coverage read)",
+      "path": "/api/subscriptions/consolidation/coverage/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "bad token: details",
+      "path": "/api/subscriptions/consolidation/details/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3",
+        "authorization": "Bearer not-a-token"
+      }
+    },
+    {
+      "name": "bad token: top-up",
+      "path": "/api/subscriptions/consolidation/top-up/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3",
+        "authorization": "Bearer not-a-token"
+      }
+    },
+    {
+      "name": "bad token: logs",
+      "path": "/api/subscriptions/consolidation/logs/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3",
+        "authorization": "Bearer not-a-token"
+      }
+    },
+    {
+      "name": "bad token: redeemed",
+      "path": "/api/subscriptions/consolidation/redeemed/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3",
+        "authorization": "Bearer not-a-token"
+      }
+    },
+    {
+      "name": "bad token: upcoming",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3",
+        "authorization": "Bearer not-a-token"
+      }
+    },
+    {
+      "name": "bad token: airdrop",
+      "path": "/api/subscriptions/consolidation/{ckey}/airdrop-address",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3",
+        "authorization": "Bearer not-a-token"
+      }
+    },
+    {
+      "name": "neighbour: upcoming status for the next card",
+      "path": "/api/subscriptions/consolidation/upcoming-memes/{token}/{ckey}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "neighbour: final subscription for the next card",
+      "path": "/api/subscriptions/consolidation/final/{ckey}/0x33fd426905f149f8376e227d0c9d3340aad17af1/{token}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    },
+    {
+      "name": "neighbour: coverage for an unknown wallet",
+      "path": "/api/subscriptions/consolidation/coverage/0xABCDEF0000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-3"
+      }
+    }
+  ]
+}
