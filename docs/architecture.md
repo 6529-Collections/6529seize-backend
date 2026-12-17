@@ -3409,11 +3409,28 @@ and it is refused. Their code and deploy catalog entries are gone, and their
 stacks (`externalCollectionSnapshottingLoop-{env}`,
 `externalCollectionLiveTailingLoop-{env}`) are deleted by hand in each
 environment once the removal reaches that environment's branch (December
-2026). The `external_indexed_*` tables keep their data, so external ownership
-is frozen at the last indexed state. Group rules that use
+2026).
+
+In each environment, the order is:
+
+1. Disable both stacks' EventBridge schedule rules and let any running
+   invocation finish (the function timeout is 900 seconds).
+2. Empty each stack's Serverless deployment bucket and delete both stacks with
+   administrator credentials, not the GitHub deploy role. Check that the
+   functions, schedule rules, log groups, alarms and buckets are gone.
+3. Only then deploy the operational monitoring templates, which no longer
+   watch these Lambdas, and install the trimmed production deploy-role
+   policies, which no longer cover their stacks.
+
+The `external_indexed_*` tables keep their data, so external ownership is
+frozen at the last indexed state. Group rules that use
 `is_beneficiary_of_grant_id` and the xTDH read endpoints still read those
 tables, so they count the holders as last indexed; which identity a wallet
-belongs to still follows live consolidation.
+belongs to still follows live consolidation. A collection still waiting for
+or in the middle of its snapshot keeps that status, and its owner rows may be
+incomplete. Group rules count only `GRANTED` grants, and a grant became
+`GRANTED` only after its collection's snapshot completed and live tailing
+began, so such collections affect no group.
 
 New groups, including inline curation groups, can set TDH thresholds only.
 The API rejects xTDH and combined thresholds and grant requirements with 400.
