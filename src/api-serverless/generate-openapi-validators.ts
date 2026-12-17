@@ -28,6 +28,11 @@ export type ValidatedOperationSource = {
   readonly openApiPath: string;
   readonly responseMode: 'json' | 'raw';
   /**
+   * A raw route declared with `x-6529-router.responseMode`: the JSON body of
+   * its success status is validated too, as a JSON route's is.
+   */
+  readonly declaredRawResponse?: boolean;
+  /**
    * The documented 2xx the route sends. The route generator always sets it.
    * Left out (a source built by hand), it is the documented 200, or else the
    * one documented 2xx, as the route generator picks it.
@@ -701,7 +706,7 @@ function addOperation(
     source.successStatus ?? documentedSuccessStatus(responses);
   const successResponse = responses[successStatus];
   const responseSchema =
-    source.responseMode === 'json'
+    source.responseMode === 'json' || source.declaredRawResponse === true
       ? jsonContentSchema(
           isObject(successResponse) ? successResponse.content : undefined
         )

@@ -190,6 +190,35 @@ x-6529-router:
 6. Manual `.routes.ts` files are legacy only; do not add routes to them.
 7. End a request with an error by throwing an `ApiCompliantException` such as `NotFoundException`; the body is `{ error }`. When moving a legacy route whose error body is something else (`{}`, the text `Not found`, `{ success: false, error }`), throw `ExactErrorResponseException(status, body)` from `@/exceptions` instead: it sends `res.status(status).send(body)`, so the response stays the same. Use it only to keep an existing body; new errors use `{ error }`.
 
+## Raw Responses
+
+Use `x-6529-router.responseMode: raw` only when the handler must write the response itself: JSON or CSV chosen by the query, a header that depends on the request (`Set-Cookie`, or `Retry-After` before an error), a status the handler picks, or a body written with `res.end`. Every other route returns its result from a `(req)` handler.
+
+```yaml
+x-6529-router:
+  enabled: true
+  auth: none
+  responseMode: raw
+  handler:
+    import: "@/api/gas/gas.handlers"
+    name: handleGetCollectionGas
+```
+
+```typescript
+export async function handleGetCollectionGas(
+  req: GetCollectionGasRequest,
+  res: Response<GetCollectionGasResponse>
+): Promise<void> {
+  // send the status, headers and body on res
+}
+```
+
+- The operation documents exactly one 2xx, which can be any 2xx, `text/csv` included. This differs from a route that returns its result: a `200` next to another 2xx fails generation instead of winning. `<Op>Response` is its body: the JSON model, `string` for any other media type (which must be `type: string`), a union of both when it documents both, and `void` for a `204`. It is not wrapped in `ApiResponse`.
+- The route sets no status, header or body. The handler sends the status it means (`res.status(201)`), so a raw route is not limited to `200`.
+- Auth, cache, request validation and errors work as on every generated route. An error thrown before the response is sent reaches `customErrorMiddleware`, with the headers the handler already set (a `Retry-After` on a 503, for example). After the response is sent, an error goes the same way as on a hand-written route: the middleware cannot answer again and Express closes the connection.
+- Response validation (`log` mode) checks the JSON body of the documented 2xx when the handler ends the response with it in one piece (`res.json`, `res.send`, `res.end`), sampled like a JSON route. CSV and other bodies, other statuses and bodies written with `res.write` are not checked.
+- A CSV-only `200` (`text/csv` with `type: string`) is raw without the key, as before; declaring it generates the same route.
+
 ## Auth And Context
 
 1. Set `x-6529-router.auth: required` when authentication is required; generated routing uses `needsAuthenticatedUser()`.
