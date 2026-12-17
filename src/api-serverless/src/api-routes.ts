@@ -21,7 +21,6 @@ import rememesRoutes from './rememes/rememes.routes';
 import royaltiesRoutes from './royalties/royalties.routes';
 import tdhRoutes from './tdh/api.tdh.routes';
 import cmsRoutes from './cms/cms.routes';
-import waveQuickVoteRoutes from './waves/wave-quick-vote.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
 
@@ -82,7 +81,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/attachments`, attachmentsRoutes);
   apiRouter.use(``, distributionsRoutes);
   apiRouter.use(`/minting-claims`, mintingClaimsRoutes);
-  apiRouter.use(`/waves`, waveQuickVoteRoutes);
   apiRouter.use(`/waves`, wavesRoutes);
   apiRouter.use(`/policies`, policiesRoutes);
   apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
