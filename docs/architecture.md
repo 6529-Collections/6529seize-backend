@@ -755,8 +755,6 @@ flowchart TD
     SeizeAPI --> WaveDropMetricsDirtyQueue["SQS: wave-drop-metrics-refresh-dirty.fifo"] --> WaveDropMetricsRefreshLoop
     SeizeAPI --> WaveScoreDirtyQueue["SQS: wave-score-refresh-dirty.fifo"] --> WaveScoreRefreshLoop
     TdhLoop --> TdhDoneTopic["SNS: tdh-calculation-done.fifo"]
-    XTdhQueue["SQS: xtdh-start.fifo (retired: nothing enqueues)"] --> XTdhLoop["xTdhLoop"]
-    XTdhLoop --> XTdhQueue
     TdhDoneTopic --> OverRatesQueue["SQS: over-rates-revocation-start.fifo"] --> OverRatesRevocationLoop["overRatesRevocationLoop"]
     TdhDoneTopic --> WaveScoreRefreshQueue["SQS: wave-score-refresh-start.fifo"] --> WaveScoreRefreshLoop["waveScoreRefreshLoop"]
   end
@@ -771,7 +769,6 @@ flowchart TD
     Operator --> CustomReplayLoop["customReplayLoop"]
     Operator --> PopulateHistoricConsolidatedTdh["populateHistoricConsolidatedTdh"]
     Operator --> TeamLoop["teamLoop"]
-    Operator --> XTdhGrantsReviewerLoop["xTdhGrantsReviewerLoop (retired)"]
     CloudwatchTopic["SNS: cloudwatch-alarms"] --> AlarmEmail["confirmed email subscribers"]
     CloudWatch["CloudWatch alarm state changes"] --> MonitorBus["independent monitoring EventBridge bus"]
   end
@@ -883,7 +880,6 @@ reset behavior, and the required writer-before-collector deployment order.
 | `helpBotDailyActivityCreditLoop` | SQS `help-bot-daily-activity-credits.fifo`, woken by a one-minute EventBridge rule                                                  | Complete leftover daily-activity requests without a grant; removed in a later change.                                                                                                   |
 | `releaseNotesGenerationLoop`     | SQS `release-note-generation`                                                                                                       | Publish production Backend, Frontend, and Desktop release notes as `ci6529`.                                                                                                            |
 | `waveDropMetricsRefreshLoop`     | SQS `wave-drop-metrics-refresh-dirty.fifo`; EventBridge fallback                                                                    | Repair materialized wave/dropper drop counts and latest-drop timestamps after drop deletes.                                                                                             |
-| `xTdhLoop`                       | SQS `xtdh-start.fifo` (retired: nothing enqueues); self-queued stats phase                                                          | Retired with xTDH; recalculated the xTDH universe and stats ([xTDH retirement](#xtdh-retirement)).                                                                                      |
 | `overRatesRevocationLoop`        | SNS `tdh-calculation-done.fifo` via SQS `over-rates-revocation-start.fifo`                                                          | Revoke over-rates after TDH changes.                                                                                                                                                    |
 | `waveScoreRefreshLoop`           | SNS `tdh-calculation-done.fifo` via SQS `wave-score-refresh-start.fifo`; SQS `wave-score-refresh-dirty.fifo`; EventBridge fallback  | Refresh materialized wave REP and Wave Score discovery fields after TDH changes or wave/drop/rating/subscription mutations.                                                             |
 | `mediaResizerLoop`               | Prod: S3 website 404 routing → HTTP API. Staging: media CDN failover origin (function URL) for size paths                           | Resize images on demand.                                                                                                                                                                |
@@ -898,7 +894,6 @@ reset behavior, and the required writer-before-collector deployment order.
 | `customReplayLoop`                | Operator-invoked one-off jobs, chosen by the payload's `job`; `REP_RATINGS_REMOVE` deletes one rater's REP ratings in given categories and recomputes the targets (`src/rep-ratings-removal`). |
 | `populateHistoricConsolidatedTdh` | Historic consolidated TDH backfill.                                                                                                                                                            |
 | `teamLoop`                        | Team CSV and Arweave upload.                                                                                                                                                                   |
-| `xTdhGrantsReviewerLoop`          | Reviews pending xTDH grants. Retired with xTDH: it has no schedule and runs only if invoked by hand ([xTDH retirement](#xtdh-retirement)).                                                    |
 
 ## Runtime Shape
 
@@ -1077,7 +1072,7 @@ this API support while new clients are deployed; roll back the frontend first.
 2. The API validates input, authenticates JWT or anonymous context, reads/writes MySQL, uses Redis for cache/rate limiting, and sometimes publishes SQS work.
 3. Scheduled ingestion Lambdas poll Ethereum/RPC/Alchemy, normalize chain state, and write canonical rows into MySQL. Ordinary mainnet reads use `ETHEREUM_RPC_URL`, independently of Alchemy NFT REST and indexed transfers. [Ethereum RPC provider portability](ethereum-rpc-provider-portability.md) records the explicit tracing and bulk-indexer exceptions and rollout requirements. NextGen's `addRandomizer` history entries optionally enrich the contract address with a name from the public Sourcify V2 API on the configured NextGen chain. The lookup needs no API key, has a five-second timeout, and falls back to the address on unavailable or malformed responses; enrichment failures do not stop indexing.
 4. Derived-data Lambdas read canonical tables and write projections such as TDH, owner balances, aggregated activity, wave decisions, leaderboards, metrics, and reputation aggregates.
-5. SQS workers handle slow or retryable side effects through named queues: claim building, claim media Arweave uploads, S3 media mirroring, attachment orchestration/processing, NFT link resolution/previews, xTDH recalculation, Wave Score dirty refreshes, and notification delivery through Firebase plus recipient-scoped WebSocket invalidations.
+5. SQS workers handle slow or retryable side effects through named queues: claim building, claim media Arweave uploads, S3 media mirroring, attachment orchestration/processing, NFT link resolution/previews, Wave Score dirty refreshes, and notification delivery through Firebase plus recipient-scoped WebSocket invalidations.
 
 6. S3 and CloudFront serve media. All new drop/wave image multipart uploads use private ingest and the image worker, regardless of `DROP_MEDIA_SANITIZE_IMAGES`. The worker checks the container format against the declared MIME type before publication and rejects HEIC/HEIF with export guidance. The API captures the privacy choice in private multipart object metadata: false preserves original image bytes and true retains metadata stripping; missing policy preserves sanitization for older queued uploads. Published validation and privacy markers are separate. Single-PUT image preparation and legacy untracked public image multipart sessions cannot bypass the gate. Transport length failures remain operational. See [image-upload-format-validation.md](image-upload-format-validation.md) for scope, limits and compatibility. AVIF still-image drop uploads always convert through this worker, even when `DROP_MEDIA_SANITIZE_IMAGES=false`. The worker applies orientation, strips metadata, and publishes WebP at quality 95 for compatibility with older supported mobile viewers. Multipart completion/status responses return the published `mime_type`, and drop references validate that type. AVIF admission rejects sequences, invalid content, images over 64 million pixels, dimensions over 16,383 pixels, and file-type headers over 4 KiB before publication. These AVIF decoder and header bounds remain separate from the PNG and other codec preview policies below. Image processing uses a shared 256 MiB source ceiling; other media retains the existing 500 MB transport limit. Verify shared ingest storage, then deploy the sanitizer in each environment before enabling AVIF through the API and frontend. API deployment verifies the ingest bucket and sanitizer queue exist.
 
@@ -1381,7 +1376,7 @@ newer day. The help bot's credit category stays in 6529.io's ratings table as
 a site feature, not counted as REP, and the mirror never touches it (written
 in any case or spacing). It never
 updates `tdh`, `basetdh_rate` or the xTDH columns of a row that exists (the
-TDH and xTDH loops own them), and a row it creates for a new consolidation
+TDH loop owns them, and the xTDH columns stay at xTDH's last run), and a row it creates for a new consolidation
 key starts from the profile's previous values. When wallets change keys, the
 mirror calls the handlers in `src/identity-chain-mirror/membership-change.ts`
 in its own transaction; the first queues every wallet of the rows before and
@@ -3347,11 +3342,9 @@ it.
 
 ### xTDH retirement
 
-xTDH is retired (December 2026). Nothing starts an xTDH recalculation: the
-identities sync no longer queues a universe phase after a partial TDH write,
-and `xTdhLoop` no longer subscribes to `tdh-calculation-done.fifo` (the topic
-and its other consumers stay). `xTdhGrantsReviewerLoop` has no schedule. The
-xTDH columns, grants and stats stay at the last run, and the read endpoints
+xTDH is retired (December 2026). Nothing recalculates xTDH: the identities
+sync no longer queues a recalculation after a partial TDH write. The xTDH
+columns, grants and stats stay at the last run, and the read endpoints
 (`/xtdh/stats`, `/xtdh/stats/{identity}`, `/xtdh/grants`, `/xtdh/collections`,
 `/xtdh/tokens`) keep serving them. Vote credit in `XTDH` and `TDH_PLUS_XTDH`
 waves is the voter's TDH alone, the same as a `TDH` wave. That holds in the
@@ -3363,74 +3356,23 @@ since the identity switch-on. Grants can no longer be created or changed:
 and code `XTDH_DISABLED`, before authentication, the status identity writes get
 now that identities live on the chain. The grant create and update services
 refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
-pending. The Lambda stacks, the queue and the xTDH tables remain; the
-paragraphs below describe how the loop worked while it ran.
+pending.
+
+The two xTDH Lambdas are gone. `xTdhLoop` recalculated the xTDH universe and
+stats from the `xtdh-start.fifo` queue, and `xTdhGrantsReviewerLoop` reviewed
+pending grants. Their code, their deploy catalog entries and their stacks
+(`xTdhLoop-{env}`, `xTdhGrantsReviewerLoop-{env}`, which also held
+`xtdh-start.fifo` and `xtdh-dead-letter.fifo`) were deleted in both
+environments in December 2026. The xTDH tables and data remain. The external
+collection indexers (`externalCollectionSnapshottingLoop`,
+`externalCollectionLiveTailingLoop`) also stay: group rules that use
+`is_beneficiary_of_grant_id` read live ownership from their tables.
 
 New groups, including inline curation groups, can set TDH thresholds only.
 The API rejects xTDH and combined thresholds and grant requirements with 400.
 Without thresholds, it stores TDH even if an older client sends `BOTH`.
 Existing groups keep their original rules for membership and visibility.
 Previews still evaluate those rules so owners can check existing criteria.
-
-Deploy `api` first, so it stops accepting votes above TDH before revocation
-reduces them, then `delegationsLoop` (the sync and its revocation),
-`overRatesRevocationLoop` (its TDH overvote revocation),
-`waveDecisionExecutionLoop`, `waveLeaderboardSnapshotterLoop`, `xTdhLoop` and
-`xTdhGrantsReviewerLoop`. Code changes alone stop nothing: until `xTdhLoop` is
-redeployed its subscription stays, and until `xTdhGrantsReviewerLoop` is, its
-schedule keeps firing. After those two deploys, check that
-`tdh-calculation-done.fifo` has no `xtdh-start.fifo` subscription and that the
-reviewer has no schedule rule. `tdhLoop` needs no deploy: its full runs leave
-the sync to `delegationsLoop`.
-
-`xTdhLoop` uses a two-phase FIFO queue flow. A full nightly TDH run relies only
-on the TDH completion SNS topic, published after the remaining TDH work
-finishes, to deliver the universe phase through `xtdh-start.fifo`. A partial TDH
-reconsolidation from `delegationsLoop` instead enqueues one universe phase
-directly after its persistence and checkpoint writes complete. After either
-universe transaction commits, `xTdhLoop` enqueues a stats phase back to that
-FIFO queue, using the same FIFO message group as the first universe request when one
-is available and the queue's default FIFO group otherwise. That shared message
-group is what orders each universe phase before its stats phase; the SQS event
-source batch size is `10` in
-`src/xTdhLoop/serverless.yaml` at `functions.xTdhLoop.events[0].sqs.batchSize`.
-Lambda reserved
-concurrency stays at `1` to avoid parallel xTDH work across groups.
-The handler coalesces each delivered batch into one operation. Any universe
-request selects one universe calculation and one replacement stats request;
-that replacement covers stats requests included in the same batch. A stats-only
-batch performs one stats rebuild. Requests from different FIFO groups can share
-the same global refresh, with the replacement stats message using the first
-universe request's group. The invocation succeeds only after the selected work
-finishes, including enqueueing replacement stats after the universe commits.
-Any failure rejects the entire batch for SQS retry. Conflict reporting uses the
-highest receive count in the batch and reports unknown metadata conservatively.
-Requests arriving during a calculation remain queued for a later invocation.
-SQS can deliver smaller batches; there is no FIFO batching window. Batch
-enablement follows verification of the batch-capable handler with batch size `1`
-in each environment. To roll back, revert the batch-enablement change and deploy
-`xTdhLoop` through the ordinary workflow. Verify the live event-source mapping is
-back at `1` before reverting batch-aware handling. The deployment-contract tests
-lock the batch limit, single-worker concurrency, and whole-batch retry policy.
-The stats phase rebuilds the inactive
-xTDH stats slot and activates it only after the rebuild succeeds; a redelivered
-stats message truncates and refills the inactive slot again before activation.
-Each grant/token stats `INSERT ... SELECT` runs in a dedicated `READ COMMITTED`
-transaction after its table is truncated, so source reads do not take shared
-row locks against ownership indexing, grants, or consolidation writes. The
-source snapshot contains values committed when that insert begins; an
-in-flight source writer is excluded instead of blocking the insert. Grant and
-token inserts have separate statement snapshots, as the staged rebuild has
-always used separate statements rather than one shared source snapshot. The
-transaction isolation setting applies only to that insert; session defaults
-and universe transaction semantics stay unchanged. `TRUNCATE` commits
-independently and is not rolled back when an insert fails: the inactive slot
-may remain empty or partially rebuilt until SQS retries. Readers resolve their
-stats tables from the unchanged active-slot metadata; only a completed rebuild
-switches that metadata. Failed inserts roll back before SQS redelivery retries
-the entire inactive-slot rebuild, without classifying database error codes.
-Stats refills reject a supplied transaction because `TRUNCATE` would implicitly
-commit it.
 
 ## 6529 Help Bot Flow
 
@@ -4268,40 +4210,6 @@ Persistent contention remains retryable through the unchanged 300-second SQS
 visibility timeout. Device lock ownership, expiry and successful-delivery receipts
 remain unchanged.
 
-### xTDH identity publication
-
-`xTdhLoop` retains one explicit `REPEATABLE READ` transaction for universe
-calculation. Expensive xTDH aggregate queries are plain consistent SELECTs, and
-their results are accumulated in a connection-local temporary working table.
-This avoids UPDATE/INSERT SELECT source locks on live identities during those
-calculations. All existing grant arithmetic remains unchanged.
-
-Only after calculation completes does the loop lock current identities, verify
-that consolidation keys/profile mappings still match its snapshot, and publish
-produced/granted xTDH, received xTDH, rates and levels together. Levels use current
-REP and TDH values rather than copies from the calculation snapshot. Changes to existing snapshot identities abort publication and retry the universe through the existing SQS
-failure path. Independently created identities after the snapshot remain untouched
-until the next calculation. Failures leave the previous committed values visible; temporary
-working data is dropped before returning the connection to the pool.
-
-Live identity writes remain necessary for missing-identity creation and the final
-publication. This reduces the lock window; it does not promise zero database
-contention. No persistent database schema changes are required. Deploy
-`xTdhLoop` to activate this behavior.
-
-xTDH universe/stats failures retain the existing 1,000-second source queue visibility
-interval and now redrive after five receives to `xtdh-dead-letter.fifo`. Dead letters
-are retained for 14 days and have a visible-message CloudWatch alarm on the existing
-alarm topic. Repeated consolidation drift therefore cannot block the FIFO group
-until source retention expires. Deploying `xTdhLoop` also provisions these resources.
-
-Identity snapshot conflicts use a dedicated error type. For a single SQS record
-with a valid receive count, attempts one through four log a warning without a
-Sentry error. The invocation still fails, preserving rollback and SQS retry.
-Attempt five and later, missing/invalid retry metadata, and all other failures
-remain reportable. Conflict Sentry events include the receive count and retry
-limit; the existing dead-letter alarm remains the exhaustion backstop.
-
 ### xTDH grant bounds
 
 An all-tokens grant pays each owned token id `rate / divisor` per day. The
@@ -4311,7 +4219,7 @@ tokens never receive more than its rate per day in total, including when more
 ids are owned than the supply recorded at snapshot time. With no more observed
 ids than the recorded supply, results are unchanged; a grant without a recorded
 supply still pays nothing. This applies to identity xTDH, rates and the grant
-and token stats alike; `xTdhLoop` computes it.
+and token stats alike; `xTdhLoop` computed it until xTDH was retired.
 
 Until xTDH was retired ([xTDH retirement](#xtdh-retirement)), grant creation
 (`POST /xtdh/grants`) checked the token list as strings before any range was
