@@ -45,6 +45,24 @@ jobs:
           fi
       - name: Install dependencies
         run: ./bin/6529 ci && pushd src/api-serverless && ../../bin/6529 ci && popd
+      # The generate and API build steps run the OpenAPI generator, which
+      # downloads its jar from Maven Central when the jar is missing. Keep the
+      # jar between runs; on a cache miss the generator downloads it as before.
+      - name: Locate the OpenAPI generator jar
+        id: openapi_generator_jar
+        working-directory: src/api-serverless
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
+          [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
+          jar_dir="$(node -p 'const path = require("path"); path.relative(process.env.GITHUB_WORKSPACE, path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions"))')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "path=$jar_dir" >> "$GITHUB_OUTPUT"
+      - name: Cache the OpenAPI generator jar
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ steps.openapi_generator_jar.outputs.path }}
+          key: ${{ runner.os }}-openapi-generator-cli-${{ steps.openapi_generator_jar.outputs.version }}
       - name: Verify generated files are committed
         run: |
           ./bin/6529 run generate:deploy-config
