@@ -1,7 +1,6 @@
 import express, { NextFunction, Request, Response } from 'express';
 import { Server } from 'node:http';
 import { AuthenticationContext } from '@/auth-context';
-import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
 
 const mockAuthenticationContext = jest.fn();
@@ -63,19 +62,6 @@ async function get(path: string): Promise<{ status: number; body: unknown }> {
 
 const anonymous = AuthenticationContext.notAuthenticated();
 const member = AuthenticationContext.fromProfileId('member');
-const proxy = new AuthenticationContext({
-  authenticatedWallet: '0xproxy',
-  authenticatedProfileId: 'proxy-profile',
-  roleProfileId: 'grantor-profile',
-  activeProxyActions: Object.values(ProfileProxyActionType).map(
-    (type, index) => ({
-      id: `action-${index}`,
-      type,
-      credit_amount: null,
-      credit_spent: null
-    })
-  )
-});
 const noProfile = new AuthenticationContext({
   authenticatedWallet: '0xnoprofile',
   authenticatedProfileId: null,
