@@ -656,6 +656,7 @@ describe('WavesExport', () => {
     { tdh: { min: 0, inclusion_strategy: 'BOTH' } },
     { tdh: { max: 100, inclusion_strategy: 'XTDH' } },
     { tdh: { inclusion_strategy: 'UNKNOWN' } },
+    { tdh: { inclusion_strategy: null } },
     { tdh: { min: 0 } },
     { tdh: { max: 10, inclusion_strategy: null } },
     { tdh: { min: 1, inclusion_strategy: '' } },
@@ -739,6 +740,9 @@ describe('WavesExport', () => {
         const original = fs.readFileSync(pathToFile);
         fs.unlinkSync(pathToFile);
         await expect(resume()).rejects.toThrow(WavesExportUsageError);
+        await expect(run(['groups', 'drops'])).rejects.toThrow(
+          WavesExportUsageError
+        );
         await target.save(name, { 'g-missing': { _error: 404 } });
         await expect(resume()).rejects.toThrow('changed group export');
         fs.writeFileSync(pathToFile, original);
@@ -775,7 +779,13 @@ describe('WavesExport', () => {
       await target.save('export_runs.json', interrupted);
       await expect(run(['drops'])).rejects.toThrow('changed group export');
       await expect(run(['drops'])).rejects.toThrow('changed group export');
+      await expect(run(['groups', 'drops'])).rejects.toThrow(
+        'changed group export'
+      );
       expect(await target.load('export_runs.json')).toEqual(interrupted);
+      await target.save('export_runs.json', runs);
+      await run(['groups', 'drops']);
+      expect(await target.load('groups.json')).toEqual({});
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

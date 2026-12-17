@@ -63,11 +63,15 @@ Options:
   --both-metric       accepted for older scripts. A moving group with a
                       bounded BOTH or XTDH rule or a grant condition stops
                       the export even with this flag. Review the group
-                      before restarting in a fresh directory.
+                      before restarting in a fresh directory. The summary
+                      records the flag, which cannot override this check.
   --resume            keep each wave's drops file an earlier run into this
-                      DIR finished, and nothing else. After a stopped run,
-                      rerun from the stage it stopped in, into the same DIR:
+                      DIR finished, and nothing else. To continue a stopped
+                      run in the same DIR, use:
                       --stages <that stage and the later ones> --resume
+                      If group files are incomplete, changed, or from an
+                      older run without a group digest, restart the full
+                      export in a new empty DIR, even to rerun groups.
   --allow-failed-waves
                       exit 0 even when some waves could not be read (they
                       are left out and listed in export.json); without it
