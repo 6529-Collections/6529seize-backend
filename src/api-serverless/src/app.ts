@@ -583,6 +583,19 @@ function wireApp() {
 
   app.all(`${BASE_PATH}*`, requireLogin);
 
+  // A reorg can replace completed public ratings at the same height.
+  apiRouter.use((req, res, next) => {
+    if (
+      req.method === 'GET' &&
+      /^\/(?:identities\/|profile-logs(?:\/|$)|profiles\/[^/]+\/(?:rep|cic)(?:\/|$))/i.test(
+        req.path
+      )
+    ) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.append('Access-Control-Expose-Headers', 'X-6529-Display');
+    }
+    next();
+  });
   registerApiRoutes(apiRouter);
 
   // This health probe is intentionally omitted from the public OpenAPI spec.
