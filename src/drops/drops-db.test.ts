@@ -20,6 +20,24 @@ import {
 import { DropsDb, LeaderboardSort, WAVE_LOG_QUERY_BUDGET_MS } from './drops.db';
 
 describe('DropsDb', () => {
+  it('requires public child and parent for a committed receipt', async () => {
+    const oneOrNull = jest.fn().mockResolvedValue(null);
+    const db = new DropsDb(() => ({ oneOrNull }) as never);
+    const connection = {} as never;
+    await expect(
+      db.findPublicDropReceipt('id', connection)
+    ).resolves.toBeNull();
+    const [sql, params, options] = oneOrNull.mock.calls[0];
+    expect(sql).toContain('w.visibility_group_id is null');
+    expect(sql).toContain('access_parent.visibility_group_id is null');
+    expect(sql).toContain('access_parent.id = w.parent_wave_id');
+    expect(sql).toContain('p.id = w.parent_wave_id');
+    expect(sql).toContain('w.is_direct_message = 0');
+    expect(sql).toContain('p.is_direct_message = 0');
+    expect(params).toEqual({ id: 'id' });
+    expect(options).toEqual({ wrappedConnection: connection });
+  });
+
   it('uses the recent search for a full public page and projects its rows in the GET facade', async () => {
     const recent = [{ id: 'later' }, { id: 'earlier' }];
     const execute = jest.fn().mockImplementation(async () => {
