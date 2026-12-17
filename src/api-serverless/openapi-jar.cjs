@@ -8,32 +8,47 @@ const pin = {
   sha256: '615e014705af34861e789e0b2a11075d3c80db134f881e937265479a4a83996e'
 };
 
-function verify(bytes, artifact) {
+function verify(bytes, artifact, recovery = '') {
   if (
     bytes.length !== artifact.bytes ||
     createHash('sha256').update(bytes).digest('hex') !== artifact.sha256
   ) {
-    throw new Error('OpenAPI generator integrity check failed');
+    throw new Error('OpenAPI generator integrity check failed.' + recovery);
   }
 }
 
 function cached(file, artifact) {
   const info = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!info) return false;
+  const recovery =
+    ' Invalidate the cached node_modules/@openapitools/openapi-generator-cli/' +
+    `versions/${artifact.version}.jar and restore the pinned artifact.`;
   if (!info.isFile() || info.size !== artifact.bytes) {
-    throw new Error('Unexpected OpenAPI generator file');
+    throw new Error('Unexpected OpenAPI generator file.' + recovery);
   }
-  verify(fs.readFileSync(file), artifact);
+  verify(fs.readFileSync(file), artifact, recovery);
   return true;
 }
 
 async function download(artifact, request) {
+  const signal = AbortSignal.timeout(90000);
+  try {
+    return await fetchVerified(artifact, request, signal);
+  } catch (error) {
+    if (signal.aborted || error?.name === 'TimeoutError') {
+      throw new Error('OpenAPI generator download timed out after 90 seconds');
+    }
+    throw error;
+  }
+}
+
+async function fetchVerified(artifact, request, signal) {
   const url =
     'https://repo.maven.apache.org/maven2/org/openapitools/' +
     `openapi-generator-cli/${artifact.version}/openapi-generator-cli-${artifact.version}.jar`;
   const response = await request(url, {
     redirect: 'error',
-    signal: AbortSignal.timeout(30000)
+    signal
   });
   if (response.status !== 200 || response.redirected || !response.body) {
     await response.body?.cancel?.();

@@ -71,10 +71,21 @@ describe('OpenAPI generator integrity', () => {
     );
     fs.writeFileSync(file, 'lost');
     await expect(ensureJar(dir, config, false, request, pin)).rejects.toThrow(
-      'integrity'
+      'versions/7.10.0.jar and restore the pinned artifact'
     );
     expect(request).not.toHaveBeenCalled();
     expect(fs.readFileSync(file, 'utf8')).toEqual('lost');
+  });
+
+  it('reports a download timeout without retrying', async () => {
+    const request = jest.fn(async () => {
+      throw new DOMException('aborted', 'TimeoutError');
+    });
+    await expect(ensureJar(dir, config, false, request, pin)).rejects.toThrow(
+      'download timed out after 90 seconds'
+    );
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(file)).toBe(false);
   });
 
   it.each([302, 404, 429, 503])(
