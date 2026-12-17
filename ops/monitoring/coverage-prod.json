@@ -172,30 +172,6 @@
       ]
     },
     {
-      "service": "externalCollectionLiveTailingLoop",
-      "region": "us-east-1",
-      "functions": [
-        "externalCollectionLiveTailingLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
-      "service": "externalCollectionSnapshottingLoop",
-      "region": "us-east-1",
-      "functions": [
-        "externalCollectionSnapshottingLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "helpBotReplyLoop",
       "region": "us-east-1",
       "functions": [

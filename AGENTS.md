@@ -216,7 +216,6 @@ The backend consists of independent "loop" services that run as AWS Lambda funct
 - `aggregatedActivityLoop` - Calculates aggregated activity metrics
 - `ownersBalancesLoop` - Maintains owner balance snapshots
 - `nextgenContractLoop` - Indexes NextGen NFT contracts
-- `externalCollectionSnapshottingLoop` / `externalCollectionLiveTailingLoop` - Indexes external NFT collections
 - `refreshEnsLoop` / `discoverEnsLoop` - Manages ENS name resolution
 - `s3Loop` - Uploads and compresses media to S3
 - `mediaResizerLoop` - Resizes images for different display sizes
