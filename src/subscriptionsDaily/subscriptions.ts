@@ -104,6 +104,15 @@ export async function updateSubscriptions() {
     `[MAX CURRENT MEME ${maxMemeId}] [IDENTITY WRITERS ${writeMode}] [ELIGIBILITY SEASON ${eligibilityBasis.seasonId ?? 'none'}]`
   );
 
+  // Check legacy candidates before the identity upload. The rollback copy
+  // can include subscribers who are absent from the identity list.
+  const { autoSubscriptionsDelta, eligibilityByKey } =
+    await prepareLegacySubscriptions(
+      nextMemeId,
+      autoSubscriptions,
+      eligibilityBasis
+    );
+
   // After the identity switch the identity tables build and publish the
   // list; the legacy tables are written the same rows, with the same ids.
   let identityList: IdentityListBuild | null = null;
@@ -133,13 +142,13 @@ export async function updateSubscriptions() {
   try {
     await populateAutoSubscriptionsForMemeId(
       nextMemeId,
-      autoSubscriptions,
-      eligibilityBasis
+      autoSubscriptionsDelta,
+      eligibilityByKey
     );
     legacy = await buildFinalSubscription(
       nextMemeId,
       autoSubscriptions,
-      eligibilityBasis,
+      eligibilityByKey,
       identityList && identityUpload
         ? { list: identityList, upload: identityUpload }
         : null
@@ -216,7 +225,7 @@ export async function updateSubscriptions() {
   }
 }
 
-async function populateAutoSubscriptionsForMemeId(
+async function prepareLegacySubscriptions(
   newMeme: number,
   autoSubscriptions: SubscriptionMode[],
   eligibilityBasis: SubscriptionEligibilityBasis
@@ -229,18 +238,30 @@ async function populateAutoSubscriptionsForMemeId(
     `[NEW MEME ID ${newMeme}] : [SUBSCRIPTIONS ${newMemeSubscriptions.length}]`
   );
 
-  const newMemeSubscriptionKeys = new Set<string>();
-  newMemeSubscriptions.forEach((n) => {
-    if (n.consolidation_key) {
-      newMemeSubscriptionKeys.add(n.consolidation_key.toLowerCase());
-    }
-  });
-  const autoSubscriptionsDelta = autoSubscriptions.filter(
-    (s) =>
-      !s.consolidation_key ||
-      !newMemeSubscriptionKeys.has(s.consolidation_key.toLowerCase())
+  const existing = new Set(
+    newMemeSubscriptions.map((s) => s.consolidation_key?.toLowerCase())
   );
+  const autoSubscriptionsDelta = autoSubscriptions.filter(
+    (s) => !existing.has(s.consolidation_key?.toLowerCase())
+  );
+  const eligibilityByKey = await fetchSubscriptionEligibilityForKeys(
+    [
+      ...newMemeSubscriptions
+        .filter((s) => s.subscribed)
+        .map((s) => s.consolidation_key),
+      ...autoSubscriptionsDelta.map((s) => s.consolidation_key)
+    ],
+    PRIMARY,
+    eligibilityBasis
+  );
+  return { autoSubscriptionsDelta, eligibilityByKey };
+}
 
+async function populateAutoSubscriptionsForMemeId(
+  newMeme: number,
+  autoSubscriptionsDelta: SubscriptionMode[],
+  eligibilityByKey: ReadonlyMap<string, number>
+) {
   if (autoSubscriptionsDelta.length === 0) {
     logger.info(`[NO AUTO SUBSCRIPTIONS TO ADD...SKIPPING]`);
   } else {
@@ -251,11 +272,6 @@ async function populateAutoSubscriptionsForMemeId(
     const newSubscriptions: NFTSubscription[] = [];
     const newSubscriptionLogs: SubscriptionLog[] = [];
 
-    const eligibilityByKey = await fetchSubscriptionEligibilityForKeys(
-      autoSubscriptionsDelta.map((s) => s.consolidation_key),
-      PRIMARY,
-      eligibilityBasis
-    );
     autoSubscriptionsDelta.forEach((s) => {
       let subscribedCount = 1;
       const eligibilityCount = s.consolidation_key
@@ -543,7 +559,7 @@ interface LegacyBuild {
 async function buildFinalSubscription(
   newMeme: number,
   autoSubscriptions: SubscriptionMode[],
-  eligibilityBasis: SubscriptionEligibilityBasis,
+  eligibilityByKey: ReadonlyMap<string, number>,
   identity: IdentityTruth | null
 ): Promise<LegacyBuild> {
   logger.info(`[BUILDING FINAL SUBSCRIPTION FOR MEME #${newMeme}]`);
@@ -556,7 +572,7 @@ async function buildFinalSubscription(
       newMeme,
       dateStr,
       autoSubscriptions,
-      eligibilityBasis
+      eligibilityByKey
     );
 
   // Split before publishing, so the published list and the final rows hold
@@ -603,7 +619,7 @@ async function createFinalSubscriptions(
   newMeme: number,
   dateStr: string,
   autoSubscriptions: SubscriptionMode[],
-  eligibilityBasis: SubscriptionEligibilityBasis
+  eligibilityByKey: ReadonlyMap<string, number>
 ) {
   const newMemeSubscriptions = await fetchAllNftSubscriptions(
     MEMES_CONTRACT,
@@ -640,11 +656,6 @@ async function createFinalSubscriptions(
       }
     }
   });
-  const eligibilityByKey = await fetchSubscriptionEligibilityForKeys(
-    filteredSubscriptions.map((sub) => sub.consolidation_key),
-    PRIMARY,
-    eligibilityBasis
-  );
 
   const subscriptionPromises = filteredSubscriptions.map(async (sub) => {
     const balance = sub.consolidation_key
@@ -709,7 +720,7 @@ async function addFundedFinalSubscription(
   sub: NFTSubscription,
   balance: SubscriptionBalance,
   autoSub: SubscriptionMode | undefined,
-  eligibilityByKey: Map<string, number>,
+  eligibilityByKey: ReadonlyMap<string, number>,
   newMeme: number,
   dateStr: string
 ): Promise<{

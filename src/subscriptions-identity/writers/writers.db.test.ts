@@ -463,6 +463,53 @@ describeWithSeed('identity writers after the switch', [], () => {
     subscriptionsIdentitySwitch.invalidate();
   });
 
+  it.each(['manual', 'automatic'])(
+    'waits before publishing when only the legacy %s subscriber has stale totals',
+    async (source) => {
+      await seedLegacy();
+      await cutAndLoad(true);
+      // Introduce a subscriber only on the rollback side after the identity snapshot.
+      if (source === 'manual') {
+        await execute(
+          `INSERT INTO ${SUBSCRIPTIONS_NFTS_TABLE}
+           (consolidation_key, contract, token_id, subscribed, subscribed_count, automatic_subscription, created_at, updated_at)
+           VALUES (:key, :contract, 595, true, 5, false, :time, :time)`,
+          { key: C, contract: MEMES_CONTRACT, time: NOV_21 }
+        );
+      } else {
+        await execute(
+          `INSERT INTO ${SUBSCRIPTIONS_MODE_TABLE}
+           (consolidation_key, automatic, subscribe_all_editions, created_at, updated_at)
+           VALUES (:key, true, true, :time, :time)`,
+          { key: C, time: NOV_21 }
+        );
+      }
+      await execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id, start_index, end_index, \`count\`, name, display, boost)
+         VALUES (17, 556, 594, 39, 'S17', 'S17', 1)`
+      );
+      await execute(
+        `INSERT INTO ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
+         (consolidation_key, season, balance, \`unique\`, sets) VALUES (:key, 17, 190, 38, 5)`,
+        { key: C }
+      );
+      const max = jest.spyOn(nftsDb, 'getMaxMemeId').mockResolvedValue(594);
+      try {
+        await expect(updateSubscriptions()).rejects.toThrow(
+          'ownership index is not ready for subscription list #595'
+        );
+        expect(uploadFile).not.toHaveBeenCalled();
+        expect(
+          await execute(
+            `SELECT id FROM ${SUBSCRIPTIONS_ID_NFTS_FINAL_TABLE} WHERE token_id = 595`
+          )
+        ).toEqual([]);
+      } finally {
+        max.mockRestore();
+      }
+    }
+  );
+
   it.each(['legacy', 'identity'])(
     'verifies incomplete season totals before publishing in the %s path without lowering the saved request',
     async (path) => {
