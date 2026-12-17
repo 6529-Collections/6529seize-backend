@@ -112,8 +112,6 @@
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:delegationsLoop-prod-delegationsLoop-OOM",
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:discoverEnsLoop-prod-discoverEnsLoop-OOM",
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:ethPriceLoop-prod-ethPriceLoop-OOM",
-        "arn:aws:cloudwatch:us-east-1:987989283142:alarm:externalCollectionLiveTailingLoop-prod-externalCollectionLiveTailingLoop-OOM",
-        "arn:aws:cloudwatch:us-east-1:987989283142:alarm:externalCollectionSnapshottingLoop-prod-externalCollectionSnapshottingLoop-OOM",
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:helpBotReplyLoop-prod-helpBotDailyActivityCredits-DLQ",
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:helpBotReplyLoop-prod-helpBotDailyActivityCredits-DeadRequest",
         "arn:aws:cloudwatch:us-east-1:987989283142:alarm:helpBotReplyLoop-prod-helpBotReplyLoop-OOM",

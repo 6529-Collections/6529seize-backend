@@ -1,32 +1,20 @@
-import { Request, Response } from 'express';
+import { Request } from 'express';
 import * as Joi from 'joi';
 import { enums } from '@/enums';
-import { BadRequestException, NotFoundException } from '@/exceptions';
-import { parseTdhDataFromDB } from '@/sql_helpers';
-import { Timer } from '@/time';
-import { NFT_TDH_SORT } from '@/api/api-filters';
-import {
-  resolveSortDirection,
-  returnCSVResult,
-  returnPaginatedResult
-} from '@/api/api-helpers';
-import { ApiResponse } from '@/api/api-response';
+import { BadRequestException } from '@/exceptions';
+import { returnCSVResult, returnPaginatedResult } from '@/api/api-helpers';
 import { asyncRouter } from '@/api/async.router';
-import { ApiConsolidatedTdh } from '@/api/generated/models/ApiConsolidatedTdh';
-import { identityFetcher } from '@/api/identities/identity.fetcher';
-import {
-  DEFAULT_MAX_SIZE,
-  DEFAULT_PAGE_SIZE,
-  normalizePage,
-  normalizePageSize
-} from '@/api/page-request';
+import { DEFAULT_PAGE_SIZE } from '@/api/page-request';
 import { cacheRequest } from '@/api/request-cache';
+import {
+  assertSearchTermLimit,
+  MAX_TDH_CSV_ROWS,
+  MAX_TDH_JSON_PAGE_SIZE
+} from '@/api/tdh/api.tdh.limits';
 import { resolveMetricsSort } from '@/api/tdh/api.tdh.metrics-sort';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import {
   fetchConsolidatedMetrics,
-  fetchConsolidatedTdh,
-  fetchNftTdh,
   MetricsConsolidatedTdhView,
   MetricsCollector,
   MetricsContent
@@ -67,27 +55,6 @@ const ConsolidatedMetricsQuerySchema: Joi.ObjectSchema<ConsolidatedMetricsQuery>
     download_page: Joi.boolean().default(false),
     download_all: Joi.boolean().default(false)
   }).unknown(true);
-
-/** Largest page served as JSON; larger requests are clamped. */
-export const MAX_TDH_JSON_PAGE_SIZE = DEFAULT_MAX_SIZE;
-/**
- * Row limit for the `download_all` CSV export of the whole leaderboard. It
- * is far above the number of consolidations and only bounds the query.
- */
-export const MAX_TDH_CSV_ROWS = 100_000;
-/** Most comma-separated terms accepted in `search`. */
-export const MAX_TDH_SEARCH_TERMS = 50;
-
-export function assertSearchTermLimit(search: unknown) {
-  if (typeof search !== 'string') {
-    return;
-  }
-  if (search.split(',').length > MAX_TDH_SEARCH_TERMS) {
-    throw new BadRequestException(
-      `search accepts at most ${MAX_TDH_SEARCH_TERMS} comma-separated terms`
-    );
-  }
-}
 
 export function resolveMetricsTdhView(
   tdhView: unknown
@@ -140,57 +107,6 @@ export function resolveMetricsCollector(
 ): MetricsCollector | undefined {
   return resolveMetricsFilter(MetricsCollector, 'collector', collector);
 }
-
-router.get(
-  `/nft/:contract/:nft_id`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        contract: string;
-        nft_id: number;
-      },
-      any,
-      any,
-      {
-        sort?: string;
-        sort_direction: any;
-        page?: number;
-        page_size?: number;
-        search?: string;
-      }
-    >,
-    res: any
-  ) {
-    const contract = req.params.contract;
-    const nftId = req.params.nft_id;
-    const page = normalizePage(req.query.page);
-    const pageSize = normalizePageSize(
-      req.query.page_size,
-      MAX_TDH_JSON_PAGE_SIZE,
-      DEFAULT_PAGE_SIZE
-    );
-    const sort =
-      req.query.sort && NFT_TDH_SORT.includes(req.query.sort.toLowerCase())
-        ? req.query.sort
-        : NFT_TDH_SORT[0];
-    const sortDir = resolveSortDirection(req.query.sort_direction);
-    const search = req.query.search;
-    assertSearchTermLimit(search);
-
-    await fetchNftTdh(
-      contract,
-      nftId,
-      sort,
-      sortDir,
-      page,
-      pageSize,
-      search
-    ).then((result) => {
-      return returnPaginatedResult(result, req, res);
-    });
-  }
-);
 
 router.get(
   `/consolidated_metrics`,
@@ -251,30 +167,5 @@ router.get(
         return returnPaginatedResult(result, req, res);
       }
     });
-  }
-);
-
-router.get(
-  '/consolidation/:identity',
-  cacheRequest(),
-  async function (
-    req: Request<{ identity: string }, any, any, any>,
-    res: Response<ApiResponse<ApiConsolidatedTdh>>
-  ) {
-    const identity = req.params.identity;
-    const timer = Timer.getFromRequest(req);
-    const consolidationKey = await identityFetcher
-      .getIdentityAndConsolidationsByIdentityKey(
-        { identityKey: identity },
-        { timer }
-      )
-      .then((result) => result?.consolidation_key ?? identity);
-
-    const result = await fetchConsolidatedTdh(consolidationKey);
-    if (result) {
-      const parsedResult = parseTdhDataFromDB(result);
-      return res.json(parsedResult);
-    }
-    throw new NotFoundException(`Consolidated TDH for ${identity} not found`);
   }
 );

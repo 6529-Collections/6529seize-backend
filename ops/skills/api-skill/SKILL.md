@@ -231,7 +231,7 @@ x-6529-router:
 ```
 
 - `registerAfter` lists the operationIds this route is registered after. The route moves down to just after the last route it names; every other route keeps its place. Without it, the order is unchanged.
-- Generation fails when an id is not in the spec, names a hand-wired operation (it orders generated routes only) or the route itself, appears twice, when no request matches both routes (a different method or path shape: the order changes nothing), or when the declarations form a cycle.
+- Generation fails when an id is not in the spec, names a hand-wired operation (it orders generated routes only) or the route itself, appears twice, when no request matches both routes (a different method or path shape: the order changes nothing), or when the declarations form a cycle. It also fails when a hand-wired or disabled operation declares `registerAfter`: add the key in the change that moves the route.
 - Pin each shared request and the route that answers it today in `OVERLAP_WINNERS` (`src/api-serverless/src/api-routes.test.ts`). The test resolves the paths through the whole `/api` router, hand-wired and generated routes together, so it holds before and after the move.
 
 ## Auth And Context

@@ -10,26 +10,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/aggregated-activity/consolidation/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/aggregated-activity/consolidation/:consolidation_key/memes",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/aggregated-activity/wallet/:wallet",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/aggregated-activity/wallet/:wallet/memes",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/attachments/multipart-upload",
     "reason": "legacy, migrate"
@@ -450,11 +430,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/statements",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/profiles/:identity/cic/statements",
     "reason": "legacy, migrate"
@@ -466,32 +441,7 @@
   },
   {
     "method": "GET",
-    "path": "/profiles/:identity/cic/statements/:statementId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/collected",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/profiles/:identity/primary-address/tdh-address",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/proxies",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/proxies/granted",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/proxies/received",
     "reason": "legacy, migrate"
   },
   {
@@ -531,11 +481,6 @@
   },
   {
     "method": "DELETE",
-    "path": "/profiles/:identity/wave",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/profiles/:identity/wave",
     "reason": "legacy, migrate"
   },
@@ -582,11 +527,6 @@
   {
     "method": "GET",
     "path": "/royalties/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/royalties/uploads",
     "reason": "legacy, migrate"
   },
   {
@@ -652,16 +592,6 @@
   {
     "method": "GET",
     "path": "/tdh/consolidated_metrics",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh/consolidation/:identity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh/nft/:contract/:nft_id",
     "reason": "legacy, migrate"
   },
   {

@@ -117,6 +117,10 @@ const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
   [
     '/api/groups/:group_id/identity_groups/:identity_group_id',
     '/api/groups/:id/identity_groups/:identity_group_id'
+  ],
+  [
+    '/api/profiles/:identity/cic/statements/:statementId',
+    '/api/profiles/:identity/cic/statements/:statement_id'
   ]
 ]);
 
@@ -232,6 +236,31 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/identities/:identity_key', GENERATED_ROUTE_SOURCE],
   ['/api/notifications/wave-subscription/:wave_id', GENERATED_ROUTE_SOURCE],
   ['/api/distribution_photos/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR A.
+  [
+    '/api/aggregated-activity/consolidation/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/aggregated-activity/consolidation/:consolidation_key/memes',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/aggregated-activity/wallet/:wallet', GENERATED_ROUTE_SOURCE],
+  ['/api/aggregated-activity/wallet/:wallet/memes', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/profiles/:identity/cic/statements/:statementId',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/profiles/:identity/collected', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/proxies', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/proxies/granted', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/proxies/received', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/wave', GENERATED_ROUTE_SOURCE],
+  ['/api/royalties/uploads', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh/consolidation/:identity', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh/nft/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR B.
+  ['/api/profiles/:identity/cic/statements', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
