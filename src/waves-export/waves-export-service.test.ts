@@ -656,12 +656,17 @@ describe('WavesExport', () => {
     { tdh: { min: 0, inclusion_strategy: 'BOTH' } },
     { tdh: { max: 100, inclusion_strategy: 'XTDH' } },
     { tdh: { inclusion_strategy: 'UNKNOWN' } },
+    { tdh: { min: 0 } },
+    { tdh: { max: 10, inclusion_strategy: null } },
+    { tdh: { min: 1, inclusion_strategy: '' } },
+    { tdh: { min: 0, inclusion_strategy: false } },
+    { tdh: { max: 10, inclusion_strategy: 'UNKNOWN' } },
     { tdh: { min: -1, inclusion_strategy: 'TDH' } },
     { tdh: { min: 10, max: 9, inclusion_strategy: 'TDH' } },
     { tdh: { min: '9007199254740992', inclusion_strategy: 'TDH' } },
     { tdh: { min: '00', inclusion_strategy: 'TDH' } },
     { tdh: [] }
-  ])('stops before reading or freezing an obsolete group', async (rule) => {
+  ])('stops before reading or freezing an obsolete group %#', async (rule) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-group-'));
     try {
       const target = new RawDirectory(dir);
