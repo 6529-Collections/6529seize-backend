@@ -467,17 +467,36 @@ export async function normalDeliverySlot(): Promise<void> {
   }
 }
 
+/** Each admission category counts events per service and minute on its own. */
+const ADMISSION = {
+  error: { key: 'quota', limit: 'EVENTS_PER_SERVICE_MINUTE', fallback: 120 },
+  'loop-health': {
+    key: 'loop-quota',
+    limit: 'EVENTS_PER_SERVICE_MINUTE',
+    fallback: 120
+  },
+  // The normal lane posts one message every two seconds and gives up on a
+  // message after 40 receives, so a burst of ungrouped posts must stay small.
+  'api-latency': {
+    key: 'latency-quota',
+    limit: 'LATENCY_ALERTS_PER_MINUTE',
+    fallback: 10
+  }
+} as const;
+export type AdmissionCategory = keyof typeof ADMISSION;
+
 export async function admit(
   alert: Pick<Alert, 'environment' | 'service'>,
-  category: 'error' | 'loop-health' = 'error'
+  category: AdmissionCategory = 'error'
 ): Promise<boolean> {
   const minute = Math.floor(Date.now() / 60000);
+  const { key, limit, fallback } = ADMISSION[category];
   try {
     await ddb.send(
       new UpdateCommand({
         TableName: setting('RECEIPTS_TABLE'),
         Key: {
-          pk: `${category === 'error' ? 'quota' : 'loop-quota'}:${alert.environment}:${alert.service}:${minute}`
+          pk: `${key}:${alert.environment}:${alert.service}:${minute}`
         },
         UpdateExpression: 'SET expiresAt = :expiry ADD #count :one',
         ConditionExpression: 'attribute_not_exists(#count) OR #count < :limit',
@@ -485,7 +504,7 @@ export async function admit(
         ExpressionAttributeValues: {
           ':expiry': expiry(),
           ':one': 1,
-          ':limit': Number(process.env.EVENTS_PER_SERVICE_MINUTE ?? 120)
+          ':limit': Number(process.env[limit] ?? fallback)
         }
       })
     );

@@ -163,7 +163,20 @@ See `ops/monitoring/README.md`, "Routes that wait by design".
 
 ## Alarms
 
-- Endpoint latency alarms: `seize-monitoring-<env>-api-<name>`, one per entry in
+- Latency policy alarms, in prod only (the policy's `environments`; staging
+  has none): `seize-monitoring-prod-api-latency/<route>`, one per
+  route that had an hour with at least `min_requests` (100) requests. Each
+  watches the route's p95 over a sliding hour against the threshold of
+  `ops/monitoring/api-latency-policy.json`: the default (2,000 ms) or the
+  route's bucket. An hour with fewer requests keeps the alarm's state. The
+  route is in the `Route` dimension inside `Metrics`; the description states
+  the threshold and the bucket. A scheduled job
+  (`seize-monitoring-prod-api-latency-sync`) creates them, within 15 minutes
+  of a route's first busy hour, and removes those of routes that were quiet
+  for 14 days, so a route without an alarm has not been busy. Its own failure
+  alarm, `seize-monitoring-prod-api-latency-sync-Errors`, also matches the
+  `alarms` prefix and shows no route.
+- Catalog latency alarms: `seize-monitoring-<env>-api-<name>`, one per entry in
   `ops/monitoring/api-endpoint-alarms.json` that lists the environment. The
   route is in the alarm's `Route` dimension (inside `Metrics` when the entry
   has `min_samples`) and in its description, which also names the catalog
@@ -175,7 +188,11 @@ See `ops/monitoring/README.md`, "Routes that wait by design".
 - CloudWatch keeps alarm history (`describe-alarm-history`) for 30 days;
   older state changes are gone. An endpoint alarm's ALARM and the OK after it
   also go to the alarm email topic and, through the monitoring account, to
-  Discord as `PLATFORM_ALARM` and `PLATFORM_RECOVERY`.
+  Discord as `PLATFORM_ALARM` and `PLATFORM_RECOVERY`, with the route, the
+  threshold and the evaluated value. Latency policy alarms post as
+  `API_LATENCY_ALARM` (warning) and `API_LATENCY_RECOVERY`, at most 10 a
+  minute, and send no email for OK. CloudWatch's alarm history is complete;
+  Discord is not when many endpoints change state together.
 
 ## Dashboard and saved queries
 

@@ -1030,8 +1030,22 @@ filter _type = "6529.api.request.v1"
 ```
 
 The per-endpoint dashboard `seize-monitoring-{env}-api-endpoints`, the saved
-queries and the alarm catalog built on these records live in
-[`ops/monitoring`](../ops/monitoring/README.md).
+queries, the latency policy and the alarm catalog built on these records live
+in [`ops/monitoring`](../ops/monitoring/README.md).
+
+In production, every busy endpoint has a latency alarm; staging has none.
+The scheduled Lambda `seize-monitoring-prod-api-latency-sync` in the
+production monitoring source stack reads
+the `6529/Api` `Latency` metric every 15 minutes and keeps one CloudWatch
+alarm per route that had 100 requests in an hour: p95 over a sliding hour
+against the default threshold (2,000 ms) or the route's bucket in
+`ops/monitoring/api-latency-policy.json`. Its role can write alarms under its
+own name prefix only. The alarms' state changes take the existing alarm
+forwarding rule to the monitoring account, where the normal lane's rule
+delivers them to the normal collector and queue as warnings that name the
+endpoint, the threshold and the measured value, at most ten a minute. The API
+itself is unchanged. See
+[the latency policy](../ops/monitoring/README.md#latency-policy-for-every-endpoint).
 
 ### API request budgets
 

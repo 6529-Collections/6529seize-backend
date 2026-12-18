@@ -23,9 +23,11 @@ retention, alarms. Exact commands for every step are in
 ## Rules
 
 - Read-only. Never create, change or delete anything in AWS. Never set,
-  disable or delete an alarm: endpoint alarms are entries in
-  `ops/monitoring/api-endpoint-alarms.json`, added through a PR (README
-  section "Add an API endpoint alarm").
+  disable or delete an alarm. In prod, every busy endpoint has an alarm from
+  `ops/monitoring/api-latency-policy.json`, and a threshold changes there,
+  through a PR (README section "Latency policy for every endpoint"). Other
+  endpoint alarms are entries in `ops/monitoring/api-endpoint-alarms.json`
+  (README section "Add an API endpoint alarm").
 - When AWS says the SSO session has expired (the helper exits 3 and says so),
   ask the user to run `aws sso login --profile <profile>` and wait. Do not
   work around it.
@@ -109,10 +111,11 @@ pitfalls they avoid are in recipes.md.
 
 ### "Give me the last 12 hours of alarms and the endpoints that caused them"
 
-1. `alarms --since 12h`. Endpoint alarms (`seize-monitoring-<env>-api-<name>`)
-   show their route; `seize-monitoring-<env>-seizeAPI-Errors` and `-Throttles`
-   watch the whole Lambda and show `(whole API)`. If the user means every
-   alarm, add `--all` and say which ones concern the API.
+1. `alarms --since 12h`. Endpoint alarms show their route: the latency policy
+   alarms (`seize-monitoring-prod-api-latency/<route>`, prod only) and catalog
+   alarms (`seize-monitoring-<env>-api-<name>`). `seize-monitoring-<env>-seizeAPI-Errors`
+   and `-Throttles` watch the whole Lambda and show `(whole API)`. If the user
+   means every alarm, add `--all` and say which ones concern the API.
 2. For an endpoint alarm, the route is the cause the alarm measured. Show
    that route from an hour before the alarm to an hour after it with
    `series --route "<route>" --stat <statistic> --period 60`, using the
@@ -124,8 +127,9 @@ pitfalls they avoid are in recipes.md.
    that the cause is inferred, not recorded.
 4. Answer as a table: time (UTC), alarm, from, to, route or "(whole API)", and
    what the records show around it. An empty result is an answer: "no API
-   alarm changed state between ... and ...". While the catalog is empty there
-   are no endpoint alarms at all.
+   alarm changed state between ... and ...". A new latency policy alarm
+   starts with a change from `INSUFFICIENT_DATA`; that is its creation, not
+   an incident.
 
 ### "Which endpoints have the worst p99 to traffic ratio in the last 24 hours?"
 
