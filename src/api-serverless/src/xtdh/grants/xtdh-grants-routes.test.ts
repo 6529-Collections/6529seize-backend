@@ -20,8 +20,6 @@ import {
   ApiXTdhDisabledErrorCodeEnum
 } from '@/api/generated/models/ApiXTdhDisabledError';
 import xTdhGrantsRoutes from '@/api/xtdh/grants/xtdh-grants.routes';
-import { createXTdhGrantUseCase } from '@/xtdh/create-xtdh-grant.use-case';
-import { xTdhGrantsFinder } from '@/xtdh/xtdh-grants.finder';
 import {
   XTDH_DISABLED_CODE,
   XTDH_DISABLED_MESSAGE
@@ -46,7 +44,6 @@ describe('xTDH grant write routes', () => {
   });
 
   afterEach(() => {
-    jest.restoreAllMocks();
     mockAuthentication.mockClear();
     mockGetAuthenticationContext.mockClear();
   });
@@ -103,9 +100,6 @@ describe('xTDH grant write routes', () => {
   ])(
     'refuses %s with 423 XTDH_DISABLED, before authentication',
     async (_name, path, body) => {
-      const create = jest.spyOn(createXTdhGrantUseCase, 'handle');
-      const update = jest.spyOn(xTdhGrantsFinder, 'updateXTdhGrant');
-
       const response = await post(path, body);
 
       expect(response.status).toBe(423);
@@ -117,8 +111,6 @@ describe('xTDH grant write routes', () => {
       expect(response.body.code).toBe(XTDH_DISABLED_CODE);
       expect(mockAuthentication).not.toHaveBeenCalled();
       expect(mockGetAuthenticationContext).not.toHaveBeenCalled();
-      expect(create).not.toHaveBeenCalled();
-      expect(update).not.toHaveBeenCalled();
     }
   );
 });

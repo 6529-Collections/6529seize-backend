@@ -15,7 +15,6 @@ import {
   XTDH_TOKEN_GRANT_STATS_TABLE_PREFIX,
   XTDH_TOKEN_STATS_TABLE_PREFIX
 } from '@/constants';
-import { Logger } from '../logging';
 import { Time } from '../time';
 import {
   XTdhGrantEntity,
@@ -25,12 +24,9 @@ import {
 import { collections } from '../collections';
 import { XTdhStatsMetaEntity } from '../entities/IXTdhStatsMeta';
 import { NotFoundException } from '../exceptions';
-import { XTdhGrantTokenEntity } from '../entities/IXTdhGrantToken';
 import { PageSortDirection } from '../api-serverless/src/page-request';
 
 export class XTdhRepository extends LazyDbAccessCompatibleService {
-  private readonly logger = Logger.get(this.constructor.name);
-
   public async getStatsMetaOrNull(
     ctx: RequestContext
   ): Promise<XTdhStatsMetaEntity | null> {
@@ -892,106 +888,6 @@ export class XTdhRepository extends LazyDbAccessCompatibleService {
     }
   }
 
-  public async lockGrantById(
-    id: string,
-    ctx: RequestContext
-  ): Promise<XTdhGrantEntity | null> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->lockGrantById`);
-      const connection = ctx.connection;
-      if (!connection) {
-        throw new Error(`Can not acquire db locks without a transaction`);
-      }
-      return await this.db.oneOrNull<XTdhGrantEntity>(
-        `
-      select * from ${XTDH_GRANTS_TABLE} where id = :id for update
-    `,
-        { id },
-        { wrappedConnection: connection }
-      );
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->lockOldestPendingGrant`);
-    }
-  }
-
-  /** Grants by this grantor still waiting for review (grantor_id index). */
-  public async countPendingGrantsByGrantor(
-    grantorId: string,
-    ctx: RequestContext
-  ): Promise<number> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->countPendingGrantsByGrantor`);
-      const row = await this.db.oneOrNull<{ cnt: number | string }>(
-        `select count(*) as cnt from ${XTDH_GRANTS_TABLE}
-         where grantor_id = :grantorId and status = :pending`,
-        { grantorId, pending: XTdhGrantStatus.PENDING },
-        { wrappedConnection: ctx.connection }
-      );
-      return Number(row?.cnt ?? 0);
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->countPendingGrantsByGrantor`);
-    }
-  }
-
-  public async insertGrant(
-    tdhGrantEntity: XTdhGrantEntity,
-    tokens: XTdhGrantTokenEntity[],
-    ctx: RequestContext
-  ) {
-    ctx.timer?.start(`${this.constructor.name}->insertGrant`);
-    await this.db.execute(
-      `
-      insert into ${XTDH_GRANTS_TABLE}
-      (
-       id,
-       grantor_id,
-       target_partition,
-       target_chain,
-       target_contract,
-       token_mode,
-       created_at,
-       updated_at,
-       valid_from,
-       valid_to,
-       rate,
-       status,
-       error_details,
-       is_irrevocable,
-       tokenset_id,
-       replaced_grant_id
-      ) values (
-       :id,
-       :grantor_id,
-       :target_partition,
-       :target_chain,
-       :target_contract,
-       :token_mode,
-       :created_at,
-       :updated_at,
-       :valid_from,
-       :valid_to,
-       :rate,
-       :status,
-       :error_details,
-       :is_irrevocable,
-       :tokenset_id,
-       :replaced_grant_id
-      )
-    `,
-      tdhGrantEntity,
-      {
-        wrappedConnection: ctx.connection
-      }
-    );
-    await this.db.bulkInsert(
-      XTDH_GRANT_TOKENS_TABLE,
-      tokens,
-      ['tokenset_id', 'token_id', 'target_partition'],
-      ctx
-    );
-    ctx.timer?.stop(`${this.constructor.name}->insertGrant`);
-  }
-
   public async getPageItems(
     {
       grantor_id,
@@ -1138,35 +1034,6 @@ export class XTdhRepository extends LazyDbAccessCompatibleService {
       params['valid_to_gt'] = valid_to_gt;
     }
     return { whereAnds, params };
-  }
-
-  async updateStatus(
-    param: {
-      grantId: string;
-      status: XTdhGrantStatus;
-      error: string | null;
-      validFrom?: number;
-    },
-    ctx: RequestContext
-  ) {
-    ctx.timer?.start(`${this.constructor.name}->updateStatus`);
-    this.logger.info(`Updating grant status`, param);
-    try {
-      await this.db.execute(
-        `update ${XTDH_GRANTS_TABLE}
-         set status = :status,
-             error_details = :error,
-             updated_at = :now
-             ${param.validFrom ? `, valid_from = :validFrom ` : ``}
-         where id = :grantId`,
-        { ...param, now: Time.currentMillis() },
-        {
-          wrappedConnection: ctx.connection
-        }
-      );
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->updateStatus`);
-    }
   }
 
   async getGrantorsLooseSpentTdhRate(
