@@ -86,6 +86,29 @@ describe('waveLogIndexUsable', () => {
     expect(execute).toHaveBeenCalledTimes(1);
   });
 
+  it('drops the answer of a check that a forget overtook', async () => {
+    let answer: (rows: unknown[]) => void = () => undefined;
+    const execute = jest
+      .fn()
+      .mockReturnValueOnce(
+        new Promise<unknown[]>((resolve) => {
+          answer = resolve;
+        })
+      )
+      .mockResolvedValue(visible);
+    const db = { execute } as unknown as SqlExecutor;
+
+    const overtaken = waveLogIndexUsable(db, 0);
+    forgetWaveLogIndex(1);
+    answer(visible);
+
+    await expect(overtaken).resolves.toBe(false);
+    await expect(waveLogIndexUsable(db, 2)).resolves.toBe(false);
+    expect(execute).toHaveBeenCalledTimes(1);
+    await expect(waveLogIndexUsable(db, MINUTE + 1)).resolves.toBe(true);
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
   it('looks again a minute after the index was forgotten', async () => {
     const { db, execute } = executorReturning(visible, visible);
     await expect(waveLogIndexUsable(db, 0)).resolves.toBe(true);

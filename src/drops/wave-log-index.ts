@@ -1,3 +1,5 @@
+import { inspect } from 'node:util';
+import { PageSortDirection } from '@/api/page-request';
 import {
   profileActivityLogColumns,
   voteActivityProjectionColumnsSql
@@ -14,7 +16,6 @@ import {
 import { Logger } from '@/logging';
 import { SqlExecutor } from '@/sql-executor';
 import { Time } from '@/time';
-import { PageSortDirection } from '../api-serverless/src/page-request';
 
 const logger = Logger.get('WAVE_LOG_INDEX');
 const RECHECK_MS = Time.minutes(1).toMillis();
@@ -22,6 +23,9 @@ const NEVER_CHECKED = { usable: false, checkedAt: Number.NEGATIVE_INFINITY };
 
 let known = NEVER_CHECKED;
 let checking: Promise<boolean> | undefined;
+// Counts the times the index was forgotten, so a check that started before
+// the latest one cannot bring the index back.
+let forgotten = 0;
 
 interface IndexColumn {
   readonly column_name: string;
@@ -64,25 +68,39 @@ export function waveLogIndexUsable(
 ): Promise<boolean> {
   if (known.usable) return Promise.resolve(true);
   if (now - known.checkedAt < RECHECK_MS) return Promise.resolve(false);
-  checking ??= indexVisible(db)
+  checking ??= checkIndex(db, now);
+  return checking;
+}
+
+function checkIndex(db: SqlExecutor, now: number): Promise<boolean> {
+  const startedAfter = forgotten;
+  return indexVisible(db)
     .catch((error: unknown) => {
       logger.warn('wave_log_index_check_failed', {
-        error: error instanceof Error ? error.message : String(error)
+        error: error instanceof Error ? error.message : inspect(error)
       });
       return false;
     })
     .then((usable) => {
+      // The index was forgotten while this check ran: what it saw is older
+      // than the refused read, so it changes nothing.
+      if (startedAfter !== forgotten) return false;
       known = { usable, checkedAt: now };
       checking = undefined;
       // Once per process: shows when a running API starts using the index.
       if (usable) logger.info('wave_log_index_in_use');
       return usable;
     });
-  return checking;
 }
 
-/** The index went away under a running process: look for it again later. */
+/**
+ * The index went away under a running process: look for it again later. A
+ * check still running started before the read was refused, so its answer is
+ * dropped.
+ */
 export function forgetWaveLogIndex(now: number = Time.currentMillis()): void {
+  forgotten += 1;
+  checking = undefined;
   known = { usable: false, checkedAt: now };
 }
 
@@ -103,6 +121,7 @@ export function resetWaveLogIndexUsable(usable?: boolean): void {
       ? NEVER_CHECKED
       : { usable, checkedAt: Time.currentMillis() };
   checking = undefined;
+  forgotten += 1;
 }
 
 export interface WaveLogsPage {
