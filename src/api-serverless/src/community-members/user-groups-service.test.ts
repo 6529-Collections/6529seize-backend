@@ -350,6 +350,45 @@ describe('UserGroupsService eligibility cache', () => {
     delete process.env.USER_GROUPS_ELIGIBILITY_CACHE_TTL_SEC;
   });
 
+  it.each([undefined, null, 1, '2', 3])(
+    'recomputes a peer result with unsupported level formula %p after waiting for its lease',
+    async (levelFormula) => {
+      const redis = buildRedisMock();
+      const stale = {
+        levelFormula,
+        eligibleGroupIds: ['stale-group'],
+        computedAtMillis: 1_000,
+        waveGroupsVersion: 7,
+        invalidation: ''
+      };
+      mcache.put(`eligible-groups-v2-${PROFILE_ID}`, stale);
+      let reads = 0;
+      redis.get.mockImplementation((key: string) => {
+        if (key === WAVE_GROUPS_VERSION_CACHE_KEY) return Promise.resolve('7');
+        if (key === ELIGIBLE_GROUPS_CACHE_KEY) {
+          reads++;
+          return Promise.resolve(JSON.stringify(stale));
+        }
+        return Promise.resolve(null);
+      });
+      redis.set.mockResolvedValueOnce(null);
+      (getRedisClient as jest.Mock).mockReturnValue(redis);
+      const db = buildUserGroupsDbMock();
+      const service = buildService(db);
+
+      await expect(
+        service.getGroupsUserIsEligibleFor(PROFILE_ID)
+      ).resolves.toEqual([GROUP_ID]);
+      // Initial lookup, peer read while waiting and recheck after acquisition.
+      expect(reads).toBe(3);
+      expect(db.getAllWaveRelatedGroups).toHaveBeenCalledTimes(1);
+      await expect(
+        service.getGroupsUserIsEligibleFor(PROFILE_ID)
+      ).resolves.toEqual([GROUP_ID]);
+      expect(reads).toBe(3);
+    }
+  );
+
   it('returns valid Redis profile cache without loading wave groups', async () => {
     const redis = buildRedisMock();
     redis.get.mockImplementation((key: string) => {
@@ -360,6 +399,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 1_000,
             waveGroupsVersion: 7
           })
@@ -391,6 +431,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: ['stale-group'],
+            levelFormula: 2,
             computedAtMillis: 1_000,
             waveGroupsVersion: 7
           })
@@ -415,6 +456,7 @@ describe('UserGroupsService eligibility cache', () => {
         arguments: expect.arrayContaining([
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 3_000,
             waveGroupsVersion: 7,
             invalidation: ''
@@ -474,6 +516,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: ['stale-group'],
+            levelFormula: 2,
             computedAtMillis: 1_000,
             waveGroupsVersion: 7
           })
@@ -507,6 +550,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 3_000,
             waveGroupsVersion: 7
           })
@@ -544,16 +588,19 @@ describe('UserGroupsService eligibility cache', () => {
             JSON.stringify([]),
             JSON.stringify({
               eligibleGroupIds: GROUP_ID,
+              levelFormula: 2,
               computedAtMillis: 1_000,
               waveGroupsVersion: 7
             }),
             JSON.stringify({
               eligibleGroupIds: [GROUP_ID],
+              levelFormula: 2,
               computedAtMillis: '1_000',
               waveGroupsVersion: 7
             }),
             JSON.stringify({
               eligibleGroupIds: [GROUP_ID],
+              levelFormula: 2,
               computedAtMillis: 1_000,
               waveGroupsVersion: '7'
             })
@@ -859,6 +906,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 3_000,
             waveGroupsVersion: 7
           })
@@ -905,6 +953,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 3_000,
             waveGroupsVersion: 7
           })
@@ -1478,6 +1527,7 @@ describe('UserGroupsService eligibility Redis retry after a dropped connection',
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 1_000,
             waveGroupsVersion: 7
           })
