@@ -5,6 +5,7 @@ import * as dispatch from '@/drop-forge/drop-forge.dispatch';
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
 import * as config from '@/drop-forge/drop-forge.config';
 import { reportLaunchEvents } from '@/drop-forge/drop-forge.notifier';
+import { processForgeFunding } from '@/drop-forge/drop-forge.funding';
 import {
   testConfig,
   testLaunchData
@@ -35,8 +36,12 @@ jest.mock('@/drop-forge/drop-forge.preview', () => ({
 jest.mock('@/drop-forge/drop-forge.notifier', () => ({
   reportLaunchEvents: jest.fn().mockResolvedValue(true)
 }));
+jest.mock('@/drop-forge/drop-forge.funding', () => ({
+  processForgeFunding: jest.fn()
+}));
 jest.mock('@/drop-forge/drop-forge.dispatch', () => ({
   scheduleLaunchGroups: jest.fn().mockResolvedValue(undefined),
+  queueLaunchCheck: jest.fn().mockResolvedValue(undefined),
   launchWatchdog: jest.fn().mockResolvedValue('watchdog'),
   removeLaunchWatchdog: jest.fn().mockResolvedValue(undefined),
   continueLaunch: jest.fn().mockResolvedValue(undefined)
@@ -70,10 +75,11 @@ it('rejects early delivery before its committed revision without creating schedu
   expect(tick).not.toHaveBeenCalled();
 });
 it('installs independent groups and a crash watchdog before targeted transaction processing', async () => {
-  await runLaunchDelivery({ id: current.id, revision: 5 });
+  await runLaunchDelivery({ id: current.id, revision: 4, queueHops: 7 });
   expect(dispatch.scheduleLaunchGroups).toHaveBeenCalledWith(
     current,
-    expect.any(Number)
+    expect.any(Number),
+    7
   );
   expect(tick).toHaveBeenCalledWith(current.id);
   expect(
@@ -86,7 +92,8 @@ it('installs independent groups and a crash watchdog before targeted transaction
     current,
     expect.any(Number),
     true,
-    expect.objectContaining({ automation_enabled: true })
+    expect.objectContaining({ automation_enabled: true }),
+    7
   );
   expect(dispatch.removeLaunchWatchdog).toHaveBeenCalledWith(
     current.id,
@@ -142,6 +149,34 @@ it('does not acknowledge a reporting failure or silently discard disabled queued
     current,
     expect.any(Number),
     true,
-    expect.objectContaining({ automation_enabled: false })
+    expect.objectContaining({ automation_enabled: false }),
+    undefined
+  );
+});
+
+it('continues pending wallet funding with its queue history and stops when settled', async () => {
+  const delivery = { id: 'funding:test', revision: 0, queueHops: 8 };
+  jest
+    .mocked(processForgeFunding)
+    .mockResolvedValueOnce('PENDING')
+    .mockResolvedValueOnce('DONE');
+  await runLaunchDelivery(delivery);
+  expect(dispatch.queueLaunchCheck).toHaveBeenCalledWith(delivery, 60);
+  await runLaunchDelivery(delivery);
+  expect(dispatch.queueLaunchCheck).toHaveBeenCalledTimes(1);
+  expect(tick).not.toHaveBeenCalled();
+});
+
+it('propagates a failed handoff so SQS retries the original delivery', async () => {
+  jest
+    .mocked(dispatch.continueLaunch)
+    .mockRejectedValueOnce(new Error('Scheduler unavailable'));
+  await expect(
+    runLaunchDelivery({ id: current.id, revision: 5, queueHops: 8 })
+  ).rejects.toThrow('Scheduler unavailable');
+  expect(dispatch.continueLaunch).toHaveBeenCalledTimes(1);
+  expect(dispatch.removeLaunchWatchdog).toHaveBeenCalledWith(
+    current.id,
+    'watchdog'
   );
 });

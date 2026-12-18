@@ -3625,7 +3625,7 @@ IAM/KMS provisioning, deployment order and rollout, and the
 | `api` | Authorize operator requests, persist revisioned jobs/launches and publish targeted SQS messages under the SQL lock |
 | `memesDistributionHandler` | Consume `memes-distribution`; snapshot the clicking operator's EMMA inputs, process checkpoints and finalize persisted download lists |
 | `dropForgeLaunchHandler` | Consume `drop-forge-launch`; reconcile manual/automatic work, execute due actions, track signed transactions and recover exceptional failures |
-| EventBridge Scheduler | Deliver one-time future group and crash-watchdog messages to SQS; it does not sign or invoke the handlers directly |
+| EventBridge Scheduler | Deliver one-time phase, Research, verification and crash-watchdog messages to SQS |
 | MySQL | Authoritative job checkpoints, exact allocation evidence, signed-intent/nonce reservations and reporting acknowledgements |
 | Existing `transactionsLoop` | Complete creator transaction discovery, then record bounded finalized scan coverage, including empty blocks, for post-mint accounting |
 | AWS KMS | Hold the operational private key and sign digests only for the dedicated launch role |
@@ -3704,7 +3704,7 @@ flowchart LR
   API --> LaunchQueue[Launch SQS]
   PrepQueue --> Prep[memesDistributionHandler]
   LaunchQueue --> Worker[dropForgeLaunchHandler]
-  Worker --> Scheduler[One-time phase / Research / watchdog schedules]
+  Worker --> Scheduler[One-time phase / Research / recheck / watchdog schedules]
   Prep --> Scheduler
   Scheduler --> PrepQueue
   Scheduler --> LaunchQueue
@@ -3736,12 +3736,22 @@ Public becomes eligible one second after Phase 2 closes. See `buildPhaseActions`
 | Research and optional Pay Artist | 18:00 the next day, after public closes at 17:00                 | Research tops up toward `min(310, frozen Craft edition)`; artist payment independently sends the final 50% share to the designated payee |
 | Metadata | Immediately after an accepted Craft Update Claim request | Synchronize republished metadata while preserving active phase configuration and completed allocations |
 
-Eligibility is not guaranteed block inclusion or finality. Admission budgets serial
-transactions and confirmations; new submissions stop two minutes before the action's
-deadline. SQS delays handle short continuations, while longer future wakes use
-one-time Scheduler events. Ordinary readiness failures leave independent later
-groups scheduled; a signed or uncertain transaction still holds the signer lock
-until reconciled. Every action checks confirmed completion before sending work.
+Eligibility does not guarantee block inclusion or finality. Admission budgets serial
+transactions and confirmations. New submissions stop two minutes before the action's
+deadline. Independent schedules keep later groups available after a readiness
+failure. A signed or uncertain transaction holds the signer lock until reconciled.
+Every action checks confirmed completion before sending work.
+
+Launch messages carry an optional `queueHops` count of consecutive
+worker-to-SQS deliveries. New requests and independent Scheduler events start at
+zero. After eight direct rechecks the worker schedules the next check through
+EventBridge, including for manual receipts and wallet funding. Fast receipt
+polls (15 seconds or less) and phases due within a minute can use up to twelve
+direct hops to preserve their cadence. Both paths stay below
+[Lambda's recursive invocation threshold](https://docs.aws.amazon.com/lambda/latest/dg/invocation-recursion.html).
+A handoff keeps the
+requested delay or allows 65 seconds for scheduling, whichever is longer.
+The worker awaits the handoff before acknowledging the current delivery.
 
 Manual controls acquire a durable lease before prompting the wallet. Confirmed
 transaction evidence carries the action category and credits exact remaining

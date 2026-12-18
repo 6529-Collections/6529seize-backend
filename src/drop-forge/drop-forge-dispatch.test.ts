@@ -10,6 +10,7 @@ import {
 } from '@aws-sdk/client-sqs';
 import {
   scheduleLaunchGroups,
+  queueLaunchCheck,
   launchNeedsContinuation,
   launchWatchdog,
   removeLaunchWatchdog,
@@ -51,6 +52,121 @@ afterEach(() => {
   jest.restoreAllMocks();
   process.env = { ...previous };
 });
+
+const queuedChecks = () =>
+  jest
+    .mocked(SQSClient.prototype.send)
+    .mock.calls.map(([command]): unknown => command)
+    .filter((command) => command instanceof SendMessageCommand);
+
+it('keeps checking a manual receipt across several independent schedules, then stops', async () => {
+  const launch = record();
+  launch.state = 'PAUSED';
+  launch.data.events = [];
+  launch.data.manual_transactions = [
+    { state: 'PENDING', hash: 'manual', mined: true }
+  ];
+  let delivery = parseForgeDelivery('{"id":"launch","revision":4}');
+  let now = 1000;
+  for (let check = 1; check <= 40; check++) {
+    jest.mocked(Date.now).mockReturnValue(now * 1000);
+    jest.mocked(SQSClient.prototype.send).mockClear();
+    send.mockClear();
+    launch.revision++;
+    await continueLaunch(launch, now, true, undefined, delivery.queueHops);
+    const queued = queuedChecks();
+    if (check % 13 === 0) {
+      expect(queued).toHaveLength(0);
+      expect(send).toHaveBeenCalledTimes(1);
+      const [command] = send.mock.calls[0];
+      expect(command).toBeInstanceOf(CreateScheduleCommand);
+      now += 65;
+      expect(command.input).toMatchObject({
+        GroupName: 'drop-forge-staging',
+        ActionAfterCompletion: 'DELETE',
+        ScheduleExpression: `at(${new Date(now * 1000).toISOString().slice(0, 19)})`,
+        Target: {
+          Arn: expect.stringMatching(/:drop-forge-launch$/),
+          DeadLetterConfig: {
+            Arn: expect.stringMatching(/:drop-forge-launch-dlq$/)
+          }
+        }
+      });
+      delivery = parseForgeDelivery(command.input.Target.Input);
+      expect(delivery.queueHops).toBeUndefined();
+    } else {
+      expect(send).not.toHaveBeenCalled();
+      expect(queued).toHaveLength(1);
+      expect(queued[0].input.DelaySeconds).toBe(15);
+      now += 15;
+      delivery = parseForgeDelivery(queued[0].input.MessageBody!);
+      expect(delivery.queueHops).toBe(check % 13);
+    }
+    expect(delivery).toMatchObject({
+      id: launch.id,
+      revision: launch.revision
+    });
+  }
+  launch.data.manual_transactions[0].state = 'CONFIRMED';
+  jest.mocked(SQSClient.prototype.send).mockClear();
+  await continueLaunch(launch, now, true, undefined, delivery.queueHops);
+  expect(queuedChecks()).toHaveLength(0);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('retains the signed transaction backoff and stable schedule name on duplicate delivery', async () => {
+  const launch = record();
+  launch.data.events = [];
+  launch.data.actions[0].state = 'SIGNED';
+  launch.data.actions[0].settlement_retry_at = 1900;
+  jest.mocked(Date.now).mockReturnValue(1000 * 1000);
+  await continueLaunch(launch, 1000, true, undefined, 8);
+  send.mockRejectedValueOnce(
+    Object.assign(new Error('exists'), { name: 'ConflictException' })
+  );
+  await continueLaunch(launch, 1000, true, undefined, 8);
+  expect(send.mock.calls[0][0].input.ScheduleExpression).toBe(
+    'at(1970-01-01T00:31:40)'
+  );
+  expect(send.mock.calls[1][0].input.Name).toBe(
+    send.mock.calls[0][0].input.Name
+  );
+  expect(queuedChecks()).toHaveLength(0);
+});
+
+it('keeps a near phase on time and carries its queue count into the next check', async () => {
+  const launch = record();
+  launch.data.actions = [launch.data.actions[0]];
+  launch.data.actions[0].due = 30;
+  launch.data.post_mint_preview = { checked_at: 1 };
+  await scheduleLaunchGroups(launch, 0, 8);
+  expect(queuedChecks()[0].input.DelaySeconds).toBe(30);
+  const phase = parseForgeDelivery(queuedChecks()[0].input.MessageBody!);
+  expect(phase).toEqual({ id: launch.id, revision: 0, queueHops: 9 });
+  await queueLaunchCheck(phase, 60);
+  await scheduleLaunchGroups(launch, 0, 12);
+  expect(queuedChecks()).toHaveLength(1);
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('never falls back to self-triggering when the scheduler fails', async () => {
+  send.mockRejectedValueOnce(new Error('access denied'));
+  await expect(
+    queueLaunchCheck({ id: 'funding:test', revision: 0, queueHops: 8 }, 60)
+  ).rejects.toThrow('access denied');
+  expect(queuedChecks()).toHaveLength(0);
+});
+
+it.each([-1, 0.1, '1', null, Number.MAX_SAFE_INTEGER + 1])(
+  'rejects invalid launch queue hop count %p',
+  (queueHops) => {
+    expect(() =>
+      parseForgeDelivery(
+        JSON.stringify({ id: 'launch', revision: 4, queueHops })
+      )
+    ).toThrow('Invalid launch queue hop count');
+  }
+);
 it('establishes future phase and research wakes independently of a failed opening action', async () => {
   const launch = record();
   launch.data.actions[0].state = 'FAILED';
@@ -83,11 +199,7 @@ it('honors the signed action evidence backoff instead of an unrelated due action
   action.state = 'SIGNED';
   action.retry_at = 1900;
   await continueLaunch(launch, 1000, true);
-  const calls = jest.mocked(SQSClient.prototype.send).mock.calls;
-  const command = calls
-    .map(([entry]) => entry)
-    .find((entry) => entry instanceof SendMessageCommand) as SendMessageCommand;
-  expect(command.input.DelaySeconds).toBe(900);
+  expect(queuedChecks()[0].input.DelaySeconds).toBe(900);
 });
 
 it('schedules a supply recheck independently from new receipt polling while automation is off', async () => {

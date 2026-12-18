@@ -11,6 +11,7 @@ import {
 } from '@/drop-forge/drop-forge.wake';
 import {
   scheduleLaunchGroups,
+  queueLaunchCheck,
   launchWatchdog,
   removeLaunchWatchdog,
   continueLaunch
@@ -32,7 +33,8 @@ export async function runLaunchDelivery(
     return;
   }
   if (delivery.id.startsWith('funding:')) {
-    await processForgeFunding(getDropForgeConfig(), delivery);
+    const state = await processForgeFunding(getDropForgeConfig(), delivery);
+    if (state === 'PENDING') await queueLaunchCheck(delivery, 60);
     return;
   }
   const record = await dropForgeRepository.find(delivery.id, {});
@@ -44,7 +46,7 @@ export async function runLaunchDelivery(
   // Install every future group before attempting opening work. Earlier action
   // failures cannot prevent the later phase deliveries from being triggered.
   if (['ARMED', 'RUNNING'].includes(record.state))
-    await scheduleLaunchGroups(record, now);
+    await scheduleLaunchGroups(record, now, delivery.queueHops);
   const watchdog = await launchWatchdog(
     { id: record.id, revision: record.revision },
     now
@@ -85,7 +87,8 @@ export async function runLaunchDelivery(
       updated,
       Math.floor(Date.now() / 1000),
       true,
-      await readForgeSettings(config)
+      await readForgeSettings(config),
+      delivery.queueHops
     );
   } finally {
     // A hard timeout cannot reach finally, leaving the recovery wake intact.
