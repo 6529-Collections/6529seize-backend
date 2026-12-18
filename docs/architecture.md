@@ -3396,9 +3396,9 @@ the usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alo
 since the identity switch-on. Grants can no longer be created or changed:
 `POST /xtdh/grants` and `POST /xtdh/grants/{id}` refuse every request with 423
 and code `XTDH_DISABLED`, before authentication, the status identity writes get
-now that identities live on the chain. The grant create and update services
-refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
-pending.
+now that identities live on the chain. Nothing behind those two routes
+remains: the grant create and update code, its request validation and grant
+limits are removed (December 2026). Grants still pending stay pending.
 
 The two xTDH Lambdas are removed. `xTdhLoop` recalculated the xTDH universe
 and stats from the `xtdh-start.fifo` queue, and `xTdhGrantsReviewerLoop`
@@ -4300,7 +4300,7 @@ the web token picker's own limit) and `XTDH_GRANT_MAX_RANGE_WIDTH` per range
 (default 10,000), with range ends no larger than the largest safe integer;
 larger requests got 400. An identity could have at most `XTDH_MAX_PENDING_GRANTS`
 grants waiting for review (default 50); the next one got 409
-`PENDING_GRANT_LIMIT`.
+`PENDING_GRANT_LIMIT`. That code and its three settings are removed.
 
 ### Transfer reconciliation after late indexing
 
