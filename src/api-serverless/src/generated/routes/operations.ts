@@ -65,6 +65,8 @@ import { ApiBulkRateRequest } from '@/api/generated/models/ApiBulkRateRequest';
 import { ApiBulkRateResponse } from '@/api/generated/models/ApiBulkRateResponse';
 import { ApiChangeGroupVisibility } from '@/api/generated/models/ApiChangeGroupVisibility';
 import { ApiChangeWaveRepRating } from '@/api/generated/models/ApiChangeWaveRepRating';
+import { ApiCicContributorsPage } from '@/api/generated/models/ApiCicContributorsPage';
+import { ApiCicOverview } from '@/api/generated/models/ApiCicOverview';
 import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
 import { ApiCmsPublishedPackage } from '@/api/generated/models/ApiCmsPublishedPackage';
 import { ApiCmsPublishedSite } from '@/api/generated/models/ApiCmsPublishedSite';
@@ -376,6 +378,8 @@ import { ApiProfileCmsWalletGallerySnapshot } from '@/api/generated/models/ApiPr
 import { ApiProfilePreferences } from '@/api/generated/models/ApiProfilePreferences';
 import { ApiProfileProxy } from '@/api/generated/models/ApiProfileProxy';
 import { ApiProfileProxyAction } from '@/api/generated/models/ApiProfileProxyAction';
+import { ApiProfileRaterCicState } from '@/api/generated/models/ApiProfileRaterCicState';
+import { ApiProfileReceivedRepRatesState } from '@/api/generated/models/ApiProfileReceivedRepRatesState';
 import { ApiProfileWave } from '@/api/generated/models/ApiProfileWave';
 import { ApiProfileWaveActivityPage } from '@/api/generated/models/ApiProfileWaveActivityPage';
 import { ApiProposalFrameRequest } from '@/api/generated/models/ApiProposalFrameRequest';
@@ -395,6 +399,10 @@ import { ApiRememesPage } from '@/api/generated/models/ApiRememesPage';
 import { ApiRememesUploadsPage } from '@/api/generated/models/ApiRememesUploadsPage';
 import { ApiRemoveReactionFromDropRequest } from '@/api/generated/models/ApiRemoveReactionFromDropRequest';
 import { ApiRenameDeviceRequest } from '@/api/generated/models/ApiRenameDeviceRequest';
+import { ApiRepCategoriesPage } from '@/api/generated/models/ApiRepCategoriesPage';
+import { ApiRepContributorsPage } from '@/api/generated/models/ApiRepContributorsPage';
+import { ApiRepOverview } from '@/api/generated/models/ApiRepOverview';
+import { ApiRepRating } from '@/api/generated/models/ApiRepRating';
 import { ApiReviewProfileCmsAgentProposalRequest } from '@/api/generated/models/ApiReviewProfileCmsAgentProposalRequest';
 import { ApiRevokePushInstallationRequest } from '@/api/generated/models/ApiRevokePushInstallationRequest';
 import { ApiRevokePushInstallationResponse } from '@/api/generated/models/ApiRevokePushInstallationResponse';
@@ -6459,6 +6467,85 @@ export type PutProfilePreferencesRequest = Request<
   Record<string, never>
 >;
 
+export interface GetProfileCicContributorsPathParams {
+  "identity": string;
+}
+
+export interface GetProfileCicContributorsQuery {
+  "direction"?: string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetProfileCicContributorsResponse = ApiCicContributorsPage;
+
+export type GetProfileCicContributorsRequest = Request<
+  GetProfileCicContributorsPathParams,
+  GetProfileCicContributorsResponse,
+  never,
+  GetProfileCicContributorsQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileCicOverviewPathParams {
+  "identity": string;
+}
+
+export interface GetProfileCicOverviewQuery {
+  "direction"?: string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetProfileCicOverviewResponse = ApiCicOverview;
+
+export type GetProfileCicOverviewRequest = Request<
+  GetProfileCicOverviewPathParams,
+  GetProfileCicOverviewResponse,
+  never,
+  GetProfileCicOverviewQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileCicRatingByRaterPathParams {
+  "identity": string;
+  "raterIdentity": string;
+}
+
+export type GetProfileCicRatingByRaterQuery = Record<string, never>;
+
+export type GetProfileCicRatingByRaterResponse = ApiProfileRaterCicState;
+
+export type GetProfileCicRatingByRaterRequest = Request<
+  GetProfileCicRatingByRaterPathParams,
+  GetProfileCicRatingByRaterResponse,
+  never,
+  GetProfileCicRatingByRaterQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileCicRatingsByRaterPathParams {
+  "identity": string;
+}
+
+export interface GetProfileCicRatingsByRaterQuery {
+  "given"?: boolean;
+  "page"?: number;
+  "page_size"?: number;
+  "order"?: string;
+  "order_by"?: string;
+}
+
+export type GetProfileCicRatingsByRaterResponse = ApiRatingWithProfileInfoAndLevelPage;
+
+export type GetProfileCicRatingsByRaterRequest = Request<
+  GetProfileCicRatingsByRaterPathParams,
+  GetProfileCicRatingsByRaterResponse,
+  never,
+  GetProfileCicRatingsByRaterQuery,
+  Record<string, never>
+>;
+
 export interface GetProfileCicStatementsPathParams {
   "identity": string;
 }
@@ -6562,6 +6649,128 @@ export type GetProxiesReceivedRequest = Request<
   ApiResponse<GetProxiesReceivedResponse>,
   never,
   GetProxiesReceivedQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileRepCategoriesPathParams {
+  "identity": string;
+}
+
+export interface GetProfileRepCategoriesQuery {
+  "direction"?: string;
+  "page"?: number;
+  "page_size"?: number;
+  "top_contributors_limit"?: number;
+}
+
+export type GetProfileRepCategoriesResponse = ApiRepCategoriesPage;
+
+export type GetProfileRepCategoriesRequest = Request<
+  GetProfileRepCategoriesPathParams,
+  GetProfileRepCategoriesResponse,
+  never,
+  GetProfileRepCategoriesQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileRepCategoryContributorsPathParams {
+  "identity": string;
+  "category": string;
+}
+
+export interface GetProfileRepCategoryContributorsQuery {
+  "direction"?: string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetProfileRepCategoryContributorsResponse = ApiRepContributorsPage;
+
+export type GetProfileRepCategoryContributorsRequest = Request<
+  GetProfileRepCategoryContributorsPathParams,
+  GetProfileRepCategoryContributorsResponse,
+  never,
+  GetProfileRepCategoryContributorsQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileRepOverviewPathParams {
+  "identity": string;
+}
+
+export interface GetProfileRepOverviewQuery {
+  "direction"?: string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetProfileRepOverviewResponse = ApiRepOverview;
+
+export type GetProfileRepOverviewRequest = Request<
+  GetProfileRepOverviewPathParams,
+  GetProfileRepOverviewResponse,
+  never,
+  GetProfileRepOverviewQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileRepRatingPathParams {
+  "identity": string;
+}
+
+export interface GetProfileRepRatingQuery {
+  "from_identity"?: string;
+  "category"?: string;
+}
+
+export type GetProfileRepRatingResponse = ApiRepRating;
+
+export type GetProfileRepRatingRequest = Request<
+  GetProfileRepRatingPathParams,
+  GetProfileRepRatingResponse,
+  never,
+  GetProfileRepRatingQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileRepRatingsByRaterPathParams {
+  "identity": string;
+}
+
+export interface GetProfileRepRatingsByRaterQuery {
+  "given"?: boolean;
+  "page"?: number;
+  "page_size"?: number;
+  "order"?: string;
+  "order_by"?: string;
+  "category"?: string;
+}
+
+export type GetProfileRepRatingsByRaterResponse = ApiRatingWithProfileInfoAndLevelPage;
+
+export type GetProfileRepRatingsByRaterRequest = Request<
+  GetProfileRepRatingsByRaterPathParams,
+  GetProfileRepRatingsByRaterResponse,
+  never,
+  GetProfileRepRatingsByRaterQuery,
+  Record<string, never>
+>;
+
+export interface GetProfileRepRatingsReceivedPathParams {
+  "identity": string;
+}
+
+export interface GetProfileRepRatingsReceivedQuery {
+  "rater"?: string;
+}
+
+export type GetProfileRepRatingsReceivedResponse = ApiProfileReceivedRepRatesState;
+
+export type GetProfileRepRatingsReceivedRequest = Request<
+  GetProfileRepRatingsReceivedPathParams,
+  GetProfileRepRatingsReceivedResponse,
+  never,
+  GetProfileRepRatingsReceivedQuery,
   Record<string, never>
 >;
 

@@ -1,0 +1,453 @@
+{
+  "description": "Wave 4 reads, PR C: the ten CIC and REP reads (R5 to R8) move to raw generated routes. Shapes from production request records, 7 days to 11:02 UTC 18 December (335,994 requests): the CIC and REP overviews take about 16,000 a day each with no query string, REP categories about 14,000 (page=1&page_size=10&top_contributors_limit=5 for 90%), the rest under 1,000 a day; CIC contributors had none. Every identity kind, the 400s each Joi check sends, the 404s for unknown identities, and the unmatched paths under /cic and /rep, which answer 404 with X-6529-Display: finalized from the hand-wired routers. Whether a success says finalized or completed depends on the environment's identity chain mirror. No request carries a token. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: punk6529 identity",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      },
+      "capture": {
+        "wallet": "/primary_wallet",
+        "profile": "/id"
+      }
+    },
+    {
+      "name": "seed: a REP rater of punk6529",
+      "path": "/api/profiles/punk6529/rep/ratings/by-rater?page=1&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      },
+      "capture": {
+        "rep_rater": "/data/0/handle"
+      }
+    },
+    {
+      "name": "seed: a CIC rater of punk6529",
+      "path": "/api/profiles/punk6529/cic/ratings/by-rater?page=1&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      },
+      "capture": {
+        "cic_rater": "/data/0/handle"
+      }
+    },
+    {
+      "name": "seed: punk6529's top REP category",
+      "path": "/api/profiles/punk6529/rep/categories?page=1&page_size=1&top_contributors_limit=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      },
+      "capture": {
+        "category": "/data/0/category"
+      }
+    },
+    {
+      "name": "cic overview: handle (production shape)",
+      "path": "/api/profiles/punk6529/cic/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: handle with capitals",
+      "path": "/api/profiles/Punk6529/cic/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: wallet",
+      "path": "/api/profiles/{wallet}/cic/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: profile id",
+      "path": "/api/profiles/{profile}/cic/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: outgoing",
+      "path": "/api/profiles/punk6529/cic/overview?direction=outgoing",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: second page of three",
+      "path": "/api/profiles/punk6529/cic/overview?page=2&page_size=3",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: largest page",
+      "path": "/api/profiles/punk6529/cic/overview?direction=incoming&page_size=200",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: unknown direction (400)",
+      "path": "/api/profiles/punk6529/cic/overview?direction=sideways",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: page size over 200 (400)",
+      "path": "/api/profiles/punk6529/cic/overview?page_size=201",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/cic/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic overview: unknown wallet",
+      "path": "/api/profiles/0x000000000000000000000000000000000000dEaD/cic/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic contributors: handle",
+      "path": "/api/profiles/punk6529/cic/contributors",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic contributors: outgoing, largest page",
+      "path": "/api/profiles/punk6529/cic/contributors?direction=outgoing&page_size=200",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic contributors: page 0 (400)",
+      "path": "/api/profiles/punk6529/cic/contributors?page=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic contributors: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/cic/contributors",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic by-rater: given, web app shape",
+      "path": "/api/profiles/punk6529/cic/ratings/by-rater?given=true&order=DESC&order_by=last_modified&page=1&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic by-rater: received, by rating ascending",
+      "path": "/api/profiles/punk6529/cic/ratings/by-rater?given=false&order=ASC&order_by=rating&page=1&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic by-rater: given, page size only",
+      "path": "/api/profiles/punk6529/cic/ratings/by-rater?given=true&page_size=20",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic by-rater: unknown handle",
+      "path": "/api/profiles/no-such-handle-w4c/cic/ratings/by-rater",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic rating: by a rater",
+      "path": "/api/profiles/punk6529/cic/rating/{cic_rater}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic rating: rater with capitals",
+      "path": "/api/profiles/punk6529/cic/rating/Punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic rating: unknown target",
+      "path": "/api/profiles/no-such-handle-w4c/cic/rating/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "cic rating: unknown rater",
+      "path": "/api/profiles/punk6529/cic/rating/no-such-handle-w4c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep overview: handle (production shape)",
+      "path": "/api/profiles/punk6529/rep/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep overview: handle with capitals",
+      "path": "/api/profiles/Punk6529/rep/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep overview: wallet",
+      "path": "/api/profiles/{wallet}/rep/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep overview: outgoing",
+      "path": "/api/profiles/punk6529/rep/overview?direction=outgoing",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep overview: page size 0 (400)",
+      "path": "/api/profiles/punk6529/rep/overview?page_size=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep overview: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/rep/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep categories: web app shape",
+      "path": "/api/profiles/punk6529/rep/categories?page=1&page_size=10&top_contributors_limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep categories: outgoing",
+      "path": "/api/profiles/punk6529/rep/categories?direction=outgoing&page=1&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep categories: largest page",
+      "path": "/api/profiles/punk6529/rep/categories?page=1&page_size=100&top_contributors_limit=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep categories: wallet",
+      "path": "/api/profiles/{wallet}/rep/categories?page=1&page_size=10&top_contributors_limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep categories: top contributors over 10 (400)",
+      "path": "/api/profiles/punk6529/rep/categories?top_contributors_limit=11",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep categories: page size over 100 (400)",
+      "path": "/api/profiles/punk6529/rep/categories?page_size=101",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep categories: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/rep/categories?page=1&page_size=10&top_contributors_limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep category contributors: web app shape",
+      "path": "/api/profiles/punk6529/rep/categories/{category}/contributors?page=1&page_size=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep category contributors: outgoing",
+      "path": "/api/profiles/punk6529/rep/categories/{category}/contributors?direction=outgoing&page_size=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep category contributors: unknown category",
+      "path": "/api/profiles/punk6529/rep/categories/No%20such%20category%20w4c/contributors?page=1&page_size=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep category contributors: invalid category (400)",
+      "path": "/api/profiles/punk6529/rep/categories/%3Cscript%3E/contributors",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep category contributors: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/rep/categories/{category}/contributors",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep by-rater: profile page shape",
+      "path": "/api/profiles/punk6529/rep/ratings/by-rater?order=DESC&order_by=last_modified&page=1&page_size=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep by-rater: one category",
+      "path": "/api/profiles/punk6529/rep/ratings/by-rater?category={category}&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep by-rater: given",
+      "path": "/api/profiles/punk6529/rep/ratings/by-rater?given=true&page_size=20",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep by-rater: unknown handle",
+      "path": "/api/profiles/no-such-handle-w4c/rep/ratings/by-rater",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep received: no rater (production shape)",
+      "path": "/api/profiles/punk6529/rep/ratings/received",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep received: with a rater",
+      "path": "/api/profiles/punk6529/rep/ratings/received?rater={rep_rater}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep received: unknown rater",
+      "path": "/api/profiles/punk6529/rep/ratings/received?rater=no-such-handle-w4c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep received: two raters (400)",
+      "path": "/api/profiles/punk6529/rep/ratings/received?rater=a&rater=b",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep received: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/rep/ratings/received",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep rating: one category",
+      "path": "/api/profiles/punk6529/rep/rating?category={category}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep rating: from a rater in a category",
+      "path": "/api/profiles/punk6529/rep/rating?from_identity={rep_rater}&category={category}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep rating: all categories",
+      "path": "/api/profiles/punk6529/rep/rating",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep rating: unknown rater (404)",
+      "path": "/api/profiles/punk6529/rep/rating?from_identity=no-such-handle-w4c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "rep rating: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/rep/rating",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "neighbour: unmatched GET under /cic (404, finalized)",
+      "path": "/api/profiles/punk6529/cic/nope",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "neighbour: unmatched GET under /rep (404, finalized)",
+      "path": "/api/profiles/punk6529/rep/nope",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    },
+    {
+      "name": "neighbour: cic statements (PR B, unchanged)",
+      "path": "/api/profiles/punk6529/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c"
+      }
+    }
+  ]
+}

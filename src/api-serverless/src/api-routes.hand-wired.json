@@ -185,28 +185,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/contributors",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/overview",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/profiles/:identity/cic/rating",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/rating/:raterIdentity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/ratings/by-rater",
     "reason": "legacy, migrate"
   },
   {
@@ -225,38 +205,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/categories",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/categories/:category/contributors",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/overview",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/rating",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/profiles/:identity/rep/rating",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/ratings/by-rater",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/ratings/received",
     "reason": "legacy, migrate"
   },
   {
