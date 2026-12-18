@@ -194,8 +194,13 @@ to `main`.
    the
    [API latency policy](../../monitoring/README.md#latency-policy-for-every-endpoint)
    alarms, with its own role of the same name. Creating that role needs
-   `iam:CreateRole`, `iam:PutRolePolicy` and `iam:PassRole` on it, and the
-   schedules need `events:PutRule`/`PutTargets` and `lambda:AddPermission`.
+   `iam:CreateRole`, `iam:PutRolePolicy` and `iam:PassRole` on it; setting or
+   clearing the boundary on the existing role needs
+   `iam:PutRolePermissionsBoundary`/`DeleteRolePermissionsBoundary`. The
+   function needs `lambda:PutFunctionConcurrency` and
+   `lambda:PutFunctionEventInvokeConfig`, its log group
+   `logs:CreateLogGroup` and `logs:PutRetentionPolicy`, and the schedules
+   `events:PutRule`/`PutTargets` and `lambda:AddPermission`.
    Where the deploying identity may only manage roles that carry a permissions
    boundary, set `SOURCE_SERVICE_ROLE_BOUNDARY_ARN` to that boundary policy in
    the source account; the stack attaches it to the role. Leaving it undefined

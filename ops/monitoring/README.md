@@ -699,9 +699,11 @@ Removing an environment removes the job at the next deploy and leaves its
 alarms behind: delete the alarms under its name prefix by hand.
 
 Each run logs one `6529.ops.api-latency-sync.v1` record with its counts
-(`routes`, `busy`, `created`, `updated`, `removed`, `current`, `deferred`). A
-run writes at most 400 alarms and leaves the rest (`deferred`) to the next
-one. To see what a run would do without changing anything, invoke the function
+(`routes`, `busy`, `created`, `updated`, `removed`, `current`, `foreign`,
+`deferred`) and `failed`. `foreign` counts alarms under the name prefix whose
+route the job cannot read from the alarm; it leaves them alone. `failed`
+counts, by error name, the alarms CloudWatch refused in this run. A run
+writes at most 400 alarms and leaves the rest (`deferred`) to the next one. To see what a run would do without changing anything, invoke the function
 with `{"dryRun":true}`; the result lists the alarms it would write and remove.
 Add `"retire":true` to include the daily removal.
 
