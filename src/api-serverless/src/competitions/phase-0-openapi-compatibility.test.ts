@@ -83,7 +83,13 @@ const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   ],
   // NFT media rows: NextGen rows have never carried an id, and only The Memes,
   // gradients and Meme Lab rows carry animation_compact.
-  'schema ApiNftMedia.required': ['id', 'animation_compact']
+  'schema ApiNftMedia.required': ['id', 'animation_compact'],
+  // Allowlist entries stored before the airdrop and allowlist counts were
+  // recorded are served as stored, without them.
+  'schema AllowlistNormalizedEntry.required': [
+    'spots_airdrop',
+    'spots_allowlist'
+  ]
 };
 
 const ACCEPTED_REMOVED_SCHEMA_PROPERTIES = new Set([
@@ -331,6 +337,32 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   [
     'schema ApiConsolidatedTdh.properties.nextgen_ranks.items',
     { $ref: '#/components/schemas/ApiNextgenTokenTdhRank' }
+  ],
+  // Published CMS packages have always served these three stored JSON columns
+  // as their JSON text.
+  [
+    'schema ApiCmsPublishedPackage.properties.package_json',
+    {
+      type: 'string',
+      description:
+        'Full portable CMS package, as the JSON text it is stored as. The publish request sends it as an object (ApiCmsPublishPackageRequest.package_json).'
+    }
+  ],
+  [
+    'schema ApiCmsPublishedPackage.properties.storage',
+    {
+      type: 'string',
+      description:
+        'The storage locations, as the JSON text they are stored as. The publish request sends them as an array (ApiCmsPublishPackageRequest.storage).'
+    }
+  ],
+  [
+    'schema ApiCmsPublishedPackage.properties.signature',
+    {
+      type: 'string',
+      description:
+        'The signature envelope, as the JSON text it is stored as. The publish request sends it as an object (ApiCmsPublishPackageRequest.signature).'
+    }
   ]
 ]);
 
