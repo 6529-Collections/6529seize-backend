@@ -161,6 +161,10 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /nft-owners/consolidation/{consolidation_key}.responses.200.content.application/json.schema',
     { $ref: '#/components/schemas/ApiNftOwnerPage' }
   ],
+  [
+    'GET /aggregated-activity.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiAggregatedActivityPage' }
+  ],
   // Owner balance rows carry no TDH or ranks.
   [
     'schema ApiOwnerBalancePage.properties.data.items',
