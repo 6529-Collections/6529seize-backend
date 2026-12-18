@@ -200,16 +200,6 @@
     "reason": "never succeeds: 423 since identities moved to the 6529 Network"
   },
   {
-    "method": "DELETE",
-    "path": "/profiles/:identity/wave",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/profiles/:identity/wave",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/profiles/pfp/ipfs",
     "reason": "never succeeds: 423 since identities moved to the 6529 Network"
