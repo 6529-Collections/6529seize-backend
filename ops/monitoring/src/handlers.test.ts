@@ -6,7 +6,8 @@ import {
   logAlerts,
   logEnvelopes,
   probe,
-  probeUrl
+  probeUrl,
+  syncApiLatencyAlarms
 } from './handlers.js';
 import { CloudWatchClient } from '@aws-sdk/client-cloudwatch';
 import { EVENT_TYPE } from './contract.js';
@@ -346,6 +347,137 @@ test('authenticated source routing protects the critical lane and suppresses ini
       () => collect({ ...alarm, region: 'eu-west-1' }),
       /UNAPPROVED_SOURCE_REGION/
     );
+  } finally {
+    process.env = original;
+    dbMock.mock.restore();
+    queueMock.mock.restore();
+  }
+});
+
+test('the latency alarm job refuses to run where the policy does not keep alarms', async () => {
+  const original = process.env;
+  try {
+    // Staging is not in api-latency-policy.json. The refusal comes before
+    // any CloudWatch call.
+    process.env = { ...original, ENVIRONMENT: 'staging' };
+    await assert.rejects(
+      () => syncApiLatencyAlarms({ dryRun: true }),
+      /LATENCY_POLICY_NOT_ENABLED/
+    );
+  } finally {
+    process.env = original;
+  }
+});
+
+test('latency policy alarms are warnings for the API on the normal lane; other alarms keep the protected lane', async () => {
+  const original = process.env;
+  const environment = {
+    ...original,
+    ENVIRONMENT: 'prod',
+    SOURCE_ACCOUNTS: '123456789012',
+    SOURCE_REGION: 'us-east-1',
+    RECEIPTS_TABLE: 'test',
+    NORMAL_QUEUE_URL: 'normal',
+    CRITICAL_QUEUE_URL: 'critical'
+  };
+  const queued: { QueueUrl: string; MessageBody: string }[] = [];
+  const dbMock = mock.method(ddb, 'send', async () => ({}));
+  const queueMock = mock.method(
+    sqs,
+    'send',
+    async (command: { input: { QueueUrl: string; MessageBody: string } }) => {
+      queued.push(command.input);
+      return {};
+    }
+  );
+  const route = 'POST /api/drops/:drop_id/reaction';
+  const latency = (stat: string) => ({
+    metricStat: {
+      metric: {
+        namespace: '6529/Api',
+        name: 'Latency',
+        dimensions: { Environment: 'prod', Route: route }
+      },
+      period: 3600,
+      stat
+    }
+  });
+  const alarm = (
+    alarmName: string,
+    state: string,
+    previous: string,
+    value: number
+  ): EventBridgeEvent<string, unknown> => ({
+    id: `event-${state}-${value}`,
+    version: '0',
+    account: '123456789012',
+    region: 'us-east-1',
+    time: '2026-12-18T10:00:00Z',
+    resources: [],
+    source: 'aws.cloudwatch',
+    'detail-type': 'CloudWatch Alarm State Change',
+    detail: {
+      alarmName,
+      state: {
+        value: state,
+        reasonData: JSON.stringify({
+          recentDatapoints: [value],
+          threshold: 1000
+        })
+      },
+      previousState: { value: previous },
+      configuration: {
+        metrics: [
+          latency('p95'),
+          latency('SampleCount'),
+          { expression: 'IF(requests >= 100, latency)', returnData: true }
+        ]
+      }
+    }
+  });
+  const policyAlarm = `seize-monitoring-prod-api-latency/${route}`;
+  const accepted = (index: number) =>
+    JSON.parse(queued[index]!.MessageBody).alert;
+  try {
+    process.env = { ...environment, LANE: 'normal' };
+    await collect(alarm(policyAlarm, 'ALARM', 'INSUFFICIENT_DATA', 1883));
+    assert.equal(queued[0]?.QueueUrl, 'normal');
+    assert.equal(accepted(0).service, 'api');
+    assert.equal(accepted(0).severity, 'warning');
+    assert.equal(accepted(0).code, 'PLATFORM_ALARM');
+    assert.deepEqual(accepted(0).alarm, {
+      namespace: '6529/Api',
+      metric: 'Latency',
+      statistic: 'p95',
+      periodSeconds: 3600,
+      threshold: 1000,
+      endpoint: route,
+      value: 1883
+    });
+    await collect(alarm(policyAlarm, 'OK', 'ALARM', 640));
+    assert.equal(queued[1]?.QueueUrl, 'normal');
+    assert.equal(accepted(1).severity, 'recovery');
+    assert.equal(accepted(1).code, 'PLATFORM_RECOVERY');
+    // A collector of the protected lane can write to that queue only.
+    process.env = { ...environment, LANE: 'critical' };
+    await collect(alarm(policyAlarm, 'ALARM', 'OK', 1500));
+    assert.equal(queued[2]?.QueueUrl, 'critical');
+    assert.equal(accepted(2).severity, 'warning');
+    // A catalog alarm on the same metric is not a policy alarm.
+    process.env = { ...environment, LANE: 'normal' };
+    await collect(
+      alarm('seize-monitoring-prod-api-reaction-p95', 'ALARM', 'OK', 1500)
+    );
+    assert.equal(queued[3]?.QueueUrl, 'critical');
+    assert.equal(accepted(3).service, 'platform');
+    assert.equal(accepted(3).severity, 'critical');
+    assert.equal(accepted(3).alarm.endpoint, route);
+    // Another environment's prefix is not this environment's policy.
+    await collect(
+      alarm(`seize-monitoring-staging-api-latency/${route}`, 'ALARM', 'OK', 1)
+    );
+    assert.equal(queued[4]?.QueueUrl, 'critical');
+    assert.equal(accepted(4).severity, 'critical');
   } finally {
     process.env = original;
     dbMock.mock.restore();

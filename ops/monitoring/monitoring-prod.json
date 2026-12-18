@@ -542,7 +542,8 @@
               "Ref": "SourceRegion"
             },
             "ALLOWED_SERVICES": "seizeAPI,aggregatedActivityLoop,attachmentsOrchestrator,attachmentsProcessor,artCurationNftWatchLoop,claimsBuilder,claimsMediaArweaveUploader,customReplayLoop,dbDumpsDaily,dbMigrationsLoop,delegationsLoop,discoverEnsLoop,dropMediaSanitizer,ethPriceLoop,helpBotReplyLoop,helpBotDailyActivityCreditLoop,marketStatsMEMES,marketStatsLAB,marketStatsGRADIENT,marketStatsNEXTGEN,marketDepthStreamLoop,mediaResizerLoop,mintAnnouncementsLoop,nextgenContractLoop,nextgenMediaImageResolutions,nextgenMediaProxyInterceptor,nextgenMediaUploader,nextgenMetadataLoop,nftHistoryLoop,nftLinkRefresherLoop,nftLinkMediaPreviewLoop,nftOwnersLoop,nftsLoop,overRatesRevocationLoop,ownersBalancesLoop,populateHistoricConsolidatedTdh,pushNotificationsHandler,rateEventProcessingLoop,releaseDigestLoop,releaseNotesGenerationLoop,refreshENS,rememesS3Loop,rememesRefreshMetadataLoop,rememesFileLoop,royaltiesLoop,s3Uploader,subscriptionsDaily,subscriptionCoverageReconciliationLoop,subscriptionsTopUpLoop,tdhHistoryLoop,tdhLoop,signedRecordLogCloser,signedRecordLogArchiver,teamLoop,memesTransactionsLoop,gradientsTransactionsLoop,memeLabTransactionsLoop,transactionsProcessingLoop,validatorRosterLoop,votingCreditReturnNotificationsLoop,waveDecisionExecutionLoop,waveLeaderboardSnapshotterLoop,waveDropMetricsRefreshLoop,waveScoreRefreshLoop,artworkDocumentationProcessor,dropForgeLaunchHandler,memesDistributionHandler,webSocketDeliveryLoop",
-            "EVENTS_PER_SERVICE_MINUTE": "120"
+            "EVENTS_PER_SERVICE_MINUTE": "120",
+            "LANE": "normal"
           }
         },
         "Policies": [
@@ -992,7 +993,8 @@
               "Ref": "SourceRegion"
             },
             "ALLOWED_SERVICES": "seizeAPI,aggregatedActivityLoop,attachmentsOrchestrator,attachmentsProcessor,artCurationNftWatchLoop,claimsBuilder,claimsMediaArweaveUploader,customReplayLoop,dbDumpsDaily,dbMigrationsLoop,delegationsLoop,discoverEnsLoop,dropMediaSanitizer,ethPriceLoop,helpBotReplyLoop,helpBotDailyActivityCreditLoop,marketStatsMEMES,marketStatsLAB,marketStatsGRADIENT,marketStatsNEXTGEN,marketDepthStreamLoop,mediaResizerLoop,mintAnnouncementsLoop,nextgenContractLoop,nextgenMediaImageResolutions,nextgenMediaProxyInterceptor,nextgenMediaUploader,nextgenMetadataLoop,nftHistoryLoop,nftLinkRefresherLoop,nftLinkMediaPreviewLoop,nftOwnersLoop,nftsLoop,overRatesRevocationLoop,ownersBalancesLoop,populateHistoricConsolidatedTdh,pushNotificationsHandler,rateEventProcessingLoop,releaseDigestLoop,releaseNotesGenerationLoop,refreshENS,rememesS3Loop,rememesRefreshMetadataLoop,rememesFileLoop,royaltiesLoop,s3Uploader,subscriptionsDaily,subscriptionCoverageReconciliationLoop,subscriptionsTopUpLoop,tdhHistoryLoop,tdhLoop,signedRecordLogCloser,signedRecordLogArchiver,teamLoop,memesTransactionsLoop,gradientsTransactionsLoop,memeLabTransactionsLoop,transactionsProcessingLoop,validatorRosterLoop,votingCreditReturnNotificationsLoop,waveDecisionExecutionLoop,waveLeaderboardSnapshotterLoop,waveDropMetricsRefreshLoop,waveScoreRefreshLoop,artworkDocumentationProcessor,dropForgeLaunchHandler,memesDistributionHandler,webSocketDeliveryLoop",
-            "EVENTS_PER_SERVICE_MINUTE": "120"
+            "EVENTS_PER_SERVICE_MINUTE": "120",
+            "LANE": "critical"
           }
         },
         "Policies": [
@@ -1075,7 +1077,18 @@
           ],
           "detail-type": [
             "CloudWatch Alarm State Change"
-          ]
+          ],
+          "detail": {
+            "alarmName": [
+              {
+                "anything-but": {
+                  "prefix": {
+                    "Fn::Sub": "seize-monitoring-${Environment}-api-latency/"
+                  }
+                }
+              }
+            ]
+          }
         },
         "Targets": [
           {
@@ -1393,6 +1406,80 @@
         ]
       }
     },
+    "NormalAlarmRule": {
+      "Type": "AWS::Events::Rule",
+      "Properties": {
+        "EventBusName": {
+          "Ref": "EventBus"
+        },
+        "EventPattern": {
+          "account": [
+            {
+              "Ref": "SourceAccountId"
+            }
+          ],
+          "source": [
+            "aws.cloudwatch"
+          ],
+          "region": [
+            {
+              "Ref": "SourceRegion"
+            }
+          ],
+          "detail-type": [
+            "CloudWatch Alarm State Change"
+          ],
+          "detail": {
+            "alarmName": [
+              {
+                "prefix": {
+                  "Fn::Sub": "seize-monitoring-${Environment}-api-latency/"
+                }
+              }
+            ]
+          }
+        },
+        "Targets": [
+          {
+            "Id": "NormalAlarm",
+            "Arn": {
+              "Fn::GetAtt": [
+                "NormalCollector",
+                "Arn"
+              ]
+            },
+            "DeadLetterConfig": {
+              "Arn": {
+                "Fn::GetAtt": [
+                  "EventDeadLetters",
+                  "Arn"
+                ]
+              }
+            },
+            "RetryPolicy": {
+              "MaximumEventAgeInSeconds": 86400,
+              "MaximumRetryAttempts": 185
+            }
+          }
+        ]
+      }
+    },
+    "NormalAlarmInvocation": {
+      "Type": "AWS::Lambda::Permission",
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Ref": "NormalCollector"
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "NormalAlarmRule",
+            "Arn"
+          ]
+        }
+      }
+    },
     "EventDeadLettersPolicy": {
       "Type": "AWS::SQS::QueuePolicy",
       "Properties": {
@@ -1428,6 +1515,12 @@
                     {
                       "Fn::GetAtt": [
                         "CriticalRule",
+                        "Arn"
+                      ]
+                    },
+                    {
+                      "Fn::GetAtt": [
+                        "NormalAlarmRule",
                         "Arn"
                       ]
                     }

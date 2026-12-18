@@ -114,3 +114,220 @@ test('metric math and composite alarms retain identity without incorrectly label
     });
   }
 });
+
+const ROUTE = 'POST /api/drops/:drop_id/reaction';
+const latencyMetric = (route: string, stat: string) => ({
+  returnData: false,
+  metricStat: {
+    metric: {
+      namespace: '6529/Api',
+      name: 'Latency',
+      dimensions: { Environment: 'prod', Route: route }
+    },
+    period: 3600,
+    stat
+  }
+});
+const latencyDetail = (
+  route: string,
+  reason: Record<string, unknown> = {
+    version: '1.0',
+    period: 3600,
+    recentDatapoints: [1883.4],
+    threshold: 1000
+  }
+) => ({
+  alarmName: `seize-monitoring-prod-api-latency/${route}`,
+  configuration: {
+    description: 'PRIVATE_DESCRIPTION',
+    metrics: [
+      latencyMetric(route, 'p95'),
+      latencyMetric(route, 'SampleCount'),
+      {
+        expression: 'IF(requests >= 100, latency)',
+        label: 'PRIVATE_LABEL',
+        returnData: true
+      }
+    ]
+  },
+  state: { reason: 'PRIVATE_REASON', reasonData: JSON.stringify(reason) }
+});
+const description = (alert: Parameters<typeof renderAlert>[0]) =>
+  (
+    renderAlert(alert) as {
+      embeds: {
+        description: string;
+        fields: { name: string; value: string }[];
+      }[];
+    }
+  ).embeds[0]!;
+
+test('an API latency alarm names its endpoint, statistic, threshold and evaluated value', () => {
+  const alarm = cloudWatchAlarmMetadata(latencyDetail(ROUTE));
+  // The alarm name holds the route's ":" and a space, so it is not forwarded;
+  // the validated route label is.
+  assert.deepEqual(alarm, {
+    namespace: '6529/Api',
+    metric: 'Latency',
+    statistic: 'p95',
+    periodSeconds: 3600,
+    threshold: 1000,
+    endpoint: ROUTE,
+    value: 1883.4
+  });
+  const raised = description(
+    parseAlert({
+      ...fixture,
+      service: 'api',
+      severity: 'warning',
+      code: 'PLATFORM_ALARM',
+      alarm
+    })
+  );
+  assert.equal(
+    raised.description,
+    `${ROUTE}: p95 latency over a 1-hour window is 1,883 ms, at or over its 1,000 ms alarm threshold.`
+  );
+  assert.deepEqual(
+    raised.fields.filter(({ name }) =>
+      ['Endpoint', 'Datapoint threshold', 'Evaluated datapoint'].includes(name)
+    ),
+    [
+      { name: 'Endpoint', value: ROUTE },
+      { name: 'Datapoint threshold', value: '1000' },
+      { name: 'Evaluated datapoint', value: '1883.4' }
+    ]
+  );
+  const recovered = description(
+    parseAlert({
+      ...fixture,
+      service: 'api',
+      severity: 'recovery',
+      code: 'PLATFORM_RECOVERY',
+      alarm: cloudWatchAlarmMetadata(
+        latencyDetail(ROUTE, { recentDatapoints: [812.2], threshold: 1000 })
+      )
+    })
+  );
+  assert.equal(
+    recovered.description,
+    `${ROUTE}: p95 latency over a 1-hour window is 812 ms, back under its 1,000 ms alarm threshold.`
+  );
+  assert.equal(JSON.stringify([raised, recovered]).includes('PRIVATE'), false);
+});
+
+test('a catalog alarm that watches the percentile directly keeps its name and gains the endpoint', () => {
+  const alarm = cloudWatchAlarmMetadata({
+    ...latencyDetail('GET /api/drops'),
+    alarmName: 'seize-monitoring-prod-api-drops-get-p99',
+    configuration: {
+      metrics: [{ ...latencyMetric('GET /api/drops', 'p99'), returnData: true }]
+    }
+  });
+  assert.equal(alarm?.name, 'seize-monitoring-prod-api-drops-get-p99');
+  assert.equal(alarm?.endpoint, 'GET /api/drops');
+  assert.equal(alarm?.statistic, 'p99');
+  assert.equal(alarm?.value, 1883.4);
+});
+
+test('the sentence still reads when AWS supplies no value, threshold or period', () => {
+  const alert = parseAlert({
+    ...fixture,
+    code: 'PLATFORM_ALARM',
+    alarm: { namespace: '6529/Api', metric: 'Latency', endpoint: ROUTE }
+  });
+  assert.equal(
+    description(alert).description,
+    `${ROUTE}: latency is at or over its alarm threshold.`
+  );
+  const minutes = parseAlert({
+    ...fixture,
+    code: 'PLATFORM_ALARM',
+    alarm: {
+      namespace: '6529/Api',
+      metric: 'Latency',
+      statistic: 'p99',
+      periodSeconds: 300,
+      endpoint: ROUTE,
+      threshold: 2500.6
+    }
+  });
+  assert.equal(
+    description(minutes).description,
+    `${ROUTE}: p99 latency over a 5-minute window is at or over its 2,501 ms alarm threshold.`
+  );
+});
+
+test('only a registered route template or fallback label is forwarded as an endpoint', () => {
+  for (const route of [
+    'GET /api/nextgen/:collection_id/allowlist_merkle/:merkle_root?',
+    'DELETE /api/drops/:drop_id',
+    'OPTIONS (preflight)',
+    '(rate limited)',
+    '(unmatched)'
+  ])
+    assert.equal(
+      cloudWatchAlarmMetadata(latencyDetail(route))?.endpoint,
+      route
+    );
+  for (const route of [
+    'GET https://secret.example/PRIVATE',
+    'GET //secret.example/PRIVATE',
+    'GET /api/drops?wallet=PRIVATE',
+    'GET /api/profiles/PRIVATE name',
+    'TRACE /api/drops',
+    '@everyone',
+    `GET /${'x'.repeat(201)}`,
+    7
+  ]) {
+    const alarm = cloudWatchAlarmMetadata(
+      latencyDetail(route as unknown as string)
+    );
+    assert.equal(alarm?.endpoint, undefined, String(route));
+    assert.equal(JSON.stringify(alarm).includes('PRIVATE'), false);
+  }
+});
+
+test('alarms that mix routes or metrics, or only count requests, are not labeled as an endpoint', () => {
+  const base = latencyDetail(ROUTE);
+  const [percentile, count, expression] = base.configuration.metrics;
+  for (const metrics of [
+    [percentile, latencyMetric('GET /api/drops', 'SampleCount'), expression],
+    [percentile, ...detail.configuration.metrics, expression],
+    [count, expression],
+    [expression]
+  ]) {
+    const alarm = cloudWatchAlarmMetadata({
+      ...base,
+      configuration: { metrics }
+    });
+    assert.deepEqual(alarm, { threshold: 1000 });
+  }
+});
+
+test('several evaluated datapoints or a malformed one give no value', () => {
+  for (const recentDatapoints of [
+    [1200, 1500],
+    [],
+    ['PRIVATE'],
+    [null],
+    'PRIVATE'
+  ]) {
+    const alarm = cloudWatchAlarmMetadata(
+      latencyDetail(ROUTE, { recentDatapoints, threshold: 1000 })
+    );
+    assert.equal(alarm?.value, undefined);
+    assert.equal(alarm?.endpoint, ROUTE);
+    assert.equal(JSON.stringify(alarm).includes('PRIVATE'), false);
+  }
+  // A datapoint of any other alarm is never forwarded.
+  assert.equal(
+    cloudWatchAlarmMetadata({
+      ...detail,
+      state: {
+        reasonData: JSON.stringify({ threshold: 1, recentDatapoints: [5] })
+      }
+    })?.value,
+    undefined
+  );
+});

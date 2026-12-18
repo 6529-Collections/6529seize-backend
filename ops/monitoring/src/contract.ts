@@ -22,6 +22,10 @@ export interface AlarmMetadata {
   statistic?: string;
   periodSeconds?: number;
   threshold?: number;
+  /** The API route label of an alarm on the API request metric. */
+  endpoint?: string;
+  /** The datapoint the alarm compared with its threshold. */
+  value?: number;
 }
 export interface Diagnostic {
   category:
@@ -177,6 +181,28 @@ export function token(value: unknown, max = 128): string | undefined {
     ? value
     : undefined;
 }
+const ROUTE_TEMPLATE =
+  /^(?:GET|POST|PUT|PATCH|DELETE) \/[A-Za-z0-9_.:/?*+-]{0,200}$/;
+const ROUTE_FALLBACKS = new Set([
+  'OPTIONS (preflight)',
+  '(rate limited)',
+  '(unmatched)'
+]);
+/**
+ * A route label as the API writes it: a method and the route template its
+ * routers register, or one of the three fallback labels. A template names
+ * parameters (`:id`) and never holds a request's values, a query string or
+ * a host.
+ */
+export function routeLabel(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  if (ROUTE_FALLBACKS.has(value)) return value;
+  return ROUTE_TEMPLATE.test(value) && !value.includes('//')
+    ? value
+    : undefined;
+}
+const finite = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 export function parseAlarmMetadata(input: unknown): AlarmMetadata | undefined {
   const v = record(input);
   const alarm: AlarmMetadata = {};
@@ -191,8 +217,12 @@ export function parseAlarmMetadata(input: unknown): AlarmMetadata | undefined {
     v.periodSeconds <= 86400
   )
     alarm.periodSeconds = v.periodSeconds;
-  if (typeof v.threshold === 'number' && Number.isFinite(v.threshold))
-    alarm.threshold = v.threshold;
+  const threshold = finite(v.threshold);
+  if (threshold !== undefined) alarm.threshold = threshold;
+  const endpoint = routeLabel(v.endpoint);
+  if (endpoint) alarm.endpoint = endpoint;
+  const value = finite(v.value);
+  if (value !== undefined) alarm.value = value;
   return Object.keys(alarm).length ? alarm : undefined;
 }
 export function parseAlert(input: unknown): Alert {
@@ -245,11 +275,13 @@ function alarmFields(alarm: AlarmMetadata | undefined) {
   if (!alarm) return [];
   const labels: Record<keyof AlarmMetadata, string> = {
     name: 'Alarm',
+    endpoint: 'Endpoint',
     namespace: 'Namespace',
     metric: 'Metric',
     statistic: 'Statistic',
     periodSeconds: 'Period (seconds)',
-    threshold: 'Datapoint threshold'
+    threshold: 'Datapoint threshold',
+    value: 'Evaluated datapoint'
   };
   return (Object.keys(labels) as (keyof AlarmMetadata)[]).flatMap((key) =>
     alarm[key] === undefined
@@ -319,6 +351,8 @@ function alertDescription(alert: Alert, amber: boolean): string {
   if (alert.loop) return loopDescription(alert);
   const websocket = websocketAlarmDescription(alert);
   if (websocket) return websocket;
+  const latency = apiLatencyAlarmDescription(alert);
+  if (latency) return latency;
   const d = alert.diagnostic;
   if (!d) return DESCRIPTIONS[alert.code];
   if (d.operation === 'MINT_PRICING_UNVERIFIED')
@@ -386,6 +420,36 @@ function websocketAlarmDescription(alert: Alert): string | undefined {
   if (metric === 'Degraded')
     return 'WebSocket delivery is failing across listeners, is persistently unavailable, or has an old retry backlog. Inspect WS_DELIVERY_HEALTH in webSocketDeliveryLoop, check AWS send quotas and Redis, and reduce broadcast bursts. One blocked listener is handled automatically; do not disconnect the fleet.';
   return 'WebSocket refresh recovery is unavailable. Inspect webSocketDeliveryLoop errors, its schedule and Redis availability. Restore recovery before treating missing live updates as delivered.';
+}
+const milliseconds = (value: number): string =>
+  `${Math.round(value).toLocaleString('en-US')} ms`;
+function windowText(seconds: number): string {
+  if (seconds % 3600 === 0) return `${seconds / 3600}-hour`;
+  if (seconds % 60 === 0) return `${seconds / 60}-minute`;
+  return `${seconds}-second`;
+}
+// One sentence with the four facts an operator needs: the method and
+// endpoint, the measure, its value and the threshold.
+function apiLatencyAlarmDescription(alert: Alert): string | undefined {
+  const alarm = alert.alarm;
+  if (
+    alarm?.namespace !== '6529/Api' ||
+    alarm.metric !== 'Latency' ||
+    !alarm.endpoint ||
+    !['PLATFORM_ALARM', 'PLATFORM_RECOVERY'].includes(alert.code)
+  )
+    return undefined;
+  const statistic = alarm.statistic ? `${alarm.statistic} ` : '';
+  const window = alarm.periodSeconds
+    ? ` over a ${windowText(alarm.periodSeconds)} window`
+    : '';
+  const value =
+    alarm.value === undefined ? '' : ` ${milliseconds(alarm.value)},`;
+  const threshold =
+    alarm.threshold === undefined ? '' : `${milliseconds(alarm.threshold)} `;
+  const verdict =
+    alert.code === 'PLATFORM_RECOVERY' ? 'back under' : 'at or over';
+  return `${alarm.endpoint}: ${statistic}latency${window} is${value} ${verdict} its ${threshold}alarm threshold.`;
 }
 interface AlertField {
   name: string;

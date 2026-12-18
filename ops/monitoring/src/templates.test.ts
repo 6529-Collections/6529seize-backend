@@ -790,3 +790,226 @@ test('each source stack gets the API endpoint dashboard and saved queries, and n
     );
   }
 });
+
+test('only the environments of the latency policy get the alarm job, its role and the dashboard note', async () => {
+  const { LATENCY_POLICY } = await import('./api-latency-alarms.js');
+  // Production only: staging keeps no latency alarms.
+  assert.deepEqual(LATENCY_POLICY.environments, ['prod']);
+  const staging = JSON.parse(
+    readFileSync(new URL('../source-staging.json', import.meta.url), 'utf8')
+  );
+  assert.deepEqual(
+    Object.keys(staging.Resources).filter((id) => id.startsWith('ApiLatency')),
+    []
+  );
+  assert.equal(JSON.stringify(staging).includes('api-latency'), false);
+  // Without the role there is nothing for a boundary to attach to, and an
+  // unused parameter or condition fails the template lint.
+  assert.equal(staging.Parameters.ServiceRoleBoundaryArn, undefined);
+  assert.equal(staging.Conditions.HasServiceRoleBoundary, undefined);
+  const prod = JSON.parse(
+    readFileSync(new URL('../source-prod.json', import.meta.url), 'utf8')
+  );
+  assert.ok(
+    prod.Resources.ApiEndpointsDashboard.Properties.DashboardBody[
+      'Fn::Sub'
+    ].includes('seize-monitoring-${Environment}-api-latency/<route>')
+  );
+});
+
+test('the source stack runs the latency alarm sync on a schedule with rights to its own alarms only', async () => {
+  const { LATENCY_POLICY, latencyAlarmPrefix, latencySyncName } = await import(
+    './api-latency-alarms.js'
+  );
+  for (const env of ['prod', 'staging'] as const) {
+    if (!LATENCY_POLICY.environments.includes(env)) continue;
+    const template = JSON.parse(
+      readFileSync(new URL(`../source-${env}.json`, import.meta.url), 'utf8')
+    );
+    const r = template.Resources;
+    const named = (value: { 'Fn::Sub': string }) =>
+      value['Fn::Sub'].replaceAll('${Environment}', env);
+    const fn = r.ApiLatencySync.Properties;
+    assert.equal(named(fn.FunctionName), latencySyncName(env));
+    assert.equal(fn.Handler, 'handlers.syncApiLatencyAlarms');
+    assert.deepEqual(fn.Role, { 'Fn::GetAtt': ['ApiLatencySyncRole', 'Arn'] });
+    assert.equal(fn.ReservedConcurrentExecutions, 1);
+    // A failed run is not repeated: the next scheduled run is the retry, so
+    // one failure is one alarm.
+    assert.deepEqual(fn.EventInvokeConfig, {
+      MaximumEventAgeInSeconds: 300,
+      MaximumRetryAttempts: 0
+    });
+    assert.deepEqual(fn.Environment.Variables, {
+      ENVIRONMENT: { Ref: 'Environment' },
+      ALARM_TOPIC_ARN: { Ref: 'ExistingAlarmTopicArn' }
+    });
+    assert.deepEqual(fn.Events, {
+      Schedule: {
+        Type: 'Schedule',
+        Properties: { Schedule: 'cron(0/15 * * * ? *)', Enabled: true }
+      },
+      Retire: {
+        Type: 'Schedule',
+        Properties: {
+          Schedule: 'cron(7 3 * * ? *)',
+          Input: '{"retire":true}',
+          Enabled: true
+        }
+      }
+    });
+    assert.equal(
+      named(r.ApiLatencySyncLogs.Properties.LogGroupName),
+      `/aws/lambda/${latencySyncName(env)}`
+    );
+    assert.equal(r.ApiLatencySyncLogs.Properties.RetentionInDays, 30);
+
+    const role = r.ApiLatencySyncRole.Properties;
+    assert.equal(named(role.RoleName), latencySyncName(env));
+    assert.deepEqual(role.PermissionsBoundary, {
+      'Fn::If': [
+        'HasServiceRoleBoundary',
+        { Ref: 'ServiceRoleBoundaryArn' },
+        { Ref: 'AWS::NoValue' }
+      ]
+    });
+    assert.equal(template.Parameters.ServiceRoleBoundaryArn.Default, '');
+    const boundary = new RegExp(
+      template.Parameters.ServiceRoleBoundaryArn.AllowedPattern
+    );
+    for (const [value, allowed] of [
+      ['', true],
+      ['arn:aws:iam::123456789012:policy/LeadDeveloperBoundary', true],
+      ['arn:aws:iam::aws:policy/AdministratorAccess', false],
+      ['arn:aws:iam::123456789012:role/Admin', false]
+    ] as const)
+      assert.equal(boundary.test(value), allowed, value);
+    const statements = role.Policies[0].PolicyDocument.Statement;
+    assert.equal(role.Policies.length, 1);
+    assert.equal(role.ManagedPolicyArns, undefined);
+    assert.deepEqual(
+      statements.map((entry: { Action: string[] }) => entry.Action),
+      [
+        ['logs:CreateLogStream', 'logs:PutLogEvents'],
+        [
+          'cloudwatch:ListMetrics',
+          'cloudwatch:GetMetricData',
+          'cloudwatch:DescribeAlarms'
+        ],
+        [
+          'cloudwatch:PutMetricAlarm',
+          'cloudwatch:DeleteAlarms',
+          'cloudwatch:TagResource'
+        ]
+      ]
+    );
+    assert.equal(
+      named(statements[0].Resource),
+      `arn:\${AWS::Partition}:logs:\${AWS::Region}:\${AWS::AccountId}:log-group:/aws/lambda/${latencySyncName(env)}:*`
+    );
+    assert.equal(statements[1].Resource, '*');
+    // Writes reach the alarms of the latency policy and nothing else.
+    assert.equal(
+      named(statements[2].Resource),
+      `arn:\${AWS::Partition}:cloudwatch:\${AWS::Region}:\${AWS::AccountId}:alarm:${latencyAlarmPrefix(env)}*`
+    );
+
+    const errors = r.ApiLatencySyncErrors.Properties;
+    assert.equal(named(errors.AlarmName), `${latencySyncName(env)}-Errors`);
+    // Outside the policy's prefix: a failing job is a platform alarm.
+    assert.equal(
+      named(errors.AlarmName).startsWith(latencyAlarmPrefix(env)),
+      false
+    );
+    assert.deepEqual(errors.Dimensions, [
+      { Name: 'FunctionName', Value: { Ref: 'ApiLatencySync' } }
+    ]);
+    assert.equal(errors.Period, 60);
+    assert.equal(errors.EvaluationPeriods, 1);
+    assert.equal(errors.Threshold, 1);
+    assert.equal(errors.TreatMissingData, 'notBreaching');
+    assert.deepEqual(errors.AlarmActions, {
+      'Fn::If': ['HasAlarmTopic', [{ Ref: 'ExistingAlarmTopicArn' }], []]
+    });
+    // The transform adds a rule and a permission per schedule and the
+    // invoke configuration.
+    assert.ok(Object.keys(r).length + 5 < 500);
+  }
+});
+
+test('latency policy alarms reach the normal collector and every other alarm the protected one', async () => {
+  const { latencyAlarmPrefix } = await import('./api-latency-alarms.js');
+  for (const env of ['prod', 'staging'] as const) {
+    const r = JSON.parse(
+      readFileSync(new URL(`../monitoring-${env}.json`, import.meta.url), 'utf8')
+    ).Resources;
+    const prefix = (value: { 'Fn::Sub': string }) =>
+      value['Fn::Sub'].replaceAll('${Environment}', env);
+    const alarms = {
+      account: [{ Ref: 'SourceAccountId' }],
+      source: ['aws.cloudwatch'],
+      region: [{ Ref: 'SourceRegion' }],
+      'detail-type': ['CloudWatch Alarm State Change']
+    };
+    const critical = r.CriticalRule.Properties.EventPattern;
+    const normal = r.NormalAlarmRule.Properties.EventPattern;
+    const { detail: criticalDetail, ...criticalRest } = critical;
+    const { detail: normalDetail, ...normalRest } = normal;
+    assert.deepEqual(criticalRest, alarms);
+    assert.deepEqual(normalRest, alarms);
+    // The two rules split every alarm name between them on one prefix.
+    const excluded = criticalDetail.alarmName[0]['anything-but'].prefix;
+    const included = normalDetail.alarmName[0].prefix;
+    assert.deepEqual(excluded, included);
+    assert.equal(prefix(included), latencyAlarmPrefix(env));
+    assert.equal(criticalDetail.alarmName.length, 1);
+    assert.equal(normalDetail.alarmName.length, 1);
+
+    assert.deepEqual(r.NormalAlarmRule.Properties.Targets, [
+      {
+        Id: 'NormalAlarm',
+        Arn: { 'Fn::GetAtt': ['NormalCollector', 'Arn'] },
+        DeadLetterConfig: { Arn: { 'Fn::GetAtt': ['EventDeadLetters', 'Arn'] } },
+        RetryPolicy: {
+          MaximumEventAgeInSeconds: 86400,
+          MaximumRetryAttempts: 185
+        }
+      }
+    ]);
+    assert.deepEqual(r.NormalAlarmInvocation.Properties, {
+      Action: 'lambda:InvokeFunction',
+      FunctionName: { Ref: 'NormalCollector' },
+      Principal: 'events.amazonaws.com',
+      SourceArn: { 'Fn::GetAtt': ['NormalAlarmRule', 'Arn'] }
+    });
+    assert.deepEqual(
+      r.EventDeadLettersPolicy.Properties.PolicyDocument.Statement[0].Condition
+        .ArnEquals['aws:SourceArn'],
+      ['NormalRule', 'CriticalRule', 'NormalAlarmRule'].map((id) => ({
+        'Fn::GetAtt': [id, 'Arn']
+      }))
+    );
+    // Each collector knows its lane, and the normal one still cannot write
+    // to the protected queue.
+    assert.equal(
+      r.NormalCollector.Properties.Environment.Variables.LANE,
+      'normal'
+    );
+    assert.equal(
+      r.CriticalCollector.Properties.Environment.Variables.LANE,
+      'critical'
+    );
+    const sends = (id: string) =>
+      r[id].Properties.Policies[0].Statement.filter(
+        (entry: { Action: string[] }) => entry.Action.includes('sqs:SendMessage')
+      ).map((entry: { Resource: unknown }) => entry.Resource);
+    assert.deepEqual(sends('NormalCollector'), [
+      { 'Fn::GetAtt': ['NormalQueue', 'Arn'] },
+      { 'Fn::GetAtt': ['EventDeadLetters', 'Arn'] }
+    ]);
+    assert.deepEqual(sends('CriticalCollector'), [
+      { 'Fn::GetAtt': ['CriticalQueue', 'Arn'] },
+      { 'Fn::GetAtt': ['EventDeadLetters', 'Arn'] }
+    ]);
+  }
+});

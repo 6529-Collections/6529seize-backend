@@ -59,6 +59,13 @@ import {
 import { deliver, edit, DeliveryError, webhookUrl } from './webhook.js';
 import { cloudWatchAlarmMetadata } from './alarm-metadata.js';
 import {
+  cloudWatchLatencyApi,
+  LATENCY_POLICY,
+  latencyAlarmPrefix,
+  syncLatencyAlarms,
+  type SyncSummary
+} from './api-latency-alarms.js';
+import {
   classifyLowCpuControl,
   LOW_CPU_CONTROLS,
   type LowCpuControlRule
@@ -95,6 +102,8 @@ const list = (name: string): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 const probeMetrics = new CloudWatchClient({ maxAttempts: 1 });
+/** The service an API latency alarm is reported under. */
+const API_SERVICE = 'api';
 
 async function accept(alert: Alert, critical: boolean): Promise<void> {
   if (!critical && !(await admit(alert))) {
@@ -279,15 +288,21 @@ export async function collectAlarm(
   }
   if (state !== 'ALARM' && state !== 'OK') return;
   if (state === 'OK' && record(detail.previousState).value !== 'ALARM') return;
+  // An alarm the latency policy keeps for one API route: a warning about
+  // slowness, not a failed platform component.
+  const latencyPolicy =
+    alarmIdentity.startsWith(latencyAlarmPrefix(environment())) &&
+    metadata?.endpoint !== undefined;
+  const raised = latencyPolicy ? 'warning' : 'critical';
   const alert: Alert = {
     _type: EVENT_TYPE,
     eventId: `alarm:${event.id}`,
     occurredAt: event.time,
     environment: environment(),
-    service,
-    severity: state === 'OK' ? 'recovery' : 'critical',
+    service: latencyPolicy ? API_SERVICE : service,
+    severity: state === 'OK' ? 'recovery' : raised,
     code: state === 'OK' ? 'PLATFORM_RECOVERY' : 'PLATFORM_ALARM',
-    alarm: cloudWatchAlarmMetadata(detail),
+    alarm: metadata,
     fingerprint: hash(
       `${event.account}:${event.region}:${alarmIdentity}:${state}`
     )
@@ -298,7 +313,38 @@ export async function collectAlarm(
     metric('LowCpuControlAudited', 1);
     return;
   }
-  await accept(alert, true);
+  // The normal lane's rule delivers latency policy alarms to its collector,
+  // so a slowdown of many routes cannot crowd the protected lane. Any other
+  // collector keeps the protected lane, the only queue it may write to.
+  await accept(alert, !(latencyPolicy && process.env.LANE === 'normal'));
+}
+
+/**
+ * Source account, on a schedule: keeps one latency alarm per busy API route
+ * in step with api-latency-policy.json. `{"dryRun":true}` changes nothing and
+ * returns the plan; `{"retire":true}` also removes alarms of inactive routes.
+ */
+export async function syncApiLatencyAlarms(
+  event: unknown
+): Promise<SyncSummary> {
+  const options = record(event);
+  // The stack of an environment the policy does not list has no such
+  // function; this keeps a copy invoked anywhere else from writing alarms.
+  if (!LATENCY_POLICY.environments.includes(environment()))
+    throw new Error('LATENCY_POLICY_NOT_ENABLED');
+  const summary = await syncLatencyAlarms({
+    environment: environment(),
+    policy: LATENCY_POLICY,
+    api: cloudWatchLatencyApi(),
+    topicArn: process.env.ALARM_TOPIC_ARN || undefined,
+    now: Date.now(),
+    dryRun: options.dryRun === true,
+    retire: options.retire === true
+  });
+  console.log(
+    JSON.stringify({ _type: '6529.ops.api-latency-sync.v1', ...summary })
+  );
+  return summary;
 }
 
 export async function logs(event: CloudWatchLogsEvent): Promise<void> {
