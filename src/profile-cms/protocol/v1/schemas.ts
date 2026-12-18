@@ -30,10 +30,14 @@ const hashSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const localeSchema = z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/);
 const ethereumAddressSchema = z.string().regex(/^0x[a-fA-F0-9]{40}$/);
 const isoDateTime = z.iso.datetime({ offset: true });
+const minuteDateTime = z.iso.datetime({ offset: true, precision: -1 });
 // Check compact offsets without changing the signed timestamp.
 const dateTimeSchema = z.string().refine((value) => {
   const normalized = value.replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
-  return isoDateTime.safeParse(normalized).success;
+  return (
+    isoDateTime.safeParse(normalized).success ||
+    minuteDateTime.safeParse(normalized).success
+  );
 }, 'Invalid datetime');
 
 export type CmsBlockTypeV1 = (typeof CMS_BLOCK_TYPES)[number];

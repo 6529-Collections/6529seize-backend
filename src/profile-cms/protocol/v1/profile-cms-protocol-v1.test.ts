@@ -38,6 +38,35 @@ describe('CMS protocol V1 backend parity vectors', () => {
     expect(cmsPackage.integrity.package_hash).toBe(EXPECTED_PACKAGE_HASH);
   });
 
+  it.each([
+    '2026-06-17T02:00Z',
+    '2026-06-17T02:00+0200',
+    '2026-06-17T02:00+02:00',
+    '2026-06-17T02:00:00Z',
+    '2026-06-17T02:00:00+0200',
+    '2026-06-17T02:00:00+02:00',
+    '2026-06-17T02:00:00.125Z',
+    '2026-06-17T02:00:00.125+0200',
+    '2026-06-17T02:00:00.125+02:00'
+  ])('preserves the exact signed timestamp %s', (signedAt) => {
+    const cmsPackage = createValidProfileCmsPackage();
+    cmsPackage.signatures[0].signed_at = signedAt;
+    expect(cmsPackageSchema.parse(cmsPackage).signatures[0].signed_at).toBe(
+      signedAt
+    );
+  });
+
+  it.each([
+    '2026-06-17T02:00',
+    '2026-06-17T02:60Z',
+    '2026-06-17T02:00+2460',
+    '2026-02-30T02:00Z'
+  ])('rejects the invalid signed timestamp %s', (signedAt) => {
+    const cmsPackage = createValidProfileCmsPackage();
+    cmsPackage.signatures[0].signed_at = signedAt;
+    expect(cmsPackageSchema.safeParse(cmsPackage).success).toBe(false);
+  });
+
   it('keeps compact signed timestamps and string-keyed records intact', () => {
     const cmsPackage = createValidProfileCmsPackage();
     cmsPackage.signatures[0].signed_at = '2026-06-17T02:00:00.000+0200';
