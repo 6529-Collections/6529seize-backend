@@ -44,7 +44,7 @@ export interface RecoveryLedger {
   block_hash?: string;
 }
 export interface LaunchAction {
-  supply_evidence?: SupplyEvidence;
+  supply_evidence?: SupplyEvidence & { wait_for?: 'INDEXING' | 'FINALITY' };
   supply_retry_count?: number;
   research_review_block?: number;
   research_recheck?: { block: number; failures: number; retry_at: number };
@@ -95,6 +95,8 @@ export interface LaunchAction {
   signed_tx?: string;
   // An older signed action without this field may already have been submitted.
   broadcast_possible?: boolean;
+  // Only an RPC acknowledgement of this signed transaction sets this flag.
+  broadcast_accepted?: true;
   hash?: string;
   confirmations?: number;
   block_number?: number;
@@ -145,6 +147,8 @@ export const isPendingLaunchReport = (event: LaunchEvent): boolean =>
   !event.audit_only && !event.drop_id;
 
 export interface LaunchData {
+  indexing_delay?: { since: number; alerted?: true; minimum_block?: number };
+  preview_retry_at?: number;
   wallet_blocks?: Record<
     string,
     {
@@ -169,6 +173,7 @@ export interface LaunchData {
     hash: string;
     state: 'PENDING' | 'CONFIRMED' | 'FAILED';
     submitted_at?: number;
+    verification_retry_at?: number;
     mined?: boolean;
     confirmations?: number;
     reverted?: boolean;
@@ -256,7 +261,9 @@ export interface SupplyEvidence {
 export class SupplyEvidenceError extends LaunchSafetyError {
   constructor(
     public readonly evidence: SupplyEvidence,
-    reason: string
+    reason: string,
+    readonly issue?: 'INDEXING' | 'FINALITY' | 'INVALID',
+    readonly minimumBlock = 0
   ) {
     super(reason);
     evidence.reason = reason;

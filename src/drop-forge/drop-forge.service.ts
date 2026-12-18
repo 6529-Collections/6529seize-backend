@@ -138,6 +138,25 @@ function automatedReceiptProgress(action: LaunchAction, confirmations: number) {
   };
 }
 
+function supplyProgress(record: LaunchRecord, action: LaunchAction) {
+  const manualWait = awaitsManualResearchSupply(record.data, action);
+  const evidence = action.supply_evidence;
+  if (!evidence) return { waitingForSupply: manualWait, supply: undefined };
+  const { wait_for, ...fields } = evidence;
+  return {
+    waitingForSupply:
+      manualWait ||
+      (!!wait_for &&
+        ['PENDING', 'SIGNED'].includes(action.state) &&
+        !action.attempt_error &&
+        !action.settlement_error),
+    supply: {
+      ...fields,
+      status: fields.status as ApiDropForgeSupplyEvidence['status']
+    }
+  };
+}
+
 export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
   const policy = findDropForgePolicy();
   const confirmations = policy?.confirmations ?? DROP_FORGE_CONFIRMATIONS;
@@ -185,8 +204,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
         disabled_reason,
         unfilled_tokens,
         payment,
-        observed,
-        supply_evidence
+        observed
       }) => {
         const inspection =
           recovery ??
@@ -199,10 +217,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
           (action) => action.id === id
         )!;
         const group = launchGroup(original);
-        const waitingForSupply = awaitsManualResearchSupply(
-          record.data,
-          original
-        );
+        const { waitingForSupply, supply } = supplyProgress(record, original);
         const walletBlock =
           ['PENDING', 'SIGNED'].includes(state) &&
           !waitingForSupply &&
@@ -248,14 +263,11 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
               }
             : undefined,
           id,
-          supply_evidence: supply_evidence
-            ? {
-                ...supply_evidence,
-                status:
-                  supply_evidence.status as ApiDropForgeSupplyEvidence['status']
-              }
-            : undefined,
-          disabled_reason: disabled_reason ?? null,
+          supply_evidence: supply,
+          disabled_reason:
+            isLaunchActionSettled(original) || waitingForSupply
+              ? null
+              : (disabled_reason ?? null),
           unfilled_tokens: ['CONFIRMED', 'SKIPPED'].includes(state)
             ? unfilled_tokens
             : undefined,
