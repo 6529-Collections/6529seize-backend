@@ -979,15 +979,17 @@ export class WsListenersNotifier {
         newDrop,
         reason
       };
-      const split = await this.splitForAsyncFanout(
+      const fanout = await this.planAsyncFanout(
+        frames,
         onlineProfiles,
         inputDrop.wave.id,
         ctx
       );
-      if (split) {
+      if (fanout?.split) {
         await this.deliverWithAsyncFanout(
           frames,
-          split,
+          fanout.split,
+          fanout.fanoutId,
           serverReceivedAt,
           measurement,
           ctx
@@ -1079,18 +1081,39 @@ export class WsListenersNotifier {
   }
 
   /**
-   * Two-phase fan-out, behind `WS_ASYNC_FANOUT`: the request sends only to
-   * the sockets that have the wave open, and the wave fan-out worker sends to
-   * everyone else. Returns null when the whole audience is sent here as
-   * before: the setting is off, the caller is inside a transaction, the
-   * audience is small, or the viewers could not be read.
+   * Null while `WS_ASYNC_FANOUT` is off. Otherwise the fan-out's id and its
+   * split, if it has one. Every frame is recorded as the newest of its kind,
+   * also one this request sends whole: an older frame of that kind may
+   * still be queued and must not follow this one. If a caller's transaction
+   * then rolls back, the record only makes the worker skip that older frame.
+   */
+  private async planAsyncFanout(
+    frames: DropFrames,
+    recipients: readonly WaveRecipient[],
+    waveId: string,
+    ctx: RequestContext
+  ): Promise<{ fanoutId: string; split: AsyncFanoutSplit | null } | null> {
+    if (!isAsyncFanoutEnabled()) return null;
+    const fanoutId = randomUUID();
+    const [split] = await Promise.all([
+      this.splitForAsyncFanout(recipients, waveId, ctx),
+      this.fanoutLedger.markLatest(fanoutFrameKey(frames), fanoutId)
+    ]);
+    return { fanoutId, split };
+  }
+
+  /**
+   * Two-phase fan-out: the request sends only to the sockets that have the
+   * wave open, and the wave fan-out worker sends to everyone else. Returns
+   * null when the whole audience is sent here as before: the caller is
+   * inside a transaction, the audience is small, or the viewers could not
+   * be read.
    */
   private async splitForAsyncFanout(
     recipients: readonly WaveRecipient[],
     waveId: string,
     ctx: RequestContext
   ): Promise<AsyncFanoutSplit | null> {
-    if (!isAsyncFanoutEnabled()) return null;
     // A caller inside a transaction has not committed yet: the worker would
     // read the state from before the change, or send a frame for a change
     // that is then rolled back.
@@ -1139,14 +1162,11 @@ export class WsListenersNotifier {
   private async deliverWithAsyncFanout(
     frames: DropFrames,
     split: AsyncFanoutSplit,
+    fanoutId: string,
     serverReceivedAt: number | null,
     measurement: FanoutMeasurement,
     ctx: RequestContext
   ): Promise<void> {
-    const fanoutId = randomUUID();
-    // Recorded before the hand-off, and also when nobody is deferred, so a
-    // queued chunk of an older frame is never sent after this one.
-    await this.fanoutLedger.markLatest(fanoutFrameKey(frames), fanoutId);
     const { jobs, unqueueable } = buildDropFramesJobs(
       {
         update_type: frames.updateType,
@@ -1690,9 +1710,11 @@ export class WsListenersNotifier {
       serverReceivedAt
     );
     try {
-      // Recorded once the delete is committed, so a frame of the drop that
-      // is still queued is not sent after this one.
-      if (isAsyncFanoutEnabled() && !ctx.connection) {
+      // A frame of the drop that is still queued must not follow this one.
+      // If a caller's transaction then rolls back, the record only makes
+      // the worker skip the drop's queued frames, which clients repair from
+      // REST like any missed frame.
+      if (isAsyncFanoutEnabled()) {
         await this.fanoutLedger.markDeleted(
           dropInfos.map((dropInfo) => dropInfo.drop_id)
         );

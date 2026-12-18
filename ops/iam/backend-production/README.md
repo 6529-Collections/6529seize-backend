@@ -299,6 +299,15 @@ API's runtime role already may send to the queue. With the setting on and no
 queue, every hand-off is refused and the request sends to everyone itself, as
 it does today.
 
+The service catalog lists `waveFanoutWorker` as a dependency of `api`. That
+entry states the order for a release that includes the worker; nothing deploys
+a dependency automatically, and `Deploy a service` deploys only the service it
+is dispatched for. Until this policy is installed and the worker has had its
+first production deploy, deploy `api` to production on its own: with
+`WS_ASYNC_FANOUT` unset it does not use the queue. Do not dispatch
+`waveFanoutWorker` for production before the policy is attached, because the
+deploy role cannot create its stack.
+
 ## Claims media recovery alarm
 
 `BackendProductionDeployment10.json` includes the exact

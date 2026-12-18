@@ -259,6 +259,42 @@ describe('two-phase websocket fan-out', () => {
       expect(h.appWebSockets.send).toHaveBeenCalledTimes(6);
       expect(h.connections.findProfileIdsViewingWave).not.toHaveBeenCalled();
       expect(h.queue.enqueue).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a small audience', 2, {}],
+      ['a caller inside a transaction', 6, { connection: {} as never }]
+    ])(
+      'records the frame as the newest of its kind when %s is sent whole',
+      async (_label, online, ctx) => {
+        const h = harness({ online: recipients(online, [0]) });
+
+        await h.notifier.notifyAboutDropReactionUpdate(createDrop(), ctx);
+
+        expect(h.queue.enqueue).not.toHaveBeenCalled();
+        expect(h.ledger.markLatest).toHaveBeenCalledTimes(1);
+        expect(h.ledger.markLatest).toHaveBeenCalledWith(
+          {
+            dropId: 'drop-1',
+            updateType: WsMessageType.DROP_REACTION_UPDATE,
+            reason: undefined,
+            newDrop: false
+          },
+          expect.any(String)
+        );
+        expect(h.ledger.markLatest.mock.invocationCallOrder[0]).toBeLessThan(
+          h.appWebSockets.send.mock.invocationCallOrder[0]
+        );
+      }
+    );
+
+    it('records nothing while the flag is off', async () => {
+      process.env.WS_ASYNC_FANOUT = 'false';
+      const h = harness({ online: recipients(6, [0]) });
+
+      await h.notifier.notifyAboutDropReactionUpdate(createDrop(), {});
+
+      expect(h.appWebSockets.send).toHaveBeenCalledTimes(6);
       expect(h.ledger.markLatest).not.toHaveBeenCalled();
     });
 
@@ -457,14 +493,22 @@ describe('two-phase websocket fan-out', () => {
       expect(h.appWebSockets.send).toHaveBeenCalledTimes(4);
     });
 
-    it.each([
-      ['the flag is off', 'false', {}],
-      ['the delete is not committed yet', 'true', { connection: {} as never }]
-    ])('records nothing while %s', async (_label, flag, ctx) => {
-      process.env.WS_ASYNC_FANOUT = flag;
+    it('records them for a caller inside a transaction too', async () => {
       const h = harness({ online: recipients(2) });
 
-      await h.notifier.notifyAboutDropDeletes(deleted, null, ctx);
+      await h.notifier.notifyAboutDropDeletes(deleted, null, {
+        connection: {} as never
+      });
+
+      expect(h.ledger.markDeleted).toHaveBeenCalledTimes(1);
+      expect(h.appWebSockets.send).toHaveBeenCalledTimes(4);
+    });
+
+    it('records nothing while the flag is off', async () => {
+      process.env.WS_ASYNC_FANOUT = 'false';
+      const h = harness({ online: recipients(2) });
+
+      await h.notifier.notifyAboutDropDeletes(deleted, null, {});
 
       expect(h.ledger.markDeleted).not.toHaveBeenCalled();
       expect(h.appWebSockets.send).toHaveBeenCalledTimes(4);
