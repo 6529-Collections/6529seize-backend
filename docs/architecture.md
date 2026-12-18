@@ -1030,8 +1030,22 @@ filter _type = "6529.api.request.v1"
 ```
 
 The per-endpoint dashboard `seize-monitoring-{env}-api-endpoints`, the saved
-queries and the alarm catalog built on these records live in
-[`ops/monitoring`](../ops/monitoring/README.md).
+queries, the latency policy and the alarm catalog built on these records live
+in [`ops/monitoring`](../ops/monitoring/README.md).
+
+In production, every busy endpoint has a latency alarm; staging has none.
+The scheduled Lambda `seize-monitoring-prod-api-latency-sync` in the
+production monitoring source stack reads
+the `6529/Api` `Latency` metric every 15 minutes and keeps one CloudWatch
+alarm per route that had 100 requests in an hour: p95 over a sliding hour
+against the default threshold (2,000 ms) or the route's bucket in
+`ops/monitoring/api-latency-policy.json`. Its role can write alarms under its
+own name prefix only. The alarms' state changes take the existing alarm
+forwarding rule to the monitoring account, where the normal lane's rule
+delivers them to the normal collector and queue as warnings that name the
+endpoint, the threshold and the measured value, at most ten a minute. The API
+itself is unchanged. See
+[the latency policy](../ops/monitoring/README.md#latency-policy-for-every-endpoint).
 
 ### API request budgets
 
@@ -5281,7 +5295,13 @@ Wave responses mark displayed totals with `X-6529-Display`. The value is
 `completed` after a successful projection or `finalized` when the site response
 is used. A response with separate projections from both sources uses `mixed`.
 Competition leaderboards return `X-6529-Leaderboard-Order: finalized`.
-Rank, page membership and the cursor follow the site's authorized query
-even when a completed score crosses another score. Clients should keep the
-returned order when paging. Winners, voter identities and settlement remain
-unchanged.
+The site still sets rank, row order and pagination, even when a completed
+score crosses another score. A linked entry can leave the displayed page
+before finality only when the same Decision at that root confirms its
+withdrawal. Its card leaves with it. A masked row and its matching card stay
+as the site returned them, without a network lookup. The remaining entries keep their ranks
+and the cursor advances by the original page size. If withdrawals empty a
+page, the API can follow up to two more authorized pages with the same
+filters. A gap, conflicting read or exhausted continuation budget restores
+the original site page. A refresh after rollback can show the entry again.
+Winners, voter identities and settlement remain unchanged.

@@ -542,7 +542,9 @@
               "Ref": "SourceRegion"
             },
             "ALLOWED_SERVICES": "seizeAPI,aggregatedActivityLoop,attachmentsOrchestrator,attachmentsProcessor,artCurationNftWatchLoop,claimsBuilder,claimsMediaArweaveUploader,customReplayLoop,dbDumpsDaily,dbMigrationsLoop,delegationsLoop,discoverEnsLoop,dropMediaSanitizer,dropVideoConversionInvokerLoop,ethPriceLoop,helpBotReplyLoop,helpBotDailyActivityCreditLoop,marketStatsMEMES,marketStatsLAB,marketStatsGRADIENT,marketStatsNEXTGEN,marketDepthStreamLoop,mediaResizerLoop,mintAnnouncementsLoop,nextgenContractLoop,nextgenMetadataLoop,nftHistoryLoop,nftLinkRefresherLoop,nftLinkMediaPreviewLoop,nftOwnersLoop,nftsLoop,overRatesRevocationLoop,ownersBalancesLoop,populateHistoricConsolidatedTdh,pushNotificationsHandler,rateEventProcessingLoop,refreshENS,rememesS3Loop,rememesRefreshMetadataLoop,rememesFileLoop,royaltiesLoop,s3Uploader,subscriptionsDaily,subscriptionCoverageReconciliationLoop,subscriptionsTopUpLoop,tdhHistoryLoop,tdhLoop,signedRecordLogCloser,signedRecordLogArchiver,teamLoop,memesTransactionsLoop,gradientsTransactionsLoop,memeLabTransactionsLoop,transactionsProcessingLoop,validatorRosterLoop,votingCreditReturnNotificationsLoop,waveDecisionExecutionLoop,waveLeaderboardSnapshotterLoop,waveDropMetricsRefreshLoop,waveScoreRefreshLoop,artworkDocumentationProcessor,dropForgeLaunchHandler,memesDistributionHandler,webSocketDeliveryLoop",
-            "EVENTS_PER_SERVICE_MINUTE": "120"
+            "EVENTS_PER_SERVICE_MINUTE": "120",
+            "LATENCY_ALERTS_PER_MINUTE": "10",
+            "LANE": "normal"
           }
         },
         "Policies": [
@@ -615,12 +617,38 @@
               "Ref": "SourceAccountId"
             }
           ],
-          "source": [
-            "6529.ops"
-          ],
-          "detail-type": [
-            "6529.ops.error.v1",
-            "6529.ops.loop-health.v1"
+          "$or": [
+            {
+              "source": [
+                "6529.ops"
+              ],
+              "detail-type": [
+                "6529.ops.error.v1",
+                "6529.ops.loop-health.v1"
+              ]
+            },
+            {
+              "source": [
+                "aws.cloudwatch"
+              ],
+              "region": [
+                {
+                  "Ref": "SourceRegion"
+                }
+              ],
+              "detail-type": [
+                "CloudWatch Alarm State Change"
+              ],
+              "detail": {
+                "alarmName": [
+                  {
+                    "prefix": {
+                      "Fn::Sub": "seize-monitoring-${Environment}-api-latency/"
+                    }
+                  }
+                ]
+              }
+            }
           ]
         },
         "Targets": [
@@ -992,7 +1020,9 @@
               "Ref": "SourceRegion"
             },
             "ALLOWED_SERVICES": "seizeAPI,aggregatedActivityLoop,attachmentsOrchestrator,attachmentsProcessor,artCurationNftWatchLoop,claimsBuilder,claimsMediaArweaveUploader,customReplayLoop,dbDumpsDaily,dbMigrationsLoop,delegationsLoop,discoverEnsLoop,dropMediaSanitizer,dropVideoConversionInvokerLoop,ethPriceLoop,helpBotReplyLoop,helpBotDailyActivityCreditLoop,marketStatsMEMES,marketStatsLAB,marketStatsGRADIENT,marketStatsNEXTGEN,marketDepthStreamLoop,mediaResizerLoop,mintAnnouncementsLoop,nextgenContractLoop,nextgenMetadataLoop,nftHistoryLoop,nftLinkRefresherLoop,nftLinkMediaPreviewLoop,nftOwnersLoop,nftsLoop,overRatesRevocationLoop,ownersBalancesLoop,populateHistoricConsolidatedTdh,pushNotificationsHandler,rateEventProcessingLoop,refreshENS,rememesS3Loop,rememesRefreshMetadataLoop,rememesFileLoop,royaltiesLoop,s3Uploader,subscriptionsDaily,subscriptionCoverageReconciliationLoop,subscriptionsTopUpLoop,tdhHistoryLoop,tdhLoop,signedRecordLogCloser,signedRecordLogArchiver,teamLoop,memesTransactionsLoop,gradientsTransactionsLoop,memeLabTransactionsLoop,transactionsProcessingLoop,validatorRosterLoop,votingCreditReturnNotificationsLoop,waveDecisionExecutionLoop,waveLeaderboardSnapshotterLoop,waveDropMetricsRefreshLoop,waveScoreRefreshLoop,artworkDocumentationProcessor,dropForgeLaunchHandler,memesDistributionHandler,webSocketDeliveryLoop",
-            "EVENTS_PER_SERVICE_MINUTE": "120"
+            "EVENTS_PER_SERVICE_MINUTE": "120",
+            "LATENCY_ALERTS_PER_MINUTE": "10",
+            "LANE": "critical"
           }
         },
         "Policies": [
@@ -1075,7 +1105,18 @@
           ],
           "detail-type": [
             "CloudWatch Alarm State Change"
-          ]
+          ],
+          "detail": {
+            "alarmName": [
+              {
+                "anything-but": {
+                  "prefix": {
+                    "Fn::Sub": "seize-monitoring-${Environment}-api-latency/"
+                  }
+                }
+              }
+            ]
+          }
         },
         "Targets": [
           {
