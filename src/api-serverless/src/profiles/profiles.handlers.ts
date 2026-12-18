@@ -1,5 +1,8 @@
 import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
 import { ApiCicStatementGroup } from '@/api/generated/models/ApiCicStatementGroup';
+import { ApiSetProfileWaveRequest } from '@/api/generated/models/ApiSetProfileWaveRequest';
+import { giveReadReplicaTimeToCatchUp } from '@/api/api-helpers';
+import { getAuthenticationContext } from '@/api/auth/auth';
 import type {
   GetProfileCicStatementRequest,
   GetProfileCicStatementResponse,
@@ -14,7 +17,11 @@ import type {
   GetProxiesGrantedRequest,
   GetProxiesGrantedResponse,
   GetProxiesReceivedRequest,
-  GetProxiesReceivedResponse
+  GetProxiesReceivedResponse,
+  ClearProfileWaveRequest,
+  ClearProfileWaveResponse,
+  SetProfileWaveRequest,
+  SetProfileWaveResponse
 } from '@/api/generated/routes/operations';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import {
@@ -141,6 +148,49 @@ export async function handleGetProfileWave(
     { timer }
   );
 }
+
+export async function handleSetProfileWave(
+  req: SetProfileWaveRequest
+): Promise<SetProfileWaveResponse> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const request = getValidatedByJoiOrThrow(
+    req.body,
+    ApiSetProfileWaveRequestSchema
+  );
+  const response = await profileWavesApiService.setProfileWave(
+    req.params.identity.toLowerCase(),
+    request,
+    { authenticationContext, timer }
+  );
+  await giveReadReplicaTimeToCatchUp();
+  return response;
+}
+
+export async function handleClearProfileWave(
+  req: ClearProfileWaveRequest
+): Promise<ClearProfileWaveResponse> {
+  const timer = Timer.getFromRequest(req);
+  const authenticationContext = await getAuthenticationContext(req, timer);
+  const response = await profileWavesApiService.clearProfileWave(
+    req.params.identity.toLowerCase(),
+    { authenticationContext, timer }
+  );
+  await giveReadReplicaTimeToCatchUp();
+  return response;
+}
+
+const ApiSetProfileWaveRequestSchema: Joi.ObjectSchema<ApiSetProfileWaveRequest> =
+  Joi.object({
+    expected_profile_wave_id: Joi.string().trim().min(1).max(100).allow(null),
+    expected_profile_curation_id: Joi.string()
+      .trim()
+      .min(1)
+      .max(50)
+      .allow(null),
+    wave_id: Joi.string().trim().required().min(1).max(100),
+    profile_curation_id: Joi.string().trim().min(1).max(50).allow(null)
+  });
 
 const ApiGetCollectedCardsRequestSchema: Joi.ObjectSchema<CollectedQuery> =
   Joi.object({
