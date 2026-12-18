@@ -2,6 +2,8 @@ import type { DataSource, QueryRunner } from 'typeorm';
 import { DISTRIBUTION_NORMALIZED_TABLE } from '@/constants';
 import { getDataSource } from '@/db';
 import { DISTRIBUTION_NORMALIZED_PHASES_INDEX } from '@/entities/IDistribution';
+import { Logger } from '@/logging';
+import { Time } from '@/time';
 
 export const DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE =
   'distribution-normalized-phases-index';
@@ -10,6 +12,7 @@ const TABLE = DISTRIBUTION_NORMALIZED_TABLE;
 const { name: INDEX, keyPart: KEY_PART } = DISTRIBUTION_NORMALIZED_PHASES_INDEX;
 const LABEL = 'Distribution normalized phases';
 const PHASE_KEY_LENGTH = 50;
+const logger = Logger.get('DISTRIBUTION_NORMALIZED_PHASES_INDEX');
 
 interface IndexKeyPart {
   expression: string | null;
@@ -30,20 +33,52 @@ function isExpectedKeyPart(expression: string | null): boolean {
  * store string arrays built from distribution.phase, a VARCHAR(50).
  */
 async function assertPhasesFitTheIndex(runner: QueryRunner): Promise<void> {
-  const [row]: { rows: number | string }[] = await runner.query(
-    `SELECT COUNT(*) AS \`rows\` FROM \`${TABLE}\` dn
-     WHERE dn.phases IS NOT NULL AND (
-       JSON_TYPE(dn.phases) <> 'ARRAY' OR EXISTS (
-         SELECT 1 FROM JSON_TABLE(dn.phases, '$[*]' COLUMNS (member JSON PATH '$')) m
-         WHERE JSON_TYPE(m.member) <> 'STRING'
-            OR CHAR_LENGTH(JSON_UNQUOTE(m.member)) > ?))`,
-    [PHASE_KEY_LENGTH]
-  );
-  const rows = Number(row.rows);
-  if (rows > 0)
-    throw new Error(
-      `${LABEL} index not built: ${rows} row(s) hold phases that are not an array of strings of at most ${PHASE_KEY_LENGTH} characters`
+  const startedAt = Time.currentMillis();
+  const [row]: { total: number | string; bad: number | string }[] =
+    await runner.query(
+      `SELECT COUNT(*) AS total, COALESCE(SUM(
+         dn.phases IS NOT NULL AND (
+           JSON_TYPE(dn.phases) <> 'ARRAY' OR EXISTS (
+             SELECT 1 FROM JSON_TABLE(dn.phases, '$[*]' COLUMNS (member JSON PATH '$')) m
+             WHERE JSON_TYPE(m.member) <> 'STRING'
+                OR CHAR_LENGTH(JSON_UNQUOTE(m.member)) > ?))), 0) AS bad
+       FROM \`${TABLE}\` dn`,
+      [PHASE_KEY_LENGTH]
     );
+  const rejected = Number(row.bad);
+  logger.info(
+    `[PRE-BUILD CHECK] rows=${Number(row.total)} rejected=${rejected} took_ms=${Time.currentMillis() - startedAt}`
+  );
+  if (rejected > 0)
+    throw new Error(
+      `${LABEL} index not built: ${rejected} row(s) hold phases that are not an array of strings of at most ${PHASE_KEY_LENGTH} characters`
+    );
+}
+
+/**
+ * For the log only: the table's secondary index bytes, read past the cached
+ * statistics. Its growth across the build is the new index's size.
+ */
+async function secondaryIndexBytes(runner: QueryRunner): Promise<number> {
+  const [setting]: { expiry: number | string }[] = await runner.query(
+    'SELECT @@SESSION.information_schema_stats_expiry AS expiry'
+  );
+  const expiry = Number(setting.expiry);
+  if (!Number.isInteger(expiry) || expiry < 0 || expiry > 31536000)
+    throw new Error('Invalid session statistics expiry');
+  await runner.query('SET SESSION information_schema_stats_expiry = 0');
+  try {
+    const [row]: { bytes: number | string }[] = await runner.query(
+      `SELECT index_length AS bytes FROM information_schema.tables
+       WHERE table_schema = DATABASE() AND table_name = ?`,
+      [TABLE]
+    );
+    return Number(row.bytes);
+  } finally {
+    await runner.query('SET SESSION information_schema_stats_expiry = ?', [
+      expiry
+    ]);
+  }
 }
 
 async function pendingChange(runner: QueryRunner): Promise<string | null> {
@@ -102,9 +137,26 @@ export async function applyDistributionNormalizedPhasesIndex(
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 31536000)
       throw new Error('Invalid session metadata lock timeout');
     priorLockWaitTimeout = timeout;
+    const bytesBefore = await secondaryIndexBytes(runner);
     await runner.query('SET SESSION lock_wait_timeout = 2');
-    await runner.query(
-      `ALTER TABLE \`${TABLE}\` ${change}, ALGORITHM=INPLACE, LOCK=SHARED`
+    const startedAt = Time.currentMillis();
+    logger.info(
+      `[ALTER START] at=${new Date(startedAt).toISOString()} change=${change}`
+    );
+    try {
+      await runner.query(
+        `ALTER TABLE \`${TABLE}\` ${change}, ALGORITHM=INPLACE, LOCK=SHARED`
+      );
+    } catch (e) {
+      logger.error(
+        `[ALTER FAILED] at=${new Date().toISOString()} took_ms=${Time.currentMillis() - startedAt}`
+      );
+      throw e;
+    }
+    const endedAt = Time.currentMillis();
+    const bytesAfter = await secondaryIndexBytes(runner);
+    logger.info(
+      `[ALTER END] at=${new Date(endedAt).toISOString()} took_ms=${endedAt - startedAt} secondary_index_bytes=${bytesBefore}->${bytesAfter} growth=${bytesAfter - bytesBefore}`
     );
     if ((await pendingChange(runner)) !== null)
       throw new Error(`${LABEL} index is not visible`);
