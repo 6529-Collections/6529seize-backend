@@ -1,4 +1,7 @@
-import { completedRatings } from '@/identity-chain-mirror/completed-ratings';
+import {
+  completedRatings,
+  completedNetworkRatings
+} from '@/identity-chain-mirror/completed-ratings';
 import { identityChainMirrorDb } from '@/identity-chain-mirror/identity-chain-mirror.db';
 import {
   RatingActivity,
@@ -59,6 +62,20 @@ async function activityDisplay(window: RatingActivity['window'] | undefined) {
     : 'finalized';
 }
 
+// Invalid or unresolved identity filters must never widen into public activity.
+function networkLoader(
+  request: ProfileActivityLogsSearchRequest,
+  params: ProfileLogSearchParams
+) {
+  return request.activityScope === undefined &&
+    request.profileId === undefined &&
+    request.targetId === undefined &&
+    request.logType?.length !== 0 &&
+    request.ratingMatter === params.rating_matter
+    ? completedNetworkRatings
+    : undefined;
+}
+
 export class ProfileActivityLogsApiService {
   constructor(
     private readonly profileActivityLogsDb: ProfileActivityLogsDb,
@@ -77,7 +94,8 @@ export class ProfileActivityLogsApiService {
         params.ratingActivity = await ratingActivityFor(
           params,
           false,
-          this.loadRatings
+          this.loadRatings,
+          networkLoader(request, params)
         );
       return {
         logs: await this.profileActivityLogsDb.searchLogs(params, ctx),

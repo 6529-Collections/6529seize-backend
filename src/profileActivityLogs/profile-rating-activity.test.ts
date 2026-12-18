@@ -65,6 +65,51 @@ describe('profile rating activity', () => {
       expect(load).not.toHaveBeenCalled();
     }
   );
+  it('uses one public ledger branch with the same filters and a single offset', async () => {
+    const network = jest.fn(async () => load('fixture'));
+    const scope = await ratingActivityFor(
+      {
+        ...request,
+        profile_id: undefined,
+        category: 'art',
+        rating_matter: RateMatter.REP
+      },
+      false,
+      load,
+      network
+    );
+    const merged = withRatingActivity(site, scope, 'DESC');
+    expect(merged.sql.match(/order by ev.height/g)).toHaveLength(1);
+    expect(merged.sql).not.toContain(':activityProfile');
+    expect(merged.sql).toContain("ev.origin='OPERATION'");
+    expect(merged.sql).toContain('ev.matter_category = :activityCategory');
+    expect(merged.params).toMatchObject({
+      activityCategory: 'art',
+      activityMatter: 'REP',
+      activityOffset: 5,
+      activityCandidates: 11
+    });
+  });
+  it('never treats NIC, restricted or non-identity requests as public', async () => {
+    const network = jest.fn();
+    const params = { ...request, profile_id: undefined };
+    for (const change of [
+      { group_id: 'group' },
+      { group_id: '' },
+      { type: [ProfileActivityLogType.DROP_VOTE_EDIT] },
+      { rating_matter: RateMatter.WAVE_REP },
+      { profile_id: '-' }
+    ]) {
+      expect(
+        await ratingActivityFor({ ...params, ...change }, false, load, network)
+      ).toBeUndefined();
+    }
+    expect(
+      await ratingActivityFor(params, true, load, network)
+    ).toBeUndefined();
+    expect(network).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
   it('stays on the site log without an active mirror', async () => {
     expect(
       await ratingActivityFor(request, false, async () => null)

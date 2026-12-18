@@ -42,7 +42,8 @@ async function getBaseSearchRequest(
   const includeProfileIdToIncoming =
     queryParams.include_incoming?.toLowerCase() === 'true';
   const ratingMatter = queryParams.rating_matter;
-  let profileId = undefined;
+  // Preserve an explicit empty filter so it cannot opt in to network-wide ratings.
+  let profileId = profile;
   if (profile) {
     const profileTimer = `${getBaseSearchRequest.name}->resolveProfileId`;
     timer.start(profileTimer);
