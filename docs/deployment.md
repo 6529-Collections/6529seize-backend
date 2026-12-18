@@ -423,6 +423,50 @@ production, wait for the schema change to reach the read replica. After the
 a few milliseconds of SQL time on the lookup. Retain the additive indexes
 during an API rollback.
 
+### Whole-wave activity logs
+
+Deploy `api`, then `dbMigrationsLoop` with
+`db_schema_scope=profile-activity-log-wave-index`, in staging and then in
+production. The scope only ensures `idx_pal_wave_type_created_at` on
+`profile_activity_logs` in the order `(additional_data_2, type, created_at)`,
+through the online index helper: `ALGORITHM=INPLACE, LOCK=NONE`, a two-second
+metadata-lock wait, a full definition check, and in-place adoption of a
+matching invisible index. It skips synchronization, migrations and
+maintenance, and reports one change for creation or visibility restoration
+and zero on repeat.
+
+A `full` run never builds this index. The table is large (9.65 million rows
+in production in November 2026) and the profile and wave activity reads use
+it all day, so the build runs on its own, at the table's quietest hour. Read
+[DDL on a table the readers scan](#ddl-on-a-table-the-readers-scan) first, and
+time the build on staging before production. The Lambda stops after 900
+seconds; if the invocation fails or times out, check whether the index exists
+and rerun the scope.
+
+`GET /waves/{id}/logs` without `drop_id` uses the index when the request asks
+for any type besides `DROP_VOTE_EDIT`. The `api` works with or without the
+index: it looks for the visible index on the database serving API reads at
+most once a minute, remembers it once found, and logs
+`wave_log_index_in_use` once per process. Until then it reads and sorts all of
+the wave's activity under a five-second budget, as before.
+
+Verify on the writer and on the API read replica after it catches up.
+
+```sql
+SHOW INDEX FROM profile_activity_logs
+WHERE Key_name = 'idx_pal_wave_type_created_at';
+```
+
+Expect three visible, ascending, non-unique BTREE entries in the column order
+above, with no prefix lengths. Then read a large wave's logs without
+`log_types` and check the request record: `SqlMs` should be near that of a
+read with `log_types=DROP_VOTE_EDIT`.
+
+Keep this additive index during an API rollback. An `api` that has found the
+index names it in `FORCE INDEX`. If the index is hidden or dropped under it,
+the first read gets MySQL's missing-key error, answers with the scanned read,
+and looks for the index again after a minute.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.
