@@ -1,19 +1,35 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import {
-  buildOpenApiValidation,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import {
+  generateOpenApiValidationFiles,
+  VALIDATORS_DIRECTORY,
   type ValidatedOperationSource
 } from '../../generate-openapi-validators';
+import { openApiOperationContracts } from '@/api/generated/routes/openapi-operation-contracts';
 import type {
+  OpenApiOperationContract,
   OpenApiOperationValidators,
+  OpenApiValidatorKind,
   OpenApiValidatorSet
 } from '@/api/openapi-validation/openapi-validation.types';
+import {
+  expectedValidators,
+  openOpenApiValidators
+} from '@/api/openapi-validation/openapi-validator-files';
 
 // For tests only. The API loads its validators from
 // `generated/routes/openapi-validators`, which is build output: gitignored,
 // and not generated in the CI test job. Route tests that check request or
-// response drift through the generated router build the same validators in
-// memory from the real openapi.yaml instead:
+// response drift through the generated router build the named operations'
+// validators from the real openapi.yaml instead, and load them with the
+// API's own loader:
 //
 //   jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
 //     ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
@@ -35,28 +51,12 @@ type Spec = {
 };
 
 const METHODS = new Set(['get', 'put', 'post', 'delete', 'patch']);
+const KINDS: ReadonlyArray<OpenApiValidatorKind> = ['request', 'response'];
 
-/** Evaluates a generated validator module; `./runtime` is its only require. */
-function evaluateModule(code: string, runtime?: unknown): unknown {
-  const module = { exports: {} };
-  new Function('module', 'exports', 'require', code)(
-    module,
-    module.exports,
-    (id: string) => {
-      if (id !== './runtime') throw new Error(`unexpected require ${id}`);
-      return runtime;
-    }
-  );
-  return module.exports;
-}
-
-/** The named operations' validators, as the route generator builds them. */
-export function specValidatorSet(
+function operationSources(
+  spec: Spec,
   operationIds: ReadonlyArray<string>
-): OpenApiValidatorSet {
-  const spec = yaml.load(
-    readFileSync(resolve(__dirname, '../../openapi.yaml'), 'utf8')
-  ) as Spec;
+): ValidatedOperationSource[] {
   const sources: ValidatedOperationSource[] = [];
   for (const [openApiPath, item] of Object.entries(spec.paths)) {
     for (const [method, operation] of Object.entries(item)) {
@@ -74,26 +74,62 @@ export function specValidatorSet(
       });
     }
   }
+  return sources;
+}
+
+/**
+ * The named operations' validators, built as `generate` builds them and
+ * loaded through `openOpenApiValidators`, which checks them against the
+ * generated contracts. Every module is loaded before the temporary
+ * directory is removed.
+ */
+export function specValidatorSet(
+  operationIds: ReadonlyArray<string>
+): OpenApiValidatorSet {
+  const spec = yaml.load(
+    readFileSync(resolve(__dirname, '../../openapi.yaml'), 'utf8')
+  ) as Spec;
+  const sources = operationSources(spec, operationIds);
+  const known = new Set(Object.keys(openApiOperationContracts));
   const missing = operationIds.filter(
-    (id) => !sources.some((source) => source.operationId === id)
+    (id) =>
+      !sources.some((source) => source.operationId === id) || !known.has(id)
   );
   if (missing.length) {
-    throw new Error(
-      `No such operations in openapi.yaml: ${missing.join(', ')}`
-    );
+    throw new Error(`Unknown operations: ${missing.join(', ')}`);
   }
-  const build = buildOpenApiValidation(spec as never, sources);
-  const runtime = evaluateModule(build.runtimeCode);
-  const listed = Object.values(build.manifest.operations);
-  return {
-    requestValidators: listed.reduce((n, op) => n + op.request.length, 0),
-    responseValidators: listed.reduce((n, op) => n + op.response.length, 0),
-    load(kind, operationId) {
-      const code = build.modules[operationId]?.[kind];
-      if (!code) {
-        throw new Error(`OpenAPI validators: no ${kind} module`);
-      }
-      return evaluateModule(code, runtime) as OpenApiOperationValidators;
+  const contracts: Record<string, OpenApiOperationContract> = {};
+  for (const id of operationIds) contracts[id] = openApiOperationContracts[id];
+
+  const directory = mkdtempSync(join(tmpdir(), 'openapi-validators-test-'));
+  try {
+    const prefix = `${VALIDATORS_DIRECTORY}/`;
+    for (const file of generateOpenApiValidationFiles(spec as never, sources)) {
+      if (!file.relativePath.startsWith(prefix)) continue;
+      const target = join(directory, file.relativePath.slice(prefix.length));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, file.content, 'utf8');
     }
-  };
+    const set = openOpenApiValidators(directory, contracts);
+    const loaded = new Map<string, OpenApiOperationValidators>();
+    for (const id of operationIds) {
+      const names = expectedValidators(contracts[id]);
+      for (const kind of KINDS) {
+        if (names[kind].length) loaded.set(`${kind}:${id}`, set.load(kind, id));
+      }
+    }
+    return {
+      requestValidators: set.requestValidators,
+      responseValidators: set.responseValidators,
+      load(kind, operationId) {
+        const validators = loaded.get(`${kind}:${operationId}`);
+        if (!validators) {
+          throw new Error(`OpenAPI validators: no ${kind} module`);
+        }
+        return validators;
+      }
+    };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
