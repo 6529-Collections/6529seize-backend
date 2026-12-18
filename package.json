@@ -95,6 +95,7 @@
     "reflect-metadata": "^0.1.13",
     "rimraf": "^3.0.2",
     "serverless": "^3.40.0",
+    "serverless-esbuild": "^1.60.2",
     "serverless-offline": "^13.9.0",
     "simple-git": "file:vendor/serverless-simple-git",
     "simple-git-v4": "npm:simple-git@4.3.0",
