@@ -96,16 +96,6 @@
   },
   {
     "method": "POST",
-    "path": "/cms/sites",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/cms/sites/:site_id/published-packages",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
     "path": "/content-moderation/drops/:drop_id/decision",
     "reason": "never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx"
   },
@@ -116,22 +106,12 @@
   },
   {
     "method": "POST",
-    "path": "/distributions/:contract/:id/artist-airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
     "path": "/distributions/:contract/:id/github-upload",
     "reason": "legacy, migrate"
   },
   {
     "method": "POST",
     "path": "/distributions/:contract/:id/normalize",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/distributions/:contract/:id/team-airdrops",
     "reason": "legacy, migrate"
   },
   {
@@ -203,16 +183,6 @@
     "method": "POST",
     "path": "/profiles/pfp/ipfs",
     "reason": "never succeeds: 423 since identities moved to the 6529 Network"
-  },
-  {
-    "method": "POST",
-    "path": "/rememes/add",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/rememes/validate",
-    "reason": "legacy, migrate"
   },
   {
     "method": "POST",
