@@ -432,9 +432,10 @@ changes: `GET /api/distributions` keeps its SQL, and MySQL answers
 creates `idx_distribution_normalized_phases`, a multi-valued index on
 `CAST(phases AS CHAR(50) ARRAY)`, with a two-second metadata-lock wait, a
 definition check, and in-place adoption of a matching invisible index. It skips
-unrelated synchronization, migrations and maintenance. Full manual schema
-synchronization also ensures the index, but run this scope first in every
-environment, at a quiet hour, so the build happens when you choose.
+unrelated synchronization, migrations and maintenance. Only this scope builds
+the index: the default `full` run leaves it out, because the build blocks
+writes, so it happens only at an hour you choose. Until the scope has run in an
+environment, its phase filters give the same answers without the index.
 
 MySQL cannot build a functional index with `LOCK=NONE`, so the build runs with
 `ALGORITHM=INPLACE, LOCK=SHARED`: reads go on, and writes to

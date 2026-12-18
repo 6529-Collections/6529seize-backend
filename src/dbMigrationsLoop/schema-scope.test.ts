@@ -745,7 +745,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
           .invocationCallOrder[0]
       );
       expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
-      expect(applyDistributionNormalizedPhasesIndex).toHaveBeenCalledTimes(1);
+      expect(applyDistributionNormalizedPhasesIndex).not.toHaveBeenCalled();
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
       ).toHaveBeenCalledTimes(1);

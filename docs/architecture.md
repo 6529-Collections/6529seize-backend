@@ -3006,9 +3006,9 @@ the phase matches few rows; without it, a phase filter with no card filter
 reads every row of the contract twice (count, then page). TypeORM cannot
 declare a functional index, so `DistributionNormalized` declares it by name
 with `synchronize: false` and `dbMigrationsLoop` installs it through its
-`distribution-normalized-phases-index` scope (and full manual
-synchronization). The build needs `LOCK=SHARED`, so writes to the table wait
-for it.
+`distribution-normalized-phases-index` scope only. The build needs
+`LOCK=SHARED`, so writes to the table wait for it, and the default `full` run
+leaves it out.
 
 The core architectural choice is that MySQL is both the system of record and the internal integration layer. This keeps the system understandable, but it makes table contracts, migrations, backfills, indexes, and worker idempotency especially important.
 

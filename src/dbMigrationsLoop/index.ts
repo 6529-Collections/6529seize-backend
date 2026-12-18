@@ -644,7 +644,8 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyProfileRatingRaterIndex();
         await applyCompetitionOutboxCreatedEntryIndex();
         await applyTransactionsAddressDateIndexes();
-        await applyDistributionNormalizedPhasesIndex();
+        // Not idx_distribution_normalized_phases: its build blocks writes
+        // (LOCK=SHARED), so it runs only through its own scope, when chosen.
       }
       if (scope === 'full') {
         // After the schema sync adds the column. Scheduled runs pick up
