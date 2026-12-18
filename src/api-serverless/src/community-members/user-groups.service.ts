@@ -265,6 +265,31 @@ const DEFAULT_BENEFICIARY_GRANT_MATCH_MODE =
   GroupBeneficiaryGrantMatchMode.ANY_TOKEN;
 const DEFAULT_NFT_OWNERSHIP_MATCH_MODE = GroupNftOwnershipMatchMode.ALL_TOKENS;
 
+function savedTdhStrategy(
+  group: UserGroupEntity,
+  purpose: 'response' | 'export'
+) {
+  const strategy = enums.resolveOrThrow(
+    ApiGroupTdhInclusionStrategy,
+    group.tdh_inclusion_strategy
+  );
+  // An unused selector is not a saved threshold. Zero is a real bound.
+  if (
+    purpose === 'response' &&
+    group.tdh_min === null &&
+    group.tdh_max === null &&
+    group.is_beneficiary_of_grant_id === null &&
+    (group.is_beneficiary_of_grant_match_mode ??
+      DEFAULT_BENEFICIARY_GRANT_MATCH_MODE) ===
+      DEFAULT_BENEFICIARY_GRANT_MATCH_MODE &&
+    (strategy === ApiGroupTdhInclusionStrategy.Both ||
+      strategy === ApiGroupTdhInclusionStrategy.Xtdh)
+  ) {
+    return ApiGroupTdhInclusionStrategy.Tdh;
+  }
+  return strategy;
+}
+
 async function resolveEligibilityReads<T extends readonly unknown[]>(reads: {
   readonly [K in keyof T]: () => Promise<T[K]> | T[K];
 }): Promise<T> {
@@ -2127,7 +2152,8 @@ export class UserGroupsService {
       );
       if (entity) entities.push(entity);
     }
-    return entities.length ? this.mapForApi(entities, ctx) : [];
+    // Export checkpoints must retain the original saved definition.
+    return entities.length ? this.mapForApi(entities, ctx, 'export') : [];
   }
 
   /**
@@ -3163,7 +3189,8 @@ export class UserGroupsService {
 
   private async mapForApi(
     groups: UserGroupEntity[],
-    ctx: RequestContext
+    ctx: RequestContext,
+    purpose: 'response' | 'export' = 'response'
   ): Promise<ApiGroupFull[]> {
     ctx.timer?.start('userGroupsService->mapForApi');
     const [displayNames, chainIds] = await Promise.all([
@@ -3256,10 +3283,7 @@ export class UserGroupsService {
         tdh: {
           min: it.tdh_min,
           max: it.tdh_max,
-          inclusion_strategy: enums.resolveOrThrow(
-            ApiGroupTdhInclusionStrategy,
-            it.tdh_inclusion_strategy
-          )
+          inclusion_strategy: savedTdhStrategy(it, purpose)
         },
         owns_nfts: [
           it.owns_meme
