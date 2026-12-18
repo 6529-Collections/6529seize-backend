@@ -33,7 +33,7 @@ import {
 } from './collect-plans.service';
 
 type Plan = Awaited<ReturnType<typeof readCollectPlan>>;
-const idSchema = z.string().uuid();
+const idSchema = z.guid();
 function acquisitionPlanDto(plan: Plan['result']): ApiCollectAcquisitionPlan {
   return {
     ...plan,
