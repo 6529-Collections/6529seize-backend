@@ -421,42 +421,7 @@
   },
   {
     "method": "GET",
-    "path": "/subscriptions/consolidation/:consolidation_key/airdrop-address",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/consolidation/details/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/consolidation/logs/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/consolidation/redeemed/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/consolidation/top-up/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/subscriptions/consolidation/upcoming-memes/:consolidation_key",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
     "path": "/tdh/consolidated_metrics",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/waves/:id",
     "reason": "legacy, migrate"
   },
   {

@@ -20,8 +20,13 @@ jest.mock('@/api/request-cache', () => ({
   }
 }));
 jest.mock('@/api/subscriptions/api.subscriptions.db', () => ({
+  fetchDetailsForConsolidationKey: jest.fn(),
   fetchFinalSubscription: jest.fn(),
   fetchFinalSubscriptionsByPhase: jest.fn(),
+  fetchLogsForConsolidationKey: jest.fn(),
+  fetchRedeemedSubscriptionsForConsolidationKey: jest.fn(),
+  fetchTopUpsForConsolidationKey: jest.fn(),
+  fetchUpcomingMemeSubscriptions: jest.fn(),
   fetchUpcomingMemeSubscriptionStatusForConsolidationKey: jest.fn(),
   fetchMemeSubscriptionCount: jest.fn(),
   fetchPastMemeSubscriptionCounts: jest.fn(),
@@ -29,16 +34,38 @@ jest.mock('@/api/subscriptions/api.subscriptions.db', () => ({
   fetchSubscriptionUploads: jest.fn(),
   fetchUpcomingMemeSubscriptionCounts: jest.fn()
 }));
+jest.mock('@/db-api', () => ({
+  ...jest.requireActual('@/db-api'),
+  fetchEns: jest.fn()
+}));
+jest.mock('@/delegationsLoop/db.delegations', () => ({
+  ...jest.requireActual('@/delegationsLoop/db.delegations'),
+  fetchAirdropAddressForConsolidationKey: jest.fn()
+}));
+jest.mock('@/subscriptions-identity/identity/subscription-tables', () => ({
+  ...jest.requireActual(
+    '@/subscriptions-identity/identity/subscription-tables'
+  ),
+  subscriptionReadScope: jest.fn()
+}));
 
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
+import { fetchEns } from '@/db-api';
+import { fetchAirdropAddressForConsolidationKey } from '@/delegationsLoop/db.delegations';
+import { subscriptionReadScope } from '@/subscriptions-identity/identity/subscription-tables';
 import {
+  fetchDetailsForConsolidationKey,
   fetchFinalSubscription,
   fetchFinalSubscriptionsByPhase,
+  fetchLogsForConsolidationKey,
   fetchMemeSubscriptionCount,
   fetchPastMemeSubscriptionCounts,
   fetchRedeemedMemeSubscriptionCountsDownload,
+  fetchRedeemedSubscriptionsForConsolidationKey,
   fetchSubscriptionUploads,
+  fetchTopUpsForConsolidationKey,
   fetchUpcomingMemeSubscriptionCounts,
+  fetchUpcomingMemeSubscriptions,
   fetchUpcomingMemeSubscriptionStatusForConsolidationKey
 } from '@/api/subscriptions/api.subscriptions.db';
 import { BadRequestException } from '@/exceptions';
@@ -329,6 +356,186 @@ describe('subscription reads on the generated router', () => {
 
       expect(answer).toMatchObject({ status: 400, text: 'Invalid token ID' });
       expect(fetchFinalSubscription).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('consolidation reads moved in wave 4 PR 3', () => {
+    const KEY = '0xabc-0xdef';
+    const TEXT = 'text/html; charset=utf-8';
+
+    it('reads details for a lowercased key, cached', async () => {
+      const details = {
+        consolidation_key: KEY,
+        last_update: 0,
+        balance: 0.5,
+        automatic: true,
+        subscribe_all_editions: false,
+        subscription_eligibility_count: 1
+      };
+      jest
+        .mocked(fetchDetailsForConsolidationKey)
+        .mockResolvedValue(details as never);
+
+      const answer = await get(
+        '/subscriptions/consolidation/details/0xABC-0xDEF'
+      );
+
+      expect(answer.status).toBe(200);
+      expect(answer.text).toBe(JSON.stringify(details));
+      expect(answer.headers.get('x-test-request-cache')).toBe('yes');
+      expect(fetchDetailsForConsolidationKey).toHaveBeenCalledWith(KEY);
+    });
+
+    it.each([
+      ['details', fetchDetailsForConsolidationKey],
+      ['top-up', fetchTopUpsForConsolidationKey],
+      ['logs', fetchLogsForConsolidationKey],
+      ['redeemed', fetchRedeemedSubscriptionsForConsolidationKey]
+    ])(
+      'answers %s with plain text Not found when nothing comes back',
+      async (read, fetcher) => {
+        jest.mocked(fetcher).mockResolvedValue(null as never);
+
+        const answer = await get(`/subscriptions/consolidation/${read}/${KEY}`);
+
+        expect(answer).toMatchObject({ status: 404, text: 'Not found' });
+        expect(answer.headers.get('content-type')).toBe(TEXT);
+      }
+    );
+
+    it.each([
+      ['top-up', fetchTopUpsForConsolidationKey, 'yes'],
+      ['logs', fetchLogsForConsolidationKey, null],
+      ['redeemed', fetchRedeemedSubscriptionsForConsolidationKey, null]
+    ])('pages %s with the request values', async (read, fetcher, cached) => {
+      jest.mocked(fetcher).mockResolvedValue(page as never);
+
+      const answer = await get(
+        `/subscriptions/consolidation/${read}/0xABC-0xDEF?page_size=5&page=2`
+      );
+
+      expect(answer.status).toBe(200);
+      expect(answer.text).toBe(JSON.stringify(page));
+      expect(answer.headers.get('x-test-request-cache')).toBe(cached);
+      expect(fetcher).toHaveBeenCalledWith(KEY, 5, 2);
+    });
+
+    it.each([
+      ['top-up', fetchTopUpsForConsolidationKey],
+      ['logs', fetchLogsForConsolidationKey],
+      ['redeemed', fetchRedeemedSubscriptionsForConsolidationKey]
+    ])(
+      'pages %s from the defaults on values it cannot read',
+      async (read, fetcher) => {
+        jest.mocked(fetcher).mockResolvedValue(page as never);
+
+        const answer = await get(
+          `/subscriptions/consolidation/${read}/${KEY}?page_size=abc&page=0`
+        );
+
+        expect(answer.status).toBe(200);
+        expect(fetcher).toHaveBeenCalledWith(KEY, 20, 1);
+      }
+    );
+
+    it.each([
+      ['', 3],
+      ['?card_count=abc', 3],
+      ['?card_count=5', 5]
+    ])(
+      'reads upcoming memes for a lowercased key%s, cached',
+      async (query, cardCount) => {
+        const upcoming = [
+          { contract: '0x33', token_id: 401, subscribed: true }
+        ];
+        jest
+          .mocked(fetchUpcomingMemeSubscriptions)
+          .mockResolvedValue(upcoming as never);
+
+        const answer = await get(
+          `/subscriptions/consolidation/upcoming-memes/0xABC-0xDEF${query}`
+        );
+
+        expect(answer.status).toBe(200);
+        expect(answer.text).toBe(JSON.stringify(upcoming));
+        expect(answer.headers.get('content-type')).toBe(
+          'application/json; charset=utf-8'
+        );
+        expect(answer.headers.get('x-test-request-cache')).toBe('yes');
+        expect(fetchUpcomingMemeSubscriptions).toHaveBeenCalledWith(
+          KEY,
+          cardCount
+        );
+      }
+    );
+
+    it('reads the airdrop address through the identity scope, uncached', async () => {
+      jest
+        .mocked(subscriptionReadScope)
+        .mockResolvedValue({ consolidationKey: 'scope-key' } as never);
+      jest.mocked(fetchAirdropAddressForConsolidationKey).mockResolvedValue({
+        tdh_wallet: '0x1',
+        airdrop_address: '0x2'
+      } as never);
+      jest
+        .mocked(fetchEns)
+        .mockResolvedValueOnce([{ display: 'one.eth' }] as never)
+        .mockResolvedValueOnce([] as never);
+
+      const answer = await get(
+        '/subscriptions/consolidation/0xABC-0xDEF/airdrop-address'
+      );
+
+      expect(answer.status).toBe(200);
+      expect(answer.text).toBe(
+        '{"tdh_wallet":{"address":"0x1","ens":"one.eth"},' +
+          '"airdrop_address":{"address":"0x2","ens":""}}'
+      );
+      expect(answer.headers.get('x-test-request-cache')).toBeNull();
+      expect(subscriptionReadScope).toHaveBeenCalledWith(KEY);
+      expect(fetchAirdropAddressForConsolidationKey).toHaveBeenCalledWith(
+        'scope-key'
+      );
+      expect(fetchEns).toHaveBeenNthCalledWith(1, '0x1');
+      expect(fetchEns).toHaveBeenNthCalledWith(2, '0x2');
+    });
+
+    describe('route order on the shared paths', () => {
+      beforeEach(() => {
+        jest
+          .mocked(subscriptionReadScope)
+          .mockResolvedValue({ consolidationKey: 'k' } as never);
+        jest.mocked(fetchAirdropAddressForConsolidationKey).mockResolvedValue({
+          tdh_wallet: '0x1',
+          airdrop_address: '0x2'
+        } as never);
+        jest.mocked(fetchEns).mockResolvedValue([] as never);
+      });
+
+      it('gives coverage/airdrop-address to the airdrop read', async () => {
+        const answer = await get(
+          '/subscriptions/consolidation/coverage/airdrop-address'
+        );
+
+        expect(answer.status).toBe(200);
+        expect(subscriptionReadScope).toHaveBeenCalledWith('coverage');
+      });
+
+      it('gives details/airdrop-address to the details read', async () => {
+        jest
+          .mocked(fetchDetailsForConsolidationKey)
+          .mockResolvedValue({ consolidation_key: 'airdrop-address' } as never);
+
+        const answer = await get(
+          '/subscriptions/consolidation/details/airdrop-address'
+        );
+
+        expect(answer.status).toBe(200);
+        expect(fetchDetailsForConsolidationKey).toHaveBeenCalledWith(
+          'airdrop-address'
+        );
+        expect(subscriptionReadScope).not.toHaveBeenCalled();
+      });
     });
   });
 });
