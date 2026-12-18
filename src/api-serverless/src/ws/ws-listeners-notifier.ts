@@ -153,6 +153,12 @@ interface AsyncFanoutSplit {
   readonly deferred: WaveRecipient[];
 }
 
+/**
+ * The worker checks between batches of this many sends that its chunk is
+ * still current: about every sixth of a second at the usual send rate.
+ */
+const QUEUED_SEND_BATCH_SIZE = 50;
+
 function fanoutFrameKey(frames: DropFrames): FanoutFrameKey {
   return {
     dropId: frames.audienceDrop.id,
@@ -1251,7 +1257,8 @@ export class WsListenersNotifier {
    * sending it again would repeat frames to recipients that already have
    * them. A chunk is also skipped when a newer frame of the same kind went
    * out for the drop, the drop was deleted, or the job is older than the
-   * queue keeps a message.
+   * queue keeps a message. The first two are checked on arrival, again
+   * after the payload inputs are read, and between batches of sends.
    */
   async deliverQueuedDropFrames(job: DropFramesJob): Promise<void> {
     const startedAt = Date.now();
@@ -1289,7 +1296,7 @@ export class WsListenersNotifier {
     }
   }
 
-  /** Returns why the chunk was not sent, or null when it was. */
+  /** Returns why the chunk was not sent in full, or null when it was. */
   private async sendQueuedChunk(
     job: DropFramesJob,
     frames: DropFrames,
@@ -1297,34 +1304,67 @@ export class WsListenersNotifier {
   ): Promise<string | null> {
     // Jobs queued before the ledger existed carry no id and are just sent.
     const fanoutId = job.fanout_id;
-    if (fanoutId !== undefined) {
-      const stale = await this.fanoutLedger.staleReason(
-        fanoutFrameKey(frames),
-        fanoutId
-      );
-      if (stale) return stale;
-    }
+    const staleReason = async () =>
+      fanoutId === undefined
+        ? null
+        : this.fanoutLedger.staleReason(fanoutFrameKey(frames), fanoutId);
+    const staleOnArrival = await staleReason();
+    if (staleOnArrival) return staleOnArrival;
     const sends = await this.prepareDropFrames(
       frames,
       job.recipients.map(queuedToRecipient),
       measurement,
       {}
     );
+    // Reading the inputs took a while: a newer frame may have gone out, or
+    // the drop may have been deleted, since the first check.
+    const staleAfterPrepare = await staleReason();
+    if (staleAfterPrepare) return staleAfterPrepare;
     if (
       fanoutId !== undefined &&
       !(await this.fanoutLedger.claim(fanoutId, job.chunk))
     ) {
       return 'duplicate';
     }
-    try {
-      await this.sendToAll(sends, job.server_received_at, measurement);
-    } catch (error) {
-      logDropNotificationFailure(
-        this.logger,
-        `${job.update_type} queued chunk ${job.chunk}`,
-        job.drop,
-        error
-      );
+    return this.sendQueuedInBatches(job, sends, measurement, staleReason);
+  }
+
+  /**
+   * Sends a claimed chunk a batch at a time and checks between batches that
+   * it is still current, so a chunk that is replaced, or whose drop is
+   * deleted, while it is being sent stops there. Returns why it stopped, or
+   * null when everything was sent. A failed batch is logged and does not
+   * stop the later ones.
+   */
+  private async sendQueuedInBatches(
+    job: DropFramesJob,
+    sends: readonly FanoutSend[],
+    measurement: FanoutMeasurement,
+    staleReason: () => Promise<string | null>
+  ): Promise<string | null> {
+    for (
+      let offset = 0;
+      offset < sends.length;
+      offset += QUEUED_SEND_BATCH_SIZE
+    ) {
+      if (offset > 0) {
+        const stale = await staleReason();
+        if (stale) return stale;
+      }
+      try {
+        await this.sendToAll(
+          sends.slice(offset, offset + QUEUED_SEND_BATCH_SIZE),
+          job.server_received_at,
+          measurement
+        );
+      } catch (error) {
+        logDropNotificationFailure(
+          this.logger,
+          `${job.update_type} queued chunk ${job.chunk}`,
+          job.drop,
+          error
+        );
+      }
     }
     return null;
   }

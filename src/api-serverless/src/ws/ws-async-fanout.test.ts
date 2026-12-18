@@ -745,6 +745,94 @@ describe('two-phase websocket fan-out', () => {
       expect(worker.appWebSockets.send).toHaveBeenCalledTimes(1);
     });
 
+    it('does not send a chunk that is replaced while its payload inputs are read', async () => {
+      process.env.AWS_LAMBDA_FUNCTION_NAME = 'waveFanoutWorker';
+      const stdout = jest
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
+      const worker = harness({ online: [] });
+      worker.ledger.staleReason
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce('superseded');
+
+      await worker.notifier.deliverQueuedDropFrames(queuedJob());
+
+      expect(worker.viewerContexts).toHaveBeenCalledTimes(1);
+      expect(worker.ledger.staleReason).toHaveBeenCalledTimes(2);
+      expect(worker.ledger.claim).not.toHaveBeenCalled();
+      expect(worker.appWebSockets.send).not.toHaveBeenCalled();
+      const record = stdout.mock.calls
+        .map(([line]) => JSON.parse(String(line)))
+        .find((line) => line.event === 'WAVE_FANOUT');
+      expect(record).toMatchObject({ skipped: 'superseded', fanout_sent: 0 });
+    });
+
+    describe('with a chunk of several send batches', () => {
+      const manyRecipients = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          c: `c-${index}`,
+          p: `p-${index}`,
+          e: JWT_EXPIRY
+        }));
+
+      it('checks between batches and sends everything while the chunk is current', async () => {
+        const worker = harness({ online: [] });
+
+        await worker.notifier.deliverQueuedDropFrames(
+          queuedJob({ recipients: manyRecipients(120) })
+        );
+
+        // On arrival, after the inputs were read, and before batches 2 and 3.
+        expect(worker.ledger.staleReason).toHaveBeenCalledTimes(4);
+        expect(worker.ledger.claim).toHaveBeenCalledTimes(1);
+        expect(new Set(worker.sentTo()).size).toBe(120);
+      });
+
+      it.each(['superseded', 'deleted'] as const)(
+        'stops at the next batch once the chunk is %s',
+        async (reason) => {
+          process.env.AWS_LAMBDA_FUNCTION_NAME = 'waveFanoutWorker';
+          const stdout = jest
+            .spyOn(process.stdout, 'write')
+            .mockImplementation(() => true);
+          const worker = harness({ online: [] });
+          worker.ledger.staleReason
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(reason);
+
+          await worker.notifier.deliverQueuedDropFrames(
+            queuedJob({ recipients: manyRecipients(160) })
+          );
+
+          expect(worker.appWebSockets.send).toHaveBeenCalledTimes(100);
+          const record = stdout.mock.calls
+            .map(([line]) => JSON.parse(String(line)))
+            .find((line) => line.event === 'WAVE_FANOUT');
+          expect(record).toMatchObject({ skipped: reason, fanout_sent: 100 });
+        }
+      );
+
+      it('goes on to the later batches after a batch with failed sends', async () => {
+        const worker = harness({ online: [] });
+        worker.appWebSockets.send.mockRejectedValueOnce(
+          new Error('socket error')
+        );
+        const error = jest.fn();
+        (worker.notifier as any).logger = { error, warn: jest.fn() };
+
+        await expect(
+          worker.notifier.deliverQueuedDropFrames(
+            queuedJob({ recipients: manyRecipients(120) })
+          )
+        ).resolves.toBeUndefined();
+
+        expect(worker.appWebSockets.send).toHaveBeenCalledTimes(120);
+        expect(error).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('sends a job queued without a fan-out id as before', async () => {
       const worker = harness({ online: [] });
       worker.ledger.staleReason.mockResolvedValue('superseded');

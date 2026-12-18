@@ -50,11 +50,6 @@ export type WaveFanoutJob = DropFramesJob;
 export const WAVE_FANOUT_MAX_MESSAGE_BYTES = 240 * 1024;
 
 /**
- * Splits recipients into jobs of at most `chunkSize`. A chunk whose body is
- * still too large for SQS is halved until it fits; a drop that cannot fit even
- * with one recipient is returned in `unqueueable` for inline delivery.
- */
-/**
  * The queue keeps a message for an hour (`MessageRetentionPeriod` in the
  * worker's serverless.yaml). An older job can only come from a dead-letter
  * redrive. The fan-out record has forgotten it by then, so the worker does
@@ -62,6 +57,11 @@ export const WAVE_FANOUT_MAX_MESSAGE_BYTES = 240 * 1024;
  */
 export const WAVE_FANOUT_JOB_MAX_AGE_MS = 60 * 60 * 1000;
 
+/**
+ * Splits recipients into jobs of at most `chunkSize`. A chunk whose body is
+ * still too large for SQS is halved until it fits; a drop that cannot fit even
+ * with one recipient is returned in `unqueueable` for inline delivery.
+ */
 export function buildDropFramesJobs(
   base: Omit<DropFramesJob, 'v' | 'kind' | 'chunk' | 'recipients'>,
   recipients: readonly QueuedRecipient[],
