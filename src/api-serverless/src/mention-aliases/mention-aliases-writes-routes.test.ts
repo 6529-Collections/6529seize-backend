@@ -104,6 +104,8 @@ describe('mention alias writes on the generated router', () => {
     ]);
     expect(answers.map((a) => a.status)).toEqual([403, 400, 400, 400, 400]);
     expect(JSON.parse(answers[0].text).error).toBe('A profile is required.');
+    // A bad body and a bad id: the body is checked first, as before.
+    expect(JSON.parse(answers[1].text).error).not.toMatch(/aliasId/);
     expect(JSON.parse(answers[2].text).error).toMatch(/aliasId/);
     expect(create).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
