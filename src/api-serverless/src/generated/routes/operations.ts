@@ -498,8 +498,8 @@ export interface GetAggregatedActivityQuery {
   "content"?: "Memes" | "Gradient" | "MemeLab" | "NextGen";
   "season"?: number;
   "collector"?: "All" | "Memes" | "Meme SZN Set" | "Genesis Set" | "Gradient" | "MemeLab" | "NextGen";
-  "download_page"?: boolean;
-  "download_all"?: boolean;
+  "download_page"?: string;
+  "download_all"?: string;
 }
 
 export type GetAggregatedActivityResponse = ApiAggregatedActivityPage | string;

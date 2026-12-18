@@ -339,13 +339,19 @@ describe('GET /aggregated-activity on the generated router', () => {
     );
   });
 
-  it.each(['true', 'false', '1'])(
-    'sends the page as CSV for download_page=%s',
+  it.each(['true', 'false', '1', 'yes'])(
+    'sends the page as CSV for download_page=%s, with no request drift',
     async (value) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn');
       const answer = await getRaw(
         `/aggregated-activity?download_page=${value}`
       );
 
+      expect(
+        warn.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.startsWith('openapi_contract_mismatch '))
+      ).toEqual([]);
       expect(answer.status).toBe(200);
       expect(answer.headers.get('content-type')).toBe(
         'text/csv; charset=utf-8'
@@ -365,6 +371,24 @@ describe('GET /aggregated-activity on the generated router', () => {
       );
     }
   );
+
+  it('answers JSON when download_page and download_all are empty', async () => {
+    const answer = await getRaw(
+      '/aggregated-activity?download_page=&download_all='
+    );
+
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get('content-type')).toBe(
+      'application/json; charset=utf-8'
+    );
+    expect(fetchAggregatedActivity).toHaveBeenCalledWith(
+      'primary_purchases_count',
+      'DESC',
+      1,
+      DEFAULT_PAGE_SIZE,
+      expect.anything()
+    );
+  });
 
   it('reads every row for download_all, ignoring page and page_size', async () => {
     const answer = await getRaw(
