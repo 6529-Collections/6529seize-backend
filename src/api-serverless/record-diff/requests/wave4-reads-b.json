@@ -1,0 +1,146 @@
+{
+  "description": "Wave 4 reads, PR B: GET /api/profiles/{identity}/cic/statements moves to the generator. Shapes from production request records, 2 hours to 11:04 UTC 17 December (8,992 requests): no query string, handles 93%, wallets 5%, handles with capitals 1%, profile ids and chain ids the rest; 0.7% answered 304. Every identity kind (a chain id only as an unknown one, since staging identities have none), an unknown identity of each kind (an empty list, not a 404), a trailing slash, a query the route ignores, and the paths next to it, among them an unmatched one under /cic that carries X-6529-Display: finalized as an error answer. No request carries a token. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: punk6529 identity",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      },
+      "capture": {
+        "wallet": "/primary_wallet",
+        "profile": "/id"
+      }
+    },
+    {
+      "name": "seed: punk6529 statements",
+      "path": "/api/profiles/punk6529/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      },
+      "capture": {
+        "statement": "/0/id"
+      }
+    },
+    {
+      "name": "statements: handle",
+      "path": "/api/profiles/punk6529/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: handle with capitals",
+      "path": "/api/profiles/Punk6529/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: wallet",
+      "path": "/api/profiles/{wallet}/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: profile id",
+      "path": "/api/profiles/{profile}/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: unknown chain id (empty list)",
+      "path": "/api/profiles/0x0000000000000000000000000000000000000000000000000000000000000000/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: unknown handle (empty list)",
+      "path": "/api/profiles/nobody-w4-probe/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: wallet with no profile (empty list)",
+      "path": "/api/profiles/0x1111111111111111111111111111111111111111/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: unknown profile id (empty list)",
+      "path": "/api/profiles/00000000-0000-4000-8000-000000000000/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: ENS name",
+      "path": "/api/profiles/punk6529.eth/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: trailing slash",
+      "path": "/api/profiles/punk6529/cic/statements/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: with a query",
+      "path": "/api/profiles/punk6529/cic/statements?page=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statement: by id (neighbour, PR A)",
+      "path": "/api/profiles/punk6529/cic/statements/{statement}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statement: unknown id (404, neighbour)",
+      "path": "/api/profiles/punk6529/cic/statements/00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "statements: extra segment (unmatched)",
+      "path": "/api/profiles/punk6529/cic/statements/{statement}/extra",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "cic: unknown sub-path (unmatched, finalized)",
+      "path": "/api/profiles/punk6529/cic/statementsx",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "cic: overview (neighbour)",
+      "path": "/api/profiles/punk6529/cic/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    },
+    {
+      "name": "profiles: statements without cic (unmatched)",
+      "path": "/api/profiles/punk6529/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-b"
+      }
+    }
+  ]
+}
