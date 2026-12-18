@@ -42,8 +42,9 @@ async function getBaseSearchRequest(
   const includeProfileIdToIncoming =
     queryParams.include_incoming?.toLowerCase() === 'true';
   const ratingMatter = queryParams.rating_matter;
-  // Preserve an explicit empty filter so it cannot opt in to network-wide ratings.
-  let profileId = profile;
+  // Preserve an explicit empty filter for global eligibility. NIC normalizes
+  // it to absent so an incoming target still selects the right profile.
+  let profileId = nicPaging ? undefined : profile;
   if (profile) {
     const profileTimer = `${getBaseSearchRequest.name}->resolveProfileId`;
     timer.start(profileTimer);
