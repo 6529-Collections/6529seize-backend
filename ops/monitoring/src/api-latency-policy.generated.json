@@ -15,6 +15,10 @@
       "bucket": "media-ready-wait",
       "thresholdMs": 4000
     },
+    "POST /api/drops": {
+      "bucket": "drop-post-push",
+      "thresholdMs": 3000
+    },
     "POST /api/wave-media/multipart-upload/completion": {
       "bucket": "media-ready-wait",
       "thresholdMs": 4000
