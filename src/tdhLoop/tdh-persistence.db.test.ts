@@ -30,7 +30,7 @@ import { insertWithoutUpdate } from '@/orm_helpers';
 import { TDH_SAVE_BATCH_SIZE } from './tdh-persistence-batches';
 import { identityTdhSyncStateDb } from '@/identity-tdh-sync-state.db';
 import { identityTdhSyncScopeDb } from '@/identity-tdh-sync-scope.db';
-import * as mysql from 'mysql2';
+import { escapeTestScalar } from '@/tests/_setup/escape-test-scalar';
 import { DataSource, QueryRunner } from 'typeorm';
 import { mysql2TypeOrmOptions } from '@/db/mysql-driver-compat';
 
@@ -52,8 +52,8 @@ function prepareStatement(
     }
     const value = params![key];
     return Array.isArray(value)
-      ? value.map((item) => mysql.escape(item)).join(', ')
-      : mysql.escape(value);
+      ? value.map(escapeTestScalar).join(', ')
+      : escapeTestScalar(value);
   });
 }
 

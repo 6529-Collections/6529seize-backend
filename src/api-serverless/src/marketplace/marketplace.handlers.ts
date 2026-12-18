@@ -26,7 +26,7 @@ import {
   resolveMarketOrder
 } from './marketplace-order-resolution';
 
-const idSchema = z.string().uuid();
+const idSchema = z.guid();
 
 export function handleGetMarketBatchCapabilities(
   req: Operations.GetMarketBatchCapabilitiesRequest
