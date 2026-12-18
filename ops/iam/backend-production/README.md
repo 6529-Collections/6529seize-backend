@@ -265,6 +265,40 @@ unchanged. An administrative identity installed it on 2026-12-11 as version
 v1, attached to this role (`verification.json`, `later_installations`,
 records the checks). Deploy through the ordinary GitHub workflow afterward.
 
+## Wave fan-out worker
+
+`waveFanoutWorker` sends queued websocket frames. It runs one function in
+`us-east-1` on `lambda-vpc-role`, fed by the `wave-fanout` queue.
+`WaveFanoutWorkerProductionDeployment.json` permits only that function and its
+versions, the `waveFanoutWorker-prod` stack, the
+`wavefanoutworker-pro*-serverlessdeploy*` deployment-bucket prefix, its log
+group with its out-of-memory metric filter, its alarms
+(`waveFanoutWorker-prod-*`), the `wave-fanout` and `wave-fanout-dlq` queues,
+and SQS event-source mappings whose function is `waveFanoutWorker`, all in
+`us-east-1`. It has no schedule and grants no application-bucket access and no
+direct invocation. Mapping reads (`GetEventSourceMapping`, `ListTags`) and tag
+writes (`TagResource`, `UntagResource`) use the mapping wildcard, because the
+mapping id exists only after creation. The tag writes are required: Serverless
+tags the mapping when CloudFormation creates it, and a first deploy without
+them fails (seen on staging, 2026-11-07).
+
+`WaveFanoutWorkerProductionDeployment.json` has `ACCOUNT_ID` where the account
+id goes. Replace it with the account id before validating and installing. Its
+manifest entry measures the committed file's compact JSON, placeholder
+included; with the id filled in, the document is 5,284 compact characters.
+Install it as a customer-managed policy named
+`WaveFanoutWorkerProductionDeployment` and attach it to this environment's
+deployment role, through the administrative identity after Access Analyzer
+validation and positive/negative simulation, before the worker's first
+production deploy. The existing policies, trust policy and runtime role remain
+unchanged. It is not installed yet.
+
+Rollout order: install the policy, deploy `waveFanoutWorker` (which creates
+the queues), deploy `api`, then set `WS_ASYNC_FANOUT=true` for `seizeAPI`. The
+API's runtime role already may send to the queue. With the setting on and no
+queue, every hand-off is refused and the request sends to everyone itself, as
+it does today.
+
 ## Claims media recovery alarm
 
 `BackendProductionDeployment10.json` includes the exact

@@ -517,6 +517,31 @@ describe('WsConnectionRepository', () => {
     });
   });
 
+  it('finds the signed-in profiles with a socket subscribed to a wave', async () => {
+    const execute = jest
+      .fn()
+      .mockResolvedValue([{ identity_id: 'p-1' }, { identity_id: 'p-2' }]);
+    const repo = new WsConnectionRepository(
+      () => ({ execute }) as never,
+      {} as never
+    );
+    const connection = { id: 'tx' };
+
+    const viewers = await repo.findProfileIdsViewingWave('wave-1', {
+      connection: connection as never
+    });
+
+    expect(viewers).toEqual(new Set(['p-1', 'p-2']));
+    const [sql, params, options] = execute.mock.calls[0];
+    expect(sql).toContain(`from ${WS_CONNECTIONS_TABLE}`);
+    expect(sql).toContain('wave_id = :waveId');
+    expect(sql).toContain('identity_id <> :anonymous');
+    // Typing sockets are how a tab says the wave is open: no purpose filter.
+    expect(sql).not.toContain('purpose');
+    expect(params).toEqual({ waveId: 'wave-1', anonymous: ANON_USER_ID });
+    expect(options).toEqual({ wrappedConnection: connection });
+  });
+
   it('runs bounded deterministic stale cleanup only for sampled connections', async () => {
     const execute = jest.fn().mockResolvedValue([]);
     const shouldCleanup = jest

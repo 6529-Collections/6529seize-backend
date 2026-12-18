@@ -4,9 +4,23 @@ import { wsFanoutConcurrency } from './ws-fanout-settings';
 import { forEachConcurrent } from '@/for-each-concurrent';
 import { DeliveryBatch, DeliveryMetricsBatch } from '@/ws-delivery/ws-delivery';
 import {
+  WaveRecipient,
   wsConnectionRepository,
   WsConnectionRepository
 } from './ws-connection.repository';
+import {
+  buildDropFramesJobs,
+  DropFramesJob,
+  QueuedRecipient
+} from '@/ws-delivery/wave-fanout-job';
+import {
+  fanoutChunkSize,
+  inlineFanoutLimit,
+  isAsyncFanoutEnabled,
+  WaveFanoutQueue,
+  waveFanoutQueue,
+  wholeAudienceInlineMax
+} from '@/ws-delivery/wave-fanout-queue';
 import { RequestContext } from '@/request.context';
 import {
   attachmentStatusUpdateMessage,
@@ -114,6 +128,31 @@ export interface NotificationConnectionRecipient {
   readonly identityId: string;
   /** Stored JWT expiry when the lookup returned it; skips a fence read. */
   readonly jwtExpiry?: number;
+}
+
+/** The audience-wide inputs of one drop frame. */
+interface DropFrames {
+  readonly audienceDrop: ApiDrop;
+  readonly hiddenDropIds: ReadonlySet<string>;
+  readonly authorIdsByDropId: ReadonlyMap<string, string>;
+  readonly updateType: DropMessageType;
+  readonly newDrop: boolean;
+  readonly reason?: string;
+}
+
+/** Recipients sent inside the request, and those handed to the worker. */
+interface AsyncFanoutSplit {
+  readonly inline: WaveRecipient[];
+  readonly deferred: WaveRecipient[];
+}
+
+function queuedToRecipient(recipient: QueuedRecipient): WaveRecipient {
+  return {
+    connectionId: recipient.c,
+    profileId: recipient.p,
+    jwtExpiry: recipient.e,
+    wave_id: null
+  };
 }
 
 interface FanoutSend {
@@ -688,7 +727,8 @@ export class WsListenersNotifier {
     private readonly identityChainIdsFinder: Pick<
       IdentityChainIds,
       'findByProfileIds'
-    > = identityChainIds
+    > = identityChainIds,
+    private readonly fanoutQueue: WaveFanoutQueue = waveFanoutQueue
   ) {}
 
   async notifyAboutCompetitionUpdate(
@@ -915,56 +955,36 @@ export class WsListenersNotifier {
       );
       const { hiddenDropIds, authorIdsByDropId } =
         await this.getBroadcastAnonymity(audienceDrop, ctx);
-      const creditLefts = await this.getCreditLeftsForOnlineProfiles(
-        onlineProfiles,
-        inputDrop
-      );
-      const viewerProfileIds = Array.from(
-        new Set(
-          onlineProfiles
-            .map(({ profileId }) => profileId)
-            .filter((profileId): profileId is string => profileId !== null)
-        )
-      );
-      const viewerContexts = await this.moderationDb.getViewerContextsForDrop(
-        {
-          dropId: inputDrop.id,
-          authorProfileId:
-            authorIdsByDropId.get(inputDrop.id) ?? inputDrop.author.id,
-          viewerProfileIds
-        },
-        ctx.connection
-      );
-      const reactionDropIds = getEmbeddedDropIds(audienceDrop).filter(
-        (id) =>
-          !newDrop || id !== audienceDrop.id || !!audienceDrop.reactions?.length
-      );
-      const reactionSnapshot = await this.getBroadcastReactions({
-        dropIds: reactionDropIds,
-        viewerProfileIds,
-        ctx
-      });
-      const payloadFor = createDropPayloadSerializer({
+      const frames: DropFrames = {
         audienceDrop,
         hiddenDropIds,
         authorIdsByDropId,
-        viewerContexts,
-        creditLefts,
-        ...(reactionSnapshot ?? { useReference: true }),
         updateType,
-        reason,
-        onSerialized: () => measurement.serialized()
-      });
-      measurement.prepareDone();
-      await this.sendToAll(
-        onlineProfiles.map(({ connectionId, profileId, jwtExpiry }) => ({
-          connectionId,
-          jwtExpiry,
-          message: () => payloadFor(profileId)
-        })),
-        serverReceivedAt,
-        measurement
+        newDrop,
+        reason
+      };
+      const split = await this.splitForAsyncFanout(
+        onlineProfiles,
+        inputDrop.wave.id,
+        ctx
       );
+      if (split) {
+        await this.deliverWithAsyncFanout(
+          frames,
+          split,
+          serverReceivedAt,
+          measurement,
+          ctx
+        );
+      } else {
+        await this.deliverDropFrames(
+          frames,
+          onlineProfiles,
+          serverReceivedAt,
+          measurement,
+          ctx
+        );
+      }
     } catch (e) {
       logDropNotificationFailure(this.logger, updateType, inputDrop, e);
     } finally {
@@ -1040,6 +1060,246 @@ export class WsListenersNotifier {
       ids.sort((left, right) => left.localeCompare(right));
     });
     return blockedReactorsByViewer;
+  }
+
+  /**
+   * Two-phase fan-out, behind `WS_ASYNC_FANOUT`: the request sends only to
+   * the sockets that have the wave open, and the wave fan-out worker sends to
+   * everyone else. Returns null when the whole audience is sent here: the
+   * setting is off, the audience is small, nobody is left for the worker, or
+   * the viewers could not be read.
+   */
+  private async splitForAsyncFanout(
+    recipients: readonly WaveRecipient[],
+    waveId: string,
+    ctx: RequestContext
+  ): Promise<AsyncFanoutSplit | null> {
+    if (!isAsyncFanoutEnabled()) return null;
+    if (recipients.length <= wholeAudienceInlineMax()) return null;
+    const viewingProfileIds = await this.findViewingProfileIds(waveId, ctx);
+    if (!viewingProfileIds) return null;
+    // A tab with the wave open has a socket subscribed to it (its typing
+    // socket); the same profile's app sockets are the ones that receive the
+    // frame. A signed-out viewer's socket is itself subscribed to the wave.
+    const viewers: WaveRecipient[] = [];
+    const others: WaveRecipient[] = [];
+    for (const recipient of recipients) {
+      const isViewer =
+        recipient.wave_id === waveId ||
+        (recipient.profileId !== null &&
+          viewingProfileIds.has(recipient.profileId));
+      (isViewer ? viewers : others).push(recipient);
+    }
+    const limit = inlineFanoutLimit();
+    const deferred = [...viewers.slice(limit), ...others];
+    if (!deferred.length) return null;
+    return { inline: viewers.slice(0, limit), deferred };
+  }
+
+  /** Null when the read fails: the caller then sends to everyone itself. */
+  private async findViewingProfileIds(
+    waveId: string,
+    ctx: RequestContext
+  ): Promise<Set<string> | null> {
+    try {
+      return await this.wsConnectionRepository.findProfileIdsViewingWave(
+        waveId,
+        ctx
+      );
+    } catch (error) {
+      this.logger.warn({
+        code: 'WS_ASYNC_FANOUT_VIEWERS_UNAVAILABLE',
+        error: normalizedErrorForLog(error)
+      });
+      return null;
+    }
+  }
+
+  private async deliverWithAsyncFanout(
+    frames: DropFrames,
+    split: AsyncFanoutSplit,
+    serverReceivedAt: number | null,
+    measurement: FanoutMeasurement,
+    ctx: RequestContext
+  ): Promise<void> {
+    const { jobs, unqueueable } = buildDropFramesJobs(
+      {
+        update_type: frames.updateType,
+        ...(frames.reason === undefined ? {} : { reason: frames.reason }),
+        new_drop: frames.newDrop,
+        server_received_at: serverReceivedAt,
+        enqueued_at: Date.now(),
+        drop: frames.audienceDrop,
+        hidden_drop_ids: Array.from(frames.hiddenDropIds),
+        author_ids_by_drop_id: Array.from(frames.authorIdsByDropId.entries())
+      },
+      split.deferred.map(({ connectionId, profileId, jwtExpiry }) => ({
+        c: connectionId,
+        p: profileId,
+        e: jwtExpiry
+      })),
+      fanoutChunkSize()
+    );
+    // The viewers' sends and the hand-off run together; both are awaited.
+    const enqueueStartedAt = Date.now();
+    const [, rejected] = await Promise.all([
+      this.deliverDropFrames(
+        frames,
+        split.inline,
+        serverReceivedAt,
+        measurement,
+        ctx
+      ),
+      this.fanoutQueue.enqueue(jobs).then((notAccepted) => {
+        const rejectedRecipients = notAccepted.reduce(
+          (total, job) => total + job.recipients.length,
+          0
+        );
+        measurement.handedOff(
+          split.deferred.length - unqueueable.length - rejectedRecipients,
+          Date.now() - enqueueStartedAt
+        );
+        return notAccepted;
+      })
+    ]);
+    // Whatever the queue did not accept is sent here, never dropped.
+    const fallback = [
+      ...unqueueable,
+      ...rejected.flatMap((job) => job.recipients)
+    ];
+    if (!fallback.length) return;
+    measurement.fellBack(fallback.length);
+    await this.deliverDropFrames(
+      frames,
+      fallback.map(queuedToRecipient),
+      serverReceivedAt,
+      measurement,
+      ctx
+    );
+  }
+
+  /**
+   * Worker side of the two-phase fan-out: sends one queued chunk. Payload
+   * inputs that depend on the recipient are read here, once per chunk. A
+   * failure before any send is rethrown so SQS retries the chunk; once sends
+   * have started, failures are logged instead, because a retry would repeat
+   * frames to recipients that already have them.
+   */
+  async deliverQueuedDropFrames(job: DropFramesJob): Promise<void> {
+    const startedAt = Date.now();
+    const measurement = new FanoutMeasurement(
+      job.update_type,
+      job.server_received_at,
+      Date.now,
+      'async'
+    );
+    measurement.queryDone(job.recipients.length);
+    const frames: DropFrames = {
+      audienceDrop: job.drop,
+      hiddenDropIds: new Set(job.hidden_drop_ids),
+      authorIdsByDropId: new Map(job.author_ids_by_drop_id),
+      updateType: job.update_type,
+      newDrop: job.new_drop === true,
+      reason: job.reason
+    };
+    try {
+      const sends = await this.prepareDropFrames(
+        frames,
+        job.recipients.map(queuedToRecipient),
+        measurement,
+        {}
+      );
+      try {
+        await this.sendToAll(sends, job.server_received_at, measurement);
+      } catch (error) {
+        logDropNotificationFailure(
+          this.logger,
+          `${job.update_type} queued chunk ${job.chunk}`,
+          job.drop,
+          error
+        );
+      }
+    } finally {
+      measurement.emit({
+        drop_id: job.drop.id,
+        wave_id: job.drop.wave?.id ?? null,
+        chunk: job.chunk,
+        queue_wait_ms: startedAt - job.enqueued_at
+      });
+    }
+  }
+
+  /** Reads per-recipient payload inputs once, then sends. */
+  private async deliverDropFrames(
+    frames: DropFrames,
+    recipients: readonly WaveRecipient[],
+    serverReceivedAt: number | null,
+    measurement: FanoutMeasurement,
+    ctx: RequestContext
+  ): Promise<void> {
+    if (!recipients.length) return;
+    const sends = await this.prepareDropFrames(
+      frames,
+      recipients,
+      measurement,
+      ctx
+    );
+    await this.sendToAll(sends, serverReceivedAt, measurement);
+  }
+
+  private async prepareDropFrames(
+    frames: DropFrames,
+    recipients: readonly WaveRecipient[],
+    measurement: FanoutMeasurement,
+    ctx: RequestContext
+  ): Promise<FanoutSend[]> {
+    const { audienceDrop, authorIdsByDropId, newDrop } = frames;
+    const creditLefts = await this.getCreditLeftsForOnlineProfiles(
+      recipients,
+      audienceDrop
+    );
+    const viewerProfileIds = Array.from(
+      new Set(
+        recipients
+          .map(({ profileId }) => profileId)
+          .filter((profileId): profileId is string => profileId !== null)
+      )
+    );
+    const viewerContexts = await this.moderationDb.getViewerContextsForDrop(
+      {
+        dropId: audienceDrop.id,
+        authorProfileId:
+          authorIdsByDropId.get(audienceDrop.id) ?? audienceDrop.author.id,
+        viewerProfileIds
+      },
+      ctx.connection
+    );
+    const reactionDropIds = getEmbeddedDropIds(audienceDrop).filter(
+      (id) =>
+        !newDrop || id !== audienceDrop.id || !!audienceDrop.reactions?.length
+    );
+    const reactionSnapshot = await this.getBroadcastReactions({
+      dropIds: reactionDropIds,
+      viewerProfileIds,
+      ctx
+    });
+    const payloadFor = createDropPayloadSerializer({
+      audienceDrop,
+      hiddenDropIds: frames.hiddenDropIds,
+      authorIdsByDropId,
+      viewerContexts,
+      creditLefts,
+      ...(reactionSnapshot ?? { useReference: true }),
+      updateType: frames.updateType,
+      reason: frames.reason,
+      onSerialized: () => measurement.serialized()
+    });
+    measurement.prepareDone();
+    return recipients.map(({ connectionId, profileId, jwtExpiry }) => ({
+      connectionId,
+      jwtExpiry,
+      message: () => payloadFor(profileId)
+    }));
   }
 
   /**
@@ -1301,7 +1561,7 @@ export class WsListenersNotifier {
   }
 
   private async getCreditLeftsForOnlineProfiles(
-    onlineProfiles: { connectionId: string; profileId: string | null }[],
+    onlineProfiles: readonly { profileId: string | null }[],
     inputDrop: ApiDrop
   ) {
     const profileIds = onlineProfiles
