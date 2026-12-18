@@ -12,8 +12,8 @@ export function toApiMentionAlias(alias: MentionAlias): ApiMentionAlias {
   };
 }
 
-export async function getOwnerProfileId(
-  req: Request<any, any, any, any, any>
+export async function getOwnerProfileId<Params, ResBody, ReqBody, ReqQuery>(
+  req: Request<Params, ResBody, ReqBody, ReqQuery>
 ): Promise<string> {
   const context = await getAuthenticationContext(req);
   if (context.isAuthenticatedAsProxy()) {
