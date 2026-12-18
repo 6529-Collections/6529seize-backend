@@ -1,3 +1,4 @@
+import { offerExpiryTooSoon } from '@/marketplace/offer-expiry';
 import { formatEther, keccak256, toUtf8Bytes } from 'ethers';
 import { seaportOrderHash as orderHash } from '@/marketplace/seaport.hash';
 import { Logger } from '@/logging';
@@ -134,6 +135,19 @@ async function readProviderJson(response: Response): Promise<unknown> {
   } finally {
     reader.releaseLock();
   }
+}
+
+async function isOfferExpiryRejection(path: string, response: Response) {
+  if (path !== '/api/v2/offers/actions' || response.status !== 400)
+    return false;
+  const body = await readProviderJson(response);
+  return (
+    typeof body === 'object' &&
+    body !== null &&
+    'codes' in body &&
+    Array.isArray(body.codes) &&
+    body.codes.includes('BASIC_ITEM_OFFER_EXPIRATION_TOO_SOON')
+  );
 }
 
 export interface MarketFeePolicy {
@@ -440,6 +454,7 @@ export class OpenSeaMarketplaceProvider {
     if (signal?.aborted) controller.abort();
     let timedOut = false;
     let reason = 'network';
+    let rejectedExpiry = false;
     const timeout = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -459,11 +474,13 @@ export class OpenSeaMarketplaceProvider {
       if (allowNotFound && response.status === 404) return null;
       if (!response.ok) {
         reason = `http_${response.status}`;
+        rejectedExpiry = await isOfferExpiryRejection(path, response);
         throw new Error('provider response');
       }
       reason = 'invalid_response';
       return await readProviderJson(response);
     } catch {
+      if (rejectedExpiry) throw offerExpiryTooSoon();
       // No transport cause, headers, bearer signatures or provider body enter application logs.
       if (timedOut) reason = 'timeout';
       else if (signal?.aborted) reason = 'aborted';

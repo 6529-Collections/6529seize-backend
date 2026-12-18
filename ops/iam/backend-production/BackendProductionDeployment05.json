@@ -43,8 +43,6 @@
         "arn:aws:s3:::discoverensloop-prod-serverlessdeploymentbucket-79jeqcz0eack",
         "arn:aws:s3:::dropmediasanitizer-prod-serverlessdeploymentbucket-udyo9b7o7tbv",
         "arn:aws:s3:::ethpriceloop-prod-serverlessdeploymentbucket-j7cggftr4e6z",
-        "arn:aws:s3:::externalcollectionlivetai-serverlessdeploymentbuck-rayfqc8xuiir",
-        "arn:aws:s3:::externalcollectionsnapsho-serverlessdeploymentbuck-e3r1k90ybfur",
         "arn:aws:s3:::helpbotreplyloop-prod-serverlessdeploymentbucket-9afsmcdkn7i9",
         "arn:aws:s3:::marketdepthstreamloop-pro-serverlessdeploymentbuck-t1s0jm3yczv4",
         "arn:aws:s3:::marketstatsloop-prod-serverlessdeploymentbucket-6gp6pyhadcmo",

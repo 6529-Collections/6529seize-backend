@@ -2,20 +2,19 @@ import { Request, Response } from 'express';
 import * as Joi from 'joi';
 import { asyncRouter } from '@/api/async.router';
 import { ApiResponse } from '@/api/api-response';
-import {
-  getAuthenticationContext,
-  needsAuthenticatedUser
-} from '@/api/auth/auth';
+import { needsAuthenticatedUser } from '@/api/auth/auth';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
-import { ForbiddenException } from '@/exceptions';
 import { MAX_MEMBERS_PER_MENTION_ALIAS } from '@/mention-aliases/mention-aliases.constants';
 import {
   MentionAliasInput,
   mentionAliasesService
 } from '@/mention-aliases/mention-aliases.service';
-import { MentionAlias } from '@/mention-aliases/mention-aliases.db';
 import { ApiMentionAlias } from '@/api/generated/models/ApiMentionAlias';
 import { ApiMentionAliasRequest } from '@/api/generated/models/ApiMentionAliasRequest';
+import {
+  getOwnerProfileId,
+  toApiMentionAlias
+} from '@/api/mention-aliases/mention-aliases-request-context';
 
 const router = asyncRouter();
 
@@ -49,44 +48,12 @@ const AliasParamsSchema: Joi.ObjectSchema<AliasParams> = Joi.object({
     .required()
 });
 
-function toApiMentionAlias(alias: MentionAlias): ApiMentionAlias {
-  return {
-    id: alias.id,
-    alias: alias.alias,
-    members: alias.members
-  };
-}
-
 function toServiceInput(input: ApiMentionAliasRequest): MentionAliasInput {
   return {
     alias: input.alias,
     member_profile_ids: Array.from(input.member_profile_ids)
   };
 }
-
-async function getOwnerProfileId(req: Request): Promise<string> {
-  const context = await getAuthenticationContext(req);
-  if (context.isAuthenticatedAsProxy()) {
-    throw new ForbiddenException(
-      'Mention shortcuts are unavailable while acting as a proxy.'
-    );
-  }
-  const ownerProfileId = context.getLoggedInUsersProfileId();
-  if (!ownerProfileId) {
-    throw new ForbiddenException('A profile is required.');
-  }
-  return ownerProfileId;
-}
-
-router.get(
-  '/',
-  needsAuthenticatedUser(),
-  async (req: Request, res: Response<ApiResponse<ApiMentionAlias[]>>) => {
-    const ownerProfileId = await getOwnerProfileId(req);
-    const aliases = await mentionAliasesService.list(ownerProfileId);
-    res.status(200).send(aliases.map(toApiMentionAlias));
-  }
-);
 
 router.post(
   '/',

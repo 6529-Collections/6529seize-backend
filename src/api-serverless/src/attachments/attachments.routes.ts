@@ -63,11 +63,6 @@ const AttachmentMultipartCompletionRequestSchema: Joi.ObjectSchema<ApiCompleteAt
       .items(ApiCompleteMultipartUploadRequestPartSchema)
   });
 
-const AttachmentParamsSchema: Joi.ObjectSchema<{ attachment_id: string }> =
-  Joi.object({
-    attachment_id: Joi.string().required()
-  });
-
 const ATTACHMENT_KIND_BY_MIME_TYPE: Record<string, AttachmentKind> = {
   'application/pdf': AttachmentKind.PDF,
   'text/csv': AttachmentKind.CSV
@@ -312,32 +307,6 @@ router.post(
       timer
     });
     res.status(201).send(mapAttachmentToApiAttachment(finalAttachment));
-  }
-);
-
-router.get(
-  '/:attachment_id',
-  needsAuthenticatedUser(),
-  async (
-    req: Request<{ attachment_id: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiAttachment>>
-  ) => {
-    const params = getValidatedByJoiOrThrow(req.params, AttachmentParamsSchema);
-    const authenticatedProfileId = await getAuthenticatedProfileIdOrNull(req);
-    if (!authenticatedProfileId) {
-      throw new NotFoundException(
-        `Attachment ${params.attachment_id} not found`
-      );
-    }
-    const attachment = await attachmentsDb.findAttachmentById(
-      params.attachment_id
-    );
-    if (attachment?.owner_profile_id !== authenticatedProfileId) {
-      throw new NotFoundException(
-        `Attachment ${params.attachment_id} not found`
-      );
-    }
-    res.send(mapAttachmentToApiAttachment(attachment));
   }
 );
 

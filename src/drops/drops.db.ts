@@ -890,6 +890,25 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     );
   }
 
+  /** A saved-post receipt may identify only a publicly readable drop. */
+  async findPublicDropReceipt(
+    id: string,
+    connection: ConnectionWrapper<any>
+  ): Promise<Pick<DropEntity, 'id' | 'wave_id' | 'author_id'> | null> {
+    return this.db.oneOrNull<Pick<DropEntity, 'id' | 'wave_id' | 'author_id'>>(
+      `select d.id, d.wave_id, d.author_id
+         from ${DROPS_TABLE} d
+         join ${WAVES_TABLE} w on w.id = d.wave_id
+         left join ${WAVES_TABLE} p on p.id = w.parent_wave_id
+        where d.id = :id
+          and ${waveReadAccessSql('w', false)}
+          and w.is_direct_message = 0
+          and (w.parent_wave_id is null or p.is_direct_message = 0)`,
+      { id },
+      { wrappedConnection: connection }
+    );
+  }
+
   async findDropByIdWithEligibilityCheck(
     id: string,
     group_ids_user_is_eligible_for: string[],
