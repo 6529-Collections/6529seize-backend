@@ -26,7 +26,7 @@ git -C "$ipfs_build/kubo" fetch --depth=1 origin "$(read_version kuboCommit)"
 git -C "$ipfs_build/kubo" checkout --detach FETCH_HEAD
 [[ "$(git -C "$ipfs_build/kubo" rev-parse HEAD)" = "$(read_version kuboCommit)" ]]
 pushd "$ipfs_build/kubo" >/dev/null
-go get "github.com/ipfs/go-ds-s3@$(read_version s3Commit)"
+go get "github.com/ipfs/go-ds-s3@$(read_version s3Commit)" "golang.org/x/net@$(read_version goNetVersion)"
 # The reviewed patch adds a validation mode that never writes S3: Kubo's
 # initialization Put is accepted only when the existing bytes already match.
 s3_source="$(go mod download -json "github.com/ipfs/go-ds-s3@$(read_version s3Commit)" | python3 -c 'import json,sys;print(json.load(sys.stdin)["Dir"])')"
@@ -43,6 +43,7 @@ make mod_tidy
 go mod verify
 make build
 [[ "$(./cmd/ipfs/ipfs version --number)" = "$(read_version kuboVersion)" ]]
+[[ "$(go version -m ./cmd/ipfs/ipfs | awk '$1 == "dep" && $2 == "golang.org/x/net" { print $3 }')" = "$(read_version goNetVersion)" ]]
 popd >/dev/null
 destination="${IPFS_BUILD_OUTPUT:?IPFS_BUILD_OUTPUT is required}"
 mkdir -p "$destination"
