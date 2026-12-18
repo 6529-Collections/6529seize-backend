@@ -385,6 +385,8 @@ import { ApiRecentTdhHistoryItem } from '@/api/generated/models/ApiRecentTdhHist
 import { ApiRefreshPushInstallationBadgeRequest } from '@/api/generated/models/ApiRefreshPushInstallationBadgeRequest';
 import { ApiRefreshPushInstallationBadgeResponse } from '@/api/generated/models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '@/api/generated/models/ApiRegisterDeviceGrantRequest';
+import { ApiRegisterPushNotificationTokenRequest } from '@/api/generated/models/ApiRegisterPushNotificationTokenRequest';
+import { ApiRegisterPushNotificationTokenResponse } from '@/api/generated/models/ApiRegisterPushNotificationTokenResponse';
 import { ApiRememesPage } from '@/api/generated/models/ApiRememesPage';
 import { ApiRememesUploadsPage } from '@/api/generated/models/ApiRememesUploadsPage';
 import { ApiRemoveReactionFromDropRequest } from '@/api/generated/models/ApiRemoveReactionFromDropRequest';
@@ -6646,6 +6648,20 @@ export type RevokePushInstallationRequest = Request<
   ApiResponse<RevokePushInstallationResponse>,
   ApiRevokePushInstallationRequest,
   RevokePushInstallationQuery,
+  Record<string, never>
+>;
+
+export type RegisterPushNotificationTokenPathParams = Record<string, never>;
+
+export type RegisterPushNotificationTokenQuery = Record<string, never>;
+
+export type RegisterPushNotificationTokenResponse = ApiRegisterPushNotificationTokenResponse;
+
+export type RegisterPushNotificationTokenRequest = Request<
+  RegisterPushNotificationTokenPathParams,
+  ApiResponse<RegisterPushNotificationTokenResponse>,
+  ApiRegisterPushNotificationTokenRequest,
+  RegisterPushNotificationTokenQuery,
   Record<string, never>
 >;
 

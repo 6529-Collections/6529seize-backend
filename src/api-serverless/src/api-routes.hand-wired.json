@@ -286,11 +286,6 @@
   },
   {
     "method": "POST",
-    "path": "/push-notifications/register",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
     "path": "/rememes/add",
     "reason": "legacy, migrate"
   },
