@@ -125,6 +125,12 @@ const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
   [
     '/api/profiles/:identity/cic/statements/:statementId',
     '/api/profiles/:identity/cic/statements/:statement_id'
+  ],
+  // The optional root became two generated routes, without it and with it;
+  // the census follows the one with it, the overlap test pins both.
+  [
+    '/api/nextgen/:collection_id/allowlist_merkle/:merkle_root?',
+    '/api/nextgen/:collection_id/allowlist_merkle/:merkle_root'
   ]
 ]);
 
@@ -312,6 +318,12 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/waves/:id/logs', GENERATED_ROUTE_SOURCE],
   // Wave 4 quiet reads Q3.
   ['/api/waves/:id', GENERATED_ROUTE_SOURCE],
+  // Wave 4 NextGen merkle root and allowlist reads.
+  ['/api/nextgen/merkle_roots/:merkle_root', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/nextgen/:collection_id/allowlist_merkle/:merkle_root?',
+    GENERATED_ROUTE_SOURCE
+  ],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],

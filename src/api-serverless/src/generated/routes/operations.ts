@@ -326,6 +326,7 @@ import { ApiModerationCheckDetail } from '@/api/generated/models/ApiModerationCh
 import { ApiModerationCheckPage } from '@/api/generated/models/ApiModerationCheckPage';
 import { ApiModerationCounts } from '@/api/generated/models/ApiModerationCounts';
 import { ApiModerationReviewCasePage } from '@/api/generated/models/ApiModerationReviewCasePage';
+import { ApiNextgenAllowlistPage } from '@/api/generated/models/ApiNextgenAllowlistPage';
 import { ApiNextgenAllowlistPhase } from '@/api/generated/models/ApiNextgenAllowlistPhase';
 import { ApiNextgenBurnProofResponse } from '@/api/generated/models/ApiNextgenBurnProofResponse';
 import { ApiNextgenCollection } from '@/api/generated/models/ApiNextgenCollection';
@@ -335,6 +336,7 @@ import { ApiNextgenCollectionsPage } from '@/api/generated/models/ApiNextgenColl
 import { ApiNextgenCollectionTokensPage } from '@/api/generated/models/ApiNextgenCollectionTokensPage';
 import { ApiNextgenCollectionTrait } from '@/api/generated/models/ApiNextgenCollectionTrait';
 import { ApiNextgenFeaturedCollectionResponse } from '@/api/generated/models/ApiNextgenFeaturedCollectionResponse';
+import { ApiNextgenMerkleRoot } from '@/api/generated/models/ApiNextgenMerkleRoot';
 import { ApiNextgenTdhPage } from '@/api/generated/models/ApiNextgenTdhPage';
 import { ApiNextgenToken } from '@/api/generated/models/ApiNextgenToken';
 import { ApiNextgenTokenTrait } from '@/api/generated/models/ApiNextgenTokenTrait';
@@ -5245,6 +5247,47 @@ export type GetNewMemesSeasonsRequest = Request<
   Record<string, never>
 >;
 
+export interface GetNextgenAllowlistPathParams {
+  "collection_id": number;
+}
+
+export interface GetNextgenAllowlistQuery {
+  "address"?: string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetNextgenAllowlistResponse = ApiNextgenAllowlistPage;
+
+export type GetNextgenAllowlistRequest = Request<
+  GetNextgenAllowlistPathParams,
+  GetNextgenAllowlistResponse,
+  never,
+  GetNextgenAllowlistQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenAllowlistByMerkleRootPathParams {
+  "collection_id": number;
+  "merkle_root": string;
+}
+
+export interface GetNextgenAllowlistByMerkleRootQuery {
+  "address"?: string;
+  "page"?: number;
+  "page_size"?: number;
+}
+
+export type GetNextgenAllowlistByMerkleRootResponse = ApiNextgenAllowlistPage;
+
+export type GetNextgenAllowlistByMerkleRootRequest = Request<
+  GetNextgenAllowlistByMerkleRootPathParams,
+  GetNextgenAllowlistByMerkleRootResponse,
+  never,
+  GetNextgenAllowlistByMerkleRootQuery,
+  Record<string, never>
+>;
+
 export interface GetNextgenAllowlistPhasesPathParams {
   "collection_id": number;
 }
@@ -5444,6 +5487,22 @@ export type GetNextgenFeaturedCollectionRequest = Request<
   ApiResponse<GetNextgenFeaturedCollectionResponse>,
   never,
   GetNextgenFeaturedCollectionQuery,
+  Record<string, never>
+>;
+
+export interface GetNextgenMerkleRootPathParams {
+  "merkle_root": string;
+}
+
+export type GetNextgenMerkleRootQuery = Record<string, never>;
+
+export type GetNextgenMerkleRootResponse = ApiNextgenMerkleRoot;
+
+export type GetNextgenMerkleRootRequest = Request<
+  GetNextgenMerkleRootPathParams,
+  GetNextgenMerkleRootResponse,
+  never,
+  GetNextgenMerkleRootQuery,
   Record<string, never>
 >;
 
