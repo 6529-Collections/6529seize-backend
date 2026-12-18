@@ -68,7 +68,7 @@ const GENERATED_ROUTE_SOURCE =
 // Has no routes left: the wave writes, GET /waves/:id and its logs moved to
 // generated routes.
 const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
-// Keeps seven subscription reads far from their baseline lines since the other
+// Keeps the admin allowlists read far from its baseline line since the other
 // subscription reads moved to generated routes; matched by mounted path instead.
 const SUBSCRIPTIONS_ROUTE_SOURCE =
   'src/api-serverless/src/subscriptions/api.subscriptions.routes.ts';
@@ -339,6 +339,30 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ],
   [
     '/api/subscriptions/consolidation/final/:consolidation_key/:contract/:token_id',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/details/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/top-up/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/upcoming-memes/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/logs/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/redeemed/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/:consolidation_key/airdrop-address',
     GENERATED_ROUTE_SOURCE
   ]
 ]);
