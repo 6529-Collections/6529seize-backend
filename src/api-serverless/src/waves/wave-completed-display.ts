@@ -50,6 +50,10 @@ class DisplayRead {
   private pagesLeft = 16;
   constructor(private readonly network: string) {}
   private readonly deadline = Date.now() + 1200;
+  requireBudget(count: number): void {
+    if (Date.now() >= this.deadline) throw new Error('Wave display deadline');
+    if (count > this.pagesLeft) throw new Error('Wave display page budget');
+  }
   async get<T = RecordValue>(
     path: string,
     query: Record<string, number> = {}
@@ -75,8 +79,7 @@ class DisplayRead {
     throw new Error('Incomplete Wave list');
   }
   private async page<T>(path: string, query: Record<string, number | string>) {
-    if (Date.now() > this.deadline) throw new Error('Wave display deadline');
-    if (this.pagesLeft <= 0) throw new Error('Wave display page budget');
+    this.requireBudget(1);
     this.pagesLeft--;
     const a = await identityReadsGatewayClient.read<T>(path, query, {
       at: 'head',
@@ -410,9 +413,11 @@ async function leaderboardWithdrawals(
 ) {
   const withdrawn = new Set<string>();
   const missing = ids.filter((id) => !values.has(id));
-  for (let i = 0; i < missing.length; i += 2) {
+  r.requireBudget(missing.length);
+  const parallel = 4;
+  for (let i = 0; i < missing.length; i += parallel) {
     await Promise.all(
-      missing.slice(i, i + 2).map(async (id) => {
+      missing.slice(i, i + parallel).map(async (id) => {
         const live = await r.get('/v1/entries/' + id);
         if (live.entryId !== id || live.decisionId !== decision)
           throw new Error('Unexpected leaderboard entry');
@@ -449,7 +454,15 @@ function projectLeaderboard(
     }
     if (!withdrawn.has(row.chain_id))
       return [displayCard(card, values.get(row.chain_id))];
-    if (!eligibleCard(card)) throw new Error('Ineligible withdrawn card');
+    // A hidden drop must never be shown or enriched, but an exact match can
+    // still be omitted alongside its independently confirmed withdrawal.
+    if (
+      !activeEntry(card.entry) ||
+      (card.drop && card.drop.id !== card.entry.drop_id) ||
+      card.drop?.wave?.stays_on_site ||
+      card.drop?.submission_context?.status === ApiSubmissionDropStatus.Winner
+    )
+      throw new Error('Ineligible withdrawn card');
     return [];
   });
   return {
@@ -465,6 +478,55 @@ function projectLeaderboard(
   };
 }
 
+function leaderboardPageIds(
+  current: LeaderboardPage,
+  competitionId: string,
+  seen: Set<string>
+) {
+  const ids = current.data.map((e) => e.chain_id).filter(word);
+  if (
+    current.data.some(
+      (e) =>
+        e.competition_id !== competitionId ||
+        (e.chain_id !== null && !word(e.chain_id))
+    ) ||
+    ids.some((id) => seen.has(id)) ||
+    new Set(ids).size !== ids.length
+  )
+    throw new Error('Inconsistent leaderboard scope');
+  for (const id of ids) seen.add(id);
+  return ids;
+}
+async function followLeaderboard(
+  r: DisplayRead,
+  page: LeaderboardPage,
+  scope: LeaderboardScope,
+  decision: string,
+  values: Map<string, Score>
+): Promise<LeaderboardPage> {
+  let current = page;
+  const seen = new Set<string>();
+  const cursors = new Set<string>();
+  // Only continue if the entire authorized page was withdrawn. Keep the SQL offset.
+  for (let n = 0; n < 3; n++) {
+    const ids = leaderboardPageIds(current, scope.competitionId, seen);
+    if (!ids.length) {
+      if (!current.data.length && current.has_more)
+        throw new Error('Empty site page');
+      return current;
+    }
+    const withdrawn = await leaderboardWithdrawals(r, values, ids, decision);
+    const out = projectLeaderboard(current, values, withdrawn);
+    if (out.data.length || !out.has_more) return out;
+    if (!out.next_cursor || cursors.has(out.next_cursor) || n === 2)
+      throw new Error('Incomplete leaderboard');
+    cursors.add(out.next_cursor);
+    r.requireBudget(0);
+    current = await scope.next(out.next_cursor);
+  }
+  throw new Error('Incomplete leaderboard');
+}
+
 export function displayLeaderboard(
   page: LeaderboardPage,
   scope: LeaderboardScope
@@ -474,37 +536,7 @@ export function displayLeaderboard(
     const decision = await scope.decision();
     if (!word(decision)) throw new Error('Missing leaderboard Decision');
     const values = await decisionBoard(r, decision);
-    let current = page;
-    const seen = new Set<string>();
-    const cursors = new Set<string>();
-    // Only continue if the entire authorized page was withdrawn. Keep the SQL offset.
-    for (let n = 0; n < 3; n++) {
-      const ids = current.data.map((e) => e.chain_id).filter(word);
-      if (
-        current.data.some(
-          (e) =>
-            e.competition_id !== scope.competitionId ||
-            (e.chain_id !== null && !word(e.chain_id))
-        ) ||
-        ids.some((id) => seen.has(id)) ||
-        new Set(ids).size !== ids.length
-      )
-        throw new Error('Inconsistent leaderboard scope');
-      for (const id of ids) seen.add(id);
-      if (!ids.length) {
-        if (!current.data.length && current.has_more)
-          throw new Error('Empty site page');
-        return current;
-      }
-      const withdrawn = await leaderboardWithdrawals(r, values, ids, decision);
-      const out = projectLeaderboard(current, values, withdrawn);
-      if (out.data.length || !out.has_more) return out;
-      if (!out.next_cursor || cursors.has(out.next_cursor) || n === 2)
-        throw new Error('Incomplete leaderboard');
-      cursors.add(out.next_cursor);
-      current = await scope.next(out.next_cursor);
-    }
-    throw new Error('Incomplete leaderboard');
+    return followLeaderboard(r, page, scope, decision, values);
   });
 }
 
