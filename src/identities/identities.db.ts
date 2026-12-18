@@ -22,7 +22,6 @@ import {
   WALLET_REGEX,
   WALLETS_TDH_TABLE,
   WAVES_TABLE,
-  X_TDH_COEFFICIENT,
   MEME_COLLABORATION_INVITATIONS_TABLE
 } from '@/constants';
 import { Profile, ProfileClassification } from '../entities/IProfile';
@@ -1780,18 +1779,6 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       },
       {} as Record<string, number[]>
     );
-  }
-
-  async getProducedXTdhRate(id: string, ctx: RequestContext): Promise<number> {
-    const row = await this.db.oneOrNull<{ basetdh_rate: number }>(
-      `
-    select basetdh_rate from identities where profile_id = :id
-    `,
-      { id },
-      { wrappedConnection: ctx.connection }
-    );
-
-    return (row?.basetdh_rate ?? 0) * X_TDH_COEFFICIENT;
   }
 
   async migrateBoosterIdsInBoosts(
