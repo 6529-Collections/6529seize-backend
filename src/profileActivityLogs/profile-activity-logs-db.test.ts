@@ -29,6 +29,45 @@ describe('ProfileActivityLogsDb', () => {
     jest.spyOn(db as any, 'sleep').mockResolvedValue(undefined);
   });
 
+  it('caps global candidates and the next-page sentinel together before querying SQL', async () => {
+    const read = (page: number) =>
+      db.searchLogs(
+        {
+          group_id: null,
+          viewer_eligible_group_ids: [],
+          includeProfileIdToIncoming: false,
+          order: 'desc',
+          pageRequest: { page, page_size: 60 },
+          ratingActivity: {
+            direction: 'network',
+            profile: null,
+            window: {
+              status: 'completed',
+              network: 'network',
+              from: 9,
+              events: []
+            }
+          }
+        },
+        {}
+      );
+    await read(16);
+    expect(executor.execute.mock.calls[0][1]).toMatchObject({
+      activityOffset: 900,
+      activityLimit: 61,
+      activityCandidates: 961
+    });
+    await read(17);
+    expect(executor.execute.mock.calls[1][1]).toMatchObject({
+      activityOffset: 960,
+      activityLimit: 40,
+      activityCandidates: 1000
+    });
+    expect(await read(18)).toEqual([]);
+    expect(await read(Number.MAX_SAFE_INTEGER)).toEqual([]);
+    expect(executor.execute).toHaveBeenCalledTimes(2);
+  });
+
   it('inserts an activity log entry without touching latest activity', async () => {
     const createdAt = await db.insertLogEntry(log, connection);
 

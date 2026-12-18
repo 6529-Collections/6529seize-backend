@@ -52,6 +52,8 @@ const mysql = require('mysql2');
 /** Most log entries one page returns. */
 export const PROFILE_LOGS_MAX_PAGE_SIZE = 500;
 
+const ACTIVITY_BRANCH_LIMIT = 1000;
+
 const PROFILE_LATEST_LOG_RETRY_CODES = new Set([
   'ER_LOCK_DEADLOCK',
   'ER_LOCK_WAIT_TIMEOUT'
@@ -381,7 +383,21 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
           : params.pageRequest.page_size;
 
     const offsetVal = (page - 1) * page_size;
-    const limitVal = page_size + 1; // “hasNextPage” sentinel
+    // Never fill a page beyond the site's bounded prefix with chain rows alone.
+    // Include the has-next sentinel only when the next row remains reachable.
+    const network = params.ratingActivity?.direction === 'network';
+    if (
+      network &&
+      (!Number.isSafeInteger(offsetVal) ||
+        offsetVal < 0 ||
+        offsetVal >= ACTIVITY_BRANCH_LIMIT)
+    ) {
+      ctx.timer?.stop(`${this.constructor.name}->searchLogs`);
+      return [];
+    }
+    const limitVal = network
+      ? Math.min(page_size + 1, ACTIVITY_BRANCH_LIMIT - offsetVal)
+      : page_size + 1;
 
     // --- Helpers -------------------------------------------------------------
 
@@ -406,7 +422,7 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
           ((limitVal + offsetVal) * branchCushion) / Math.max(1, numBranches)
         )
       ),
-      1000 // hard cap
+      ACTIVITY_BRANCH_LIMIT
     );
 
     // Correct index names per branch (IMPORTANT: use index *names*, not columns)

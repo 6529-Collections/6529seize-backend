@@ -79,8 +79,11 @@ export async function mappedChanges(blocks: ChainFeedBlock[]) {
   return { changes, mapped, categoryNames, totals };
 }
 
+const publicNetwork = Symbol('public network ratings');
+type Scope = string | typeof publicNetwork;
+
 async function projectEvents(
-  profileId: string,
+  profileId: Scope,
   blocks: ChainFeedBlock[]
 ): Promise<CompletedRatingEvent[] | null> {
   const result = await mappedChanges(blocks);
@@ -114,7 +117,12 @@ async function projectEvents(
     running.set(totalKey, sum);
     const rater = mapped.get(change.rater);
     const target = mapped.get(change.target);
-    if (before === after || (rater !== profileId && target !== profileId))
+    if (
+      before === after ||
+      (profileId !== publicNetwork &&
+        rater !== profileId &&
+        target !== profileId)
+    )
       continue;
     const name = change.categoryId ? categoryNames.get(change.categoryId) : '';
     if (name === undefined || !rater || !target) return null;
@@ -143,7 +151,16 @@ async function projectEvents(
 }
 
 /** Request-local history. Never persist events or use them for notification delivery. */
-export async function completedRatings(profileId: string) {
+export function completedRatings(profileId: string) {
+  return readRatings(profileId);
+}
+
+/** The public activity feed explicitly opts in. Missing identity mappings still invalidate the projection. */
+export function completedNetworkRatings() {
+  return readRatings(publicNetwork);
+}
+
+async function readRatings(profileId: Scope) {
   if (!isIdentityOnChain()) return null;
   const state = await db.getState();
   if (!state?.chain_id || state.events_next_height === null) return null;
