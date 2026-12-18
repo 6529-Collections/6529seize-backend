@@ -89,6 +89,12 @@ jest.mock('./transactions-address-date-indexes', () => ({
   applyTransactionsAddressDateIndexes: jest.fn().mockResolvedValue(2)
 }));
 import { Transaction } from '@/entities/ITransaction';
+import { applyDistributionNormalizedPhasesIndex } from './distribution-normalized-phases-index';
+jest.mock('./distribution-normalized-phases-index', () => ({
+  ...jest.requireActual('./distribution-normalized-phases-index'),
+  applyDistributionNormalizedPhasesIndex: jest.fn().mockResolvedValue(1)
+}));
+import { DistributionNormalized } from '@/entities/IDistribution';
 import * as compatibilityFacade from '@/competitions/legacy-competition-get-facade';
 jest.mock('@/competitions/legacy-competition-get-facade', () => ({
   installLegacyCompetitionGetFacade: jest.fn()
@@ -463,6 +469,27 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
   });
 
+  it('applies only the distribution phases index and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'distribution-normalized-phases-index' })
+    ).resolves.toEqual({
+      schema_scope: 'distribution-normalized-phases-index',
+      changed_indexes: 1
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [DistributionNormalized],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyDistributionNormalizedPhasesIndex).toHaveBeenCalledTimes(1);
+    expect(applyTransactionsAddressDateIndexes).not.toHaveBeenCalled();
+    expect(applyWaveScoreInputIndexSchema).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
   it('applies only the kind-first activity index and reports the change', async () => {
     await expect(
       invoke({ schema_scope: 'market-depth-kind-first-activity-index' })
@@ -746,6 +773,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
           .invocationCallOrder[0]
       );
       expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
+      expect(applyDistributionNormalizedPhasesIndex).not.toHaveBeenCalled();
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
       ).toHaveBeenCalledTimes(1);
@@ -926,6 +954,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-token-kind-activity-index',
     'market-depth-kind-first-activity-index',
     'transactions-address-date-indexes',
+    'distribution-normalized-phases-index',
     'profile-activity-log-wave-index',
     'voting-credit-returns',
     'validator-wallets',
