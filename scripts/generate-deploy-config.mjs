@@ -357,7 +357,7 @@ jobs:
       - name: Install Node.js with cached deploy-tool downloads
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Verify pinned npm through the 6529 wrapper
