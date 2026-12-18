@@ -423,6 +423,43 @@ production, wait for the schema change to reach the read replica. After the
 a few milliseconds of SQL time on the lookup. Retain the additive indexes
 during an API rollback.
 
+### Distribution phase filter
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=distribution-normalized-phases-index`. No other service
+changes: `GET /api/distributions` keeps its SQL, and MySQL answers
+`JSON_CONTAINS(phases, JSON_QUOTE(?))` from the index once it exists. The scope
+creates `idx_distribution_normalized_phases`, a multi-valued index on
+`CAST(phases AS CHAR(50) ARRAY)`, with a two-second metadata-lock wait, a
+definition check, and in-place adoption of a matching invisible index. It skips
+unrelated synchronization, migrations and maintenance. Full manual schema
+synchronization also ensures the index, but run this scope first in every
+environment, at a quiet hour, so the build happens when you choose.
+
+MySQL cannot build a functional index with `LOCK=NONE`, so the build runs with
+`ALGORITHM=INPLACE, LOCK=SHARED`: reads go on, and writes to
+`distribution_normalized` wait until it ends. The writers are the mint counter
+in `transactionsProcessingLoop`, the card details in `nftsLoop`, the mint-log
+jobs and the admin distribution uploads; the loops resume when the build ends,
+and an admin upload that waits past the API's 30 seconds times out. Avoid the
+hours around a Memes mint. On a local copy of 4.9 million Memes rows the build
+took 64 seconds and the index holds 670 MB; on every Aurora reader the table
+reads cold for a few minutes afterwards, so check reader `ReadIOPS` and
+`seizeAPI` errors for at least five minutes. If a statement holds the table
+when the `ALTER` asks for its metadata lock, the two-second wait fails the run
+without changing anything; rerun the scope. It changes nothing once the index
+is in place.
+
+Phase names come from `distribution.phase` (`VARCHAR(50)`), so every stored
+name fits the key. A query value longer than 50 characters cannot use the
+index and falls back to the old scan with the same answer. The optimizer also
+keeps the scan for a phase that most rows carry (`Phase 2` on Memes), so such
+requests stay as slow as before; the index serves the selective ones, such as
+unknown names and the airdrop phases. To roll back, drop the index online
+(`ALTER TABLE distribution_normalized DROP INDEX
+idx_distribution_normalized_phases, ALGORITHM=INPLACE, LOCK=NONE`); the
+answers stay the same without it.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.

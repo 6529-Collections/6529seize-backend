@@ -85,6 +85,11 @@ import {
   TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE
 } from './transactions-address-date-indexes';
 import { Transaction } from '@/entities/ITransaction';
+import {
+  applyDistributionNormalizedPhasesIndex,
+  DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE
+} from './distribution-normalized-phases-index';
+import { DistributionNormalized } from '@/entities/IDistribution';
 import { NFTHistoryReplayJobEntity } from '@/entities/INFTHistoryReplayJob';
 import { NFTHistoryEventEntity } from '@/entities/INFTHistoryEvent';
 import { DropEntity } from '@/entities/IDrop';
@@ -183,6 +188,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== PROFILE_RATING_RATER_INDEX_SCOPE &&
       scope !== COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE &&
       scope !== TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE &&
+      scope !== DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'validator-wallets' &&
       scope !== 'validator-accounts' &&
@@ -559,6 +565,21 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyDistributionNormalizedPhasesIndex,
+      {
+        logger,
+        entities: [DistributionNormalized],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED DISTRIBUTION NORMALIZED PHASES INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === 'nft-link-page-retry') {
     await doInDbContext(
       async () => {
@@ -623,6 +644,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyProfileRatingRaterIndex();
         await applyCompetitionOutboxCreatedEntryIndex();
         await applyTransactionsAddressDateIndexes();
+        await applyDistributionNormalizedPhasesIndex();
       }
       if (scope === 'full') {
         // After the schema sync adds the column. Scheduled runs pick up
