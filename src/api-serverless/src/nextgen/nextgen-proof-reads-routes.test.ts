@@ -106,8 +106,8 @@ describe('NextGen proof reads on the generated router', () => {
     expect(db.fetchNextGenBurnAllowlist).not.toHaveBeenCalled();
   });
 
-  // The hand-wired /:collection_id/allowlist_merkle/:merkle_root? route is
-  // mounted first and answers these, as it did before the move.
+  // The allowlist read answers these, as it did when it was hand-wired and
+  // mounted first: the proof reads register after it (registerAfter).
   it.each(['/proofs/allowlist_merkle/0xaa', '/burn_proofs/allowlist_merkle/1'])(
     'leaves %s to the hand-wired allowlist route',
     async (path) => {
