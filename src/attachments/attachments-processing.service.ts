@@ -18,7 +18,7 @@ import { Logger } from '@/logging';
 import { createHash } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { TextDecoder } from 'node:util';
-import { fromBuffer as fileTypeFromBuffer } from 'file-type';
+import { fileTypeFromBuffer } from 'file-type-esm/core';
 import {
   MAX_PDF_BYTES,
   PdfContentViolationError

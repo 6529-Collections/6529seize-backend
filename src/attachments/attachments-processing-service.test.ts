@@ -58,6 +58,18 @@ describe('AttachmentsProcessingService PDF validation', () => {
     });
   }
 
+  it('accepts CSV text and rejects a PDF presented as CSV', async () => {
+    const csv = { kind: AttachmentKind.CSV };
+    const text = Buffer.from('name,value\nexample,1\n');
+    await expect(detectMimeTypeMethod.call(service, text, csv)).resolves.toBe(
+      'text/csv'
+    );
+    const pdf = await createPdf(1);
+    await expect(detectMimeTypeMethod.call(service, pdf, csv)).rejects.toThrow(
+      'CSV attachment appears to be binary (application/pdf)'
+    );
+  });
+
   it('accepts a parseable PDF', async () => {
     const fileBuffer = await createPdf(1);
 
