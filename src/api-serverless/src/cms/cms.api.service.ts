@@ -173,8 +173,10 @@ function mapPublishedPackage(
     description: row.description,
     static_path: row.static_path,
     canonical_url: row.canonical_url,
-    // The three JSON columns come back from the driver as their JSON text,
-    // which is what the spec describes; these casts change no value.
+    // The mysql driver returns these JSON columns as their JSON text (the
+    // profile CMS export parses the same columns with parseJson), and the
+    // spec describes that text. CmsPublishedPackageRow also types publish
+    // input, so it keeps the parsed shapes; these casts change no value.
     package_json: row.package_json as unknown as string,
     storage: row.storage_json as string,
     signature: row.signature_json as string,

@@ -50,7 +50,7 @@ export const REVIEWED_JOI_RULES: ReadonlyArray<ReviewedJoiRule> = [
     type: 'string.guid',
     path: 'wave_id',
     reason:
-      'wave_id is a Joi guid() or empty; format: uuid would refuse the empty value and the GUID forms Joi takes.'
+      'wave_id is a Joi guid() or empty, checked after chainIdInputs() has turned a wave chain id into its UUID; format: uuid would refuse the empty value and the GUID forms Joi takes.'
   }
 ];
 
