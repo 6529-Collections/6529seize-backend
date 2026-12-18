@@ -69,6 +69,12 @@ jest.mock('./profile-rating-rater-index', () => ({
   applyProfileRatingRaterIndex: jest.fn().mockResolvedValue(1)
 }));
 import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
+import { applyProfileActivityLogWaveIndex } from './profile-activity-log-wave-index';
+jest.mock('./profile-activity-log-wave-index', () => ({
+  ...jest.requireActual('./profile-activity-log-wave-index'),
+  applyProfileActivityLogWaveIndex: jest.fn().mockResolvedValue(1)
+}));
+import { ProfileActivityLog } from '@/entities/IProfileActivityLog';
 import {
   applyCompetitionOutboxCreatedEntryIndex,
   isCompetitionOutboxCreatedEntryColumnStatement
@@ -379,6 +385,26 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(applyTransactionsAddressDateIndexes).not.toHaveBeenCalled();
     expect(applyMarketDepthWalletActivityIndexes).not.toHaveBeenCalled();
     expect(applyWaveScoreInputIndexSchema).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
+  it('applies only the profile activity log wave index and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'profile-activity-log-wave-index' })
+    ).resolves.toEqual({
+      schema_scope: 'profile-activity-log-wave-index',
+      changed_indexes: 1
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [ProfileActivityLog],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyProfileActivityLogWaveIndex).toHaveBeenCalledTimes(1);
+    expect(applyProfileRatingRaterIndex).not.toHaveBeenCalled();
     expect(getDataSource().synchronize).not.toHaveBeenCalled();
     expect(migrations.getInstance).not.toHaveBeenCalled();
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
@@ -725,6 +751,8 @@ describe('dbMigrationsLoop explicit schema scope', () => {
       expect(applyMarketDepthTokenKindActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyMarketDepthKindFirstActivityIndex).toHaveBeenCalledTimes(1);
       expect(applyProfileRatingRaterIndex).toHaveBeenCalledTimes(1);
+      // A large, busy table: only its own scope builds this index.
+      expect(applyProfileActivityLogWaveIndex).not.toHaveBeenCalled();
       expect(applyCompetitionOutboxCreatedEntryIndex).toHaveBeenCalledTimes(1);
       expect(
         jest.mocked(getDataSource().synchronize).mock.invocationCallOrder[0]
@@ -948,6 +976,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-token-kind-activity-index',
     'market-depth-kind-first-activity-index',
     'transactions-address-date-indexes',
+    'profile-activity-log-wave-index',
     'voting-credit-returns',
     'competition-entry-edit-window',
     'validator-wallets',

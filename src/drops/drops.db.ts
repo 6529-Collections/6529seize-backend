@@ -32,6 +32,12 @@ import {
 import { PushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import { waveReadAccessSql } from '@/waves/wave-read-access-sql';
 import { isQueryTimeout } from '@/db/query-timeout';
+import {
+  forgetWaveLogIndex,
+  isMissingHintedIndex,
+  waveLogIndexUsable,
+  waveLogsByTypeSql
+} from '@/drops/wave-log-index';
 import { sqlInListBytes } from '@/db/sql-in-list-chunks';
 import {
   ViewerGroupsCte,
@@ -3324,6 +3330,11 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   /**
    * Shared logs scoped to a drop use the (target_id, type, created_at) index.
    * Whole-wave queries retain a time budget across both activity sources.
+   *
+   * A whole-wave read that asks for more than vote edits has no index that
+   * gives both the wave and the order: left alone, it reads and sorts every
+   * log of the wave. Once the (wave, type, created_at) index exists, such a
+   * read takes each type's first offset + limit rows from an index instead.
    */
   async findDropLogEntities(
     param: DropLogsQueryParams,
@@ -3331,6 +3342,8 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   ): Promise<ProfileActivityLog[]> {
     ctx.timer?.start(`${this.constructor.name}->findDropLogs`);
     try {
+      const byType = await this.findWaveLogsByType(param, ctx);
+      if (byType) return byType;
       const includesVotes = param.log_types.includes(
         ProfileActivityLogType.DROP_VOTE_EDIT
       );
@@ -3355,6 +3368,34 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       );
     } finally {
       ctx.timer?.stop(`${this.constructor.name}->findDropLogs`);
+    }
+  }
+
+  /**
+   * The per-type read of a whole wave's logs, or undefined when it does not
+   * apply: a drop's logs and vote-only reads already follow an index, and the
+   * wave index may not be built yet. If the index went away under a running
+   * process, the caller's scanned read answers and the index is looked for
+   * again later.
+   */
+  private async findWaveLogsByType(
+    param: DropLogsQueryParams,
+    ctx: RequestContext
+  ): Promise<ProfileActivityLog[] | undefined> {
+    const readsLogTable = param.log_types.some(
+      (type) => type !== ProfileActivityLogType.DROP_VOTE_EDIT
+    );
+    if (param.drop_id || !readsLogTable) return undefined;
+    if (!(await waveLogIndexUsable(this.db))) return undefined;
+    const { sql, params } = waveLogsByTypeSql(param, WAVE_LOG_QUERY_BUDGET_MS);
+    try {
+      return await this.db.execute<ProfileActivityLog>(sql, params, {
+        wrappedConnection: ctx.connection
+      });
+    } catch (error) {
+      if (!isMissingHintedIndex(error)) throw error;
+      forgetWaveLogIndex();
+      return undefined;
     }
   }
 

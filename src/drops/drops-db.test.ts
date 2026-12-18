@@ -18,6 +18,7 @@ import {
   withLegacyCompetitionGetFacade
 } from '@/competitions/legacy-competition-get-facade';
 import { DropsDb, LeaderboardSort, WAVE_LOG_QUERY_BUDGET_MS } from './drops.db';
+import { resetWaveLogIndexUsable } from './wave-log-index';
 
 describe('DropsDb', () => {
   it('requires public child and parent for a committed receipt', async () => {
@@ -982,6 +983,13 @@ describe('DropsDb', () => {
       log_types: ['DROP_CREATED'],
       sort_direction: PageSortDirection.DESC
     };
+    const missingIndex = Object.assign(new Error('no such key'), {
+      code: 'ER_KEY_DOES_NOT_EXITS'
+    });
+
+    // Without the wave index unless a test says otherwise.
+    beforeEach(() => resetWaveLogIndexUsable(false));
+    afterAll(() => resetWaveLogIndexUsable());
 
     it("reads a drop's logs through the target index, without a budget", async () => {
       const execute = jest.fn().mockResolvedValue([]);
@@ -1005,6 +1013,78 @@ describe('DropsDb', () => {
       );
       expect(sql).not.toContain('target_id');
       expect(sql).not.toContain('force index');
+    });
+
+    it("reads a whole wave's logs per type once the wave index is usable", async () => {
+      resetWaveLogIndexUsable(true);
+      const execute = jest.fn().mockResolvedValue([]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await repo.findDropLogEntities(
+        {
+          ...logParams,
+          drop_id: null,
+          offset: 40,
+          log_types: ['DROP_CREATED', 'DROP_VOTE_EDIT']
+        },
+        {}
+      );
+      expect(execute).toHaveBeenCalledTimes(1);
+      const [sql, params] = execute.mock.calls[0];
+      expect(sql).toContain(
+        `/*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */`
+      );
+      expect(sql).toContain('force index (idx_pal_wave_type_created_at)');
+      expect(sql).toContain(`from ${COMPETITION_VOTE_HISTORY_TABLE} h`);
+      expect(params).toMatchObject({
+        wave_id: 'wave-1',
+        branch_limit: 60,
+        log_type_0: 'DROP_CREATED'
+      });
+    });
+
+    it('keeps drop reads and vote-only reads off the wave index', async () => {
+      resetWaveLogIndexUsable(true);
+      const execute = jest.fn().mockResolvedValue([]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await repo.findDropLogEntities({ ...logParams, drop_id: 'drop-1' }, {});
+      await repo.findDropLogEntities(
+        { ...logParams, drop_id: null, log_types: ['DROP_VOTE_EDIT'] },
+        {}
+      );
+      expect(execute).toHaveBeenCalledTimes(2);
+      for (const [sql] of execute.mock.calls)
+        expect(sql).not.toContain('idx_pal_wave_type_created_at');
+    });
+
+    it('answers with the scanned read when the wave index went away', async () => {
+      resetWaveLogIndexUsable(true);
+      const execute = jest
+        .fn()
+        .mockRejectedValueOnce(missingIndex)
+        .mockResolvedValue([{ id: 'log-1' }]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await expect(
+        repo.findDropLogEntities({ ...logParams, drop_id: null }, {})
+      ).resolves.toEqual([{ id: 'log-1' }]);
+      // The index is not tried again right away.
+      await repo.findDropLogEntities({ ...logParams, drop_id: null }, {});
+      expect(execute).toHaveBeenCalledTimes(3);
+      expect(execute.mock.calls[0][0]).toContain('force index');
+      expect(execute.mock.calls[1][0]).not.toContain('force index');
+      expect(execute.mock.calls[2][0]).not.toContain('force index');
+    });
+
+    it('passes a timeout of the per-type read on to the caller', async () => {
+      resetWaveLogIndexUsable(true);
+      const timeout = Object.assign(new Error('budget'), {
+        code: 'ER_QUERY_TIMEOUT'
+      });
+      const execute = jest.fn().mockRejectedValue(timeout);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await expect(
+        repo.findDropLogEntities({ ...logParams, drop_id: null }, {})
+      ).rejects.toBe(timeout);
+      expect(execute).toHaveBeenCalledTimes(1);
     });
 
     it("reads a legacy snapshot's drop vote edits through the target index", async () => {
