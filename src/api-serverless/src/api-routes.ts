@@ -1,19 +1,15 @@
 import * as db from '../../db-api';
 import authRoutes from './auth/auth.routes';
-import attachmentsRoutes from './attachments/attachments.routes';
 import distributionsRoutes from './distributions/api.distributions.routes';
 import generatedOpenApiRoutes from './generated/routes/openapi-generated.routes';
 import contentModerationRoutes from './content-moderation/content-moderation.routes';
-import mintingClaimsRoutes from './minting-claims/api.minting-claims.routes';
 import nextgenRoutes from './nextgen/nextgen.routes';
-import mentionAliasesRoutes from '@/api/mention-aliases/mention-aliases.routes';
 import policiesRoutes from './policies/policies.routes';
 import profilesRoutes from './profiles/profiles.routes';
 import chainRoutes from './chain/chain.routes';
 import { identityFreezeMiddleware } from './identity-freeze/identity-freeze.middleware';
 import { chainIdInputs } from '@/api/chain-ids/chain-id-inputs.middleware';
 import { wavesFreezeMiddleware } from '@/api/waves-freeze/waves-freeze.middleware';
-import pushNotificationsRoutes from './push-notifications/push-notifications.routes';
 import bulkRepRoutes from './ratings/bulk-rep.routes';
 import rememesRoutes from './rememes/rememes.routes';
 import cmsRoutes from './cms/cms.routes';
@@ -60,7 +56,6 @@ export function registerApiRoutes(apiRouter: Router): void {
     setNoStoreHeaders(res);
     next();
   });
-  apiRouter.use(`/mention-aliases`, mentionAliasesRoutes);
   apiRouter.use(`/content-moderation`, contentModerationRoutes);
   apiRouter.use(`/profiles`, profilesRoutes);
   apiRouter.use(`/auth`, authRoutes);
@@ -70,12 +65,9 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/bulk-rep`, bulkRepRoutes);
   apiRouter.use(`/chain`, chainRoutes);
   apiRouter.use(`/subscriptions`, subscriptionsRoutes);
-  apiRouter.use(`/attachments`, attachmentsRoutes);
   apiRouter.use(``, distributionsRoutes);
-  apiRouter.use(`/minting-claims`, mintingClaimsRoutes);
   apiRouter.use(`/waves`, wavesRoutes);
   apiRouter.use(`/policies`, policiesRoutes);
-  apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
   apiRouter.use(`/xtdh`, xtdhRoutes);
   apiRouter.use(``, generatedOpenApiRoutes);
 }

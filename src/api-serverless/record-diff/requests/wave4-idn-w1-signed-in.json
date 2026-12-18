@@ -1,0 +1,339 @@
+{
+  "description": "Wave 4 identities and notifications, W1: success paths on staging only, as the test identity nativeqa0929, before and after. It creates one chat drop in the private \"Native Phase 3 private child\" wave (W3_FIXTURE_WAVE_ID, replaced by the recording script from w3-fixture.json), hides and unhides it for itself, and tries to report it (refused: own post) and withdraw (no report): no report is filed, so no classifier call and no review case. It creates, renames and deletes a private mention alias with punk6529 as its one member (private to its owner, nobody is notified), and registers, configures and deletes a push device with a token that is not real. The cleanup always runs: it deletes the alias, the device and the drop, then reads back that all three are gone. Left behind: the drop rows marked deleted, and the hide and unhide audit rows. Run with --allow-writes.",
+  "ignore": [
+    "/id",
+    "/serial_no",
+    "/created_at",
+    "/updated_at",
+    "/wave",
+    "/parts",
+    "/author",
+    "/first_unread_drop_serial_no",
+    "/*/id",
+    "/*/created_at",
+    "/*/updated_at",
+    "/*/last_used_at"
+  ],
+  "requests": [
+    {
+      "name": "own identity",
+      "method": "GET",
+      "path": "/api/identities/nativeqa0929",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "capture": {
+        "own_id": "/id"
+      }
+    },
+    {
+      "name": "punk6529 identity",
+      "method": "GET",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "capture": {
+        "member_id": "/id"
+      }
+    },
+    {
+      "name": "create own drop in the child wave",
+      "method": "POST",
+      "path": "/api/drops",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "wave_id": "W3_FIXTURE_WAVE_ID",
+        "drop_type": "CHAT",
+        "parts": [
+          {
+            "content": "record-diff wave 4 W1",
+            "media": [],
+            "quoted_drop": null
+          }
+        ],
+        "title": null,
+        "referenced_nfts": [],
+        "mentioned_users": [],
+        "mentioned_waves": [],
+        "metadata": [],
+        "signature": null
+      },
+      "capture": {
+        "drop_id": "/id"
+      }
+    },
+    {
+      "name": "hideDrop own drop",
+      "method": "PUT",
+      "path": "/api/content-moderation/drops/{drop_id}/hide",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "hideDrop own drop again",
+      "method": "PUT",
+      "path": "/api/content-moderation/drops/{drop_id}/hide",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "unhideDrop own drop",
+      "method": "DELETE",
+      "path": "/api/content-moderation/drops/{drop_id}/hide",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "reportDrop own drop (refused before anything is written)",
+      "method": "POST",
+      "path": "/api/content-moderation/drops/{drop_id}/reports",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "reason": "SPAM"
+      }
+    },
+    {
+      "name": "reportDrop own drop, bad reason",
+      "method": "POST",
+      "path": "/api/content-moderation/drops/{drop_id}/reports",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "reason": "NOT_A_REASON"
+      }
+    },
+    {
+      "name": "withdrawContentModerationReport with no report",
+      "method": "DELETE",
+      "path": "/api/content-moderation/drops/{drop_id}/reports/mine",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "blockProfile self",
+      "method": "PUT",
+      "path": "/api/content-moderation/profiles/{own_id}/block",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "getPublicContentModerationProfileStatus own profile",
+      "method": "GET",
+      "path": "/api/content-moderation/profiles/{own_id}/status",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "createMentionAlias",
+      "method": "POST",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "alias": "openapiw1",
+        "member_profile_ids": [
+          "{member_id}"
+        ]
+      },
+      "capture": {
+        "alias_id": "/id"
+      }
+    },
+    {
+      "name": "createMentionAlias same alias again",
+      "method": "POST",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "alias": "openapiw1",
+        "member_profile_ids": [
+          "{member_id}"
+        ]
+      }
+    },
+    {
+      "name": "createMentionAlias self as member",
+      "method": "POST",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "alias": "openapiw1b",
+        "member_profile_ids": [
+          "{own_id}"
+        ]
+      }
+    },
+    {
+      "name": "updateMentionAlias",
+      "method": "PUT",
+      "path": "/api/mention-aliases/{alias_id}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "alias": "@openapiw1x",
+        "member_profile_ids": [
+          "{member_id}"
+        ]
+      }
+    },
+    {
+      "name": "listMentionAliases after update",
+      "method": "GET",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "deleteMentionAlias",
+      "method": "DELETE",
+      "path": "/api/mention-aliases/{alias_id}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "deleteMentionAlias again",
+      "method": "DELETE",
+      "path": "/api/mention-aliases/{alias_id}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "registerPushNotificationToken",
+      "method": "POST",
+      "path": "/api/push-notifications/register",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "device_id": "openapi-w4-w1-device",
+        "token": "openapi-w4-w1-not-a-real-token",
+        "platform": "android"
+      }
+    },
+    {
+      "name": "updatePushNotificationSettings",
+      "method": "PUT",
+      "path": "/api/push-notifications/settings/openapi-w4-w1-device",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "drop_quoted": false
+      }
+    },
+    {
+      "name": "getPushNotificationSettings after update",
+      "method": "GET",
+      "path": "/api/push-notifications/settings/openapi-w4-w1-device",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "deleteDevice",
+      "method": "DELETE",
+      "path": "/api/push-notifications/devices/openapi-w4-w1-device",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    }
+  ],
+  "cleanup": [
+    {
+      "name": "cleanup: delete the alias",
+      "method": "DELETE",
+      "path": "/api/mention-aliases/{alias_id}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "cleanup: delete the device",
+      "method": "DELETE",
+      "path": "/api/push-notifications/devices/openapi-w4-w1-device",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "cleanup: delete the drop",
+      "method": "DELETE",
+      "path": "/api/drops/{drop_id}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "read-back: the drop is gone",
+      "method": "GET",
+      "path": "/api/drops/{drop_id}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "read-back: no alias left",
+      "method": "GET",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "read-back: no device left",
+      "method": "GET",
+      "path": "/api/push-notifications/devices",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    }
+  ]
+}

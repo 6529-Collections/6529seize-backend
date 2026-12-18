@@ -9,15 +9,20 @@ import { contentModerationService } from '@/content-moderation/content-moderatio
 
 const mockAuthenticationContext = jest.fn();
 jest.mock('@/api/auth/auth', () => ({
+  ...jest.requireActual('@/api/auth/auth'),
   // Read when called: the services imported above load this mock first.
   getAuthenticationContext: (...args: unknown[]) =>
     mockAuthenticationContext(...args),
   needsAuthenticatedUser:
     () => (_req: Request, _res: Response, next: NextFunction) =>
+      next(),
+  maybeAuthenticatedUser:
+    () => (_req: Request, _res: Response, next: NextFunction) =>
       next()
 }));
 
-import contentModerationRoutes from './content-moderation.routes';
+// Hide, unhide and report are generated routes since wave 4.
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 
 /** A drop made on the 6529 Network: its 6529.io id is its chain id. */
 const CHAIN_DROP = `0x${'cd'.repeat(32)}`;
@@ -30,7 +35,7 @@ const REFUSED = {
 async function withServer(run: (baseUrl: string) => Promise<void>) {
   const app = express();
   app.use(express.json());
-  app.use('/content-moderation', contentModerationRoutes);
+  app.use(generatedOpenApiRoutes);
   app.use(
     (
       error: ApiCompliantException,
