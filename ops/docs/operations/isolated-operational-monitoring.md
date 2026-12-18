@@ -167,7 +167,8 @@ to `main`.
    protection on that exact stack. Run `generate:check` and `check`
    first. It requires `MONITORING_ENVIRONMENT`, `MONITORING_COMMIT_SHA`,
    `SOURCE_ACCOUNT_ID`, `MONITORING_ACCOUNT_ID`, `MONITORING_EVENT_BUS_ARN`,
-   `SOURCE_ARTIFACT_BUCKET`, optional `SOURCE_ALARM_TOPIC_ARN`, and optional
+   `SOURCE_ARTIFACT_BUCKET`, optional `SOURCE_ALARM_TOPIC_ARN`, optional
+   `SOURCE_SERVICE_ROLE_BOUNDARY_ARN`, and optional
    `SOURCE_CLOUDFORMATION_ROLE_ARN`. Set `AWS_CLI_PATH` to the absolute path of the
    operator-approved AWS CLI installation outside the checkout (for example,
    `/usr/local/bin/aws` on the hosted Linux runner). Scripts resolve symlinks and
@@ -187,6 +188,28 @@ to `main`.
    `DeleteDashboards` and
    `logs:PutQueryDefinition`/`DescribeQueryDefinitions`/`DeleteQueryDefinition`
    besides its alarm permissions.
+   In each environment that `api-latency-policy.json` lists (production
+   only as shipped), the source stack also runs
+   `seize-monitoring-{env}-api-latency-sync`, the scheduled Lambda that keeps
+   the
+   [API latency policy](../../monitoring/README.md#latency-policy-for-every-endpoint)
+   alarms, with its own role of the same name. Creating that role needs
+   `iam:CreateRole`, `iam:PutRolePolicy` and `iam:PassRole` on it; setting or
+   clearing the boundary on the existing role needs
+   `iam:PutRolePermissionsBoundary`/`DeleteRolePermissionsBoundary`. The
+   function needs `lambda:PutFunctionConcurrency` and
+   `lambda:PutFunctionEventInvokeConfig`, its log group
+   `logs:CreateLogGroup` and `logs:PutRetentionPolicy`, and the schedules
+   `events:PutRule`/`PutTargets` and `lambda:AddPermission`.
+   Where the deploying identity may only manage roles that carry a permissions
+   boundary, set `SOURCE_SERVICE_ROLE_BOUNDARY_ARN` to that boundary policy in
+   the source account; the stack attaches it to the role. Leaving it undefined
+   preserves an existing stack's value, and the command refuses it for a stack
+   without that role. The boundary must allow the role's
+   CloudWatch and Logs actions. Deploy the monitoring stack first: its
+   normal lane takes these alarms and its collector reads their endpoint and
+   value. A latency alarm that reaches an older monitoring stack still
+   posts, on the protected lane and without the endpoint.
    The region is
    derived from the catalog. Cross-region forwarding uses the monitoring bus
    ARN's region, so a production source in `us-east-1` can target `eu-west-1`.
