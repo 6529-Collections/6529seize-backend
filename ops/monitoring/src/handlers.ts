@@ -27,12 +27,14 @@ import {
   Alert,
   Environment,
   hash,
+  normalLaneAlert,
   parseAlert,
   record,
   token
 } from './contract.js';
 import {
   admit,
+  type AdmissionCategory,
   archive,
   archiveLowCpuControl,
   backup,
@@ -58,6 +60,13 @@ import {
 } from './dispatch-diagnostics.js';
 import { deliver, edit, DeliveryError, webhookUrl } from './webhook.js';
 import { cloudWatchAlarmMetadata } from './alarm-metadata.js';
+import {
+  cloudWatchLatencyApi,
+  LATENCY_POLICY,
+  latencyAlarmPrefix,
+  syncLatencyAlarms,
+  type SyncSummary
+} from './api-latency-alarms.js';
 import {
   classifyLowCpuControl,
   LOW_CPU_CONTROLS,
@@ -95,9 +104,15 @@ const list = (name: string): string[] =>
     .map((s) => s.trim())
     .filter(Boolean);
 const probeMetrics = new CloudWatchClient({ maxAttempts: 1 });
+/** The service an API latency alarm is reported under. */
+const API_SERVICE = 'api';
 
-async function accept(alert: Alert, critical: boolean): Promise<void> {
-  if (!critical && !(await admit(alert))) {
+async function accept(
+  alert: Alert,
+  critical: boolean,
+  category: AdmissionCategory = 'error'
+): Promise<void> {
+  if (!critical && !(await admit(alert, category))) {
     await archive({ kind: 'alert', alert }, 'SOURCE_ADMISSION_BUDGET');
     metric('AdmissionOverflow', 1);
     // This event is durably retained; never acknowledge a dropped event as delivered.
@@ -239,20 +254,78 @@ export async function collect(
   await collectAlarm(event);
 }
 
+type AlarmDetails = ReturnType<typeof cloudWatchAlarmMetadata>;
+
+/** The dimensions of an alarm on one metric; none for any other alarm. */
+function alarmDimensions(
+  detail: Record<string, unknown>
+): Record<string, unknown> {
+  const { metrics } = record(detail.configuration);
+  return Array.isArray(metrics) && metrics.length === 1
+    ? record(record(record(record(metrics[0]).metricStat).metric).dimensions)
+    : {};
+}
+
+/** A throttle alarm of a Lambda that has a processing-health policy. */
+function isLoopThrottleAlarm(
+  metadata: AlarmDetails,
+  dimensions: Record<string, unknown>,
+  service: string
+): boolean {
+  return (
+    metadata?.namespace === 'AWS/Lambda' &&
+    metadata.metric === 'Throttles' &&
+    Object.keys(dimensions).length === 1 &&
+    policiesFor(environment()).some((policy) => policy.service === service)
+  );
+}
+
+/**
+ * Normal lane. Its rule delivers the alarms the latency policy keeps, one
+ * per API route, and no other alarm. They are warnings about slowness, not
+ * failed platform components: each posts on the normal queue, and at most
+ * LATENCY_ALERTS_PER_MINUTE of them a minute, so many routes slowing down
+ * together can neither reach the protected lane nor outrun the normal one.
+ * The rest are archived; CloudWatch still emails every ALARM.
+ */
+async function collectLatencyAlarm(
+  event: EventBridgeEvent<string, unknown>,
+  identity: string,
+  metadata: AlarmDetails
+): Promise<void> {
+  // The lane is decided by the name alone, as in the rule: an alarm under
+  // the prefix whose endpoint cannot be read still posts here, unnamed.
+  if (!identity.startsWith(latencyAlarmPrefix(environment())))
+    throw new Error('UNAPPROVED_ALARM_LANE');
+  const detail = record(event.detail);
+  const state = record(detail.state).value;
+  if (state !== 'ALARM' && state !== 'OK') return;
+  const recovered = state === 'OK';
+  if (recovered && record(detail.previousState).value !== 'ALARM') return;
+  await accept(
+    {
+      _type: EVENT_TYPE,
+      eventId: `alarm:${event.id}`,
+      occurredAt: event.time,
+      environment: environment(),
+      service: API_SERVICE,
+      severity: recovered ? 'recovery' : 'warning',
+      code: recovered ? 'API_LATENCY_RECOVERY' : 'API_LATENCY_ALARM',
+      alarm: metadata,
+      fingerprint: hash(`${event.account}:${event.region}:${identity}:${state}`)
+    },
+    false,
+    'api-latency'
+  );
+}
+
 export async function collectAlarm(
   event: EventBridgeEvent<string, unknown>,
   controlRules: readonly LowCpuControlRule[] = LOW_CPU_CONTROLS
 ): Promise<void> {
   const detail = record(event.detail);
   const state = record(detail.state).value;
-  const configuration = record(detail.configuration);
-  const metrics = Array.isArray(configuration.metrics)
-    ? configuration.metrics
-    : [];
-  const dimensions =
-    metrics.length === 1
-      ? record(record(record(record(metrics[0]).metricStat).metric).dimensions)
-      : {};
+  const dimensions = alarmDimensions(detail);
   const service =
     token(dimensions.FunctionName, 100) ??
     token(dimensions.QueueName, 100) ??
@@ -260,15 +333,16 @@ export async function collectAlarm(
   const alarmIdentity =
     typeof detail.alarmName === 'string' ? detail.alarmName : event.id;
   const metadata = cloudWatchAlarmMetadata(detail);
-  if (
-    metadata?.namespace === 'AWS/Lambda' &&
-    metadata.metric === 'Throttles' &&
-    Object.keys(dimensions).length === 1 &&
-    policiesFor(environment()).some((policy) => policy.service === service)
-  ) {
+  if (process.env.LANE === 'normal') {
+    await collectLatencyAlarm(event, alarmIdentity, metadata);
+    return;
+  }
+  // Protected lane: every other alarm. Its rule excludes the latency
+  // policy's alarms, and one that arrived anyway is handled as any alarm.
+  if (state !== 'ALARM' && state !== 'OK') return;
+  if (isLoopThrottleAlarm(metadata, dimensions, service)) {
     // Missing data preserves the last known contention state. Accept a later OK
     // even when its immediate predecessor was INSUFFICIENT_DATA, not ALARM.
-    if (state !== 'ALARM' && state !== 'OK') return;
     await receiveLoopThrottle(
       service,
       state === 'ALARM',
@@ -277,7 +351,6 @@ export async function collectAlarm(
     );
     return;
   }
-  if (state !== 'ALARM' && state !== 'OK') return;
   if (state === 'OK' && record(detail.previousState).value !== 'ALARM') return;
   const alert: Alert = {
     _type: EVENT_TYPE,
@@ -287,7 +360,7 @@ export async function collectAlarm(
     service,
     severity: state === 'OK' ? 'recovery' : 'critical',
     code: state === 'OK' ? 'PLATFORM_RECOVERY' : 'PLATFORM_ALARM',
-    alarm: cloudWatchAlarmMetadata(detail),
+    alarm: metadata,
     fingerprint: hash(
       `${event.account}:${event.region}:${alarmIdentity}:${state}`
     )
@@ -299,6 +372,38 @@ export async function collectAlarm(
     return;
   }
   await accept(alert, true);
+}
+
+/**
+ * Source account, on a schedule: keeps one latency alarm per busy API route
+ * in step with api-latency-policy.json. `{"dryRun":true}` changes nothing and
+ * returns the plan; `{"retire":true}` also removes alarms of inactive routes.
+ */
+export async function syncApiLatencyAlarms(
+  event: unknown
+): Promise<SyncSummary> {
+  const options = record(event);
+  // The stack of an environment the policy does not list has no such
+  // function; this keeps a copy invoked anywhere else from writing alarms.
+  if (!LATENCY_POLICY.environments.includes(environment()))
+    throw new Error('LATENCY_POLICY_NOT_ENABLED');
+  const summary = await syncLatencyAlarms({
+    environment: environment(),
+    policy: LATENCY_POLICY,
+    api: cloudWatchLatencyApi(),
+    topicArn: process.env.ALARM_TOPIC_ARN || undefined,
+    now: Date.now(),
+    dryRun: options.dryRun === true,
+    retire: options.retire === true
+  });
+  console.log(
+    JSON.stringify({ _type: '6529.ops.api-latency-sync.v1', ...summary })
+  );
+  // The record above says what was done; failing the run raises the job's
+  // Errors alarm, and the next run tries the refused alarms again.
+  if (Object.keys(summary.failed).length)
+    throw new Error('LATENCY_ALARM_WRITE_FAILED');
+  return summary;
 }
 
 export async function logs(event: CloudWatchLogsEvent): Promise<void> {
@@ -515,7 +620,7 @@ async function dispatchWork(
     throw new Error('WRONG_LANE');
   if (
     work.kind === 'alert' &&
-    (work.alert.severity === 'error') !== (lane === 'normal')
+    normalLaneAlert(work.alert) !== (lane === 'normal')
   )
     throw new Error('WRONG_LANE');
   return work;
