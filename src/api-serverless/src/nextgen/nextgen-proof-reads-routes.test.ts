@@ -109,7 +109,7 @@ describe('NextGen proof reads on the generated router', () => {
   // The allowlist read answers these, as it did when it was hand-wired and
   // mounted first: the proof reads register after it (registerAfter).
   it.each(['/proofs/allowlist_merkle/0xaa', '/burn_proofs/allowlist_merkle/1'])(
-    'leaves %s to the hand-wired allowlist route',
+    'leaves %s to the allowlist route',
     async (path) => {
       const response = await get(path);
       expect(response.status).toBe(404);
