@@ -28,6 +28,12 @@ import {
 import { expectedChainNetwork } from '@/waves-chain-index/waves-chain-mapping';
 import { isWavesSwitchedOn } from '@/waves-freeze/waves-freeze';
 import { getWaveReadContextProfileId } from '@/api/waves/wave-access.helpers';
+import {
+  verifiedRankings,
+  pendingScore,
+  sameHead,
+  type PendingCompetition
+} from './wave-pending-entries-scores';
 import { word } from '@/api/waves/wave-completed-display';
 import type { ApiWavePendingEntry } from '@/api/generated/models/ApiWavePendingEntry';
 import type { ApiWavePendingEntries } from '@/api/generated/models/ApiWavePendingEntries';
@@ -49,6 +55,8 @@ type Creation = { id: string; time: number; decisionId: string };
 
 type Candidate = {
   entryId: string;
+  score?: unknown;
+  total?: unknown;
   author: string;
   decisionId: string;
   contentCid: string;
@@ -117,7 +125,7 @@ async function publishedDecisions(
   deadline: number
 ) {
   const decisions = Array.from(new Set(creators.map((c) => c.decisionId)));
-  const allowed = new Map<string, string>();
+  const allowed = new Map<string, PendingCompetition>();
   for (let i = 0; i < decisions.length; i += DECISIONS_PER_QUERY) {
     requireView(Date.now() < deadline);
     const aliases = await chainIdResolver.toSiteIds(
@@ -126,14 +134,16 @@ async function publishedDecisions(
       ctx
     );
     if (!aliases.size) continue;
-    const rows = await dbSupplier().execute<{ id: string }>(
-      `select id from ${COMPETITIONS_TABLE}
+    const rows = await dbSupplier().execute<PendingCompetition>(
+      `select id, chain_id, config_version, type, execution_mode, legacy_wave_id,
+        participation_config, voting_config, decision_config, presentation_config from ${COMPETITIONS_TABLE}
        where wave_id=:waveId and lifecycle='PUBLISHED' and id in (:ids)`,
       { waveId, ids: Array.from(aliases.values()) }
     );
-    const ids = new Set(rows.map((row) => row.id));
+    const ids = new Map(rows.map((row) => [row.id, row]));
     aliases.forEach((id, decision) => {
-      if (ids.has(id)) allowed.set(decision, id);
+      const found = ids.get(id);
+      if (found) allowed.set(decision, found);
     });
   }
   return allowed;
@@ -168,7 +178,7 @@ async function loadCandidate(
     entry.createdMs !== time
   )
     return null;
-  return entry;
+  return { ...entry, fresh: sameHead(stamp, a.read) };
 }
 
 async function imageOf(content: NativeEntryContent, author: string) {
@@ -220,7 +230,10 @@ async function preview(
   waveId: string,
   chainWaveId: string,
   ctx: RequestContext
-): Promise<ApiWavePendingEntry | null> {
+): Promise<{
+  data: ApiWavePendingEntry;
+  weights: ReturnType<typeof pendingScore>;
+} | null> {
   const context = await mirror.nativeEntryContext(competitionId, [
     entry.entryId
   ]);
@@ -280,13 +293,16 @@ async function preview(
   const author_handle =
     (await reads.profileHandles([author])).get(author) ?? null;
   return {
-    competition_id: competitionId,
-    chain_id: entry.entryId,
-    created_at: entry.createdMs,
-    title,
-    text,
-    image_url,
-    author_handle
+    weights: pendingScore(entry, context.participation),
+    data: {
+      competition_id: competitionId,
+      chain_id: entry.entryId,
+      created_at: entry.createdMs,
+      title,
+      text,
+      image_url,
+      author_handle
+    }
   };
 }
 
@@ -307,7 +323,8 @@ async function batches<T, U>(
  * Rebuild on each read, including finalized blocks awaiting the site mirror. */
 export async function pendingEntries(
   waveId: string,
-  ctx: RequestContext
+  ctx: RequestContext,
+  publicWave = false
 ): Promise<ApiWavePendingEntries> {
   const network = expectedChainNetwork();
   requireView(word(network) && isWavesSwitchedOn());
@@ -353,9 +370,37 @@ export async function pendingEntries(
   ).filter((e): e is NonNullable<typeof e> => e !== null);
   if (!eligible.length) return result;
   const held = await mirror.heldEntries(eligible.map((e) => e.entryId));
+  const available = eligible.filter((e) => !held.has(e.entryId));
+  const candidates = new Map<
+    string,
+    { decision: string; rating: number; real_time_rating: number }
+  >();
   const cards = await batches(
-    eligible.filter((e) => !held.has(e.entryId)),
-    (e) => preview(e, aliases.get(e.decisionId)!, waveId, chainWave, ctx),
+    available,
+    async (e) => {
+      const card = await preview(
+        e,
+        aliases.get(e.decisionId)!.id,
+        waveId,
+        chainWave,
+        ctx
+      );
+      if (!card) return null;
+      const { data, weights } = card;
+      if (
+        publicWave &&
+        e.fresh &&
+        weights.rating !== undefined &&
+        weights.real_time_rating !== undefined
+      ) {
+        candidates.set(e.entryId, {
+          decision: e.decisionId,
+          rating: weights.rating,
+          real_time_rating: weights.real_time_rating
+        });
+      }
+      return data;
+    },
     deadline
   );
   const rendered = cards.filter(
@@ -373,5 +418,18 @@ export async function pendingEntries(
       (a, b) =>
         b.created_at - a.created_at || a.chain_id.localeCompare(b.chain_id)
     );
+  const decisions = new Map<string, PendingCompetition>();
+  for (const row of result.data) {
+    const pair = candidates.get(row.chain_id);
+    if (pair) decisions.set(pair.decision, aliases.get(pair.decision)!);
+  }
+  const allowed = await verifiedRankings(decisions, chainWave, read, deadline);
+  for (const row of result.data) {
+    const pair = candidates.get(row.chain_id);
+    if (pair && allowed.has(pair.decision)) {
+      row.rating = pair.rating;
+      row.real_time_rating = pair.real_time_rating;
+    }
+  }
   return result;
 }
