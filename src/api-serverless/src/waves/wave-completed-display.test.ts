@@ -829,11 +829,11 @@ it('never applies a withdrawal from a different root or decision', async () => {
   expect(await displayLeaderboard(linkedPage, scope)).toBe(linkedPage);
 });
 
-it('falls back for inconsistent card linkage, hidden cards and repeated entries', async () => {
+it('falls back for inconsistent card linkage, winners and repeated entries', async () => {
   for (const card of [
     { ...oldCard, entry: { ...oldCard.entry, drop_id: 'other' } },
     { ...oldCard, entry: { ...oldCard.entry, won_at: 9 } },
-    { ...oldCard, drop: { ...oldCard.drop, moderation: { can_view: false } } }
+    { ...oldCard, drop: { ...oldCard.drop, id: 'other' } }
   ]) {
     const page = {
       ...linkedPage,
@@ -850,6 +850,26 @@ it('falls back for inconsistent card linkage, hidden cards and repeated entries'
   };
   expect(await displayLeaderboard(repeated, scope)).toBe(repeated);
 });
+
+it.each([
+  { moderation: { can_view: false } },
+  { viewer_context: { drop_hidden: true } },
+  { viewer_context: { author_blocked: true } }
+])(
+  'omits confirmed withdrawn cards without revealing hidden content %j',
+  async (changes) => {
+    const page = {
+      ...linkedPage,
+      cards: [{ ...oldCard, drop: { ...oldCard.drop, ...changes } }, activeCard]
+    } as unknown as ApiCompetitionLeaderboardPage;
+    read
+      .mockResolvedValueOnce(answer(board))
+      .mockResolvedValueOnce(answer(withdrawn));
+    const out = await displayLeaderboard(page, scope);
+    expect(out.data).toEqual([{ ...row, rating: 3, real_time_rating: -12 }]);
+    expect(out.cards?.map((c) => c.entry.id)).toEqual([row.entry_id]);
+  }
+);
 
 it('does not load an anonymous or site-only page from the network', async () => {
   const page = {
