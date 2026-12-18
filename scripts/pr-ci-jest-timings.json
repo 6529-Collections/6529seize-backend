@@ -1650,11 +1650,7 @@
     "src/ws-delivery/ws-delivery-store.test.ts": 7379,
     "src/ws-delivery/ws-delivery.test.ts": 2295,
     "src/xtdh/create-xtdh-grant-limits.test.ts": 1284,
-    "src/xtdh/xtdh-grant-divisor.db.test.ts": 13162,
-    "src/xtdh/xtdh-grant-limits.test.ts": 1469,
-    "src/xtdh/xtdh-identity-snapshot-integration.test.ts": 17522,
-    "src/xtdh/xtdh-identity-snapshot.db.test.ts": 1285,
-    "src/xtdh/xtdh-stats.db.test.ts": 20593
+    "src/xtdh/xtdh-grant-limits.test.ts": 1469
   },
   "sourceRunId": "46594413419"
 }
