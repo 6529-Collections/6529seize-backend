@@ -19,7 +19,12 @@ import * as jwt from 'jsonwebtoken';
 import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { describeWithSeed } from '@/tests/_setup/seed';
-import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
+import {
+  PROFILES_ACTIVITY_LOGS_TABLE,
+  IDENTITY_CHAIN_MIRROR_STATE_TABLE
+} from '@/constants';
+import * as completed from '@/identity-chain-mirror/completed-ratings';
+import { sqlExecutor } from '@/sql-executor';
 import { identitiesDb } from '@/identities/identities.db';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
 import { Timer } from '@/time';
@@ -31,6 +36,8 @@ import { CountlessPage } from '@/api/page-request';
 
 const secret = 'disposable-nic-test-signing-key';
 const wave = aWave({});
+const member = aWave({ visibility_group_id: 'member' });
+const hidden = aWave({ visibility_group_id: 'other' });
 const rows = [
   { id: 'handle', type: 'HANDLE_EDIT', matter: null },
   { id: 'cic', type: 'RATING_EDIT', matter: 'CIC' },
@@ -49,7 +56,10 @@ const rows = [
 
 describeWithSeed(
   'NIC profile logs HTTP contract',
-  [withWaves([wave]), { table: PROFILES_ACTIVITY_LOGS_TABLE, rows }],
+  [
+    withWaves([wave, member, hidden]),
+    { table: PROFILES_ACTIVITY_LOGS_TABLE, rows }
+  ],
   () => {
     let server: Server;
     let origin: string;
@@ -147,6 +157,92 @@ describeWithSeed(
         ).toBe(400);
       }
     );
+    it('keeps the incoming NIC target and cursor when profile is explicitly empty', async () => {
+      const query = 'target=visitor&activity_scope=NIC&page_size=1';
+      const first = await (await get(query)).json();
+      const empty = await (await get(query + '&profile=')).json();
+      expect(empty).toEqual(first);
+      expect(empty).toMatchObject({ data: [{ id: 'picture' }], next: true });
+    });
+
+    it('interleaves a completed edit with signed-in Wave activity before paging and hides other groups', async () => {
+      await sqlExecutor.execute(
+        `insert into ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} (id,chain_id,events_next_height,updated_at)
+          values ('identity','network',9,100)`
+      );
+      await sqlExecutor.execute(
+        `insert into ${PROFILES_ACTIVITY_LOGS_TABLE} (id,profile_id,target_id,type,contents,additional_data_1,created_at)
+        values ('allowed','owner',:member,'RATING_EDIT','{}','WAVE_REP','2026-01-01 00:00:06'),
+               ('hidden','owner',:hidden,'RATING_EDIT','{}','WAVE_REP','2026-01-01 00:00:08')`,
+        { member: member.id, hidden: hidden.id }
+      );
+      jest
+        .mocked(userGroupsService.getGroupsUserIsEligibleFor)
+        .mockResolvedValue(['member']);
+      jest.spyOn(completed, 'completedNetworkRatings').mockResolvedValue({
+        status: 'completed',
+        network: 'network',
+        from: 9,
+        events: [
+          {
+            height: 9,
+            block_time_ms: Date.UTC(2026, 0, 1, 0, 0, 5),
+            rater_profile_id: 'owner',
+            target_profile_id: 'visitor',
+            rater_principal: 'a',
+            target_principal: 'b',
+            blockRoot: 'root',
+            txId: 'tx',
+            proxy_grant: null,
+            matter: 'REP',
+            matter_category: 'art',
+            old_rating: 5,
+            new_rating: 7,
+            total_after: 7,
+            origin: 'OPERATION',
+            by_import: false,
+            writer: 'tx:RATING_SET'
+          }
+        ]
+      });
+      const read = async (page: number, viewer?: string) => {
+        const response = await get(
+          `page=${page}&page_size=2&log_type=RATING_EDIT,HANDLE_EDIT`,
+          viewer
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get('X-6529-Display')).toBe('completed');
+        return (await response.json()) as CountlessPage<ApiProfileActivityLog>;
+      };
+      const first = await read(1, 'visitor');
+      const second = await read(2, 'visitor');
+      const end = await read(3, 'visitor');
+      expect(first).toMatchObject({
+        next: true,
+        data: [
+          { id: 'allowed' },
+          {
+            profile_id: 'owner',
+            target_id: 'visitor',
+            contents: { new_rating: 7 }
+          }
+        ]
+      });
+      expect(second).toMatchObject({
+        next: true,
+        data: [{ id: 'wave-rep' }, { id: 'rep' }]
+      });
+      expect(end).toMatchObject({
+        next: false,
+        data: [{ id: 'cic' }, { id: 'handle' }]
+      });
+      const visitor = await read(1);
+      expect(visitor.data.map((row) => row.id)).toEqual([
+        first.data[1].id,
+        'wave-rep'
+      ]);
+    });
+
     it('retries the same cursor concurrently and returns a full final page consistently', async () => {
       const query = 'profile=owner&activity_scope=NIC&page_size=2';
       const first = (await (await get(query, 'owner')).json()) as {

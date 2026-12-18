@@ -8,6 +8,12 @@ import {
 } from '@/identity-chain-mirror/identity-chain-mirror.db';
 import { ProfileActivityLogsApiService } from './profile-activity-logs-api.service';
 
+const mockNetworkRatings = jest.fn();
+jest.mock('@/identity-chain-mirror/completed-ratings', () => ({
+  completedRatings: jest.fn(),
+  completedNetworkRatings: () => mockNetworkRatings()
+}));
+
 function createService(
   load?: ConstructorParameters<typeof ProfileActivityLogsApiService>[3]
 ) {
@@ -48,6 +54,87 @@ describe('ProfileActivityLogsApiService wave read context', () => {
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  it('includes signed-out mixed and unfiltered global reads, without expanding viewer access', async () => {
+    jest.spyOn(identityChainMirrorDb, 'getState').mockResolvedValue({
+      chain_id: 'network',
+      events_next_height: 3,
+      events_rebuild_height: null
+    } as MirrorState);
+    const window = {
+      status: 'completed',
+      network: 'network',
+      from: 3,
+      events: []
+    };
+    mockNetworkRatings.mockReset().mockResolvedValue(window);
+    const profile = jest.fn();
+    const { service, profileActivityLogsDb, userGroupsService } =
+      createService(profile);
+    const display = jest.fn();
+    for (const logType of [
+      undefined,
+      [ProfileActivityLogType.HANDLE_EDIT, ProfileActivityLogType.RATING_EDIT],
+      [ProfileActivityLogType.RATING_EDIT]
+    ]) {
+      const result = await service.getProfileActivityLogsFiltered(
+        {
+          logType,
+          group_id: null,
+          order: 'desc',
+          includeProfileIdToIncoming: false,
+          pageRequest: { page: 1, page_size: 50 }
+        },
+        { authenticationContext: AuthenticationContext.notAuthenticated() },
+        display
+      );
+      expect(result).toMatchObject({ data: [], next: false });
+      expect(profileActivityLogsDb.searchLogs).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          ratingActivity: expect.objectContaining({
+            window,
+            direction: 'network'
+          }),
+          viewer_eligible_group_ids: []
+        }),
+        expect.anything()
+      );
+      expect(display).toHaveBeenLastCalledWith('completed');
+    }
+    expect(mockNetworkRatings).toHaveBeenCalledTimes(3);
+    expect(userGroupsService.getGroupsUserIsEligibleFor).not.toHaveBeenCalled();
+    expect(profile).not.toHaveBeenCalled();
+  });
+
+  it('does not widen grouped or malformed filters to public chain history', async () => {
+    mockNetworkRatings.mockReset();
+    const { service } = createService(jest.fn());
+    for (const filter of [
+      { profileId: '-' },
+      { profileId: '' },
+      { targetId: '' },
+      { group_id: 'group' },
+      { activityScope: 'unknown' },
+      { ratingMatter: 'other' },
+      { logType: [] },
+      { logType: [ProfileActivityLogType.HANDLE_EDIT] }
+    ]) {
+      const display = jest.fn();
+      await service.getProfileActivityLogsFiltered(
+        {
+          group_id: null,
+          order: 'desc',
+          includeProfileIdToIncoming: false,
+          pageRequest: { page: 1, page_size: 50 },
+          ...filter
+        },
+        { authenticationContext: AuthenticationContext.notAuthenticated() },
+        display
+      );
+      expect(display).toHaveBeenCalledWith('finalized');
+    }
+    expect(mockNetworkRatings).not.toHaveBeenCalled();
+  });
 
   it('distinguishes a completed empty branch from finalized fallback on the next visitor request', async () => {
     const state = jest
