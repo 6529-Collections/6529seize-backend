@@ -39,18 +39,23 @@ const ENTRY_KEYS = new Set([
 ]);
 const NAME = /^[a-zA-Z0-9][a-zA-Z0-9_./-]{0,99}$/;
 // CloudWatch percentiles take at most two decimals.
-const PERCENTILE = /^p[1-9]\d?(?:\.\d{1,2})?$/;
-const MAX_THRESHOLD_MS = 900_000;
+export const PERCENTILE = /^p[1-9]\d?(?:\.\d{1,2})?$/;
+export const MAX_THRESHOLD_MS = 900_000;
 const MAX_EVALUATION_SECONDS = 86_400;
 const MAX_EVALUATION_PERIODS = 1440;
-const MAX_MIN_SAMPLES = 1_000_000;
+export const MAX_MIN_SAMPLES = 1_000_000;
+/**
+ * Alarm names under this prefix belong to the alarms the sync job keeps for
+ * api-latency-policy.json; the catalog may not use it.
+ */
+export const LATENCY_POLICY_NAME_PREFIX = 'latency/';
 
-const isObject = (value) =>
+export const isObject = (value) =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const isIntegerIn = (value, min, max) =>
+export const isIntegerIn = (value, min, max) =>
   Number.isInteger(value) && value >= min && value <= max;
 
-function keyErrors(value, known, required) {
+export function keyErrors(value, known, required) {
   const errors = Object.keys(value)
     .filter((key) => !known.has(key))
     .map((key) => `unknown key "${key}"`);
@@ -59,7 +64,7 @@ function keyErrors(value, known, required) {
   return errors;
 }
 
-function environmentsError(value) {
+export function environmentsError(value) {
   if (!Array.isArray(value) || value.length === 0)
     return 'environments must list "prod", "staging" or both';
   const unknown = value.filter((item) => !ENVIRONMENTS.includes(item));
@@ -70,11 +75,16 @@ function environmentsError(value) {
   return undefined;
 }
 
+function nameError(value) {
+  if (typeof value !== 'string' || !NAME.test(value))
+    return 'name must be 1-100 letters, digits, _ . / or -, starting with a letter or digit';
+  if (value.startsWith(LATENCY_POLICY_NAME_PREFIX))
+    return `name must not start with "${LATENCY_POLICY_NAME_PREFIX}", which is reserved for the alarms of api-latency-policy.json`;
+  return undefined;
+}
+
 const FIELD_CHECKS = {
-  name: (value) =>
-    typeof value === 'string' && NAME.test(value)
-      ? undefined
-      : 'name must be 1-100 letters, digits, _ . / or -, starting with a letter or digit',
+  name: nameError,
   environments: environmentsError,
   route: (value) =>
     typeof value === 'string' && value.length > 0 && value.length <= 1024
@@ -370,12 +380,18 @@ const VARIABLES = [
   })
 ];
 
-const GUIDE = [
-  '## API endpoints (${Environment})',
-  `Request records written by the API (\`${API_RECORD_TYPE}\`): the \`${API_NAMESPACE}\` \`${API_METRIC}\` metric per \`Route\` label, and the same record in the API log group for status, authentication, callers and timings.`,
-  '**Endpoint** drives the lower half, down to its top user agents and source addresses. **Ranking percentile**, **Order** and **Top** drive the two rankings, and **Top** also sets the rows of those two caller tables; **Table sort** and **Order** sort the table; **Log chart bucket** sets the bins of the log charts. Metric widgets follow the dashboard period.',
-  'Limits: the latency ranking uses metric SEARCH (at most 500 routes, only routes with data in the last two weeks; it ranks the average of per-period percentiles). Log widgets are exact but scan the log group on every refresh. Saved queries: Logs Insights, folder `seize-monitoring-${Environment}/api-endpoints`. Guide: `ops/monitoring/README.md`, "API endpoint monitoring".'
-].join('\n\n');
+const LATENCY_ALARMS_NOTE =
+  ' Latency alarms: one per busy route, named `seize-monitoring-${Environment}-api-latency/<route>`; thresholds in `ops/monitoring/api-latency-policy.json`.';
+/** `latencyAlarms`: the latency policy keeps alarms in this environment. */
+const guide = (latencyAlarms) =>
+  [
+    '## API endpoints (${Environment})',
+    `Request records written by the API (\`${API_RECORD_TYPE}\`): the \`${API_NAMESPACE}\` \`${API_METRIC}\` metric per \`Route\` label, and the same record in the API log group for status, authentication, callers and timings.`,
+    '**Endpoint** drives the lower half, down to its top user agents and source addresses. **Ranking percentile**, **Order** and **Top** drive the two rankings, and **Top** also sets the rows of those two caller tables; **Table sort** and **Order** sort the table; **Log chart bucket** sets the bins of the log charts. Metric widgets follow the dashboard period.',
+    'Limits: the latency ranking uses metric SEARCH (at most 500 routes, only routes with data in the last two weeks; it ranks the average of per-period percentiles). Log widgets are exact but scan the log group on every refresh. Saved queries: Logs Insights, folder `seize-monitoring-${Environment}/api-endpoints`.' +
+      (latencyAlarms ? LATENCY_ALARMS_NOTE : '') +
+      ' Guide: `ops/monitoring/README.md`, "API endpoint monitoring".'
+  ].join('\n\n');
 
 const LATENCY_COLUMNS =
   'count(*) as requests, pct(Latency, 50) as p50, pct(Latency, 90) as p90, pct(Latency, 95) as p95, pct(Latency, 99) as p99, max(Latency) as max';
@@ -565,13 +581,17 @@ function endpointLogWidgets(logGroup) {
   ];
 }
 
-export function dashboardBody({ apiFunction, logGroup }) {
+export function dashboardBody({
+  apiFunction,
+  logGroup,
+  latencyAlarms = false
+}) {
   return {
     start: '-PT3H',
     periodOverride: 'auto',
     variables: VARIABLES,
     widgets: [
-      widget('text', [0, 0, 24, 3], { markdown: GUIDE }),
+      widget('text', [0, 0, 24, 3], { markdown: guide(latencyAlarms) }),
       ...rankingWidgets(apiFunction),
       logWidget(
         [0, 11, 24, 9],
@@ -710,7 +730,12 @@ export const SAVED_QUERIES = Object.freeze([
  * `alarms` come from parseAlarmCatalog; only those listing the environment
  * become alarms.
  */
-export function apiEndpointResources({ environment, alarms, apiFunction }) {
+export function apiEndpointResources({
+  environment,
+  alarms,
+  apiFunction,
+  latencyAlarms = false
+}) {
   const logGroup = `/aws/lambda/${apiFunction}`;
   const resources = {
     ApiEndpointsDashboard: {
@@ -718,7 +743,9 @@ export function apiEndpointResources({ environment, alarms, apiFunction }) {
       Properties: {
         DashboardName: sub('seize-monitoring-${Environment}-api-endpoints'),
         DashboardBody: sub(
-          JSON.stringify(dashboardBody({ apiFunction, logGroup }))
+          JSON.stringify(
+            dashboardBody({ apiFunction, logGroup, latencyAlarms })
+          )
         )
       }
     }
