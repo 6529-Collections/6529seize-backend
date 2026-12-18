@@ -65,8 +65,8 @@ const APP_SOURCE = 'src/api-serverless/src/app.ts';
 const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
-// Keeps only GET /waves/:id and its logs, far from their baseline lines since
-// the wave writes moved to generated routes; matched by mounted path instead.
+// Has no routes left: the wave writes, GET /waves/:id and its logs moved to
+// generated routes.
 const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
 // Keeps seven subscription reads far from their baseline lines since the other
 // subscription reads moved to generated routes; matched by mounted path instead.
@@ -305,6 +305,8 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/nextgen/proofs/:merkle_root/:address', GENERATED_ROUTE_SOURCE],
   // Wave 4 quiet reads Q4.
   ['/api/waves/:id/logs', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q3.
+  ['/api/waves/:id', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
