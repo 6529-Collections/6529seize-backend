@@ -4,7 +4,6 @@ import * as Joi from 'joi';
 import { WALLET_REGEX } from '@/constants';
 import { DEFAULT_PAGE_SIZE } from '../../api-constants';
 import { ApiXTdhGrantTargetChain } from '../../generated/models/ApiXTdhGrantTargetChain';
-import { ApiXTdhGrantUpdateRequest } from '../../generated/models/ApiXTdhGrantUpdateRequest';
 
 export interface XTdhGrantSearchRequestApiModel {
   readonly grantor: string | null;
@@ -74,9 +73,4 @@ export const XTdhGrantTokensSearchRequestApiModelSchema: Joi.ObjectSchema<XTdhGr
       .min(1)
       .max(2000)
       .default(DEFAULT_PAGE_SIZE)
-  });
-
-export const ApiXTdhGrantUpdateRequestSchema: Joi.ObjectSchema<ApiXTdhGrantUpdateRequest> =
-  Joi.object<ApiXTdhGrantUpdateRequest>({
-    valid_to: Joi.number().optional().allow(null).integer().positive()
   });

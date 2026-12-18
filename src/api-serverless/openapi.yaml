@@ -8143,6 +8143,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8263,6 +8266,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8315,6 +8321,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8349,6 +8358,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8384,6 +8396,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8425,6 +8440,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8464,6 +8482,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8506,6 +8527,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8579,6 +8603,15 @@ paths:
       operationId: blockProfile
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleBlockProfile
       responses:
         "200":
           description: Block state
@@ -8593,6 +8626,15 @@ paths:
       operationId: unblockProfile
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleUnblockProfile
       responses:
         "200":
           description: Block state
@@ -8617,6 +8659,15 @@ paths:
       operationId: hideDrop
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleHideDrop
       responses:
         "200":
           description: Hidden state
@@ -8633,6 +8684,15 @@ paths:
       operationId: unhideDrop
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleUnhideDrop
       responses:
         "200":
           description: Hidden state
@@ -8650,6 +8710,15 @@ paths:
       operationId: reportDrop
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleReportDrop
       parameters:
         - name: drop_id
           in: path
@@ -8761,6 +8830,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         handler:
           import: "@/api/content-moderation/get-block-activity.handler"
           name: handleGetContentModerationBlockActivity
@@ -8902,6 +8974,15 @@ paths:
       operationId: withdrawContentModerationReport
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleWithdrawContentModerationReport
       parameters:
         - name: drop_id
           in: path
@@ -8980,6 +9061,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: none
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         handler:
           import: "@/api/content-moderation/get-public-profile-status.handler"
           name: handleGetPublicContentModerationProfileStatus
@@ -9216,7 +9300,9 @@ paths:
             type: string
         - name: nft_id
           in: path
-          description: NFT ID
+          description: >-
+            NFT ID. The value is not checked: a non-numeric value such as abc
+            matches no card and returns an empty page.
           required: true
           schema:
             type: integer
@@ -9550,7 +9636,8 @@ paths:
       summary: Get distributions
       description: >-
         At least one filter parameter (search, card_id, contract, wallet, phase,
-        or minted) is required
+        or minted) is required. A query parameter not listed here is refused
+        with 400.
       operationId: getDistributions
       security: []
       x-6529-router:
@@ -10719,7 +10806,8 @@ paths:
           in: query
           description: >-
             Drops in wave with given ID. Also takes the chain id (0x + 64 hex
-            digits) of the wave.
+            digits) of the wave. Any other value that is not a GUID is refused
+            with 400; an empty value is ignored.
           required: false
           schema:
             type: string
@@ -12309,6 +12397,12 @@ paths:
         Requires authentication; content_type must be one of the defined
         attachment MIME types.
       operationId: createAttachmentMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/attachments/attachments-writes.handlers"
+          name: handleCreateAttachmentMultipartUpload
       requestBody:
         required: true
         content:
@@ -12332,6 +12426,12 @@ paths:
       summary: Upload a part of an attachment multipart upload
       description: Requires the user to be authenticated
       operationId: uploadPartOfAttachmentMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/attachments/attachments-writes.handlers"
+          name: handleUploadPartOfAttachmentMultipartUpload
       requestBody:
         required: true
         content:
@@ -12354,6 +12454,12 @@ paths:
       summary: Complete an attachment multipart upload
       description: Requires the user to be authenticated
       operationId: completeAttachmentMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/attachments/attachments-writes.handlers"
+          name: handleCompleteAttachmentMultipartUpload
       requestBody:
         required: true
         content:
@@ -15733,7 +15839,7 @@ paths:
       parameters:
         - name: serial_no_less_than
           in: query
-          description: Used to find older items
+          description: Used to find older items. A value that is not an integer is ignored.
           required: false
           schema:
             type: integer
@@ -18651,6 +18757,13 @@ paths:
         provided fields are updated. Only DISTRIBUTION_ADMIN_WALLETS can call
         this.
       operationId: patchMintingClaim
+      x-6529-router:
+        enabled: true
+        auth: required
+        responseMode: raw
+        handler:
+          import: "@/api/minting-claims/minting-claims-writes.handlers"
+          name: handlePatchMintingClaim
       parameters:
         - name: contract
           in: path
@@ -18694,6 +18807,13 @@ paths:
         image URL and valid metadata fields. If already synced or already
         uploading returns 409. Only DISTRIBUTION_ADMIN_WALLETS can call this.
       operationId: postMintingClaimArweaveUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        responseMode: raw
+        handler:
+          import: "@/api/minting-claims/minting-claims-writes.handlers"
+          name: handlePostMintingClaimArweaveUpload
       parameters:
         - name: contract
           in: path
@@ -18859,6 +18979,12 @@ paths:
         verification failures return 503. Unsupported contracts or unsupported
         action names for the given contract return 400.
       operationId: postMintingClaimAction
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/minting-claims/minting-claims-writes.handlers"
+          name: handlePostMintingClaimAction
       parameters:
         - name: contract
           in: path
@@ -19355,11 +19481,11 @@ paths:
         - name: page_size
           in: query
           required: false
+          description: Values above 50 are served as 50.
           schema:
             type: integer
             default: 50
             minimum: 1
-            maximum: 50
         - name: traits
           in: query
           required: false
@@ -19388,13 +19514,10 @@ paths:
           in: query
           required: false
           description: >-
-            Sort direction, matched case-insensitively. Random sorting ignores
-            it.
+            Sort direction: ASC or DESC, matched case-insensitively. Any other
+            value sorts ascending. Random sorting ignores it.
           schema:
             type: string
-            enum:
-              - ASC
-              - DESC
             default: ASC
         - name: show_normalised
           in: query
@@ -24404,6 +24527,12 @@ paths:
       operationId: createMentionAlias
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/mention-aliases/mention-aliases.handlers"
+          name: handleCreateMentionAlias
       requestBody:
         required: true
         content:
@@ -24438,6 +24567,12 @@ paths:
       operationId: updateMentionAlias
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/mention-aliases/mention-aliases.handlers"
+          name: handleUpdateMentionAlias
       requestBody:
         required: true
         content:
@@ -24466,6 +24601,12 @@ paths:
       operationId: deleteMentionAlias
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/mention-aliases/mention-aliases.handlers"
+          name: handleDeleteMentionAlias
       responses:
         "204":
           description: deleted
@@ -24795,6 +24936,12 @@ paths:
         - Push Notifications
       summary: Register a push notification token
       operationId: registerPushNotificationToken
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/push-notifications/push-notifications-writes.handlers"
+          name: handleRegisterPushNotificationToken
       requestBody:
         required: true
         content:
@@ -24804,6 +24951,10 @@ paths:
       responses:
         "201":
           description: Push notification token registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiRegisterPushNotificationTokenResponse"
         "400":
           description: Invalid request
         "401":
@@ -24843,6 +24994,12 @@ paths:
         - Push Notifications
       summary: Delete a registered device
       operationId: deleteDevice
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/push-notifications/push-notifications-writes.handlers"
+          name: handleDeleteDevice
       parameters:
         - name: device_id
           in: path
@@ -24974,6 +25131,12 @@ paths:
         - Push Notifications
       summary: Update push notification settings for a device
       operationId: updatePushNotificationSettings
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/push-notifications/push-notifications-writes.handlers"
+          name: handleUpdatePushNotificationSettings
       parameters:
         - name: device_id
           in: path
@@ -29781,10 +29944,14 @@ paths:
             type: string
         - name: log_types
           in: query
-          description: Filter by log type (comma separated)
+          description: >-
+            Filter by log type: a comma-separated list of DROP_CREATED,
+            DROP_VOTE_EDIT, DROP_CLAPPED and DROP_COMMENT. An empty value or an
+            unknown type is refused with 400.
           required: false
           schema:
             type: string
+            minLength: 1
         - name: drop_id
           in: query
           description: >-
@@ -32186,8 +32353,6 @@ components:
       required:
         - phase
         - spots
-        - spots_airdrop
-        - spots_allowlist
       properties:
         phase:
           type: string
@@ -32197,9 +32362,11 @@ components:
         spots_airdrop:
           type: integer
           format: int64
+          description: Absent on allowlist entries stored before this count was recorded.
         spots_allowlist:
           type: integer
           format: int64
+          description: Absent on allowlist entries stored before this count was recorded.
     ApiActiveWaveVote:
       type: object
       required:
@@ -36296,17 +36463,23 @@ components:
           type: string
           nullable: true
         package_json:
-          type: object
-          additionalProperties: true
+          type: string
           description: >-
-            Full portable CMS package. package_hash, payload_hash, schema,
-            storage, and signature must match the sibling request fields.
+            Full portable CMS package, as the JSON text it is stored as. The
+            publish request sends it as an object
+            (ApiCmsPublishPackageRequest.package_json).
         storage:
-          type: array
-          items:
-            $ref: "#/components/schemas/ApiCmsStorageLocation"
+          type: string
+          description: >-
+            The storage locations, as the JSON text they are stored as. The
+            publish request sends them as an array
+            (ApiCmsPublishPackageRequest.storage).
         signature:
-          $ref: "#/components/schemas/ApiCmsSignatureEnvelope"
+          type: string
+          description: >-
+            The signature envelope, as the JSON text it is stored as. The
+            publish request sends it as an object
+            (ApiCmsPublishPackageRequest.signature).
         published_at:
           type: integer
           format: int64
@@ -36363,6 +36536,10 @@ components:
         package_json:
           type: object
           additionalProperties: true
+          description: >-
+            Full portable CMS package. Its package_hash, payload_hash, schema,
+            storage and signature must match the sibling fields of this request;
+            a mismatch is refused with 400.
         storage:
           type: array
           minItems: 1
@@ -56593,6 +56770,14 @@ components:
         platform:
           type: string
           description: Optional platform (ios, android, web)
+    ApiRegisterPushNotificationTokenResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+          description: Always true. Failures answer with an error status instead.
     ApiRememe:
       type: object
       required:

@@ -8,7 +8,12 @@ import {
 } from '@/exceptions';
 import { ApiCmsPublishPackageRequest } from '@/api/generated/models/ApiCmsPublishPackageRequest';
 import { CmsApiService } from './cms.api.service';
-import { cmsDb, CmsPublishedSiteRow, CmsSiteRow } from './cms.db';
+import {
+  cmsDb,
+  CmsPublishedPackageRow,
+  CmsPublishedSiteRow,
+  CmsSiteRow
+} from './cms.db';
 import { getCmsPackageHash, hashCmsJson } from './cms.hashing';
 
 function authContext() {
@@ -409,6 +414,24 @@ describe('CmsApiService', () => {
     } finally {
       clock.restore();
     }
+  });
+
+  it('serves a stored package with its JSON columns as their JSON text', async () => {
+    const row = publishedSiteRow().published_package;
+    // As the mysql driver returns the JSON columns: their JSON text.
+    const stored = {
+      ...row,
+      package_json: JSON.stringify(row.package_json),
+      storage_json: JSON.stringify(row.storage_json),
+      signature_json: JSON.stringify(row.signature_json)
+    } as unknown as CmsPublishedPackageRow;
+    jest.spyOn(cmsDb, 'findPublishedPackageByHash').mockResolvedValue(stored);
+
+    const response = await service.getPackageByHash(row.package_hash);
+
+    expect(response.package_json).toBe(JSON.stringify(row.package_json));
+    expect(response.storage).toBe(JSON.stringify(row.storage_json));
+    expect(response.signature).toBe(JSON.stringify(row.signature_json));
   });
 
   it('publishes a duplicate package hash for the same site idempotently', async () => {
