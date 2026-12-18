@@ -203,7 +203,13 @@ type PreviewIdentityMembership = {
   readonly excludedAddresses: readonly string[];
 };
 
+// Eligibility results from writers that cap levels at 100 can have the same
+// profile timestamp, catalogue version and invalidation marker. Keep the
+// existing shared lease and invalidation keys, but never reuse those results.
+const ELIGIBILITY_LEVEL_FORMULA = 2;
+
 type EligibleGroupsCacheEntry = {
+  readonly levelFormula: typeof ELIGIBILITY_LEVEL_FORMULA;
   readonly eligibleGroupIds: string[];
   readonly computedAtMillis: number;
   readonly waveGroupsVersion: number;
@@ -1485,6 +1491,7 @@ export class UserGroupsService {
       await renewal;
       const cacheEntry: EligibleGroupsCacheEntry = {
         eligibleGroupIds: results,
+        levelFormula: ELIGIBILITY_LEVEL_FORMULA,
         computedAtMillis,
         waveGroupsVersion: afterWaveVersion,
         invalidation: lease.invalidation
@@ -1711,6 +1718,7 @@ export class UserGroupsService {
       ) as Partial<EligibleGroupsCacheEntry>;
       if (
         parsed &&
+        parsed.levelFormula === ELIGIBILITY_LEVEL_FORMULA &&
         Array.isArray(parsed.eligibleGroupIds) &&
         parsed.eligibleGroupIds.every((it) => typeof it === 'string') &&
         typeof parsed.computedAtMillis === 'number' &&
@@ -1721,6 +1729,7 @@ export class UserGroupsService {
           typeof parsed.invalidation === 'string')
       ) {
         return {
+          levelFormula: parsed.levelFormula,
           eligibleGroupIds: parsed.eligibleGroupIds,
           computedAtMillis: parsed.computedAtMillis,
           waveGroupsVersion: parsed.waveGroupsVersion,
@@ -1752,7 +1761,10 @@ export class UserGroupsService {
     if (!cacheEntry) {
       return false;
     }
-    if (cacheEntry.waveGroupsVersion !== waveGroupsVersion) {
+    if (
+      cacheEntry.levelFormula !== ELIGIBILITY_LEVEL_FORMULA ||
+      cacheEntry.waveGroupsVersion !== waveGroupsVersion
+    ) {
       return false;
     }
     return (
