@@ -70,6 +70,28 @@ describe('AttachmentsProcessingService PDF validation', () => {
     );
   });
 
+  it('allows a text CSV whose first column is named DRACO', async () => {
+    const csv = { kind: AttachmentKind.CSV };
+    const text = Buffer.from('DRACO,name\nx,1\n');
+    await expect(detectMimeTypeMethod.call(service, text, csv)).resolves.toBe(
+      'text/csv'
+    );
+  });
+
+  it.each([
+    Buffer.from([2, 2, 1, 1, 0, 0]),
+    Buffer.from(',name\nx,\0\n'),
+    Buffer.from(',name\nx,\x01\n'),
+    Buffer.from(',name\nx,\u0085\n'),
+    Buffer.from([44, 97, 10, 255])
+  ])('rejects binary or invalid UTF-8 after DRACO (%#)', async (suffix) => {
+    const data = Buffer.concat([Buffer.from('DRACO'), suffix]);
+    const csv = { kind: AttachmentKind.CSV };
+    await expect(detectMimeTypeMethod.call(service, data, csv)).rejects.toThrow(
+      'CSV attachment appears to be binary'
+    );
+  });
+
   it('accepts a parseable PDF', async () => {
     const fileBuffer = await createPdf(1);
 

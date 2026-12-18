@@ -15,6 +15,7 @@ import {
   AttachmentsStatusNotifier
 } from '@/attachments/attachments-status-notifier';
 import { Logger } from '@/logging';
+import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { TextDecoder } from 'node:util';
@@ -50,6 +51,24 @@ const DANGEROUS_CSV_PREFIX =
 
 function formatByteLimit(byteLimit: number): string {
   return byteLimit.toLocaleString();
+}
+
+// file-type matches the five bytes DRACO alone. A CSV column can have
+// that name. A Draco header must contain a binary geometry type (0 or 1).
+// Admit only a literal first column followed by a comma and strict text.
+// The usual CSV parser and all row, cell and output checks still apply.
+function hasDracoCsvColumn(bytes: Buffer): boolean {
+  if (!bytes.subarray(0, 6).equals(Buffer.from('DRACO,')) || !isUtf8(bytes)) {
+    return false;
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i];
+    if (byte === 9 || byte === 10 || byte === 13) continue;
+    if (byte < 32 || byte === 127) return false;
+    // The C1 control characters in UTF-8.
+    if (byte === 0xc2 && bytes[i + 1] <= 0x9f) return false;
+  }
+  return true;
 }
 
 class ContentViolationError extends Error {}
@@ -342,6 +361,12 @@ export class AttachmentsProcessingService {
     }
 
     const detected = await fileTypeFromBuffer(fileBuffer);
+    if (
+      detected?.mime === 'application/vnd.google.draco' &&
+      hasDracoCsvColumn(fileBuffer)
+    ) {
+      return 'text/csv';
+    }
     if (detected?.mime) {
       throw new ContentViolationError(
         `CSV attachment appears to be binary (${detected.mime})`
