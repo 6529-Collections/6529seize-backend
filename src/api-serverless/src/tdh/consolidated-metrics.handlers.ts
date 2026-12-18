@@ -1,11 +1,13 @@
-import { Request } from 'express';
+import type { Response } from 'express';
 import * as Joi from 'joi';
 import { enums } from '@/enums';
 import { BadRequestException } from '@/exceptions';
 import { returnCSVResult, returnPaginatedResult } from '@/api/api-helpers';
-import { asyncRouter } from '@/api/async.router';
+import type {
+  GetConsolidatedTdhMetricsRequest,
+  GetConsolidatedTdhMetricsResponse
+} from '@/api/generated/routes/operations';
 import { DEFAULT_PAGE_SIZE } from '@/api/page-request';
-import { cacheRequest } from '@/api/request-cache';
 import {
   assertSearchTermLimit,
   MAX_TDH_CSV_ROWS,
@@ -19,10 +21,6 @@ import {
   MetricsCollector,
   MetricsContent
 } from '@/api/tdh/api.tdh.db';
-
-const router = asyncRouter();
-
-export default router;
 
 type ConsolidatedMetricsQuery = {
   sort?: string;
@@ -108,64 +106,48 @@ export function resolveMetricsCollector(
   return resolveMetricsFilter(MetricsCollector, 'collector', collector);
 }
 
-router.get(
-  `/consolidated_metrics`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      any,
-      any,
-      any,
-      {
-        sort?: string;
-        sort_direction: any;
-        page?: number;
-        page_size?: number;
-        search?: string;
-        content?: string;
-        collector?: string;
-        season?: number;
-        tdh_view?: string;
-        download_page?: boolean;
-        download_all?: boolean;
-      }
-    >,
-    res: any
-  ) {
-    const query = getValidatedByJoiOrThrow(
-      req.query,
-      ConsolidatedMetricsQuerySchema
-    );
-    let page = query.page;
-    let pageSize = Math.min(query.page_size, MAX_TDH_JSON_PAGE_SIZE);
-    const sort = resolveMetricsSort(query.sort);
-    const sortDir = query.sort_direction;
-    const search = query.search;
-    assertSearchTermLimit(search);
-    const content = resolveMetricsContent(query.content);
-    const season = query.season;
-    const collector = resolveMetricsCollector(query.collector);
-    const tdhView = resolveMetricsTdhView(query.tdh_view);
+/**
+ * GET /tdh/consolidated_metrics: one page as JSON, or CSV for
+ * `download_page` / `download_all`. Raw mode, because the handler picks the
+ * body's format; the body is the hand-wired route's, unchanged.
+ */
+export async function handleGetConsolidatedTdhMetrics(
+  req: GetConsolidatedTdhMetricsRequest,
+  res: Response<GetConsolidatedTdhMetricsResponse>
+): Promise<void> {
+  const query = getValidatedByJoiOrThrow(
+    req.query,
+    ConsolidatedMetricsQuerySchema
+  );
+  let page = query.page;
+  let pageSize = Math.min(query.page_size, MAX_TDH_JSON_PAGE_SIZE);
+  const sort = resolveMetricsSort(query.sort);
+  const sortDir = query.sort_direction;
+  const search = query.search;
+  assertSearchTermLimit(search);
+  const content = resolveMetricsContent(query.content);
+  const season = query.season;
+  const collector = resolveMetricsCollector(query.collector);
+  const tdhView = resolveMetricsTdhView(query.tdh_view);
 
-    const downloadPage = query.download_page;
-    const downloadAll = query.download_all;
-    if (downloadAll) {
-      pageSize = MAX_TDH_CSV_ROWS;
-      page = 1;
-    }
-
-    await fetchConsolidatedMetrics(sort, sortDir, page, pageSize, {
-      search,
-      content,
-      collector,
-      season,
-      tdhView
-    }).then((result) => {
-      if (downloadAll || downloadPage) {
-        return returnCSVResult('consolidated_metrics', result.data, res);
-      } else {
-        return returnPaginatedResult(result, req, res);
-      }
-    });
+  const downloadPage = query.download_page;
+  const downloadAll = query.download_all;
+  if (downloadAll) {
+    pageSize = MAX_TDH_CSV_ROWS;
+    page = 1;
   }
-);
+
+  await fetchConsolidatedMetrics(sort, sortDir, page, pageSize, {
+    search,
+    content,
+    collector,
+    season,
+    tdhView
+  }).then((result) => {
+    if (downloadAll || downloadPage) {
+      return returnCSVResult('consolidated_metrics', result.data, res);
+    } else {
+      return returnPaginatedResult(result, req, res);
+    }
+  });
+}

@@ -5,11 +5,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/aggregated-activity",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/auth/connection-share",
     "reason": "legacy, migrate"
@@ -137,11 +132,6 @@
   {
     "method": "POST",
     "path": "/distributions/:contract/:id/team-airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/gas/collection/:collection_type",
     "reason": "legacy, migrate"
   },
   {
@@ -295,11 +285,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/royalties/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/subscriptions/:consolidation_key/subscribe-all-editions",
     "reason": "legacy, migrate"
@@ -327,11 +312,6 @@
   {
     "method": "POST",
     "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/reset",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh/consolidated_metrics",
     "reason": "legacy, migrate"
   },
   {
