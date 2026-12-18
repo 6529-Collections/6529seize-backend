@@ -47,7 +47,9 @@ separate: a selected card can have no assigned phase. The frontend displays
 normalized distribution is published and successful lookups establish that no
 subscription phase is assigned. An API failure is not evidence of no allocation.
 
-Response shapes are unchanged. The frontend help corpus documents these states.
+The cutoff and status handling keeps the existing response fields. Season
+rollover adds optional eligibility forecasts and an error code for quantity
+requests over the limit. The frontend help corpus documents these states.
 Deploy `api` and `subscriptionsTopUpLoop` (which bundles the shared mode updater)
 before the companion frontend change. No entity synchronization or migration is
 required.
