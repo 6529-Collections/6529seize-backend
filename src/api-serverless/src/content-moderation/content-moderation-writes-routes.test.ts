@@ -185,6 +185,34 @@ describe('content moderation writes on the generated router', () => {
     expect(broadcastDropModerationChange).toHaveBeenCalledTimes(2);
   });
 
+  it('passes block_author through and always hides, whatever hide_drop says', async () => {
+    const [answer] = await askTestApp(apiApp({ handWired: true }), [
+      {
+        ...MOVED[4],
+        headers: TOKEN,
+        body: {
+          reason: 'OTHER',
+          notes: ' spam ',
+          hide_drop: false,
+          block_author: true
+        }
+      }
+    ]);
+    expect(answer.status).toBe(201);
+    // As the hand-wired route did: hide_drop is read but not used.
+    expect(submitReport).toHaveBeenCalledWith(
+      {
+        dropId: DROP,
+        reporterProfileId: 'viewer',
+        reason: 'OTHER',
+        notes: 'spam',
+        hideDrop: true,
+        blockAuthor: true
+      },
+      expect.anything()
+    );
+  });
+
   it('does not broadcast a report that leaves the drop visible', async () => {
     submitReport.mockResolvedValue({
       id: 'report-1',
