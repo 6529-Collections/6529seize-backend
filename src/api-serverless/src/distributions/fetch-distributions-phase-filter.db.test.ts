@@ -11,6 +11,7 @@ import {
   DistributionNormalized
 } from '@/entities/IDistribution';
 import { env } from '@/env';
+import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import {
   DistributionFilters,
@@ -125,6 +126,56 @@ describeWithSeed(
         wallet,
         phases
       }));
+
+    it('reads a selective phase through the index for both the count and the page', async () => {
+      await applyDistributionNormalizedPhasesIndex(source);
+      // Other cards' rows, so a scan costs more than the index lookup.
+      await source.query(
+        `INSERT INTO \`${DISTRIBUTION_NORMALIZED_TABLE}\`
+           (card_id, contract, wallet, wallet_display, card_name, mint_date,
+            airdrops, total_spots, total_count, minted, allowlist, phases)
+         WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+         SELECT 100 + i, ?, ?, ?, 'Other card', '2026-02-01 00:00:00',
+                0, 1, 1, 0, JSON_ARRAY(), JSON_ARRAY('Phase 2')
+         FROM n`,
+        [memes, walletC, walletC]
+      );
+      await source.query(`ANALYZE TABLE \`${DISTRIBUTION_NORMALIZED_TABLE}\``);
+      const execute = jest.spyOn(sqlExecutor, 'execute');
+      let statements: { sql: string; params: unknown }[];
+      try {
+        const result = await fetchDistributions(
+          {
+            search: undefined,
+            cards: undefined,
+            contracts: memes,
+            wallets: undefined,
+            phases: 'Airdrop',
+            minted: undefined
+          },
+          10,
+          1
+        );
+        expect(result.count).toBe(1);
+        statements = execute.mock.calls.map(([sql, params]) => ({
+          sql,
+          params
+        }));
+      } finally {
+        execute.mockRestore();
+      }
+
+      expect(statements).toHaveLength(2);
+      for (const { sql, params } of statements) {
+        const plan: { key: string | null }[] = await sqlExecutor.execute(
+          `EXPLAIN ${sql}`,
+          params as Record<string, unknown>
+        );
+        expect(plan.map(({ key }) => key)).toContain(
+          DISTRIBUTION_NORMALIZED_PHASES_INDEX.name
+        );
+      }
+    });
 
     it('answers a phase-only request the same with and without the index', async () => {
       const pages = [];

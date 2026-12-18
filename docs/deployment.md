@@ -445,14 +445,22 @@ and an admin upload that waits past the API's 30 seconds times out. Avoid the
 hours around a Memes mint. On a local copy of 4.9 million Memes rows the build
 took 64 seconds and the index holds 670 MB; on every Aurora reader the table
 reads cold for a few minutes afterwards, so check reader `ReadIOPS` and
-`seizeAPI` errors for at least five minutes. If a statement holds the table
-when the `ALTER` asks for its metadata lock, the two-second wait fails the run
-without changing anything; rerun the scope. It changes nothing once the index
-is in place.
+`seizeAPI` errors for at least five minutes. The `ALTER` waits at most two
+seconds for its metadata lock, both when it starts and when it commits. If a
+statement holds the table at the start, the run fails at once; if one holds it
+at the commit, the finished build is discarded after writes have already
+waited for it. Either way no data changes; rerun the scope, which blocks writes
+again for the whole build. It changes nothing once the index is in place.
 
-Phase names come from `distribution.phase` (`VARCHAR(50)`), so every stored
-name fits the key. A query value longer than 50 characters cannot use the
-index and falls back to the old scan with the same answer. The optimizer also
+Before a build the scope reads every row (16 seconds for 4.9 million rows
+locally, no locks) and refuses to build if any `phases` value is not an array
+of strings of at most 50 characters. Through the index a number member would
+match the phase of the same text (`[1]` matches `phase=1`), and a longer name
+cannot be stored. The writers store string arrays built from
+`distribution.phase` (`VARCHAR(50)`) or the constant `Airdrop`; with the index
+in place, a write of a longer name fails. A query value longer than 50
+characters cannot use the index and falls back to the old scan with the same
+answer. The optimizer also
 keeps the scan for a phase that most rows carry (`Phase 2` on Memes), so such
 requests stay as slow as before; the index serves the selective ones, such as
 unknown names and the airdrop phases. To roll back, drop the index online

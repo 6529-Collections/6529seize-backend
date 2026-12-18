@@ -102,6 +102,46 @@ describeWithSeed(
       ).resolves.toBe(0);
     });
 
+    it('refuses to build while a row holds phases the index would read differently', async () => {
+      await source.query(`ALTER TABLE \`${table}\` DROP INDEX \`${index}\``);
+      try {
+        for (const phases of ['[1]', '["Phase 1", true]', '"Phase 1"']) {
+          await source.query(
+            `UPDATE \`${table}\` SET phases = CAST(? AS JSON) WHERE wallet = '0xwallet'`,
+            [phases]
+          );
+          await expect(
+            applyDistributionNormalizedPhasesIndex(source)
+          ).rejects.toThrow(
+            'Distribution normalized phases index not built: 1 row(s) hold phases that are not an array of strings of at most 50 characters'
+          );
+          expect(await keyParts()).toEqual([]);
+        }
+      } finally {
+        await source.query(
+          `UPDATE \`${table}\` SET phases = JSON_ARRAY('Phase 1') WHERE wallet = '0xwallet'`
+        );
+        await expect(
+          applyDistributionNormalizedPhasesIndex(source)
+        ).resolves.toBe(1);
+      }
+    });
+
+    it('refuses a phase name longer than 50 characters once the index is in place', async () => {
+      await expect(
+        source.query(
+          `UPDATE \`${table}\` SET phases = JSON_ARRAY(REPEAT('x', 51)) WHERE wallet = '0xwallet'`
+        )
+      ).rejects.toThrow('Data too long for functional index');
+      await source.query(
+        `UPDATE \`${table}\` SET phases = JSON_ARRAY(REPEAT('x', 50)) WHERE wallet = '0xwallet'`
+      );
+      const [stored]: { length: number | string }[] = await source.query(
+        `SELECT CHAR_LENGTH(phases->>'$[0]') AS length FROM \`${table}\` WHERE wallet = '0xwallet'`
+      );
+      expect(Number(stored.length)).toBe(50);
+    });
+
     it('rejects another index under the same name and leaves it alone', async () => {
       await source.query(
         `ALTER TABLE \`${table}\` DROP INDEX \`${index}\`, ADD INDEX \`${index}\` (wallet)`

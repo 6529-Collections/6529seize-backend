@@ -9,6 +9,7 @@ export const DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE =
 const TABLE = DISTRIBUTION_NORMALIZED_TABLE;
 const { name: INDEX, keyPart: KEY_PART } = DISTRIBUTION_NORMALIZED_PHASES_INDEX;
 const LABEL = 'Distribution normalized phases';
+const PHASE_KEY_LENGTH = 50;
 
 interface IndexKeyPart {
   expression: string | null;
@@ -20,6 +21,29 @@ interface IndexKeyPart {
 /** information_schema prints the key part as cast(`phases` as char(50) array). */
 function isExpectedKeyPart(expression: string | null): boolean {
   return expression?.toLowerCase() === KEY_PART.toLowerCase();
+}
+
+/**
+ * Rows whose phases the index would hold differently from the JSON: a
+ * member that is not a string (CAST turns 1 into "1", so phase=1 would
+ * match), longer than the key, or phases that is not an array. The writers
+ * store string arrays built from distribution.phase, a VARCHAR(50).
+ */
+async function assertPhasesFitTheIndex(runner: QueryRunner): Promise<void> {
+  const [row]: { rows: number | string }[] = await runner.query(
+    `SELECT COUNT(*) AS \`rows\` FROM \`${TABLE}\` dn
+     WHERE dn.phases IS NOT NULL AND (
+       JSON_TYPE(dn.phases) <> 'ARRAY' OR EXISTS (
+         SELECT 1 FROM JSON_TABLE(dn.phases, '$[*]' COLUMNS (member JSON PATH '$')) m
+         WHERE JSON_TYPE(m.member) <> 'STRING'
+            OR CHAR_LENGTH(JSON_UNQUOTE(m.member)) > ?))`,
+    [PHASE_KEY_LENGTH]
+  );
+  const rows = Number(row.rows);
+  if (rows > 0)
+    throw new Error(
+      `${LABEL} index not built: ${rows} row(s) hold phases that are not an array of strings of at most ${PHASE_KEY_LENGTH} characters`
+    );
 }
 
 async function pendingChange(runner: QueryRunner): Promise<string | null> {
@@ -47,11 +71,15 @@ async function pendingChange(runner: QueryRunner): Promise<string | null> {
 /**
  * Adds the multi-valued index on distribution_normalized.phases, or makes a
  * matching invisible one visible, after checking any existing definition.
+ * Before a build it reads every row and refuses if any phases value would
+ * answer a phase filter differently through the index.
  * MySQL cannot build a functional index with LOCK=NONE, so the build runs
  * with LOCK=SHARED: reads go on, and writes to the table wait until it ends
  * (about a minute for five million rows). The metadata lock wait is two
- * seconds, so a busy table fails the run instead of queueing its readers
- * behind the ALTER. Returns the number of indexes changed.
+ * seconds, at the start and again when the build commits, so a busy table
+ * fails the run instead of queueing its readers behind the ALTER; a failure
+ * at commit discards the finished build. Returns the number of indexes
+ * changed.
  */
 export async function applyDistributionNormalizedPhasesIndex(
   source: DataSource = getDataSource()
@@ -64,6 +92,7 @@ export async function applyDistributionNormalizedPhasesIndex(
 
     const change = await pendingChange(runner);
     if (change === null) return 0;
+    if (change.startsWith('ADD INDEX')) await assertPhasesFitTheIndex(runner);
 
     const [settings]: { lock_wait_timeout: number | string }[] =
       await runner.query(
