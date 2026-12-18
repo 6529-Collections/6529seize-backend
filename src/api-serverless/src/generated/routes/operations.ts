@@ -1992,7 +1992,9 @@ export type GetModerationReportCheckRequest = Request<
   Record<string, never>
 >;
 
-export type UnhideDropPathParams = Record<string, never>;
+export interface UnhideDropPathParams {
+  "drop_id": string;
+}
 
 export type UnhideDropQuery = Record<string, never>;
 
@@ -2006,7 +2008,9 @@ export type UnhideDropRequest = Request<
   Record<string, never>
 >;
 
-export type HideDropPathParams = Record<string, never>;
+export interface HideDropPathParams {
+  "drop_id": string;
+}
 
 export type HideDropQuery = Record<string, never>;
 
@@ -2066,7 +2070,9 @@ export type GetContentModeratorAccessRequest = Request<
   Record<string, never>
 >;
 
-export type UnblockProfilePathParams = Record<string, never>;
+export interface UnblockProfilePathParams {
+  "profile_id": string;
+}
 
 export type UnblockProfileQuery = Record<string, never>;
 
@@ -2080,7 +2086,9 @@ export type UnblockProfileRequest = Request<
   Record<string, never>
 >;
 
-export type BlockProfilePathParams = Record<string, never>;
+export interface BlockProfilePathParams {
+  "profile_id": string;
+}
 
 export type BlockProfileQuery = Record<string, never>;
 
@@ -4951,7 +4959,9 @@ export type CreateMentionAliasRequest = Request<
   Record<string, never>
 >;
 
-export type DeleteMentionAliasPathParams = Record<string, never>;
+export interface DeleteMentionAliasPathParams {
+  "aliasId": string;
+}
 
 export type DeleteMentionAliasQuery = Record<string, never>;
 
@@ -4965,7 +4975,9 @@ export type DeleteMentionAliasRequest = Request<
   Record<string, never>
 >;
 
-export type UpdateMentionAliasPathParams = Record<string, never>;
+export interface UpdateMentionAliasPathParams {
+  "aliasId": string;
+}
 
 export type UpdateMentionAliasQuery = Record<string, never>;
 
