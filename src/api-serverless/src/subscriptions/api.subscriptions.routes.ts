@@ -1,7 +1,5 @@
 import { Request, Response } from 'express';
 import * as Joi from 'joi';
-import { fetchEns } from '@/db-api';
-import { fetchAirdropAddressForConsolidationKey } from '@/delegationsLoop/db.delegations';
 import {
   BadRequestException,
   ForbiddenException,
@@ -13,21 +11,14 @@ import { evictRedisCacheForPathWithTimeout } from '@/redis';
 import { invalidateUpcomingSubscriptionCaches } from '@/subscriptionsDaily/subscription-cache';
 import { equalIgnoreCase } from '@/strings';
 import { Timer } from '@/time';
-import { PaginatedResponse } from '@/api/api-constants';
 import { Logger } from '@/logging';
-import { getPage, getPageSize } from '@/api/api-helpers';
 import { asyncRouter } from '@/api/async.router';
 import { getWalletOrThrow, needsAuthenticatedUser } from '@/api/auth/auth';
 import { populateDistribution } from '@/api/distributions/api.distributions.service';
-import { NFTSubscription } from '@/api/generated/models/NFTSubscription';
-import { RedeemedSubscription } from '@/api/generated/models/RedeemedSubscription';
-import { SubscriptionDetails } from '@/api/generated/models/SubscriptionDetails';
-import { SubscriptionTopUp } from '@/api/generated/models/SubscriptionTopUp';
 import { cacheRequest } from '@/api/request-cache';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { requireSubscriptionsAdmin } from '@/api/subscriptions/require-subscriptions-admin';
 import {
-  resolveUpcomingCardCount,
   subscriptionCountRequestSchema,
   subscriptionToggleRequestSchema
 } from '@/api/subscriptions/subscription-request-validation';
@@ -51,17 +42,9 @@ import {
   loggedPreparationReset,
   loggedPreparationWrite
 } from '@/mint-log/mint-log-preparation';
-import {
-  fetchConsolidationAddresses,
-  fetchDetailsForConsolidationKey,
-  fetchLogsForConsolidationKey,
-  fetchRedeemedSubscriptionsForConsolidationKey,
-  fetchTopUpsForConsolidationKey,
-  fetchUpcomingMemeSubscriptions
-} from '@/api/subscriptions/api.subscriptions.db';
+import { fetchConsolidationAddresses } from '@/api/subscriptions/api.subscriptions.db';
 import { SIGNED_RECORDS_HEADER } from '@/signed-records/record-event';
 import { isPrincipalId } from '@/subscriptions-identity/identity/identity-directory';
-import { subscriptionReadScope } from '@/subscriptions-identity/identity/subscription-tables';
 import type { SubscriptionChange } from '@/subscriptions-identity/records/subscription-records';
 import { subscriptionChangeWriter } from '@/subscriptions-identity/records/subscription-writes';
 
@@ -128,65 +111,6 @@ async function invalidateSubscriptionCache(consolidationKey: string) {
 const router = asyncRouter();
 
 export default router;
-
-router.get(
-  `/consolidation/details/:consolidation_key`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<SubscriptionDetails | string>
-  ) {
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-
-    const result = await fetchDetailsForConsolidationKey(consolidationKey);
-    if (result) {
-      return res.json(result);
-    } else {
-      return res.status(404).send('Not found');
-    }
-  }
-);
-
-router.get(
-  `/consolidation/top-up/:consolidation_key`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-      },
-      any,
-      any,
-      {
-        page_size?: string;
-        page?: string;
-      }
-    >,
-    res: Response<PaginatedResponse<SubscriptionTopUp> | string>
-  ) {
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    const pageSize = getPageSize(req, 20);
-    const page = getPage(req);
-
-    const result = await fetchTopUpsForConsolidationKey(
-      consolidationKey,
-      pageSize,
-      page
-    );
-    if (result) {
-      return res.json(result);
-    } else {
-      return res.status(404).send('Not found');
-    }
-  }
-);
 
 router.post(
   `/:consolidation_key/subscription-mode`,
@@ -323,33 +247,6 @@ async function isAuthenticatedForConsolidationKey(
   );
 }
 
-router.get(
-  `/consolidation/upcoming-memes/:consolidation_key`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-      },
-      any,
-      any,
-      {
-        card_count?: string;
-      }
-    >,
-    res: Response<NFTSubscription[] | string>
-  ) {
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    const cardCount = resolveUpcomingCardCount(req.query.card_count);
-
-    const result = await fetchUpcomingMemeSubscriptions(
-      consolidationKey,
-      cardCount
-    );
-    return res.json(result);
-  }
-);
-
 router.post(
   `/:consolidation_key/subscription`,
   needsAuthenticatedUser(),
@@ -437,113 +334,6 @@ router.post(
     );
     await invalidateSubscriptionCache(consolidationKey);
     res.status(201).send(response);
-  }
-);
-
-router.get(
-  `/consolidation/logs/:consolidation_key`,
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-      },
-      any,
-      any,
-      {
-        page_size?: string;
-        page?: string;
-      }
-    >,
-    res: Response<PaginatedResponse<SubscriptionTopUp> | string>
-  ) {
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    const pageSize = getPageSize(req, 20);
-    const page = getPage(req);
-
-    const result = await fetchLogsForConsolidationKey(
-      consolidationKey,
-      pageSize,
-      page
-    );
-    if (result) {
-      return res.json(result);
-    } else {
-      return res.status(404).send('Not found');
-    }
-  }
-);
-
-router.get(
-  `/consolidation/redeemed/:consolidation_key`,
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-      },
-      any,
-      any,
-      {
-        page_size?: string;
-        page?: string;
-      }
-    >,
-    res: Response<PaginatedResponse<RedeemedSubscription> | string>
-  ) {
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    const pageSize = getPageSize(req, 20);
-    const page = getPage(req);
-
-    const result = await fetchRedeemedSubscriptionsForConsolidationKey(
-      consolidationKey,
-      pageSize,
-      page
-    );
-    if (result) {
-      return res.json(result);
-    } else {
-      return res.status(404).send('Not found');
-    }
-  }
-);
-
-router.get(
-  `/consolidation/:consolidation_key/airdrop-address`,
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<
-      | {
-          tdh_wallet: { address: string; ens: string };
-          airdrop_address: { address: string; ens: string };
-        }
-      | string
-    >
-  ) {
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    // After the identity switch the key may be a principal id; the airdrop
-    // rule still reads the identity's consolidation key.
-    const scope = await subscriptionReadScope(consolidationKey);
-    const result = await fetchAirdropAddressForConsolidationKey(
-      scope.consolidationKey
-    );
-    const ensTdhWallet = await fetchEns(result.tdh_wallet);
-    const ensAirdrop = await fetchEns(result.airdrop_address);
-    return res.json({
-      tdh_wallet: {
-        address: result.tdh_wallet,
-        ens: ensTdhWallet[0]?.display ?? ''
-      },
-      airdrop_address: {
-        address: result.airdrop_address,
-        ens: ensAirdrop[0]?.display ?? ''
-      }
-    });
   }
 );
 
