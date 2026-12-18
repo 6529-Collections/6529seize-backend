@@ -10915,6 +10915,15 @@ paths:
           description: >-
             client_drop_id was already used by this author for a different wave
             or content.
+            DROP_SAVED_REFRESH means the drop was saved but could not be
+            loaded for this response. Refresh instead of posting again.
+            A directly authenticated author may receive drop_id and wave_id
+            together for a new public post after visibility is confirmed.
+            Proxy and replay responses omit these fields.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiCreateDropConflict"
         "423":
           description: >-
             The wave moved to the 6529 Network and the drop is an entry in a
@@ -28571,6 +28580,20 @@ paths:
         - Waves
       summary: Get wave by ID.
       operationId: getWaveById
+      security:
+        - bearerAuth: []
+        - {}
+      x-6529-router:
+        enabled: true
+        auth: optional
+        cache:
+          middleware:
+            import: "@/api/waves/wave-response-cache"
+            name: anonymousWaveResponseCache
+            args: []
+        handler:
+          import: "@/api/waves/wave-by-id.handler"
+          name: handleGetWaveById
       parameters:
         - name: id
           in: path
@@ -28587,6 +28610,8 @@ paths:
                 $ref: "#/components/schemas/ApiWave"
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Waves
@@ -41431,6 +41456,21 @@ components:
         token:
           type: string
           description: Shown once. Send only in Authorization to agent-session routes.
+    ApiCreateDropConflict:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        drop_id:
+          type: string
+          description: The saved post ID when a receipt is available.
+        wave_id:
+          type: string
+          description: Returned only together with drop_id.
     ApiCreateDropMedia:
       type: object
       required:

@@ -1,3 +1,5 @@
+import { WavesExportUsageError } from './waves-export.errors';
+
 /**
  * Which groups the 6529 chain can't evaluate, so the waves import takes them
  * as their members at the freeze (the import's fallback for such a group).
@@ -20,12 +22,60 @@ function isSet(filter: Json, ...keys: string[]): boolean {
 }
 
 /**
- * Whether TDH plus xTDH (`inclusion_strategy` BOTH) is a clause the chain
- * evaluates. The snapshot tooling's `--both-metric` turns it on once rule
- * version 7 names the metric; until then such groups come in as members.
+ * Legacy snapshot classification only. The export checks eligibility
+ * before classification, including when --both-metric is supplied.
  */
 export interface GroupCriteriaOptions {
   readonly bothMetric: boolean;
+}
+
+/** The API may preserve BIGINT values as decimal strings. */
+function validBound(value: unknown): boolean {
+  if (value == null) return true;
+  if (typeof value === 'string' && /^(0|[1-9][0-9]{0,15})$/.test(value)) {
+    return Number.isSafeInteger(Number(value));
+  }
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function transferableTdh(value: unknown): boolean {
+  if (value == null) return true;
+  const tdh = asObject(value);
+  if (tdh !== value || !validBound(tdh.min) || !validBound(tdh.max)) {
+    return false;
+  }
+  if (!isSet(tdh, 'min', 'max')) {
+    const strategy = tdh.inclusion_strategy;
+    return (
+      strategy === undefined ||
+      strategy === 'TDH' ||
+      strategy === 'BOTH' ||
+      strategy === 'XTDH'
+    );
+  }
+  // ApiGroupTdhFilter requires a strategy. The backend resolves it before
+  // export. A classifier default cannot prove which score a bound uses.
+  return (
+    tdh.inclusion_strategy === 'TDH' &&
+    (tdh.min == null || tdh.max == null || Number(tdh.min) <= Number(tdh.max))
+  );
+}
+
+/** A retired condition must not turn into a frozen list or a live TDH clause. */
+export function assertGroupCanMove(group: unknown): void {
+  const definition = asObject(group);
+  const mode = definition.is_beneficiary_of_grant_match_mode;
+  if (
+    !Object.keys(definition).length ||
+    definition.is_beneficiary_of_grant_id != null ||
+    definition.is_beneficiary_of_grant != null ||
+    (mode != null && mode !== 'ANY_TOKEN') ||
+    !transferableTdh(definition.tdh)
+  ) {
+    throw new WavesExportUsageError(
+      'A group has retired or unverified eligibility criteria. Review the group before migration and use a fresh export directory.'
+    );
+  }
 }
 
 /** Why the chain can't evaluate this group's criteria (empty: it can). */

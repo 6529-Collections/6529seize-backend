@@ -8770,6 +8770,22 @@ export type DeleteWaveByIdRequest = Request<
   Record<string, never>
 >;
 
+export interface GetWaveByIdPathParams {
+  "id": string;
+}
+
+export type GetWaveByIdQuery = Record<string, never>;
+
+export type GetWaveByIdResponse = ApiWave;
+
+export type GetWaveByIdRequest = Request<
+  GetWaveByIdPathParams,
+  ApiResponse<GetWaveByIdResponse>,
+  never,
+  GetWaveByIdQuery,
+  Record<string, never>
+>;
+
 export interface UpdateWaveByIdPathParams {
   "id": string;
 }

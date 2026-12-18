@@ -5,6 +5,10 @@ import { addLaunchEvent, DropForgeRepository } from './drop-forge.repository';
 import { artistPaymentLimit, readForgeSettings } from './drop-forge.settings';
 import { LaunchSafetyError, SupplyEvidenceError } from './drop-forge.types';
 import { RESEARCH_DELAY_SECONDS } from './drop-forge.research';
+import {
+  deferSupplyVerification,
+  VERIFICATION_RETRY_SECONDS
+} from '@/drop-forge/drop-forge.verification';
 
 export const POST_MINT_PREVIEW_DELAY = 15 * 60;
 
@@ -20,6 +24,12 @@ export async function recordPostMintPreview(
     async (record, ctx) => {
       const closes = record.data.phases.at(-1)!.end;
       if (
+        (record.data.preview_retry_at ?? 0) > now &&
+        record.state !== 'CANCELLED'
+      )
+        return;
+      delete record.data.preview_retry_at;
+      if (
         record.data.post_mint_preview ||
         now < closes + POST_MINT_PREVIEW_DELAY ||
         record.state === 'DRAFT' ||
@@ -30,9 +40,10 @@ export async function recordPostMintPreview(
         record.data.post_mint_preview = { checked_at: Date.now() };
         addLaunchEvent(
           record,
-          `ℹ️ **Claim #${record.data.claim_id} · Post-mint preview**\n\nThe preview window passed. The 18:00 execution performs fresh checks. No preview calculations were used.`
+          'The post-mint preview window passed without a calculation.',
+          false,
+          { audit_only: true }
         );
-        record.data.events.at(-1)!.formatted = true;
         return;
       }
       try {
@@ -66,6 +77,10 @@ export async function recordPostMintPreview(
           `🔔 **Claim #${record.data.claim_id} · Public mint closed**\n\nRPC and database agree: **${preview.evidence.rpc_total} minted**.\n\n- 🎁 Research top-up: **${preview.research} editions**\n- 🎨 Artist payment: **${payment}**\n\n${status}\n\nCompared at [finalized block ${preview.evidence.block_number}](${explorer}/block/${preview.evidence.block_number}). This is a preview, not confirmation of delivery.`
         );
       } catch (error) {
+        if (deferSupplyVerification(record, error)) {
+          record.data.preview_retry_at = now + VERIFICATION_RETRY_SECONDS;
+          return;
+        }
         const reason =
           error instanceof LaunchSafetyError
             ? error.message
