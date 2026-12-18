@@ -1,0 +1,777 @@
+{
+  "description": "Wave 4 quiet batch Q1, anonymous: the 24 reads moved to generated routes (CMS sites and packages, distribution phases, distributions and the distribution overview, drop ids, light drops, bookmarked drops, feed, rememes, the three waves overview reads, ten NextGen reads). Shapes from production request records, 24 hours to 17 December 15:00 UTC: light drops are mostly `limit` with `max_serial_no` (and `wave_id`) or `min_serial_no` with `older_first`; distributions take `card_id`, `contract`, `page` and `search` or `page_size`; rememes take `page` and `page_size` or `contract` and `id`; NextGen tokens take `page`, `page_size`, `sort` and `traits`. Includes the 400, 401 and 404 answers the routes send and trailing slashes. Left out: `sort=random` on NextGen tokens (a new order on every call). Ids come from the seed request; the seed itself moves with new drops. No request carries a token. Every request names the tool in its user agent. Signed-in requests are in wave4-quiet-q1-signed-in.json.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: light drops",
+      "path": "/api/light-drops?limit=20",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      },
+      "capture": {
+        "wave": "/0/wave_id",
+        "serial": "/0/serial_no",
+        "older": "/19/serial_no"
+      }
+    },
+    {
+      "name": "cms primary: punk6529",
+      "path": "/api/cms/profile/punk6529/primary",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "cms primary: unknown identity",
+      "path": "/api/cms/profile/no-such-identity-q1/primary",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "cms primary: zero wallet",
+      "path": "/api/cms/profile/0x0000000000000000000000000000000000000000/primary",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "cms primary: trailing slash",
+      "path": "/api/cms/profile/punk6529/primary/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "cms package: unknown hash",
+      "path": "/api/cms/packages/0000000000000000000000000000000000000000000000000000000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "cms package: not a hash",
+      "path": "/api/cms/packages/not-a-hash",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "cms my sites: anonymous",
+      "path": "/api/cms/my/sites",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distribution phases: memes 588",
+      "path": "/api/distribution_phases/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/588",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distribution phases: lowercase contract",
+      "path": "/api/distribution_phases/0x33fd426905f149f8376e227d0c9d3340aad17af1/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distribution phases: id not a number",
+      "path": "/api/distribution_phases/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distribution phases: trailing slash",
+      "path": "/api/distribution_phases/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/588/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: card, contract, page, search",
+      "path": "/api/distributions?card_id=588&contract=0x33FD426905F149f8376e227d0C9D3340AaD17aF1&page=1&search=0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: card, contract, page, page_size",
+      "path": "/api/distributions?card_id=588&contract=0x33FD426905F149f8376e227d0C9D3340AaD17aF1&page=1&page_size=100",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: card, contract, page",
+      "path": "/api/distributions?card_id=588&contract=0x33FD426905F149f8376e227d0C9D3340AaD17aF1&page=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: wallet",
+      "path": "/api/distributions?page=1&page_size=50&wallet=0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: minted",
+      "path": "/api/distributions?minted=true&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: no query",
+      "path": "/api/distributions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: trailing slash",
+      "path": "/api/distributions/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: unknown param",
+      "path": "/api/distributions?card=7",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distributions: bad minted",
+      "path": "/api/distributions?minted=maybe",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distribution overview: anonymous",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/588/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "distribution overview: id not a number, anonymous",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/seven/overview",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "drop ids: no wave",
+      "path": "/api/drop-ids?limit=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "drop ids: no min serial",
+      "path": "/api/drop-ids?wave_id={wave}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "drop ids: from older serial",
+      "path": "/api/drop-ids?wave_id={wave}&min_serial_no={older}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "drop ids: serial range, limit",
+      "path": "/api/drop-ids?wave_id={wave}&min_serial_no={older}&max_serial_no={serial}&limit=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "drop ids: reply collapse",
+      "path": "/api/drop-ids?wave_id={wave}&min_serial_no={older}&max_serial_no={serial}&respect_drop_reply_collapse=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "drop ids: limit 0",
+      "path": "/api/drop-ids?wave_id={wave}&min_serial_no=1&limit=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "drop ids: unknown wave",
+      "path": "/api/drop-ids?wave_id=00000000-0000-0000-0000-000000000000&min_serial_no=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "light drops: max serial",
+      "path": "/api/light-drops?limit=20&max_serial_no={serial}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "light drops: min serial, older first",
+      "path": "/api/light-drops?limit=20&min_serial_no={older}&older_first=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "light drops: max serial in wave",
+      "path": "/api/light-drops?limit=20&max_serial_no={serial}&wave_id={wave}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "light drops: no limit",
+      "path": "/api/light-drops",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "light drops: limit too big",
+      "path": "/api/light-drops?limit=2001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "light drops: bad wave id",
+      "path": "/api/light-drops?limit=5&wave_id=not-a-guid",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "light drops: bad serial",
+      "path": "/api/light-drops?limit=5&max_serial_no=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "light drops: trailing slash",
+      "path": "/api/light-drops/?limit=5&max_serial_no={serial}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "bookmarked drops: anonymous",
+      "path": "/api/drops-bookmarked",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "bookmarked drops: anonymous, trailing slash",
+      "path": "/api/drops-bookmarked/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "feed: anonymous",
+      "path": "/api/feed",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "feed: anonymous, serial",
+      "path": "/api/feed?serial_no_less_than={serial}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "feed: anonymous, bad serial",
+      "path": "/api/feed?serial_no_less_than=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: first page of 40",
+      "path": "/api/rememes?page=1&page_size=40",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      },
+      "capture": {
+        "rc": "/data/0/contract",
+        "rid": "/data/0/id"
+      }
+    },
+    {
+      "name": "rememes: contract and id",
+      "path": "/api/rememes?contract={rc}&id={rid}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: contract, id, include_supply",
+      "path": "/api/rememes?contract={rc}&id={rid}&include_supply=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: page size only",
+      "path": "/api/rememes?page_size=20",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: sort asc",
+      "path": "/api/rememes?page=1&page_size=40&sort=created_at&sort_direction=asc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: meme 1",
+      "path": "/api/rememes?meme_id=1&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: memes 1 and 2",
+      "path": "/api/rememes?meme_id=2,1&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: unknown param",
+      "path": "/api/rememes?amp=1&meme_id=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: bad meme id",
+      "path": "/api/rememes?meme_id=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "rememes: trailing slash",
+      "path": "/api/rememes/?page=1&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: most subscribed",
+      "path": "/api/waves-overview?limit=20&offset=0&type=MOST_SUBSCRIBED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: recently dropped to",
+      "path": "/api/waves-overview?limit=20&offset=0&type=RECENTLY_DROPPED_TO",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: scored recently dropped to",
+      "path": "/api/waves-overview?limit=5&offset=5&type=SCORED_RECENTLY_DROPPED_TO",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: direct messages",
+      "path": "/api/waves-overview?limit=5&type=MOST_SUBSCRIBED&direct_message=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: pinned, anonymous",
+      "path": "/api/waves-overview?limit=5&type=MOST_SUBSCRIBED&pinned=PINNED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: type LATEST",
+      "path": "/api/waves-overview?limit=2&offset=0&type=LATEST",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: no type",
+      "path": "/api/waves-overview?limit=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: followed only, anonymous",
+      "path": "/api/waves-overview?type=MOST_SUBSCRIBED&only_waves_followed_by_authenticated_user=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: limit 21",
+      "path": "/api/waves-overview?limit=21&type=MOST_SUBSCRIBED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "waves overview: trailing slash",
+      "path": "/api/waves-overview/?limit=5&type=MOST_SUBSCRIBED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "favourite waves: punk6529",
+      "path": "/api/waves-overview/favourites-of-identity/punk6529?limit=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "favourite waves: padded handle",
+      "path": "/api/waves-overview/favourites-of-identity/%20punk6529%20?limit=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "favourite waves: default limit",
+      "path": "/api/waves-overview/favourites-of-identity/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "favourite waves: unknown identity",
+      "path": "/api/waves-overview/favourites-of-identity/no-such-identity-q1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "favourite waves: limit 101",
+      "path": "/api/waves-overview/favourites-of-identity/punk6529?limit=101",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "favourite waves: offset -1",
+      "path": "/api/waves-overview/favourites-of-identity/punk6529?offset=-1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "hot waves",
+      "path": "/api/waves-overview/hot",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "hot waves: exclude followed false",
+      "path": "/api/waves-overview/hot?exclude_followed=false",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "hot waves: exclude followed, anonymous",
+      "path": "/api/waves-overview/hot?exclude_followed=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "hot waves: bad exclude followed",
+      "path": "/api/waves-overview/hot?exclude_followed=maybe",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen allowlist phases: 1",
+      "path": "/api/nextgen/allowlist_phases/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen allowlist phases: 999",
+      "path": "/api/nextgen/allowlist_phases/999",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen allowlist phases: not a number",
+      "path": "/api/nextgen/allowlist_phases/abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen collections",
+      "path": "/api/nextgen/collections",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen collections: page, page size",
+      "path": "/api/nextgen/collections?page=1&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen collections: page size 1, page 2",
+      "path": "/api/nextgen/collections?page_size=1&page=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen collections: status live",
+      "path": "/api/nextgen/collections?status=live",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen collections: trailing slash",
+      "path": "/api/nextgen/collections/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen featured",
+      "path": "/api/nextgen/featured",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tokens: page, page size",
+      "path": "/api/nextgen/collections/1/tokens?page=1&page_size=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      },
+      "capture": {
+        "token": "/data/0/id"
+      }
+    },
+    {
+      "name": "nextgen tokens: sort id",
+      "path": "/api/nextgen/collections/1/tokens?page=1&page_size=48&sort=id",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tokens: normalised, trait count, empty traits",
+      "path": "/api/nextgen/collections/1/tokens?page=1&page_size=48&show_normalised=true&show_trait_count=true&sort=id&sort_direction=desc&traits=",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tokens: one trait",
+      "path": "/api/nextgen/collections/1/tokens?page=1&page_size=48&show_normalised=true&show_trait_count=true&sort=id&sort_direction=desc&traits=Palette%3Asummer.jpg",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tokens: two traits",
+      "path": "/api/nextgen/collections/1/tokens?page=1&page_size=48&sort=rarity_score&sort_direction=asc&traits=Palette%3Asummer.jpg,Size%3ARockling",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tokens: listed",
+      "path": "/api/nextgen/collections/1/tokens?page=1&page_size=10&listed=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tokens: not listed",
+      "path": "/api/nextgen/collections/1/tokens?page=2&page_size=10&listed=false&sort=statistical_score",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tokens: unknown collection",
+      "path": "/api/nextgen/collections/999/tokens",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tokens: collection not a number",
+      "path": "/api/nextgen/collections/abc/tokens",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen logs: page size 2",
+      "path": "/api/nextgen/collections/1/logs?page_size=2&page=3",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen logs: collection not a number",
+      "path": "/api/nextgen/collections/abc/logs",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen token logs",
+      "path": "/api/nextgen/collections/1/logs/{token}?page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen token logs: token not a number",
+      "path": "/api/nextgen/collections/1/logs/abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen traits",
+      "path": "/api/nextgen/collections/1/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen traits: unknown collection",
+      "path": "/api/nextgen/collections/999/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen traits: collection not a number",
+      "path": "/api/nextgen/collections/abc/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen ultimate trait set: one trait",
+      "path": "/api/nextgen/collections/1/ultimate_trait_set?trait=Palette&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen ultimate trait set: two traits",
+      "path": "/api/nextgen/collections/1/ultimate_trait_set?trait=Palette,Size&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen ultimate trait set: no trait",
+      "path": "/api/nextgen/collections/1/ultimate_trait_set",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen trait sets: Palette",
+      "path": "/api/nextgen/collections/1/trait_sets/Palette?page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen trait sets: unknown trait",
+      "path": "/api/nextgen/collections/1/trait_sets/NoSuchTrait",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tdh: one token",
+      "path": "/api/nextgen/tdh?token_id=10000000315",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      },
+      "capture": {
+        "ck": "/data/0/consolidation_key"
+      }
+    },
+    {
+      "name": "nextgen tdh: two tokens",
+      "path": "/api/nextgen/tdh?token_id=10000000315,10000000140",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tdh: consolidation key",
+      "path": "/api/nextgen/tdh?consolidation_key={ck}&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen tdh: no filter",
+      "path": "/api/nextgen/tdh?page_size=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    },
+    {
+      "name": "nextgen: path no route answers",
+      "path": "/api/nextgen/collections/1/logs/1/extra",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1"
+      }
+    }
+  ]
+}

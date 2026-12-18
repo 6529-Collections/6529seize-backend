@@ -90,6 +90,71 @@ it('honors the signed action evidence backoff instead of an unrelated due action
   expect(command.input.DelaySeconds).toBe(900);
 });
 
+it('schedules a supply recheck independently from new receipt polling while automation is off', async () => {
+  const launch = record();
+  launch.state = 'PAUSED';
+  launch.data.events = [];
+  launch.data.manual_transactions = [
+    {
+      hash: 'payment',
+      action: 'PAY_ARTIST',
+      state: 'PENDING',
+      verification_retry_at: 1060
+    }
+  ];
+  await continueLaunch(launch, 1000, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 60 })
+    })
+  );
+  launch.data.manual_transactions.push({ hash: 'other', state: 'PENDING' });
+  await continueLaunch(launch, 1000, true);
+  expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      input: expect.objectContaining({ DelaySeconds: 15 })
+    })
+  );
+});
+it('does not requeue a manual proof awaiting review because another has a retry time', async () => {
+  const launch = record();
+  launch.state = 'PAUSED';
+  launch.data.events = [];
+  launch.data.manual_transactions = [
+    { hash: 'review', state: 'PENDING', verification_error: 'Needs review' },
+    { hash: 'retry', state: 'PENDING', verification_retry_at: 1060 }
+  ];
+  expect(launchNeedsContinuation(launch, 1000, true)).toBe(false);
+  await continueLaunch(launch, 1000, true);
+  expect(SQSClient.prototype.send).not.toHaveBeenCalled();
+});
+it.each(['preview', 'payment'])(
+  'backs off when the %s recheck is overdue',
+  async (kind) => {
+    const launch = record();
+    launch.state = 'PAUSED';
+    launch.data.events = [];
+    if (kind === 'preview') {
+      launch.data.preview_retry_at = 999;
+      launch.data.actions[0].state = 'SIGNED';
+      launch.data.actions[0].retry_at = 1060;
+    } else
+      launch.data.manual_transactions = [
+        {
+          hash: 'payment',
+          action: 'PAY_ARTIST',
+          state: 'PENDING',
+          verification_retry_at: 999
+        }
+      ];
+    await continueLaunch(launch, 1000, true);
+    expect(SQSClient.prototype.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({ DelaySeconds: 15 })
+      })
+    );
+  }
+);
 it('checks a manual receipt after 15 seconds while the wallet waits to retry', async () => {
   const launch = record();
   launch.data.events = [];
