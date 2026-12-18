@@ -511,7 +511,6 @@
     "src/api-serverless/src/ws/ws-typing-fanout.test.ts": 1762,
     "src/api-serverless/src/ws/ws-typing-purpose.db.test.ts": 41258,
     "src/api-serverless/src/ws/ws.test.ts": 1535,
-    "src/api-serverless/src/xtdh/grants/xtdh-grants-validator.test.ts": 1310,
     "src/api-serverless/src/xtdh/xtdh-tokens-route-cache.test.ts": 3304,
     "src/app-features.test.ts": 1324,
     "src/art-curation/art-curation-token-watch-price.test.ts": 1350,
@@ -1648,9 +1647,7 @@
     "src/ws-delivery/ws-delivery-policy.test.ts": 1185,
     "src/ws-delivery/ws-delivery-recovery.test.ts": 1259,
     "src/ws-delivery/ws-delivery-store.test.ts": 7379,
-    "src/ws-delivery/ws-delivery.test.ts": 2295,
-    "src/xtdh/create-xtdh-grant-limits.test.ts": 1284,
-    "src/xtdh/xtdh-grant-limits.test.ts": 1469
+    "src/ws-delivery/ws-delivery.test.ts": 2295
   },
   "sourceRunId": "46594413419"
 }
