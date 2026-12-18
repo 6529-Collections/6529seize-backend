@@ -76,11 +76,15 @@
     "@types/winston": "^2.4.4",
     "@typescript-eslint/eslint-plugin": "^8.32.1",
     "@typescript-eslint/parser": "^8.32.1",
+    "@xhmikosr/decompress": "11.1.4",
+    "decompress": "file:vendor/serverless-decompress",
     "esbuild": "^0.28.1",
     "eslint": "^9.27.0",
     "eslint-config-prettier": "^10.1.5",
     "eslint-plugin-prettier": "^5.4.0",
     "fast-check": "^3.17.0",
+    "file-type": "file:vendor/serverless-file-type",
+    "file-type-esm": "npm:file-type@21.3.4",
     "globals": "^16.2.0",
     "jest": "^30.4.2",
     "jest-when": "^3.6.0",
@@ -91,6 +95,8 @@
     "rimraf": "^3.0.2",
     "serverless": "^3.40.0",
     "serverless-offline": "^13.9.0",
+    "simple-git": "file:vendor/serverless-simple-git",
+    "simple-git-v4": "npm:simple-git@4.3.0",
     "testcontainers": "^12.0.3",
     "ts-jest": "^29.1.1",
     "ts-jest-mocker": "^0.5.0",
@@ -185,7 +191,6 @@
     "http-proxy-agent": {
       "@tootallnate/once": "3.0.1"
     },
-    "simple-git": "4.3.0",
     "websocket-driver": "0.8.3",
     "ws": "$ws",
     "jsonpath-plus": "11.3.0",
@@ -195,7 +200,12 @@
     "tar-fs@2": "2.1.6",
     "undici": "8.14.1",
     "glob@>=9": "14.0.9",
-    "minimatch@>=7": "11.0.12"
+    "minimatch@>=7": "11.0.12",
+    "simple-git": "$simple-git",
+    "decompress": "$decompress",
+    "@serverless/utils": {
+      "file-type": "$file-type"
+    }
   },
   "packageManager": "npm@10.9.8"
 }

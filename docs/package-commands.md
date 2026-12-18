@@ -126,6 +126,15 @@ Linux IO-wait counters are approximate and can regress; derived CPU percentages
 are `null` when counters regress. Interpret IO wait together with pressure and
 device counters, following the [kernel counter documentation](https://docs.kernel.org/filesystems/proc.html).
 
+The root Serverless 3 CLI still loads three CommonJS interfaces. The private
+packages under `vendor/serverless-*` expose its callable Git factory, archive
+extractor and file-type lookup. The implementation packages are ordinary
+registry dependencies pinned by the root lockfile. Keep these adapters in
+the development toolchain only. When upgrading Serverless, check the
+dashboard plugin and downloader imports and remove adapters as their callers
+adopt the current exports. Run `6529 run test -- src/serverless-cli.test.ts`
+to check startup after a clean install.
+
 The API has its own package and lockfile, so run API commands from its package
 directory:
 
