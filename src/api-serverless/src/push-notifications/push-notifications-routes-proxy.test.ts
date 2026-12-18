@@ -53,6 +53,10 @@ import {
   handleGetDevices,
   handleGetPushNotificationSettings
 } from './push-notifications-reads.handlers';
+import {
+  handleDeleteDevice,
+  handleUpdatePushNotificationSettings
+} from './push-notifications-writes.handlers';
 import './push-notifications.routes';
 
 function proxyContext() {
@@ -77,16 +81,18 @@ function makeResponse() {
   return res;
 }
 
-// The two reads are generated routes since wave 4: each one sends its
+// Every route but register is generated since wave 4: each one sends its
 // handler's result.
-const GENERATED_READS: Record<string, (req: any) => Promise<unknown>> = {
-  '/devices': handleGetDevices,
-  '/settings/:device_id': handleGetPushNotificationSettings
+const GENERATED: Record<string, (req: any) => Promise<unknown>> = {
+  'get /devices': handleGetDevices,
+  'delete /devices/:device_id': handleDeleteDevice,
+  'get /settings/:device_id': handleGetPushNotificationSettings,
+  'put /settings/:device_id': handleUpdatePushNotificationSettings
 };
 
 function routeFor(method: string, path: string) {
-  if (method === 'get') {
-    const handler = GENERATED_READS[path];
+  const handler = GENERATED[`${method} ${path}`];
+  if (handler) {
     return { handler: (req: any, _res: unknown) => handler(req) };
   }
   return mockRoutes.find((it) => it.method === method && it.path === path)!;
@@ -108,9 +114,7 @@ describe('push notification routes for proxy sessions', () => {
 
   it('registers every hand-wired route', () => {
     expect(mockRoutes.map((it) => `${it.method} ${it.path}`)).toEqual([
-      'post /register',
-      'delete /devices/:device_id',
-      'put /settings/:device_id'
+      'post /register'
     ]);
   });
 
