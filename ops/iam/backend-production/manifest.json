@@ -87,6 +87,12 @@
       "file": "LambdaWarmInstanceDeployment.json",
       "characters": 792,
       "sha256": "dcf8827254128f80657b0a8a2974c3d01099211bfea1fef67c9299c651a96388"
+    },
+    {
+      "name": "WaveFanoutWorkerProductionDeployment",
+      "file": "WaveFanoutWorkerProductionDeployment.json",
+      "characters": 5260,
+      "sha256": "87c90efd1bd5f13fd5eae018258c419cdd83dd5f871e30bcafe40ec1160796c1"
     }
   ]
 }

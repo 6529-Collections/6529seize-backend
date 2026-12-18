@@ -65,7 +65,7 @@ resources:
       Type: AWS::CloudWatch::Alarm
       Properties:
         AlarmName: !Sub "${AWS::StackName}-dead-letters"
-        AlarmDescription: "Wave fan-out jobs exhausted retries. Inspect waveFanoutWorker WAVE_FANOUT_JOB_FAILED logs; clients repair missed frames from REST."
+        AlarmDescription: "Wave fan-out jobs exhausted retries. Inspect waveFanoutWorker WAVE_FANOUT_JOB_FAILED logs; clients repair missed frames from REST. Do not redrive: the worker skips jobs older than an hour."
         Namespace: AWS/SQS
         MetricName: ApproximateNumberOfMessagesVisible
         Dimensions:

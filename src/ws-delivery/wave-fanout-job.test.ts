@@ -97,6 +97,24 @@ describe('wave fan-out jobs', () => {
     });
   });
 
+  it('accepts a boolean or absent new-drop mark and rejects anything else', () => {
+    const [job] = buildDropFramesJobs(
+      { ...base(), new_drop: true },
+      recipients(1),
+      10
+    ).jobs;
+    expect(asDropFramesJob({ ...job }).new_drop).toBe(true);
+    expect(asDropFramesJob({ ...job, new_drop: false }).new_drop).toBe(false);
+    const { new_drop, ...unmarked } = job;
+    expect(asDropFramesJob(unmarked).new_drop).toBeUndefined();
+    expect(() => asDropFramesJob({ ...job, new_drop: 'yes' })).toThrow(
+      'Malformed'
+    );
+    expect(() => asDropFramesJob({ ...job, new_drop: null })).toThrow(
+      'Malformed'
+    );
+  });
+
   it('accepts an integer or null gap marker on a chunk and rejects anything else', () => {
     const [job] = buildDropFramesJobs(base(), recipients(1), 10).jobs;
     expect(asDropFramesJob({ ...job, prev_serial_no: 41 }).prev_serial_no).toBe(
@@ -109,6 +127,23 @@ describe('wave fan-out jobs', () => {
       'Malformed'
     );
     expect(() => asDropFramesJob({ ...job, prev_serial_no: 4.5 })).toThrow(
+      'Malformed'
+    );
+  });
+
+  it('accepts a string or absent fan-out id and rejects anything else', () => {
+    const [job] = buildDropFramesJobs(
+      { ...base(), fanout_id: 'fanout-1' },
+      recipients(1),
+      10
+    ).jobs;
+    expect(asDropFramesJob({ ...job }).fanout_id).toBe('fanout-1');
+    const { fanout_id, ...withoutId } = job;
+    expect(asDropFramesJob(withoutId).fanout_id).toBeUndefined();
+    expect(() => asDropFramesJob({ ...job, fanout_id: 7 })).toThrow(
+      'Malformed'
+    );
+    expect(() => asDropFramesJob({ ...job, fanout_id: null })).toThrow(
       'Malformed'
     );
   });
