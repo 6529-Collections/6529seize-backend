@@ -1,0 +1,135 @@
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import {
+  generateOpenApiValidationFiles,
+  VALIDATORS_DIRECTORY,
+  type ValidatedOperationSource
+} from '../../generate-openapi-validators';
+import { openApiOperationContracts } from '@/api/generated/routes/openapi-operation-contracts';
+import type {
+  OpenApiOperationContract,
+  OpenApiOperationValidators,
+  OpenApiValidatorKind,
+  OpenApiValidatorSet
+} from '@/api/openapi-validation/openapi-validation.types';
+import {
+  expectedValidators,
+  openOpenApiValidators
+} from '@/api/openapi-validation/openapi-validator-files';
+
+// For tests only. The API loads its validators from
+// `generated/routes/openapi-validators`, which is build output: gitignored,
+// and not generated in the CI test job. Route tests that check request or
+// response drift through the generated router build the named operations'
+// validators from the real openapi.yaml instead, and load them with the
+// API's own loader:
+//
+//   jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+//     ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+//     loadOpenApiValidators: () =>
+//       jest
+//         .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+//         .specValidatorSet(['getSomething'])
+//   }));
+
+const yaml = require('js-yaml') as { load(value: string): unknown };
+
+type SpecOperation = ValidatedOperationSource['operation'] & {
+  readonly operationId?: string;
+  readonly 'x-6529-router'?: { readonly responseMode?: string };
+};
+
+type Spec = {
+  readonly paths: Record<string, Record<string, SpecOperation | undefined>>;
+};
+
+const METHODS = new Set(['get', 'put', 'post', 'delete', 'patch']);
+const KINDS: ReadonlyArray<OpenApiValidatorKind> = ['request', 'response'];
+
+function operationSources(
+  spec: Spec,
+  operationIds: ReadonlyArray<string>
+): ValidatedOperationSource[] {
+  const sources: ValidatedOperationSource[] = [];
+  for (const [openApiPath, item] of Object.entries(spec.paths)) {
+    for (const [method, operation] of Object.entries(item)) {
+      const operationId = operation?.operationId;
+      if (!METHODS.has(method) || !operationId) continue;
+      if (!operationIds.includes(operationId)) continue;
+      const raw = operation['x-6529-router']?.responseMode !== undefined;
+      sources.push({
+        operationId,
+        method,
+        openApiPath,
+        responseMode: raw ? 'raw' : 'json',
+        declaredRawResponse: raw,
+        operation
+      });
+    }
+  }
+  return sources;
+}
+
+/**
+ * The named operations' validators, built as `generate` builds them and
+ * loaded through `openOpenApiValidators`, which checks them against the
+ * generated contracts. Every module is loaded before the temporary
+ * directory is removed.
+ */
+export function specValidatorSet(
+  operationIds: ReadonlyArray<string>
+): OpenApiValidatorSet {
+  const spec = yaml.load(
+    readFileSync(resolve(__dirname, '../../openapi.yaml'), 'utf8')
+  ) as Spec;
+  const sources = operationSources(spec, operationIds);
+  const known = new Set(Object.keys(openApiOperationContracts));
+  const missing = operationIds.filter(
+    (id) =>
+      !sources.some((source) => source.operationId === id) || !known.has(id)
+  );
+  if (missing.length) {
+    throw new Error(`Unknown operations: ${missing.join(', ')}`);
+  }
+  const contracts: Record<string, OpenApiOperationContract> = {};
+  for (const id of operationIds) contracts[id] = openApiOperationContracts[id];
+
+  const directory = mkdtempSync(join(tmpdir(), 'openapi-validators-test-'));
+  try {
+    const prefix = `${VALIDATORS_DIRECTORY}/`;
+    for (const file of generateOpenApiValidationFiles(spec as never, sources)) {
+      if (!file.relativePath.startsWith(prefix)) continue;
+      const target = join(directory, file.relativePath.slice(prefix.length));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, file.content, 'utf8');
+    }
+    const set = openOpenApiValidators(directory, contracts);
+    const loaded = new Map<string, OpenApiOperationValidators>();
+    for (const id of operationIds) {
+      const names = expectedValidators(contracts[id]);
+      for (const kind of KINDS) {
+        if (names[kind].length) loaded.set(`${kind}:${id}`, set.load(kind, id));
+      }
+    }
+    return {
+      requestValidators: set.requestValidators,
+      responseValidators: set.responseValidators,
+      load(kind, operationId) {
+        const validators = loaded.get(`${kind}:${operationId}`);
+        if (!validators) {
+          throw new Error(`OpenAPI validators: no ${kind} module`);
+        }
+        return validators;
+      }
+    };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}

@@ -271,6 +271,11 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/tdh/nft/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
   // Wave 4 reads, PR B.
   ['/api/profiles/:identity/cic/statements', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR D: JSON-or-CSV reads in raw mode.
+  ['/api/aggregated-activity', GENERATED_ROUTE_SOURCE],
+  ['/api/gas/collection/:collection_type', GENERATED_ROUTE_SOURCE],
+  ['/api/royalties/collection/:collection_type', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh/consolidated_metrics', GENERATED_ROUTE_SOURCE],
   // Wave 4 quiet reads Q1.
   ['/api/cms/my/sites', GENERATED_ROUTE_SOURCE],
   ['/api/cms/packages/:package_hash', GENERATED_ROUTE_SOURCE],
@@ -620,13 +625,22 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(mountedPaths).not.toContain(RETIRED_GRADIENT_WALLET_TDH_PATH);
   });
 
-  it('keeps the legacy wallet lookup out of the TDH router', () => {
-    const sourcePath = path.join(
-      repositoryRoot,
-      'src/api-serverless/src/tdh/api.tdh.routes.ts'
-    );
-    const routes = getCalls(sourcePath).flatMap(({ paths }) => paths);
-    expect(routes).not.toContain(RETIRED_WALLET_TDH_ROUTE);
+  it('keeps the legacy wallet lookup out of the TDH routes', () => {
+    // Wave 4 D moved the last TDH read to the generated router and deleted
+    // api.tdh.routes.ts.
+    expect(
+      fs.existsSync(
+        path.join(
+          repositoryRoot,
+          'src/api-serverless/src/tdh/api.tdh.routes.ts'
+        )
+      )
+    ).toBe(false);
+    const routes = getCalls(
+      path.join(repositoryRoot, GENERATED_ROUTE_SOURCE)
+    ).flatMap(({ paths }) => paths);
+    expect(routes).toContain('/tdh/consolidated_metrics');
+    expect(routes).not.toContain(`/tdh${RETIRED_WALLET_TDH_ROUTE}`);
   });
 
   it('keeps the legacy public wave aliases retired', () => {

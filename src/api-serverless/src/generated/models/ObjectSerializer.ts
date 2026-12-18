@@ -15,6 +15,7 @@ export * from '../models/ApiAddRememeTokenErrorsNftsInner';
 export * from '../models/ApiAggregatedActivity';
 export * from '../models/ApiAggregatedActivityMemes';
 export * from '../models/ApiAggregatedActivityPage';
+export * from '../models/ApiAggregatedActivityRow';
 export * from '../models/ApiAlchemyContractMetadataBatchRequest';
 export * from '../models/ApiAlchemyContractMetadataBatchResponse';
 export * from '../models/ApiAlchemyContractMetadataRequest';
@@ -893,6 +894,7 @@ export * from '../models/ApiRefreshPushInstallationBadgeRequest';
 export * from '../models/ApiRefreshPushInstallationBadgeResponse';
 export * from '../models/ApiRegisterDeviceGrantRequest';
 export * from '../models/ApiRegisterPushNotificationTokenRequest';
+export * from '../models/ApiRegisterPushNotificationTokenResponse';
 export * from '../models/ApiRememe';
 export * from '../models/ApiRememeContractMetadata';
 export * from '../models/ApiRememeImageMetadata';
@@ -1200,6 +1202,7 @@ import { ApiAddRememeTokenErrorsNftsInnerClass } from '../models/ApiAddRememeTok
 import { ApiAggregatedActivity } from '../models/ApiAggregatedActivity';
 import { ApiAggregatedActivityMemes } from '../models/ApiAggregatedActivityMemes';
 import { ApiAggregatedActivityPage } from '../models/ApiAggregatedActivityPage';
+import { ApiAggregatedActivityRow } from '../models/ApiAggregatedActivityRow';
 import { ApiAlchemyContractMetadataBatchRequest } from '../models/ApiAlchemyContractMetadataBatchRequest';
 import { ApiAlchemyContractMetadataBatchResponse } from '../models/ApiAlchemyContractMetadataBatchResponse';
 import { ApiAlchemyContractMetadataRequest , ApiAlchemyContractMetadataRequestChainEnum   } from '../models/ApiAlchemyContractMetadataRequest';
@@ -2078,6 +2081,7 @@ import { ApiRefreshPushInstallationBadgeRequest } from '../models/ApiRefreshPush
 import { ApiRefreshPushInstallationBadgeResponse } from '../models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '../models/ApiRegisterDeviceGrantRequest';
 import { ApiRegisterPushNotificationTokenRequest } from '../models/ApiRegisterPushNotificationTokenRequest';
+import { ApiRegisterPushNotificationTokenResponse } from '../models/ApiRegisterPushNotificationTokenResponse';
 import { ApiRememe                 , ApiRememeS3ImageProcessingStatusEnum     , ApiRememeSourceEnum    } from '../models/ApiRememe';
 import { ApiRememeContractMetadata } from '../models/ApiRememeContractMetadata';
 import { ApiRememeImageMetadata } from '../models/ApiRememeImageMetadata';
@@ -2766,6 +2770,7 @@ let typeMap: {[index: string]: any} = {
     "ApiAggregatedActivity": ApiAggregatedActivity,
     "ApiAggregatedActivityMemes": ApiAggregatedActivityMemes,
     "ApiAggregatedActivityPage": ApiAggregatedActivityPage,
+    "ApiAggregatedActivityRow": ApiAggregatedActivityRow,
     "ApiAlchemyContractMetadataBatchRequest": ApiAlchemyContractMetadataBatchRequest,
     "ApiAlchemyContractMetadataBatchResponse": ApiAlchemyContractMetadataBatchResponse,
     "ApiAlchemyContractMetadataRequest": ApiAlchemyContractMetadataRequest,
@@ -3586,6 +3591,7 @@ let typeMap: {[index: string]: any} = {
     "ApiRefreshPushInstallationBadgeResponse": ApiRefreshPushInstallationBadgeResponse,
     "ApiRegisterDeviceGrantRequest": ApiRegisterDeviceGrantRequest,
     "ApiRegisterPushNotificationTokenRequest": ApiRegisterPushNotificationTokenRequest,
+    "ApiRegisterPushNotificationTokenResponse": ApiRegisterPushNotificationTokenResponse,
     "ApiRememe": ApiRememe,
     "ApiRememeContractMetadata": ApiRememeContractMetadata,
     "ApiRememeImageMetadata": ApiRememeImageMetadata,

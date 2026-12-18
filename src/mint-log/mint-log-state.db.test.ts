@@ -12,7 +12,6 @@ jest.mock('@/api/auth/auth', () => {
 import 'reflect-metadata';
 import distributionsRoutes from '@/api/distributions/api.distributions.routes';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
-import mintingClaimsRoutes from '@/api/minting-claims/api.minting-claims.routes';
 import {
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
@@ -193,7 +192,6 @@ async function capture() {
 function endpointJson(merkleRoot: string) {
   return apiAnswers(
     [
-      ['/minting-claims', mintingClaimsRoutes],
       ['', distributionsRoutes],
       ['', generatedOpenApiRoutes]
     ],

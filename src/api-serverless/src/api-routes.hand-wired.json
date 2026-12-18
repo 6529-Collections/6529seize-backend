@@ -5,26 +5,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/aggregated-activity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/attachments/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/attachments/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/attachments/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/auth/connection-share",
     "reason": "legacy, migrate"
@@ -127,42 +107,12 @@
   {
     "method": "POST",
     "path": "/content-moderation/drops/:drop_id/decision",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/content-moderation/drops/:drop_id/hide",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/content-moderation/drops/:drop_id/hide",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/content-moderation/drops/:drop_id/reports",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/content-moderation/drops/:drop_id/reports/mine",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/content-moderation/profiles/:profile_id/block",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/content-moderation/profiles/:profile_id/block",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx"
   },
   {
     "method": "POST",
     "path": "/content-moderation/profiles/:profile_id/status",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx"
   },
   {
     "method": "POST",
@@ -182,41 +132,6 @@
   {
     "method": "POST",
     "path": "/distributions/:contract/:id/team-airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/gas/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/mention-aliases",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/mention-aliases/:aliasId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/mention-aliases/:aliasId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PATCH",
-    "path": "/minting-claims/:contract/claims/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/minting-claims/:contract/claims/:claim_id/arweave-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/minting-claims/actions/:contract/:claim_id",
     "reason": "legacy, migrate"
   },
   {
@@ -350,21 +265,6 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "DELETE",
-    "path": "/push-notifications/devices/:device_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/push-notifications/register",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/push-notifications/settings/:device_id",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/rememes/add",
     "reason": "legacy, migrate"
@@ -372,11 +272,6 @@
   {
     "method": "POST",
     "path": "/rememes/validate",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/royalties/collection/:collection_type",
     "reason": "legacy, migrate"
   },
   {
@@ -407,11 +302,6 @@
   {
     "method": "POST",
     "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/reset",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh/consolidated_metrics",
     "reason": "legacy, migrate"
   },
   {
