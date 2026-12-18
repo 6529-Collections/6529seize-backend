@@ -1,6 +1,22 @@
 import express from 'express';
 import { Server } from 'node:http';
 
+// The validator files are build output that the CI test job does not
+// generate; build these operations' validators from openapi.yaml instead.
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .specValidatorSet([
+        'getProfileCicOverview',
+        'getProfileCicContributors',
+        'getProfileCicRatingByRater',
+        'getProfileCicRatingsByRater',
+        'getProfileRepRatingsByRater'
+      ])
+}));
+
 jest.mock('@/api/auth/auth', () => ({
   maybeAuthenticatedUser:
     () => (_req: unknown, _res: unknown, next: () => void) =>
