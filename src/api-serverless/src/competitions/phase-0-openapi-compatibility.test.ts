@@ -170,6 +170,16 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'schema ApiOwnerBalancePage.properties.data.items',
     { $ref: '#/components/schemas/ApiOwnerBalanceRow' }
   ],
+  // Aggregated activity list rows carry the totals and the collector's
+  // profile, not the per-collection breakdown or timestamps.
+  [
+    'schema ApiAggregatedActivityPage.properties.data.items',
+    { $ref: '#/components/schemas/ApiAggregatedActivityRow' }
+  ],
+  // Consolidated metrics send total_tdh as stored: a fraction, or null for
+  // a collector with no TDH record.
+  ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.type', 'number'],
+  ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.format', 'double'],
   // Transactions pages hold at most 50 rows and accept the mints filter.
   ['GET /transactions.parameters.query:page_size.schema.maximum', 50],
   [

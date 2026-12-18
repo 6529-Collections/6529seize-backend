@@ -32657,7 +32657,109 @@ components:
         data:
           type: array
           items:
-            $ref: "#/components/schemas/ApiAggregatedActivity"
+            $ref: "#/components/schemas/ApiAggregatedActivityRow"
+    ApiAggregatedActivityRow:
+      type: object
+      description: >-
+        One collector's activity totals in the aggregated activity list, for
+        the `content` collection or all collections, with the collector's
+        profile. With `content=Memes` and `season`, a collector with no
+        activity in that season has a null key and null totals. Identity and
+        TDH fields are null when the collector has no such record.
+      required:
+        - consolidation_key
+        - primary_purchases_count
+        - primary_purchases_value
+        - secondary_purchases_count
+        - secondary_purchases_value
+        - sales_count
+        - sales_value
+        - transfers_in
+        - transfers_out
+        - airdrops
+        - burns
+        - handle
+        - pfp_url
+        - rep_score
+        - cic_score
+        - primary_wallet
+        - consolidation_display
+        - boosted_tdh
+        - level
+      properties:
+        consolidation_key:
+          type: string
+          nullable: true
+        primary_purchases_count:
+          type: integer
+          format: int64
+          nullable: true
+        primary_purchases_value:
+          type: number
+          format: double
+          nullable: true
+        secondary_purchases_count:
+          type: integer
+          format: int64
+          nullable: true
+        secondary_purchases_value:
+          type: number
+          format: double
+          nullable: true
+        sales_count:
+          type: integer
+          format: int64
+          nullable: true
+        sales_value:
+          type: number
+          format: double
+          nullable: true
+        transfers_in:
+          type: integer
+          format: int64
+          nullable: true
+        transfers_out:
+          type: integer
+          format: int64
+          nullable: true
+        airdrops:
+          type: integer
+          format: int64
+          nullable: true
+        burns:
+          type: integer
+          format: int64
+          nullable: true
+        handle:
+          type: string
+          nullable: true
+        pfp_url:
+          type: string
+          nullable: true
+        rep_score:
+          type: number
+          format: double
+          nullable: true
+        cic_score:
+          type: number
+          format: double
+          nullable: true
+        primary_wallet:
+          type: string
+          nullable: true
+        consolidation_display:
+          type: string
+          nullable: true
+          description: The collector's wallets or their ENS names, joined with " - ".
+        boosted_tdh:
+          type: number
+          format: double
+          nullable: true
+          description: The collector's boosted TDH across all collections.
+        level:
+          type: integer
+          format: int64
+          description: The collector's level.
     ApiAlchemyContractMetadataBatchRequest:
       type: object
       additionalProperties: false
@@ -40658,9 +40760,12 @@ components:
           format: int64
           description: The collector's level.
         total_tdh:
-          type: integer
-          format: int64
-          description: The collector's boosted TDH across all collections.
+          type: number
+          format: double
+          nullable: true
+          description: >-
+            The collector's boosted TDH across all collections; null when the
+            collector has no TDH record.
         tdh:
           type: integer
           format: int64
