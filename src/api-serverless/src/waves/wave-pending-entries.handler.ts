@@ -24,7 +24,13 @@ export async function handleGetWavePendingEntriesV2(
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      pendingEntries(wave.id, ctx),
+      pendingEntries(
+        wave.id,
+        ctx,
+        wave.is_direct_message === false &&
+          wave.visibility_group_id === null &&
+          wave.parent_wave_id === null
+      ),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(
           () => reject(new Error('Wave submissions timeout')),

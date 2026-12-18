@@ -5270,3 +5270,11 @@ Rank, page membership and the cursor follow the site's authorized query
 even when a completed score crosses another score. Clients should keep the
 returned order when paging. Winners, voter identities and settlement remain
 unchanged.
+
+The Wave pending entries endpoint can return `rating` and
+`real_time_rating` together for a visible submission in an unrestricted
+public ranking. The API checks the entry, Wave and published Decision at
+the same completed block and matches the site's configuration version.
+It omits both values if it cannot verify that view. The optional checks
+cover up to three Decisions per request and have a 500 ms budget.
+Previews have no rank and do not enter the leaderboard's page count.

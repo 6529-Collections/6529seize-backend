@@ -1,3 +1,4 @@
+import { aDecisionConfig } from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
 import {
   chainId,
   entryManifestDoc,
@@ -187,10 +188,186 @@ function fixture() {
     request
   };
 }
+
+const participation = { group_id: null, anonymous_submissions: false };
+function ranking(
+  options: {
+    policy?: Record<string, unknown>;
+    native?: Record<string, unknown>;
+    nativeWave?: Record<string, unknown>;
+    stamp?: Record<string, unknown>;
+    waveFields?: Record<string, unknown>;
+    values?: Record<string, unknown>;
+  } = {}
+) {
+  const mocks = fixture();
+  jest.mocked(assertWaveVisible).mockResolvedValue({
+    id: site,
+    is_direct_message: false,
+    parent_wave_id: null,
+    visibility_group_id: null,
+    ...options.waveFields
+  } as never);
+  mocks.target.mockResolvedValue({ ...context, participation });
+  const published = {
+    id: competition,
+    type: 'RANK',
+    execution_mode: 'DISABLED',
+    legacy_wave_id: null,
+    chain_id: decision,
+    config_version: 2,
+    participation_config: JSON.stringify(participation),
+    voting_config: { group_id: null },
+    decision_config: { time_lock_ms: null },
+    presentation_config: [],
+    ...options.policy
+  };
+  mocks.execute.mockImplementation(async (sql: string) =>
+    sql.includes('competitions') ? [published] : []
+  );
+  const native = {
+    decisionId: decision,
+    waveId: wave,
+    origin: 'native',
+    status: 'published',
+    configVersion: 2,
+    kind: 'rank',
+    frozen: true,
+    livePauses: 0,
+    submitGroup: { groupId: chainId(0), version: 0 },
+    voteGroup: { groupId: chainId(0), version: 0 },
+    config: aDecisionConfig({ timeLock: '0' }),
+    ...options.native
+  };
+  mocks.lookup.mockImplementation(async (path) => {
+    if (path === '/v1/waves/' + wave)
+      return {
+        read,
+        data: {
+          waveId: wave,
+          status: 'open',
+          membersOnly: false,
+          readGroup: { groupId: chainId(0), version: 0 },
+          ...options.nativeWave
+        }
+      } as never;
+    if (path === '/v1/decisions/' + decision)
+      return { read: { ...read, ...options.stamp }, data: native } as never;
+    return {
+      read,
+      data: {
+        ...mocks.response(entry).data,
+        score: '0',
+        total: '-17',
+        ...options.values
+      }
+    } as never;
+  });
+  return mocks;
+}
+
+it('binds both weights to the public native Decision and removes them together on rollback', async () => {
+  const { invoke, lookup, feed } = ranking();
+  const rows = (await invoke()).data;
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ rating: 0, real_time_rating: -17 });
+  expect(rows[0]).not.toHaveProperty('rank');
+  expect(lookup).toHaveBeenCalledTimes(3);
+  feed.mockResolvedValue({
+    read: { ...read, root: chainId('cc') },
+    blocks: [],
+    head: []
+  } as never);
+  expect((await invoke()).data).toEqual([]);
+});
+
+it.each([
+  { waveFields: { visibility_group_id: 'members' } },
+  { waveFields: { parent_wave_id: uuid(1) } },
+  { policy: { type: 'APPROVE' } },
+  { policy: { chain_id: chainId(241) } },
+  { policy: { legacy_wave_id: site } },
+  { policy: { execution_mode: 'LIVE' } },
+  {
+    policy: {
+      presentation_config: [{ data_key: 'hide_score', data_value: 'true' }]
+    }
+  },
+  { policy: { voting_config: { group_id: 'members' } } },
+  { policy: { voting_config: 'invalid' } },
+  {
+    policy: {
+      participation_config: { ...participation, anonymous_submissions: true }
+    }
+  },
+  { policy: { decision_config: { time_lock_ms: 1000 } } },
+  { policy: { decision_config: { time_lock_ms: 0, aggregate_only: true } } },
+  { native: { decisionId: chainId('aa') } },
+  { native: { waveId: chainId('ff') } },
+  { nativeWave: { membersOnly: true } },
+  { nativeWave: { status: 'closed' } },
+  { nativeWave: { waveId: chainId(1) } },
+  { nativeWave: { readGroup: { groupId: chainId(1), version: 1 } } },
+  { stamp: { stale: true } },
+  { native: { frozen: false } },
+  { native: { livePauses: 1 } },
+  { native: { configVersion: 3 } },
+  { native: { origin: 'imported' } },
+  { native: { status: 'closed' } },
+  { native: { voteGroup: { groupId: chainId(3) } } },
+  { native: { submitGroup: null } },
+  { native: { config: aDecisionConfig() } },
+  { native: { config: aDecisionConfig({ kind: 2, timeLock: '0' }) } },
+  { stamp: { root: chainId('ff') } },
+  { stamp: { at: 'finalized' } },
+  { stamp: { network: chainId('fc') } },
+  { stamp: { headHeight: 102 } },
+  { stamp: { finalizedHeight: 101 } },
+  { values: { total: 1.2 } },
+  { values: { score: '9007199254740992' } },
+  { values: { score: null } }
+])(
+  'keeps the authorized preview without either weight on a policy or snapshot mismatch %#',
+  async (options) => {
+    const { invoke } = ranking(options);
+    const rows = (await invoke()).data;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toHaveProperty('rating');
+    expect(rows[0]).not.toHaveProperty('real_time_rating');
+  }
+);
+
 afterEach(() => {
   jest.restoreAllMocks();
   jest.clearAllMocks();
 });
+it('does not request weights for a blocked or withheld preview', async () => {
+  const { invoke, viewer, lookup, screen } = ranking();
+  viewer.drop_hidden = true;
+  expect((await invoke()).data).toEqual([]);
+  viewer.drop_hidden = false;
+  screen.mockResolvedValueOnce(false);
+  expect((await invoke()).data).toEqual([]);
+  expect(lookup.mock.calls.map(([path]) => path)).toEqual([
+    '/v1/entries/' + entry,
+    '/v1/entries/' + entry
+  ]);
+});
+
+it('keeps a preview if the optional Decision read becomes unavailable', async () => {
+  const { invoke, lookup, response } = ranking();
+  const current = response(entry);
+  lookup.mockResolvedValueOnce({
+    ...current,
+    data: { ...current.data, total: '0', score: '0' }
+  } as never);
+  lookup.mockRejectedValueOnce(new Error('Unavailable'));
+  const rows = (await invoke()).data;
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).not.toHaveProperty('rating');
+  expect(rows[0]).not.toHaveProperty('real_time_rating');
+});
+
 it('returns a read-only preview then removes it on a reorg', async () => {
   const { invoke, request, feed, save } = fixture();
   expect(await invoke()).toEqual({
