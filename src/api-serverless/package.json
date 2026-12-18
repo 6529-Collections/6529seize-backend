@@ -22,14 +22,14 @@
     "ajv-formats": "^3.0.1",
     "async-express-decorator": "^1.1.0",
     "aws-serverless-express": "^3.4.0",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "compression": "^1.8.2",
     "cors": "^2.8.5",
     "csv-parser": "^3.0.0",
     "dotenv": "^16.3.2",
     "ethers": "^6.16.0",
     "express": "^4.22.3",
-    "image-size": "^2.0.4",
+    "image-size": "^2.3.0",
     "jpeg-js": "^0.4.4",
     "js-sha256": "^0.11.0",
     "jsonwebtoken": "^9.0.3",
@@ -48,7 +48,7 @@
     "slugify": "^1.6.6",
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.0",
-    "ws": "^8.18.1",
+    "ws": "8.23.2",
     "yamljs": "^0.3.0",
     "zod": "^3.25.76"
   },
@@ -68,7 +68,7 @@
     "eslint-plugin-prettier": "^5.4.0",
     "js-yaml": "^4.3.2",
     "serverless": "^4.31.2",
-    "serverless-esbuild": "^1.57.2",
+    "serverless-esbuild": "^1.60.2",
     "serverless-offline": "^14.7.3",
     "swagger-autogen": "^2.23.0",
     "ts-node": "^10.4.0",
@@ -78,16 +78,18 @@
   "author": "The serverless webpack authors (https://github.com/elastic-coders/serverless-webpack)",
   "license": "MIT",
   "overrides": {
-    "@effect/platform-node": {
-      "undici": "6.28.1"
-    },
-    "jsonpath-plus": "10.3.0",
+    "jsonpath-plus": "11.3.0",
     "minimatch@3": {
       "brace-expansion": "^2.0.2"
     },
     "minimatch@5": {
       "brace-expansion": "^2.0.2"
-    }
+    },
+    "basic-ftp": "6.2.6",
+    "fast-xml-parser": "5.12.1",
+    "ws": "$ws",
+    "glob@>=9": "14.0.9",
+    "minimatch@>=7": "11.0.12"
   },
   "packageManager": "npm@10.9.8"
 }
