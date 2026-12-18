@@ -170,11 +170,83 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /nft-owners/consolidation/{consolidation_key}.responses.200.content.application/json.schema',
     { $ref: '#/components/schemas/ApiNftOwnerPage' }
   ],
+  [
+    'GET /aggregated-activity.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiAggregatedActivityPage' }
+  ],
   // Owner balance rows carry no TDH or ranks.
   [
     'schema ApiOwnerBalancePage.properties.data.items',
     { $ref: '#/components/schemas/ApiOwnerBalanceRow' }
   ],
+  // Aggregated activity list rows carry the totals and the collector's
+  // profile, not the per-collection breakdown or timestamps.
+  [
+    'schema ApiAggregatedActivityPage.properties.data.items',
+    { $ref: '#/components/schemas/ApiAggregatedActivityRow' }
+  ],
+  // Consolidated metrics read sort, sort_direction, tdh_view, content and
+  // collector in any letter case, and answer 400 for any other value.
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:sort_direction.schema',
+    { type: 'string', pattern: '^([Aa][Ss][Cc]|[Dd][Ee][Ss][Cc])$' }
+  ],
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:sort.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Ll][Ee][Vv][Ee][Ll]|[Bb][Aa][Ll][Aa][Nn][Cc][Ee]|[Uu][Nn][Ii][Qq][Uu][Ee]_[Mm][Ee][Mm][Ee][Ss]|[Mm][Ee][Mm][Ee][Ss]_[Cc][Aa][Rr][Dd][Ss]_[Ss][Ee][Tt][Ss]|[Tt][Dd][Hh]|[Bb][Oo][Oo][Ss][Tt][Ee][Dd]_[Tt][Dd][Hh]|[Dd][Aa][Yy]_[Cc][Hh][Aa][Nn][Gg][Ee])$'
+    }
+  ],
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:tdh_view.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Bb][Oo][Oo][Ss][Tt][Ee][Dd]|[Uu][Nn][Bb][Oo][Oo][Ss][Tt][Ee][Dd])$'
+    }
+  ],
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:content.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Mm][Ee][Mm][Ee][Ss]|[Gg][Rr][Aa][Dd][Ii][Ee][Nn][Tt]|[Mm][Ee][Mm][Ee][Ll][Aa][Bb]|[Nn][Ee][Xx][Tt][Gg][Ee][Nn])$'
+    }
+  ],
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:collector.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Aa][Ll][Ll]|[Mm][Ee][Mm][Ee][Ss]|[Mm][Ee][Mm][Ee] [Ss][Zz][Nn] [Ss][Ee][Tt]|[Gg][Ee][Nn][Ee][Ss][Ii][Ss] [Ss][Ee][Tt]|[Gg][Rr][Aa][Dd][Ii][Ee][Nn][Tt]|[Mm][Ee][Mm][Ee][Ll][Aa][Bb]|[Nn][Ee][Xx][Tt][Gg][Ee][Nn])$'
+    }
+  ],
+  // The activity list sets no page_size limit, reads sort, sort_direction,
+  // content and collector in any letter case, and falls back to its default
+  // (or no filter) for any other value instead of refusing it.
+  [
+    'GET /aggregated-activity.parameters.query:page_size.schema',
+    { type: 'number', format: 'int64', minimum: 1 }
+  ],
+  [
+    'GET /aggregated-activity.parameters.query:sort_direction.schema',
+    { type: 'string' }
+  ],
+  ['GET /aggregated-activity.parameters.query:sort.schema', { type: 'string' }],
+  [
+    'GET /aggregated-activity.parameters.query:content.schema',
+    { type: 'string' }
+  ],
+  [
+    'GET /aggregated-activity.parameters.query:collector.schema',
+    { type: 'string' }
+  ],
+  // Consolidated metrics send total_tdh as stored: a fraction, or null for
+  // a collector with no TDH record.
+  ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.type', 'number'],
+  ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.format', 'double'],
   // Transactions pages hold at most 50 rows and accept the mints filter.
   ['GET /transactions.parameters.query:page_size.schema.maximum', 50],
   [

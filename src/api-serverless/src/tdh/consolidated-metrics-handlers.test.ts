@@ -1,5 +1,25 @@
 const mockFetchConsolidatedMetrics = jest.fn();
 
+// The validator files are build output that the CI test job does not
+// generate; build this operation's validators from openapi.yaml instead.
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .specValidatorSet(['getConsolidatedTdhMetrics'])
+}));
+
+jest.mock('@/api/auth/auth', () => ({
+  maybeAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
+  needsAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
+  getAuthenticationContext: jest.fn()
+}));
+
 jest.mock('@/api/request-cache', () => ({
   cacheRequest: () => (_req: unknown, _res: unknown, next: () => void) => next()
 }));
@@ -27,15 +47,17 @@ import {
   MAX_TDH_JSON_PAGE_SIZE,
   MAX_TDH_SEARCH_TERMS
 } from '@/api/tdh/api.tdh.limits';
-import router, {
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
+import {
   resolveMetricsCollector,
   resolveMetricsContent,
   resolveMetricsTdhView
-} from '@/api/tdh/api.tdh.routes';
+} from '@/api/tdh/consolidated-metrics.handlers';
+import { Logger } from '@/logging';
 
 function createTestApp() {
   const app = express();
-  app.use('/api/tdh', router);
+  app.use('/api', generatedOpenApiRoutes);
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ApiCompliantException) {
       res.status(err.getStatusCode()).send({ error: err.message });
@@ -88,7 +110,8 @@ async function getRoute(path: string) {
   });
 }
 
-describe('api.tdh.routes', () => {
+// The read is a raw generated route now: the handler picks JSON or CSV.
+describe('consolidated metrics on the generated router', () => {
   describe('resolveMetricsSort', () => {
     it('defaults to level when sort is omitted', () => {
       expect(resolveMetricsSort(undefined)).toBe('level');
@@ -193,6 +216,23 @@ describe('api.tdh.routes', () => {
   });
 
   describe('GET /api/tdh/consolidated_metrics', () => {
+    const validationEnv = {
+      OPENAPI_REQUEST_VALIDATION: process.env.OPENAPI_REQUEST_VALIDATION,
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE:
+        process.env.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE
+    };
+    beforeAll(() => {
+      process.env.OPENAPI_REQUEST_VALIDATION = 'log';
+      process.env.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE = '1';
+    });
+    afterAll(() => {
+      for (const [name, value] of Object.entries(validationEnv)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+    afterEach(() => jest.restoreAllMocks());
+
     beforeEach(() => {
       mockFetchConsolidatedMetrics.mockReset();
       mockFetchConsolidatedMetrics.mockResolvedValue({
@@ -263,6 +303,66 @@ describe('api.tdh.routes', () => {
           collector: MetricsCollector.MEMES_SETS
         })
       );
+    });
+
+    it('reads sort, sort_direction, tdh_view, content and collector in any letter case as their canonical forms, with no request drift', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      const requestMismatches = () =>
+        warn.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.startsWith('openapi_contract_mismatch '))
+          .map((line) => JSON.parse(line.slice(line.indexOf(' ') + 1)))
+          .filter((fields) => fields.direction === 'request');
+      const flip = (value: string, mask: boolean[]) =>
+        value
+          .split('')
+          .map((ch, i) =>
+            mask[i % mask.length] ? ch.toUpperCase() : ch.toLowerCase()
+          )
+          .join('');
+      const canonical = {
+        sort: 'balance',
+        sort_direction: 'ASC',
+        tdh_view: 'unboosted',
+        content: 'NextGen',
+        collector: 'Genesis Set'
+      };
+      const query = (values: Record<string, string>) =>
+        new URLSearchParams(values).toString();
+      await getRoute(`/api/tdh/consolidated_metrics?${query(canonical)}`);
+      const expected = mockFetchConsolidatedMetrics.mock.calls[0];
+
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(fc.boolean(), { minLength: 1, maxLength: 8 }),
+          async (mask) => {
+            mockFetchConsolidatedMetrics.mockClear();
+            const flipped = Object.fromEntries(
+              Object.entries(canonical).map(([k, v]) => [k, flip(v, mask)])
+            );
+            const response = await getRoute(
+              `/api/tdh/consolidated_metrics?${query(flipped)}`
+            );
+            expect(response.status).toBe(200);
+            expect(mockFetchConsolidatedMetrics.mock.calls[0]).toEqual(
+              expected
+            );
+          }
+        ),
+        { numRuns: 10 }
+      );
+      expect(requestMismatches()).toEqual([]);
+
+      const refused = await getRoute(
+        '/api/tdh/consolidated_metrics?sort_direction=sideways'
+      );
+      expect(refused.status).toBe(400);
+      expect(requestMismatches()).toEqual([
+        expect.objectContaining({
+          outcome: 'request_invalid_rejected',
+          instancePath: '/sort_direction'
+        })
+      ]);
     });
 
     it('returns 400 when sort is repeated', async () => {
@@ -439,6 +539,41 @@ describe('api.tdh.routes', () => {
 
       expect(response.status).toBe(400);
       expect(mockFetchConsolidatedMetrics).not.toHaveBeenCalled();
+    });
+
+    it('checks a JSON page against the contract and leaves CSV unchecked', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      const responseMismatches = () =>
+        warn.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.startsWith('openapi_contract_mismatch '))
+          .map((line) => JSON.parse(line.slice(line.indexOf(' ') + 1)))
+          .filter(
+            (fields) =>
+              fields.operationId === 'getConsolidatedTdhMetrics' &&
+              fields.direction === 'response'
+          );
+
+      await getRoute('/api/tdh/consolidated_metrics');
+      await getRoute('/api/tdh/consolidated_metrics?download_page=true');
+      expect(responseMismatches()).toEqual([]);
+
+      mockFetchConsolidatedMetrics.mockResolvedValue({
+        count: 'one',
+        page: 1,
+        next: null,
+        data: []
+      });
+      await getRoute('/api/tdh/consolidated_metrics?download_page=true');
+      expect(responseMismatches()).toEqual([]);
+
+      const response = await getRoute('/api/tdh/consolidated_metrics');
+
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.body)).toMatchObject({ count: 'one' });
+      expect(responseMismatches()).toEqual([
+        expect.objectContaining({ status: 200, instancePath: '/count' })
+      ]);
     });
   });
 });
