@@ -484,12 +484,12 @@ export type GetAggregatedActivityPathParams = Record<string, never>;
 export interface GetAggregatedActivityQuery {
   "page_size"?: number;
   "page"?: number;
-  "sort_direction"?: "ASC" | "DESC";
-  "sort"?: "primary_purchases_count" | "primary_purchases_value" | "secondary_purchases_count" | "secondary_purchases_value" | "sales_count" | "sales_value" | "transfers_in" | "transfers_out" | "airdrops" | "burns";
+  "sort_direction"?: string;
+  "sort"?: string;
   "search"?: string;
-  "content"?: "Memes" | "Gradient" | "MemeLab" | "NextGen";
+  "content"?: string;
   "season"?: number;
-  "collector"?: "All" | "Memes" | "Meme SZN Set" | "Genesis Set" | "Gradient" | "MemeLab" | "NextGen";
+  "collector"?: string;
   "download_page"?: string;
   "download_all"?: string;
 }

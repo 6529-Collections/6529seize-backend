@@ -295,6 +295,66 @@ describe('consolidated metrics on the generated router', () => {
       );
     });
 
+    it('reads sort, sort_direction, tdh_view, content and collector in any letter case as their canonical forms, with no request drift', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      const requestMismatches = () =>
+        warn.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.startsWith('openapi_contract_mismatch '))
+          .map((line) => JSON.parse(line.slice(line.indexOf(' ') + 1)))
+          .filter((fields) => fields.direction === 'request');
+      const flip = (value: string, mask: boolean[]) =>
+        value
+          .split('')
+          .map((ch, i) =>
+            mask[i % mask.length] ? ch.toUpperCase() : ch.toLowerCase()
+          )
+          .join('');
+      const canonical = {
+        sort: 'balance',
+        sort_direction: 'ASC',
+        tdh_view: 'unboosted',
+        content: 'NextGen',
+        collector: 'Genesis Set'
+      };
+      const query = (values: Record<string, string>) =>
+        new URLSearchParams(values).toString();
+      await getRoute(`/api/tdh/consolidated_metrics?${query(canonical)}`);
+      const expected = mockFetchConsolidatedMetrics.mock.calls[0];
+
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(fc.boolean(), { minLength: 1, maxLength: 8 }),
+          async (mask) => {
+            mockFetchConsolidatedMetrics.mockClear();
+            const flipped = Object.fromEntries(
+              Object.entries(canonical).map(([k, v]) => [k, flip(v, mask)])
+            );
+            const response = await getRoute(
+              `/api/tdh/consolidated_metrics?${query(flipped)}`
+            );
+            expect(response.status).toBe(200);
+            expect(mockFetchConsolidatedMetrics.mock.calls[0]).toEqual(
+              expected
+            );
+          }
+        ),
+        { numRuns: 10 }
+      );
+      expect(requestMismatches()).toEqual([]);
+
+      const refused = await getRoute(
+        '/api/tdh/consolidated_metrics?sort_direction=sideways'
+      );
+      expect(refused.status).toBe(400);
+      expect(requestMismatches()).toEqual([
+        expect.objectContaining({
+          outcome: 'request_invalid_rejected',
+          instancePath: '/sort_direction'
+        })
+      ]);
+    });
+
     it('returns 400 when sort is repeated', async () => {
       const response = await getRoute(
         '/api/tdh/consolidated_metrics?sort=tdh&sort=level'

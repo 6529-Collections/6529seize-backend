@@ -372,6 +372,54 @@ describe('GET /aggregated-activity on the generated router', () => {
     }
   );
 
+  it('serves any letter case, unknown values and large pages with no request drift', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn');
+    const requestMismatches = () =>
+      warn.mock.calls
+        .map(([line]) => String(line))
+        .filter((line) => line.startsWith('openapi_contract_mismatch '))
+        .map((line) => JSON.parse(line.slice(line.indexOf(' ') + 1)))
+        .filter((fields) => fields.direction === 'request');
+
+    const cased = await getRaw(
+      '/aggregated-activity?sort=SALES_VALUE&sort_direction=asc&content=memes&collector=genesis%20set&page_size=500'
+    );
+    const unknown = await getRaw(
+      '/aggregated-activity?sort=boosted_tdh&sort_direction=sideways&content=Rememes&collector=Whales'
+    );
+
+    expect([cased.status, unknown.status]).toEqual([200, 200]);
+    expect(jest.mocked(fetchAggregatedActivity).mock.calls).toEqual([
+      [
+        'SALES_VALUE',
+        'asc',
+        1,
+        500,
+        expect.objectContaining({
+          content: 'Memes',
+          collector: 'Genesis Set'
+        })
+      ],
+      [
+        'primary_purchases_count',
+        'DESC',
+        1,
+        DEFAULT_PAGE_SIZE,
+        expect.objectContaining({ content: undefined, collector: undefined })
+      ]
+    ]);
+    expect(requestMismatches()).toEqual([]);
+
+    const refused = await getRaw('/aggregated-activity?page_size=0');
+    expect(refused.status).toBe(400);
+    expect(requestMismatches()).toEqual([
+      expect.objectContaining({
+        outcome: 'request_invalid_rejected',
+        instancePath: '/page_size'
+      })
+    ]);
+  });
+
   it('answers JSON when download_page and download_all are empty', async () => {
     const answer = await getRaw(
       '/aggregated-activity?download_page=&download_all='
