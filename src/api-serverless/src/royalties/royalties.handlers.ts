@@ -5,7 +5,10 @@ import {
   nextPageUrl,
   returnCSVResult
 } from '@/api/api-helpers';
-import { parseCollectionReportQuery } from '@/api/collection-report-query';
+import {
+  type CollectionReportQuery,
+  parseCollectionReportQuery
+} from '@/api/collection-report-query';
 import type { ApiCollectionRoyaltyRow } from '@/api/generated/models/ApiCollectionRoyaltyRow';
 import type {
   GetCollectionRoyaltiesRequest,
@@ -43,17 +46,7 @@ export async function handleGetCollectionRoyalties(
   const collectionType = req.params.collection_type;
   if (collectionType === 'memes' || collectionType === 'memelab') {
     const query = parseCollectionReportQuery({ ...req.query });
-    await returnRoyalties(
-      collectionType,
-      query.primary,
-      query.artist as string,
-      query.from_date as string,
-      query.to_date as string,
-      query.from_block,
-      query.to_block,
-      query.download,
-      res
-    );
+    await returnRoyalties(collectionType, query, res);
   } else {
     res.status(404).send('Not found');
   }
@@ -61,23 +54,19 @@ export async function handleGetCollectionRoyalties(
 
 async function returnRoyalties(
   type: 'memes' | 'memelab',
-  isPrimary: boolean,
-  artist: string,
-  fromDate: string,
-  toDate: string,
-  fromBlock: number | undefined,
-  toBlock: number | undefined,
-  download: boolean,
+  query: CollectionReportQuery,
   res: Response
 ) {
+  const fromDate = query.from_date as string;
+  const toDate = query.to_date as string;
   const results = await fetchRoyalties(
     type,
-    isPrimary,
-    artist,
+    query.primary,
+    query.artist as string,
     fromDate,
     toDate,
-    fromBlock,
-    toBlock
+    query.from_block,
+    query.to_block
   );
   logger.info(
     `[${type.toUpperCase()} FROM_DATE ${fromDate} TO_DATE ${toDate} - Fetched ${
@@ -85,7 +74,7 @@ async function returnRoyalties(
     }`
   );
 
-  if (download) {
+  if (query.download) {
     results.forEach(
       (r: Partial<ApiCollectionRoyaltyRow>) => delete r.thumbnail
     );
