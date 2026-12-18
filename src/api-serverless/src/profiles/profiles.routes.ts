@@ -1,7 +1,6 @@
 import { Request, Response } from 'express';
 import { ApiResponse } from '../api-response';
 import {
-  getAuthenticationContext,
   getAuthenticatedWalletOrNull,
   getWalletOrThrow,
   maybeAuthenticatedUser,
@@ -29,11 +28,9 @@ import { resolveSubClassification } from './profile.helper';
 import { ApiIdentity } from '../generated/models/ApiIdentity';
 import { ApiCreateOrUpdateProfileRequest } from '../generated/models/ApiCreateOrUpdateProfileRequest';
 import { ApiProfileClassification } from '../generated/models/ApiProfileClassification';
-import { ApiSetProfileWaveRequest } from '../generated/models/ApiSetProfileWaveRequest';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
 import { enums } from '../../../enums';
-import { profileWavesApiService } from '@/api/profiles/profile-waves.api.service';
 import {
   PROFILE_PICTURE_MAX_BYTES,
   profilePictureIpfsUploadService
@@ -223,63 +220,6 @@ router.post(
   }
 );
 
-router.post(
-  `/:identity/wave`,
-  needsAuthenticatedUser(),
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      ApiSetProfileWaveRequest,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiIdentity>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const request = getValidatedByJoiOrThrow(
-      req.body,
-      ApiSetProfileWaveRequestSchema
-    );
-    const response = await profileWavesApiService.setProfileWave(
-      req.params.identity.toLowerCase(),
-      request,
-      { authenticationContext, timer }
-    );
-    await giveReadReplicaTimeToCatchUp();
-    res.status(200).send(response);
-  }
-);
-
-router.delete(
-  `/:identity/wave`,
-  needsAuthenticatedUser(),
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiIdentity>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const response = await profileWavesApiService.clearProfileWave(
-      req.params.identity.toLowerCase(),
-      { authenticationContext, timer }
-    );
-    await giveReadReplicaTimeToCatchUp();
-    res.status(200).send(response);
-  }
-);
-
 const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateProfileRequest> =
   Joi.object({
     handle: Joi.string()
@@ -299,18 +239,6 @@ const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateP
     sub_classification: Joi.string().optional().allow(null).default(null),
     pfp_url: ProfilePictureUrlSchema.optional().allow(null).default(null)
   }).custom(checkProfileBannerPair);
-
-const ApiSetProfileWaveRequestSchema: Joi.ObjectSchema<ApiSetProfileWaveRequest> =
-  Joi.object({
-    expected_profile_wave_id: Joi.string().trim().min(1).max(100).allow(null),
-    expected_profile_curation_id: Joi.string()
-      .trim()
-      .min(1)
-      .max(50)
-      .allow(null),
-    wave_id: Joi.string().trim().required().min(1).max(100),
-    profile_curation_id: Joi.string().trim().min(1).max(50).allow(null)
-  });
 
 router.use('/:identity/cic', profileCicRoutes);
 router.use('/:identity/rep', profileRepRoutes);

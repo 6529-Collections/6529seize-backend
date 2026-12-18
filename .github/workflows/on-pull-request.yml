@@ -152,7 +152,11 @@ jobs:
           "$RUNNER_TEMP/ipfs-control-tools/bin/pip" install -r ops/ipfs/requirements-control.txt
           echo "$RUNNER_TEMP/ipfs-control-tools/bin" >> "$GITHUB_PATH"
       - name: Test backend shard
-        # Preserve the existing worker, heap and timeout limits on each runner.
+        # Two workers and the timeout as before. Each worker's heap is 4 GiB, up
+        # from 3 GiB: on an empty Jest cache ts-jest's type checker keeps 2.3 to
+        # 2.8 GB per worker, and a suite that mounts the generated router needs
+        # about 0.8 GB more. The runner (16 GB) kept at least 3 GB free with two
+        # workers at 3 GiB.
         timeout-minutes: 45
         env:
           SHARD: ${{ matrix.shard }}
@@ -167,7 +171,7 @@ jobs:
             | sed "s|^${GITHUB_WORKSPACE}/||" \
             | sort -u > "pr-ci-jest-inventory/complete-$SHARD.txt"
           test -s "pr-ci-jest-inventory/complete-$SHARD.txt"
-          NODE_ENV=test NODE_OPTIONS=--max-old-space-size=3072 \
+          NODE_ENV=test NODE_OPTIONS=--max-old-space-size=4096 \
             node scripts/pr-ci-profile-run.cjs -- \
             ./bin/6529 exec jest --maxWorkers=2 --shard="$SHARD/$SHARD_COUNT" \
             --env=./scripts/pr-ci-jest-environment.cjs \

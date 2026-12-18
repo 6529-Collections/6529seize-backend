@@ -22986,6 +22986,11 @@ paths:
           description: successful operation
         "400":
           description: Invalid request
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /profiles/{identity}/cic/rating/{raterIdentity}:
     get:
       tags:
@@ -23099,6 +23104,11 @@ paths:
           description: Authenticated wallet does not own the profile
         "404":
           description: Profile not found
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /profiles/{identity}/cic/statements/{statement_id}:
     get:
       tags:
@@ -23166,6 +23176,11 @@ paths:
           description: Authenticated wallet does not own the profile
         "404":
           description: Profile or statement not found
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /profiles/{identity}/cic/ratings/by-rater:
     get:
       tags:
@@ -23392,6 +23407,11 @@ paths:
           description: successful operation
         "400":
           description: Invalid request
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
     get:
       tags:
         - ProfileREP
@@ -24558,6 +24578,11 @@ paths:
                 $ref: "#/components/schemas/ApiIdentity"
         "400":
           description: Invalid request
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /profiles/{identity}/collected:
     get:
       tags:
@@ -24711,6 +24736,12 @@ paths:
         preference before creating the new wave. The previous wave and its
         content are preserved.
       operationId: setProfileWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleSetProfileWave
       parameters:
         - name: identity
           in: path
@@ -24733,6 +24764,8 @@ paths:
                 $ref: "#/components/schemas/ApiIdentity"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Forbidden
         "404":
@@ -24751,6 +24784,12 @@ paths:
         After the Network move only the owner can clear a native wave
         preference. This leaves the wave and its content intact.
       operationId: clearProfileWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleClearProfileWave
       parameters:
         - name: identity
           in: path
@@ -24765,10 +24804,21 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiIdentity"
+        "401":
+          description: Authentication required
         "403":
           description: Forbidden
         "404":
           description: Profile not found
+        "409":
+          description: >-
+            The profile wave or curation selection changed. Refresh before
+            replacing it.
+        "423":
+          description: >-
+            Profile wave changes are frozen (code IDENTITY_FROZEN): native
+            profile curations are not open, or the selected wave is not a
+            native wave.
   /mention-aliases:
     get:
       tags:
@@ -25464,6 +25514,11 @@ paths:
           description: successful operation
         "400":
           description: Invalid request
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /ratings:
     post:
       tags:
