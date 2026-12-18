@@ -871,6 +871,79 @@ it.each([
   }
 );
 
+const anonymousRow = {
+  ...row,
+  entry_id: 'masked',
+  drop_id: 'hidden',
+  rank: 7,
+  chain_id: null
+};
+const anonymousCard = {
+  ...activeCard,
+  entry: {
+    ...activeCard.entry,
+    id: anonymousRow.entry_id,
+    drop_id: anonymousRow.drop_id,
+    chain_id: null,
+    submitter: { is_anonymous: true }
+  },
+  drop: { ...entry, id: anonymousRow.drop_id, chain_id: null }
+};
+
+it.each([null, 42])(
+  'preserves an anonymous card beside a visible entry (won_at=%s) and a withdrawn one',
+  async (won_at) => {
+    const visible = {
+      ...activeCard,
+      entry: { ...activeCard.entry, won_at, submitter: { is_anonymous: false } }
+    };
+    const page = {
+      ...linkedPage,
+      data: [row, oldEntry, anonymousRow],
+      cards: [anonymousCard, oldCard, visible]
+    } as unknown as ApiCompetitionLeaderboardPage;
+    read
+      .mockResolvedValueOnce(answer(board))
+      .mockResolvedValueOnce(answer(withdrawn));
+    const out = await displayLeaderboard(page, scope);
+    expect(out.data).toEqual([
+      { ...row, rating: 3, real_time_rating: -12 },
+      anonymousRow
+    ]);
+    expect(out.data[1]).toBe(anonymousRow);
+    expect(out.cards).toHaveLength(2);
+    expect(out.cards?.[0]).toBe(anonymousCard);
+    if (won_at) expect(out.cards?.[1]).toBe(visible);
+    else expect(out.cards?.[1].vote_summary.rating).toBe(3);
+    expect(out.next_cursor).toBe(page.next_cursor);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read.mock.calls[1][0]).toBe('/v1/entries/' + oldEntry.chain_id);
+  }
+);
+
+it('does not guess mixed page links or expose masked scores on mismatch', async () => {
+  const card = anonymousCard;
+  for (const cards of [
+    [card, card],
+    [{ ...card, entry: { ...card.entry, id: 'other' } }],
+    [{ ...card, entry: { ...card.entry, competition_id: 'other' } }],
+    [{ ...card, entry: { ...card.entry, drop_id: 'other' } }],
+    [{ ...card, drop: { ...card.drop, id: 'other' } }],
+    [{ ...card, entry: { ...card.entry, chain_id: row.chain_id } }],
+    [{ ...activeCard, entry: { ...activeCard.entry, chain_id: null } }]
+  ]) {
+    const page = {
+      ...linkedPage,
+      data: [row, oldEntry, anonymousRow],
+      cards: [...cards, oldCard]
+    } as unknown as ApiCompetitionLeaderboardPage;
+    read
+      .mockResolvedValueOnce(answer(board))
+      .mockResolvedValueOnce(answer(withdrawn));
+    expect(await displayLeaderboard(page, scope)).toBe(page);
+  }
+});
+
 it('does not load an anonymous or site-only page from the network', async () => {
   const page = {
     ...onlyOld,

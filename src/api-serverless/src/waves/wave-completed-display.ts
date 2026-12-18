@@ -444,12 +444,19 @@ function projectLeaderboard(
   const cards = page.cards?.flatMap((card) => {
     const row = rows.get(card.entry.id);
     if (
-      !row?.chain_id ||
+      !row ||
       row.chain_id !== card.entry.chain_id ||
       row.drop_id !== card.entry.drop_id ||
       row.competition_id !== card.entry.competition_id
     ) {
       if (withdrawn.size) throw new Error('Unmatched leaderboard card');
+      return [card];
+    }
+    // A site-masked entry has no network lookup. Preserve its exact card
+    // without enriching it when a different row was withdrawn.
+    if (row.chain_id === null) {
+      if (withdrawn.size && card.drop && card.drop.id !== row.drop_id)
+        throw new Error('Mismatched masked drop');
       return [card];
     }
     if (!withdrawn.has(row.chain_id))
