@@ -24685,6 +24685,12 @@ paths:
         preference before creating the new wave. The previous wave and its
         content are preserved.
       operationId: setProfileWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleSetProfileWave
       parameters:
         - name: identity
           in: path
@@ -24727,6 +24733,12 @@ paths:
         After the Network move only the owner can clear a native wave
         preference. This leaves the wave and its content intact.
       operationId: clearProfileWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleClearProfileWave
       parameters:
         - name: identity
           in: path
