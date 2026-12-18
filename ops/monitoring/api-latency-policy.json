@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "description": "Latency alarm policy for every API route label, in the environments listed. A route with at least min_requests requests in the window alarms when its statistic reaches its bucket's threshold, or default_threshold_ms when it is in no bucket. See README.md, \"Latency policy for every endpoint\".",
+  "environments": ["prod"],
+  "statistic": "p95",
+  "window_seconds": 3600,
+  "min_requests": 100,
+  "default_threshold_ms": 2000,
+  "buckets": [
+    {
+      "name": "media-ready-wait",
+      "threshold_ms": 4000,
+      "routes": [
+        {
+          "route": "POST /api/drop-media/multipart-upload/completion",
+          "reason": "Holds the request up to 3 seconds (MEDIA_READY_WAIT) while the uploaded image is processed."
+        },
+        {
+          "route": "POST /api/wave-media/multipart-upload/completion",
+          "reason": "Holds the request up to 3 seconds (MEDIA_READY_WAIT) while the uploaded image is processed."
+        },
+        {
+          "route": "GET /api/drop-media/uploads/:media_upload_id",
+          "reason": "Holds the request up to 3 seconds (MEDIA_READY_WAIT) while the uploaded image is processed."
+        }
+      ]
+    }
+  ],
+  "excluded": [
+    {
+      "route": "OPTIONS (preflight)",
+      "reason": "Not an endpoint: every preflight request shares this label."
+    },
+    {
+      "route": "(rate limited)",
+      "reason": "Not an endpoint: every request refused with 429 shares this label."
+    },
+    {
+      "route": "(unmatched)",
+      "reason": "Not an endpoint: requests without a route template share this label."
+    }
+  ]
+}
