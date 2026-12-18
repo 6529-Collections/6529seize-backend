@@ -276,6 +276,20 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/gas/collection/:collection_type', GENERATED_ROUTE_SOURCE],
   ['/api/royalties/collection/:collection_type', GENERATED_ROUTE_SOURCE],
   ['/api/tdh/consolidated_metrics', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR C: CIC and REP reads in raw mode.
+  ['/api/profiles/:identity/cic/contributors', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/cic/overview', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/cic/rating/:raterIdentity', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/cic/ratings/by-rater', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/rep/categories', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/profiles/:identity/rep/categories/:category/contributors',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/profiles/:identity/rep/overview', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/rep/rating', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/rep/ratings/by-rater', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/rep/ratings/received', GENERATED_ROUTE_SOURCE],
   // Wave 4 quiet reads Q1.
   ['/api/cms/my/sites', GENERATED_ROUTE_SOURCE],
   ['/api/cms/packages/:package_hash', GENERATED_ROUTE_SOURCE],
