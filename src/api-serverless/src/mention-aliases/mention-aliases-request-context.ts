@@ -12,7 +12,9 @@ export function toApiMentionAlias(alias: MentionAlias): ApiMentionAlias {
   };
 }
 
-export async function getOwnerProfileId(req: Request): Promise<string> {
+export async function getOwnerProfileId<Params, ResBody, ReqBody, ReqQuery>(
+  req: Request<Params, ResBody, ReqBody, ReqQuery>
+): Promise<string> {
   const context = await getAuthenticationContext(req);
   if (context.isAuthenticatedAsProxy()) {
     throw new ForbiddenException(
