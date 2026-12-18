@@ -619,7 +619,7 @@ anywhere. Staging has none. One file sets the rule,
 | `window_seconds`       | `3600`        | The window the percentile and the request count are taken over: a multiple of 60, at most 86400.                                                    |
 | `min_requests`         | `100`         | A window with fewer requests is not evaluated, and a route gets its alarm once a window reaches this count.                                         |
 | `default_threshold_ms` | `2000`        | The threshold of every route that is in no bucket. A new endpoint falls under it with no change to the file.                                        |
-| `buckets`              | one bucket    | Routes with a reason to be slower: each bucket has a `name`, a `threshold_ms` and `routes`, and each route a `route` label and a `reason`.          |
+| `buckets`              | two buckets   | Routes with a reason to be slower: each bucket has a `name`, a `threshold_ms` and `routes`, and each route a `route` label and a `reason`.          |
 | `excluded`             | three labels  | Route labels that get no alarm, each with a `reason`: `OPTIONS (preflight)`, `(rate limited)` and `(unmatched)`, which are not endpoints.           |
 
 The alarm of a route is `seize-monitoring-{environment}-api-latency/<route>`,
