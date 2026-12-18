@@ -6,6 +6,8 @@ import { AddActionToProxyRequest as AddActionToProxyRequestModel } from '@/api/g
 import { AirdropAddressResponse } from '@/api/generated/models/AirdropAddressResponse';
 import { ApiActiveWaveVotesPage } from '@/api/generated/models/ApiActiveWaveVotesPage';
 import { ApiAddReactionToDropRequest } from '@/api/generated/models/ApiAddReactionToDropRequest';
+import { ApiAddRememeRequest } from '@/api/generated/models/ApiAddRememeRequest';
+import { ApiAddRememeResponse } from '@/api/generated/models/ApiAddRememeResponse';
 import { ApiAggregatedActivity } from '@/api/generated/models/ApiAggregatedActivity';
 import { ApiAggregatedActivityMemes } from '@/api/generated/models/ApiAggregatedActivityMemes';
 import { ApiAggregatedActivityPage } from '@/api/generated/models/ApiAggregatedActivityPage';
@@ -68,8 +70,10 @@ import { ApiChangeWaveRepRating } from '@/api/generated/models/ApiChangeWaveRepR
 import { ApiCicContributorsPage } from '@/api/generated/models/ApiCicContributorsPage';
 import { ApiCicOverview } from '@/api/generated/models/ApiCicOverview';
 import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
+import { ApiCmsCreateSiteRequest } from '@/api/generated/models/ApiCmsCreateSiteRequest';
 import { ApiCmsPublishedPackage } from '@/api/generated/models/ApiCmsPublishedPackage';
 import { ApiCmsPublishedSite } from '@/api/generated/models/ApiCmsPublishedSite';
+import { ApiCmsPublishPackageRequest } from '@/api/generated/models/ApiCmsPublishPackageRequest';
 import { ApiCmsSite } from '@/api/generated/models/ApiCmsSite';
 import { ApiCollectAnalysis } from '@/api/generated/models/ApiCollectAnalysis';
 import { ApiCollectAnalysisRequest } from '@/api/generated/models/ApiCollectAnalysisRequest';
@@ -163,6 +167,8 @@ import { ApiDeleteMyWaveChatHistoryResponse } from '@/api/generated/models/ApiDe
 import { ApiDeviceGrant } from '@/api/generated/models/ApiDeviceGrant';
 import { ApiDeviceSecurityNotice } from '@/api/generated/models/ApiDeviceSecurityNotice';
 import { ApiDeviceSignedWriteRequest } from '@/api/generated/models/ApiDeviceSignedWriteRequest';
+import { ApiDistributionAirdropsCsvUploadRequest } from '@/api/generated/models/ApiDistributionAirdropsCsvUploadRequest';
+import { ApiDistributionAirdropsUploadResponse } from '@/api/generated/models/ApiDistributionAirdropsUploadResponse';
 import { ApiDmDropsUnreadCount } from '@/api/generated/models/ApiDmDropsUnreadCount';
 import { ApiDmUnreadSnapshot } from '@/api/generated/models/ApiDmUnreadSnapshot';
 import { ApiDrop } from '@/api/generated/models/ApiDrop';
@@ -397,6 +403,7 @@ import { ApiRefreshPushInstallationBadgeResponse } from '@/api/generated/models/
 import { ApiRegisterDeviceGrantRequest } from '@/api/generated/models/ApiRegisterDeviceGrantRequest';
 import { ApiRegisterPushNotificationTokenRequest } from '@/api/generated/models/ApiRegisterPushNotificationTokenRequest';
 import { ApiRegisterPushNotificationTokenResponse } from '@/api/generated/models/ApiRegisterPushNotificationTokenResponse';
+import { ApiRememePayload } from '@/api/generated/models/ApiRememePayload';
 import { ApiRememesPage } from '@/api/generated/models/ApiRememesPage';
 import { ApiRememesUploadsPage } from '@/api/generated/models/ApiRememesUploadsPage';
 import { ApiRemoveReactionFromDropRequest } from '@/api/generated/models/ApiRemoveReactionFromDropRequest';
@@ -447,6 +454,7 @@ import { ApiValidateMainStageTraitsRequest } from '@/api/generated/models/ApiVal
 import { ApiValidateProfileCmsAgentCandidateRequest } from '@/api/generated/models/ApiValidateProfileCmsAgentCandidateRequest';
 import { ApiValidateProfileCmsAgentPatchRequest } from '@/api/generated/models/ApiValidateProfileCmsAgentPatchRequest';
 import { ApiValidateProfileCmsPackageRequest } from '@/api/generated/models/ApiValidateProfileCmsPackageRequest';
+import { ApiValidateRememeResponse } from '@/api/generated/models/ApiValidateRememeResponse';
 import { ApiWalletAggregatedActivity } from '@/api/generated/models/ApiWalletAggregatedActivity';
 import { ApiWalletAggregatedActivityMemes } from '@/api/generated/models/ApiWalletAggregatedActivityMemes';
 import { ApiWalletDelegationPage } from '@/api/generated/models/ApiWalletDelegationPage';
@@ -1410,6 +1418,36 @@ export type GetCmsPrimarySiteByIdentityRequest = Request<
   ApiResponse<GetCmsPrimarySiteByIdentityResponse>,
   never,
   GetCmsPrimarySiteByIdentityQuery,
+  Record<string, never>
+>;
+
+export type CreateCmsSitePathParams = Record<string, never>;
+
+export type CreateCmsSiteQuery = Record<string, never>;
+
+export type CreateCmsSiteResponse = ApiCmsSite;
+
+export type CreateCmsSiteRequest = Request<
+  CreateCmsSitePathParams,
+  ApiResponse<CreateCmsSiteResponse>,
+  ApiCmsCreateSiteRequest,
+  CreateCmsSiteQuery,
+  Record<string, never>
+>;
+
+export interface PublishCmsPackagePathParams {
+  "site_id": string;
+}
+
+export type PublishCmsPackageQuery = Record<string, never>;
+
+export type PublishCmsPackageResponse = ApiCmsPublishedSite;
+
+export type PublishCmsPackageRequest = Request<
+  PublishCmsPackagePathParams,
+  ApiResponse<PublishCmsPackageResponse>,
+  ApiCmsPublishPackageRequest,
+  PublishCmsPackageQuery,
   Record<string, never>
 >;
 
@@ -2518,6 +2556,23 @@ export type GetDistributionArtistAirdropsRequest = Request<
   Record<string, never>
 >;
 
+export interface UploadDistributionArtistAirdropsPathParams {
+  "contract": string;
+  "id": number;
+}
+
+export type UploadDistributionArtistAirdropsQuery = Record<string, never>;
+
+export type UploadDistributionArtistAirdropsResponse = ApiDistributionAirdropsUploadResponse;
+
+export type UploadDistributionArtistAirdropsRequest = Request<
+  UploadDistributionArtistAirdropsPathParams,
+  UploadDistributionArtistAirdropsResponse,
+  ApiDistributionAirdropsCsvUploadRequest,
+  UploadDistributionArtistAirdropsQuery,
+  Record<string, never>
+>;
+
 export interface GetDistributionOverviewPathParams {
   "contract": string;
   "id": number;
@@ -2549,6 +2604,23 @@ export type GetDistributionTeamAirdropsRequest = Request<
   GetDistributionTeamAirdropsResponse,
   never,
   GetDistributionTeamAirdropsQuery,
+  Record<string, never>
+>;
+
+export interface UploadDistributionTeamAirdropsPathParams {
+  "contract": string;
+  "id": number;
+}
+
+export type UploadDistributionTeamAirdropsQuery = Record<string, never>;
+
+export type UploadDistributionTeamAirdropsResponse = ApiDistributionAirdropsUploadResponse;
+
+export type UploadDistributionTeamAirdropsRequest = Request<
+  UploadDistributionTeamAirdropsPathParams,
+  UploadDistributionTeamAirdropsResponse,
+  ApiDistributionAirdropsCsvUploadRequest,
+  UploadDistributionTeamAirdropsQuery,
   Record<string, never>
 >;
 
@@ -7147,6 +7219,34 @@ export type GetRememesRequest = Request<
   ApiResponse<GetRememesResponse>,
   never,
   GetRememesQuery,
+  Record<string, never>
+>;
+
+export type AddRememePathParams = Record<string, never>;
+
+export type AddRememeQuery = Record<string, never>;
+
+export type AddRememeResponse = ApiAddRememeResponse;
+
+export type AddRememeRequest = Request<
+  AddRememePathParams,
+  AddRememeResponse,
+  ApiAddRememeRequest,
+  AddRememeQuery,
+  Record<string, never>
+>;
+
+export type ValidateRememePathParams = Record<string, never>;
+
+export type ValidateRememeQuery = Record<string, never>;
+
+export type ValidateRememeResponse = ApiValidateRememeResponse;
+
+export type ValidateRememeRequest = Request<
+  ValidateRememePathParams,
+  ValidateRememeResponse,
+  ApiRememePayload,
+  ValidateRememeQuery,
   Record<string, never>
 >;
 
