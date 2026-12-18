@@ -91,12 +91,10 @@ async function scheduleLaunch(
 export async function queueLaunchCheck(
   { id, revision, queueHops = 0 }: ForgeDelivery,
   delay: number,
-  kind: 'recheck' | 'phase' = 'recheck'
+  sourceMessageId: string
 ): Promise<void> {
   const limit =
-    kind === 'phase' || delay <= RECEIPT_POLL_SECONDS
-      ? MAX_FAST_QUEUE_HOPS
-      : MAX_QUEUE_HOPS;
+    delay <= RECEIPT_POLL_SECONDS ? MAX_FAST_QUEUE_HOPS : MAX_QUEUE_HOPS;
   if (queueHops < limit) {
     await wakeDropForge(
       { id, revision, queueHops: queueHops + 1 },
@@ -109,7 +107,9 @@ export async function queueLaunchCheck(
   // the schedule and never shorten a longer receipt or supply backoff.
   const due =
     Math.floor(Date.now() / 1000) + Math.max(delay, SCHEDULER_LEAD_SECONDS);
-  await scheduleLaunch({ id, revision }, `${kind}:${revision}:${due}`, due);
+  // SQS retains the message ID on redelivery even when the clock or ledger
+  // advanced. A subsequent check gets its own ID, including funding at revision 0.
+  await scheduleLaunch({ id, revision }, `recheck:${sourceMessageId}`, due);
 }
 export async function scheduleLaunchGroups(
   record: LaunchRecord,
@@ -130,11 +130,11 @@ export async function scheduleLaunchGroups(
   for (const [group, due] of Array.from(groups.entries())) {
     const delivery = { id: record.id, revision: 0 };
     const seconds = due - Math.floor(Date.now() / 1000);
-    if (seconds <= 60)
-      await queueLaunchCheck(
-        { ...delivery, queueHops },
-        Math.max(1, seconds),
-        'phase'
+    if (seconds <= 60 && queueHops < MAX_FAST_QUEUE_HOPS)
+      await wakeDropForge(
+        { ...delivery, queueHops: queueHops + 1 },
+        false,
+        Math.max(1, seconds)
       );
     else await scheduleLaunch(delivery, `${group}:${due}`, due);
   }
@@ -210,8 +210,8 @@ export async function continueLaunch(
   record: LaunchRecord,
   now: number,
   scheduled: boolean,
-  settings?: DropForgeSettingsEntity,
-  queueHops = 0
+  source: { messageId: string; queueHops?: number },
+  settings?: DropForgeSettingsEntity
 ): Promise<void> {
   const research = manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS);
   const actions = record.data.actions.flatMap((action) => {
@@ -269,8 +269,9 @@ export async function continueLaunch(
   );
   if (Number.isFinite(delay))
     await queueLaunchCheck(
-      { id: record.id, revision: record.revision, queueHops },
-      delay
+      { id: record.id, revision: record.revision, queueHops: source.queueHops },
+      delay,
+      source.messageId
     );
 }
 

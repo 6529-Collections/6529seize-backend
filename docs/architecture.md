@@ -3749,8 +3749,10 @@ EventBridge, including for manual receipts and wallet funding. Fast receipt
 polls (15 seconds or less) and phases due within a minute can use up to twelve
 direct hops to preserve their cadence. Both paths stay below
 [Lambda's recursive invocation threshold](https://docs.aws.amazon.com/lambda/latest/dg/invocation-recursion.html).
-A handoff keeps the
-requested delay or allows 65 seconds for scheduling, whichever is longer.
+A verification handoff keeps the requested delay or allows 65 seconds for
+scheduling, whichever is longer. Its schedule name uses the source SQS message
+ID so redelivery can reuse a pending schedule even after a ledger update.
+Phase and preview schedules retain their original group name and due time.
 The worker awaits the handoff before acknowledging the current delivery.
 
 Manual controls acquire a durable lease before prompting the wallet. Confirmed

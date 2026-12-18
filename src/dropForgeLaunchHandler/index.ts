@@ -26,7 +26,8 @@ import { recordPostMintPreview } from '@/drop-forge/drop-forge.preview';
 
 const logger = Logger.get('DROP_FORGE_LAUNCH_HANDLER');
 export async function runLaunchDelivery(
-  delivery: ForgeDelivery
+  delivery: ForgeDelivery,
+  messageId: string
 ): Promise<void> {
   if (delivery.id.startsWith('readiness:')) {
     await runReadinessDelivery(delivery.id);
@@ -34,7 +35,7 @@ export async function runLaunchDelivery(
   }
   if (delivery.id.startsWith('funding:')) {
     const state = await processForgeFunding(getDropForgeConfig(), delivery);
-    if (state === 'PENDING') await queueLaunchCheck(delivery, 60);
+    if (state === 'PENDING') await queueLaunchCheck(delivery, 60, messageId);
     return;
   }
   const record = await dropForgeRepository.find(delivery.id, {});
@@ -87,8 +88,8 @@ export async function runLaunchDelivery(
       updated,
       Math.floor(Date.now() / 1000),
       true,
-      await readForgeSettings(config),
-      delivery.queueHops
+      { messageId, queueHops: delivery.queueHops },
+      await readForgeSettings(config)
     );
   } finally {
     // A hard timeout cannot reach finally, leaving the recovery wake intact.
@@ -98,7 +99,9 @@ export async function runLaunchDelivery(
 const launchHandler: SQSHandler = async (event) => {
   for (const record of event.Records) {
     await consumeForgeDelivery(record, false, (delivery) =>
-      doInDbContext(() => runLaunchDelivery(delivery), { logger })
+      doInDbContext(() => runLaunchDelivery(delivery, record.messageId), {
+        logger
+      })
     );
   }
 };

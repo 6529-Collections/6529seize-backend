@@ -22,6 +22,7 @@ import { parseForgeDelivery } from '@/drop-forge/drop-forge.wake';
 
 let send: jest.SpyInstance;
 const previous = { ...process.env };
+const source = { messageId: 'original-message' };
 const record = (): LaunchRecord => ({
   id: 'launch',
   revision: 4,
@@ -73,7 +74,10 @@ it('keeps checking a manual receipt across several independent schedules, then s
     jest.mocked(SQSClient.prototype.send).mockClear();
     send.mockClear();
     launch.revision++;
-    await continueLaunch(launch, now, true, undefined, delivery.queueHops);
+    await continueLaunch(launch, now, true, {
+      messageId: `check-${check}`,
+      queueHops: delivery.queueHops
+    });
     const queued = queuedChecks();
     if (check % 13 === 0) {
       expect(queued).toHaveLength(0);
@@ -109,7 +113,10 @@ it('keeps checking a manual receipt across several independent schedules, then s
   }
   launch.data.manual_transactions[0].state = 'CONFIRMED';
   jest.mocked(SQSClient.prototype.send).mockClear();
-  await continueLaunch(launch, now, true, undefined, delivery.queueHops);
+  await continueLaunch(launch, now, true, {
+    ...source,
+    queueHops: delivery.queueHops
+  });
   expect(queuedChecks()).toHaveLength(0);
   expect(send).not.toHaveBeenCalled();
 });
@@ -120,39 +127,80 @@ it('retains the signed transaction backoff and stable schedule name on duplicate
   launch.data.actions[0].state = 'SIGNED';
   launch.data.actions[0].settlement_retry_at = 1900;
   jest.mocked(Date.now).mockReturnValue(1000 * 1000);
-  await continueLaunch(launch, 1000, true, undefined, 8);
+  const retry = { ...source, queueHops: 8 };
+  await continueLaunch(launch, 1000, true, retry);
+  jest.mocked(Date.now).mockReturnValue(1030 * 1000);
+  launch.revision++;
   send.mockRejectedValueOnce(
     Object.assign(new Error('exists'), { name: 'ConflictException' })
   );
-  await continueLaunch(launch, 1000, true, undefined, 8);
+  await continueLaunch(launch, 1030, true, retry);
   expect(send.mock.calls[0][0].input.ScheduleExpression).toBe(
     'at(1970-01-01T00:31:40)'
   );
   expect(send.mock.calls[1][0].input.Name).toBe(
     send.mock.calls[0][0].input.Name
   );
+  expect(JSON.parse(send.mock.calls[1][0].input.Target.Input)).toEqual({
+    id: launch.id,
+    revision: launch.revision
+  });
   expect(queuedChecks()).toHaveLength(0);
+});
+
+it('deduplicates a delayed funding redelivery without suppressing a later independent check', async () => {
+  const funding = { id: 'funding:test', revision: 0, queueHops: 8 };
+  await queueLaunchCheck(funding, 60, 'first');
+  jest.mocked(Date.now).mockReturnValue(30_000);
+  await queueLaunchCheck(funding, 60, 'first');
+  await queueLaunchCheck(funding, 60, 'next');
+  const [first, retry, next] = send.mock.calls.map(
+    ([command]) => command.input
+  );
+  expect(retry.ScheduleExpression).not.toBe(first.ScheduleExpression);
+  expect(retry.Name).toBe(first.Name);
+  expect(next.Name).not.toBe(first.Name);
+  expect(JSON.parse(first.Target.Input)).toEqual({
+    id: funding.id,
+    revision: 0
+  });
 });
 
 it('keeps a near phase on time and carries its queue count into the next check', async () => {
   const launch = record();
   launch.data.actions = [launch.data.actions[0]];
-  launch.data.actions[0].due = 30;
+  launch.data.actions[0].due = 130;
   launch.data.post_mint_preview = { checked_at: 1 };
-  await scheduleLaunchGroups(launch, 0, 8);
+  await scheduleLaunchGroups(launch, 0);
+  jest.mocked(Date.now).mockReturnValue(100_000);
+  await scheduleLaunchGroups(launch, 100, 8);
   expect(queuedChecks()[0].input.DelaySeconds).toBe(30);
   const phase = parseForgeDelivery(queuedChecks()[0].input.MessageBody!);
   expect(phase).toEqual({ id: launch.id, revision: 0, queueHops: 9 });
-  await queueLaunchCheck(phase, 60);
-  await scheduleLaunchGroups(launch, 0, 12);
+  await queueLaunchCheck(phase, 60, source.messageId);
+  await scheduleLaunchGroups(launch, 100, 12);
   expect(queuedChecks()).toHaveLength(1);
-  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
+  const [original, recheck, capped] = send.mock.calls.map(
+    ([command]) => command.input
+  );
+  expect(recheck.ScheduleExpression).toBe('at(1970-01-01T00:02:45)');
+  expect(capped.Name).toBe(original.Name);
+  expect(capped.ScheduleExpression).toBe('at(1970-01-01T00:02:10)');
+  expect(JSON.parse(capped.Target.Input)).toEqual({
+    id: launch.id,
+    revision: 0
+  });
 });
 
 it('never falls back to self-triggering when the scheduler fails', async () => {
   send.mockRejectedValueOnce(new Error('access denied'));
   await expect(
-    queueLaunchCheck({ id: 'funding:test', revision: 0, queueHops: 8 }, 60)
+    queueLaunchCheck(
+      { id: 'funding:test', revision: 0, queueHops: 8 },
+      60,
+      source.messageId
+    )
   ).rejects.toThrow('access denied');
   expect(queuedChecks()).toHaveLength(0);
 });
@@ -198,7 +246,7 @@ it('honors the signed action evidence backoff instead of an unrelated due action
   const action = launch.data.actions[0];
   action.state = 'SIGNED';
   action.retry_at = 1900;
-  await continueLaunch(launch, 1000, true);
+  await continueLaunch(launch, 1000, true, source);
   expect(queuedChecks()[0].input.DelaySeconds).toBe(900);
 });
 
@@ -214,14 +262,14 @@ it('schedules a supply recheck independently from new receipt polling while auto
       verification_retry_at: 1060
     }
   ];
-  await continueLaunch(launch, 1000, true);
+  await continueLaunch(launch, 1000, true, source);
   expect(SQSClient.prototype.send).toHaveBeenCalledWith(
     expect.objectContaining({
       input: expect.objectContaining({ DelaySeconds: 60 })
     })
   );
   launch.data.manual_transactions.push({ hash: 'other', state: 'PENDING' });
-  await continueLaunch(launch, 1000, true);
+  await continueLaunch(launch, 1000, true, source);
   expect(SQSClient.prototype.send).toHaveBeenCalledWith(
     expect.objectContaining({
       input: expect.objectContaining({ DelaySeconds: 15 })
@@ -237,7 +285,7 @@ it('does not requeue a manual proof awaiting review because another has a retry 
     { hash: 'retry', state: 'PENDING', verification_retry_at: 1060 }
   ];
   expect(launchNeedsContinuation(launch, 1000, true)).toBe(false);
-  await continueLaunch(launch, 1000, true);
+  await continueLaunch(launch, 1000, true, source);
   expect(SQSClient.prototype.send).not.toHaveBeenCalled();
 });
 it.each(['preview', 'payment'])(
@@ -259,7 +307,7 @@ it.each(['preview', 'payment'])(
           verification_retry_at: 999
         }
       ];
-    await continueLaunch(launch, 1000, true);
+    await continueLaunch(launch, 1000, true, source);
     expect(SQSClient.prototype.send).toHaveBeenCalledWith(
       expect.objectContaining({
         input: expect.objectContaining({ DelaySeconds: 15 })
@@ -274,7 +322,7 @@ it('checks a manual receipt after 15 seconds while the wallet waits to retry', a
     'phase-0': { reason: 'ADMIN_REQUIRED', attempts: 1, retry_at: 3000 }
   };
   launch.data.manual_transactions = [{ hash: 'manual', state: 'PENDING' }];
-  await continueLaunch(launch, 1000, true);
+  await continueLaunch(launch, 1000, true, source);
   const commands = jest.mocked(SQSClient.prototype.send).mock.calls;
   expect(commands.map(([command]) => command)).toEqual(
     expect.arrayContaining([
@@ -293,7 +341,7 @@ it.each(['SIGNED', 'RESERVED'] as const)(
       { hash: 'manual', state: 'PENDING', submitted_at: 1 }
     ];
     launch.data.actions[0].state = state;
-    await continueLaunch(launch, 1000, true);
+    await continueLaunch(launch, 1000, true, source);
     expect(SQSClient.prototype.send).toHaveBeenCalledWith(
       expect.objectContaining({
         input: expect.objectContaining({ DelaySeconds: 15 })
@@ -377,7 +425,7 @@ it('keeps checking finalized manual Research supply with automation paused and t
       block_number: 100
     }
   ];
-  await continueLaunch(launch, research.deadline + 1, true);
+  await continueLaunch(launch, research.deadline + 1, true, source);
   expect(SQSClient.prototype.send).toHaveBeenCalledWith(
     expect.objectContaining({
       input: expect.objectContaining({ DelaySeconds: 60 })
@@ -392,7 +440,7 @@ it('keeps checking finalized manual Research supply with automation paused and t
     checked_at: 1
   };
   jest.mocked(SQSClient.prototype.send).mockClear();
-  await continueLaunch(launch, research.deadline - 300, true);
+  await continueLaunch(launch, research.deadline - 300, true, source);
   expect(SQSClient.prototype.send).toHaveBeenCalledWith(
     expect.objectContaining({
       input: expect.objectContaining({ DelaySeconds: 180 })
@@ -402,7 +450,7 @@ it('keeps checking finalized manual Research supply with automation paused and t
   research.window_reported = false;
   delete launch.data.wallet_blocks;
   jest.mocked(SQSClient.prototype.send).mockClear();
-  await continueLaunch(launch, research.deadline - 300, true);
+  await continueLaunch(launch, research.deadline - 300, true, source);
   expect(SQSClient.prototype.send).toHaveBeenCalledWith(
     expect.objectContaining({
       input: expect.objectContaining({ DelaySeconds: 15 })

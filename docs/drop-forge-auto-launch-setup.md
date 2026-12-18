@@ -378,7 +378,9 @@ Launch verification can span many queue deliveries while Ethereum finalizes.
 After eight direct rechecks (twelve for fast polls and imminent phases), the handler
 uses the existing Scheduler group for a one-time delivery to the same queue.
 Allow at least 65 seconds plus [Scheduler delivery time](https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html)
-for this check. A longer backoff still applies. Leave Lambda
+for a verification check. A longer backoff still applies. Retrying the same
+SQS message reuses its pending verification schedule. Phase and preview
+schedules keep their original due times even at the queue limit. Leave Lambda
 recursive loop protection enabled. A failed scheduling request fails the current
 delivery so SQS can retry it. Deploying this change leaves earlier DLQ messages
 untouched.
