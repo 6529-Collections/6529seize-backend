@@ -187,7 +187,7 @@ export function marketFeesForTotal(
     .filter((fee) => fee.amountWei !== '0');
 }
 
-const objectSchema = z.record(z.unknown());
+const objectSchema = z.record(z.string(), z.unknown());
 function record(value: unknown): Record<string, unknown> {
   return parseMarketValue(objectSchema, value);
 }

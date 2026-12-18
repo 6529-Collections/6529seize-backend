@@ -8,9 +8,11 @@ const config: Config = {
     '^@/(.*)$': '<rootDir>/src/$1'
   },
   transform: {
+    '[/\\\\]file-type-esm[/\\\\]core\\.js$':
+      '<rootDir>/scripts/jest-file-type-transform.cjs',
     '^.+\\.ts?$': 'ts-jest'
   },
-  transformIgnorePatterns: ['<rootDir>/node_modules/'],
+  transformIgnorePatterns: ['<rootDir>/node_modules/(?!file-type-esm/)'],
   modulePathIgnorePatterns: ['<rootDir>/src/.*/dist/'],
   testPathIgnorePatterns: [
     '<rootDir>/build/',

@@ -63,7 +63,7 @@ function operationSources(
       const operationId = operation?.operationId;
       if (!METHODS.has(method) || !operationId) continue;
       if (!operationIds.includes(operationId)) continue;
-      const raw = operation['x-6529-router']?.responseMode !== undefined;
+      const raw = operation['x-6529-router']?.responseMode === 'raw';
       sources.push({
         operationId,
         method,

@@ -15,21 +15,16 @@ import {
   NEXTGEN_ALLOWLIST_COLLECTIONS_TABLE,
   NEXTGEN_ALLOWLIST_TABLE
 } from '../../../nextgen/nextgen_constants';
-import { numbers } from '../../../numbers';
 import { sqlExecutor } from '../../../sql-executor';
 import {
   ACCESS_CONTROL_ALLOW_ORIGIN_HEADER,
   CONTENT_TYPE_HEADER,
   corsOptions,
-  DISTRIBUTION_PAGE_SIZE,
   JSON_HEADER_VALUE
 } from '../api-constants';
-import { getPage, getPageSize } from '../api-helpers';
 import { asyncRouter } from '../async.router';
 import { initMulterSingleMiddleware } from '../multer-middleware';
 import { cacheRequest } from '../request-cache';
-import * as db from './nextgen.db-api';
-import { endWithJson } from '@/api/nextgen/nextgen-proof-reads.handlers';
 import {
   NextGenAllowlistType,
   validateNextgen,
@@ -138,41 +133,6 @@ router.post(
       res.status(400).send(JSON.stringify(body));
       res.end();
     }
-  }
-);
-
-router.get(`/merkle_roots/:merkle_root`, async function (req: any, res: any) {
-  const merkleRoot = req.params.merkle_root;
-
-  const result = await db.fetchNextGenAllowlistCollection(merkleRoot);
-  if (result) {
-    result.merkle_tree = JSON.parse(result.merkle_tree);
-  }
-  endWithJson(res, result ?? null);
-});
-
-router.get(
-  `/:collection_id/allowlist_merkle/:merkle_root?`,
-  async function (req: any, res: any) {
-    const id = numbers.parseIntOrNull(req.params.collection_id);
-    if (id === null) {
-      return res.status(404).send({});
-    }
-
-    const addresses = req.query.address;
-    const merkleRoot = req.params.merkle_root;
-
-    const pageSize = getPageSize(req, DISTRIBUTION_PAGE_SIZE);
-    const page = getPage(req);
-
-    const result = await db.fetchNextGenAllowlistByPhase(
-      id,
-      addresses,
-      merkleRoot,
-      pageSize,
-      page
-    );
-    endWithJson(res, result);
   }
 );
 
