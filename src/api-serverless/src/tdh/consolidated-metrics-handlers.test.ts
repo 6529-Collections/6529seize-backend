@@ -1,5 +1,15 @@
 const mockFetchConsolidatedMetrics = jest.fn();
 
+jest.mock('@/api/auth/auth', () => ({
+  maybeAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
+  needsAuthenticatedUser:
+    () => (_req: unknown, _res: unknown, next: () => void) =>
+      next(),
+  getAuthenticationContext: jest.fn()
+}));
+
 jest.mock('@/api/request-cache', () => ({
   cacheRequest: () => (_req: unknown, _res: unknown, next: () => void) => next()
 }));
@@ -27,15 +37,17 @@ import {
   MAX_TDH_JSON_PAGE_SIZE,
   MAX_TDH_SEARCH_TERMS
 } from '@/api/tdh/api.tdh.limits';
-import router, {
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
+import {
   resolveMetricsCollector,
   resolveMetricsContent,
   resolveMetricsTdhView
-} from '@/api/tdh/api.tdh.routes';
+} from '@/api/tdh/consolidated-metrics.handlers';
+import { Logger } from '@/logging';
 
 function createTestApp() {
   const app = express();
-  app.use('/api/tdh', router);
+  app.use('/api', generatedOpenApiRoutes);
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ApiCompliantException) {
       res.status(err.getStatusCode()).send({ error: err.message });
@@ -88,7 +100,8 @@ async function getRoute(path: string) {
   });
 }
 
-describe('api.tdh.routes', () => {
+// The read is a raw generated route now: the handler picks JSON or CSV.
+describe('consolidated metrics on the generated router', () => {
   describe('resolveMetricsSort', () => {
     it('defaults to level when sort is omitted', () => {
       expect(resolveMetricsSort(undefined)).toBe('level');
@@ -193,6 +206,23 @@ describe('api.tdh.routes', () => {
   });
 
   describe('GET /api/tdh/consolidated_metrics', () => {
+    const validationEnv = {
+      OPENAPI_REQUEST_VALIDATION: process.env.OPENAPI_REQUEST_VALIDATION,
+      OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE:
+        process.env.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE
+    };
+    beforeAll(() => {
+      process.env.OPENAPI_REQUEST_VALIDATION = 'log';
+      process.env.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE = '1';
+    });
+    afterAll(() => {
+      for (const [name, value] of Object.entries(validationEnv)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+    afterEach(() => jest.restoreAllMocks());
+
     beforeEach(() => {
       mockFetchConsolidatedMetrics.mockReset();
       mockFetchConsolidatedMetrics.mockResolvedValue({
@@ -439,6 +469,41 @@ describe('api.tdh.routes', () => {
 
       expect(response.status).toBe(400);
       expect(mockFetchConsolidatedMetrics).not.toHaveBeenCalled();
+    });
+
+    it('checks a JSON page against the contract and leaves CSV unchecked', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn');
+      const responseMismatches = () =>
+        warn.mock.calls
+          .map(([line]) => String(line))
+          .filter((line) => line.startsWith('openapi_contract_mismatch '))
+          .map((line) => JSON.parse(line.slice(line.indexOf(' ') + 1)))
+          .filter(
+            (fields) =>
+              fields.operationId === 'getConsolidatedTdhMetrics' &&
+              fields.direction === 'response'
+          );
+
+      await getRoute('/api/tdh/consolidated_metrics');
+      await getRoute('/api/tdh/consolidated_metrics?download_page=true');
+      expect(responseMismatches()).toEqual([]);
+
+      mockFetchConsolidatedMetrics.mockResolvedValue({
+        count: 'one',
+        page: 1,
+        next: null,
+        data: []
+      });
+      await getRoute('/api/tdh/consolidated_metrics?download_page=true');
+      expect(responseMismatches()).toEqual([]);
+
+      const response = await getRoute('/api/tdh/consolidated_metrics');
+
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.body)).toMatchObject({ count: 'one' });
+      expect(responseMismatches()).toEqual([
+        expect.objectContaining({ status: 200, instancePath: '/count' })
+      ]);
     });
   });
 });

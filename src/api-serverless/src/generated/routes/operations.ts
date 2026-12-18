@@ -8,6 +8,7 @@ import { ApiActiveWaveVotesPage } from '@/api/generated/models/ApiActiveWaveVote
 import { ApiAddReactionToDropRequest } from '@/api/generated/models/ApiAddReactionToDropRequest';
 import { ApiAggregatedActivity } from '@/api/generated/models/ApiAggregatedActivity';
 import { ApiAggregatedActivityMemes } from '@/api/generated/models/ApiAggregatedActivityMemes';
+import { ApiAggregatedActivityPage } from '@/api/generated/models/ApiAggregatedActivityPage';
 import { ApiAllWavesPage } from '@/api/generated/models/ApiAllWavesPage';
 import { ApiArchiveProfileCmsPackageRequest } from '@/api/generated/models/ApiArchiveProfileCmsPackageRequest';
 import { ApiArtistArtworkAlert } from '@/api/generated/models/ApiArtistArtworkAlert';
@@ -77,6 +78,8 @@ import { ApiCollectDailyTdhPlan } from '@/api/generated/models/ApiCollectDailyTd
 import { ApiCollectDailyTdhRequest } from '@/api/generated/models/ApiCollectDailyTdhRequest';
 import { ApiCollectedCardsPage } from '@/api/generated/models/ApiCollectedCardsPage';
 import { ApiCollectedStats } from '@/api/generated/models/ApiCollectedStats';
+import { ApiCollectionGasRow } from '@/api/generated/models/ApiCollectionGasRow';
+import { ApiCollectionRoyaltyRow } from '@/api/generated/models/ApiCollectionRoyaltyRow';
 import { ApiCollectOfferAnalysis } from '@/api/generated/models/ApiCollectOfferAnalysis';
 import { ApiCollectOfferAnalysisRequest } from '@/api/generated/models/ApiCollectOfferAnalysisRequest';
 import { ApiCollectPlan } from '@/api/generated/models/ApiCollectPlan';
@@ -121,6 +124,7 @@ import { ApiCompletedWave } from '@/api/generated/models/ApiCompletedWave';
 import { ApiCompleteMultipartUploadRequest } from '@/api/generated/models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadResponse } from '@/api/generated/models/ApiCompleteMultipartUploadResponse';
 import { ApiConsolidatedTdh } from '@/api/generated/models/ApiConsolidatedTdh';
+import { ApiConsolidatedTdhMetricsPage } from '@/api/generated/models/ApiConsolidatedTdhMetricsPage';
 import { ApiConsolidationsForWalletResponse } from '@/api/generated/models/ApiConsolidationsForWalletResponse';
 import { ApiConsolidationsPage } from '@/api/generated/models/ApiConsolidationsPage';
 import { ApiContentModerationBlockActivityItem } from '@/api/generated/models/ApiContentModerationBlockActivityItem';
@@ -474,6 +478,31 @@ import { SubscriptionCounts } from '@/api/generated/models/SubscriptionCounts';
 import { SubscriptionDetails } from '@/api/generated/models/SubscriptionDetails';
 import { SubscriptionLogPage } from '@/api/generated/models/SubscriptionLogPage';
 import { SubscriptionTopUpPage } from '@/api/generated/models/SubscriptionTopUpPage';
+
+export type GetAggregatedActivityPathParams = Record<string, never>;
+
+export interface GetAggregatedActivityQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "sort_direction"?: "ASC" | "DESC";
+  "sort"?: "primary_purchases_count" | "primary_purchases_value" | "secondary_purchases_count" | "secondary_purchases_value" | "sales_count" | "sales_value" | "transfers_in" | "transfers_out" | "airdrops" | "burns";
+  "search"?: string;
+  "content"?: "Memes" | "Gradient" | "MemeLab" | "NextGen";
+  "season"?: number;
+  "collector"?: "All" | "Memes" | "Meme SZN Set" | "Genesis Set" | "Gradient" | "MemeLab" | "NextGen";
+  "download_page"?: boolean;
+  "download_all"?: boolean;
+}
+
+export type GetAggregatedActivityResponse = ApiAggregatedActivityPage | string;
+
+export type GetAggregatedActivityRequest = Request<
+  GetAggregatedActivityPathParams,
+  GetAggregatedActivityResponse,
+  never,
+  GetAggregatedActivityQuery,
+  Record<string, never>
+>;
 
 export interface GetAggregatedActivityByConsolidationKeyPathParams {
   "consolidation_key": string;
@@ -3839,6 +3868,30 @@ export type GetFeedRequest = Request<
   Record<string, never>
 >;
 
+export interface GetCollectionGasPathParams {
+  "collection_type": "memes" | "memelab";
+}
+
+export interface GetCollectionGasQuery {
+  "primary"?: boolean;
+  "artist"?: string;
+  "from_date"?: string;
+  "to_date"?: string;
+  "from_block"?: number;
+  "to_block"?: number;
+  "download"?: boolean;
+}
+
+export type GetCollectionGasResponse = ApiCollectionGasRow[] | string;
+
+export type GetCollectionGasRequest = Request<
+  GetCollectionGasPathParams,
+  GetCollectionGasResponse,
+  never,
+  GetCollectionGasQuery,
+  Record<string, never>
+>;
+
 export type SearchUserGroupsPathParams = Record<string, never>;
 
 export interface SearchUserGroupsQuery {
@@ -6687,6 +6740,30 @@ export type GetTopRepCategoriesRequest = Request<
   Record<string, never>
 >;
 
+export interface GetCollectionRoyaltiesPathParams {
+  "collection_type": "memes" | "memelab";
+}
+
+export interface GetCollectionRoyaltiesQuery {
+  "primary"?: boolean;
+  "artist"?: string;
+  "from_date"?: string;
+  "to_date"?: string;
+  "from_block"?: number;
+  "to_block"?: number;
+  "download"?: boolean;
+}
+
+export type GetCollectionRoyaltiesResponse = ApiCollectionRoyaltyRow[] | string;
+
+export type GetCollectionRoyaltiesRequest = Request<
+  GetCollectionRoyaltiesPathParams,
+  GetCollectionRoyaltiesResponse,
+  never,
+  GetCollectionRoyaltiesQuery,
+  Record<string, never>
+>;
+
 export type GetRoyaltiesUploadsPathParams = Record<string, never>;
 
 export interface GetRoyaltiesUploadsQuery {
@@ -7093,6 +7170,32 @@ export type GetTdhEditionsByWalletRequest = Request<
   ApiResponse<GetTdhEditionsByWalletResponse>,
   never,
   GetTdhEditionsByWalletQuery,
+  Record<string, never>
+>;
+
+export type GetConsolidatedTdhMetricsPathParams = Record<string, never>;
+
+export interface GetConsolidatedTdhMetricsQuery {
+  "page_size"?: number;
+  "page"?: number;
+  "sort_direction"?: string;
+  "sort"?: string;
+  "tdh_view"?: string;
+  "search"?: string;
+  "content"?: string;
+  "collector"?: string;
+  "season"?: number;
+  "download_page"?: boolean;
+  "download_all"?: boolean;
+}
+
+export type GetConsolidatedTdhMetricsResponse = ApiConsolidatedTdhMetricsPage | string;
+
+export type GetConsolidatedTdhMetricsRequest = Request<
+  GetConsolidatedTdhMetricsPathParams,
+  GetConsolidatedTdhMetricsResponse,
+  never,
+  GetConsolidatedTdhMetricsQuery,
   Record<string, never>
 >;
 

@@ -1,9 +1,7 @@
 import * as db from '../../db-api';
-import aggregatedActivityRoutes from './aggregated-activity/api.aggregated-activity.routes';
 import authRoutes from './auth/auth.routes';
 import attachmentsRoutes from './attachments/attachments.routes';
 import distributionsRoutes from './distributions/api.distributions.routes';
-import gasRoutes from './gas/gas.routes';
 import generatedOpenApiRoutes from './generated/routes/openapi-generated.routes';
 import contentModerationRoutes from './content-moderation/content-moderation.routes';
 import mintingClaimsRoutes from './minting-claims/api.minting-claims.routes';
@@ -18,8 +16,6 @@ import { wavesFreezeMiddleware } from '@/api/waves-freeze/waves-freeze.middlewar
 import pushNotificationsRoutes from './push-notifications/push-notifications.routes';
 import bulkRepRoutes from './ratings/bulk-rep.routes';
 import rememesRoutes from './rememes/rememes.routes';
-import royaltiesRoutes from './royalties/royalties.routes';
-import tdhRoutes from './tdh/api.tdh.routes';
 import cmsRoutes from './cms/cms.routes';
 import wavesRoutes from './waves/waves.routes';
 import xtdhRoutes from './xtdh/xtdh.routes';
@@ -70,11 +66,7 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(`/auth`, authRoutes);
   apiRouter.use(`/rememes`, rememesRoutes);
   apiRouter.use(`/nextgen`, nextgenRoutes);
-  apiRouter.use(`/gas`, gasRoutes);
-  apiRouter.use(`/royalties`, royaltiesRoutes);
-  apiRouter.use(`/tdh`, tdhRoutes);
   apiRouter.use(`/cms`, cmsRoutes);
-  apiRouter.use(`/aggregated-activity`, aggregatedActivityRoutes);
   apiRouter.use(`/bulk-rep`, bulkRepRoutes);
   apiRouter.use(`/chain`, chainRoutes);
   apiRouter.use(`/subscriptions`, subscriptionsRoutes);
