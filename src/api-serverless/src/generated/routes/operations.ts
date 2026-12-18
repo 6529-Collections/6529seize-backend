@@ -417,6 +417,7 @@ import { ApiSeizeSettings } from '@/api/generated/models/ApiSeizeSettings';
 import { ApiSetCompetitionVoteRequest } from '@/api/generated/models/ApiSetCompetitionVoteRequest';
 import { ApiSetDropReplyCollapseRequest } from '@/api/generated/models/ApiSetDropReplyCollapseRequest';
 import { ApiSetPinnedDropRequest } from '@/api/generated/models/ApiSetPinnedDropRequest';
+import { ApiSetProfileWaveRequest } from '@/api/generated/models/ApiSetProfileWaveRequest';
 import { ApiSignedRecordsAnchor } from '@/api/generated/models/ApiSignedRecordsAnchor';
 import { ApiSignedRecordsOwners } from '@/api/generated/models/ApiSignedRecordsOwners';
 import { ApiStartMultipartMediaUploadResponse } from '@/api/generated/models/ApiStartMultipartMediaUploadResponse';
@@ -6830,6 +6831,22 @@ export type GetProfileRepRatingsReceivedRequest = Request<
   Record<string, never>
 >;
 
+export interface ClearProfileWavePathParams {
+  "identity": string;
+}
+
+export type ClearProfileWaveQuery = Record<string, never>;
+
+export type ClearProfileWaveResponse = ApiIdentity;
+
+export type ClearProfileWaveRequest = Request<
+  ClearProfileWavePathParams,
+  ApiResponse<ClearProfileWaveResponse>,
+  never,
+  ClearProfileWaveQuery,
+  Record<string, never>
+>;
+
 export interface GetProfileWavePathParams {
   "identity": string;
 }
@@ -6843,6 +6860,22 @@ export type GetProfileWaveRequest = Request<
   ApiResponse<GetProfileWaveResponse>,
   never,
   GetProfileWaveQuery,
+  Record<string, never>
+>;
+
+export interface SetProfileWavePathParams {
+  "identity": string;
+}
+
+export type SetProfileWaveQuery = Record<string, never>;
+
+export type SetProfileWaveResponse = ApiIdentity;
+
+export type SetProfileWaveRequest = Request<
+  SetProfileWavePathParams,
+  ApiResponse<SetProfileWaveResponse>,
+  ApiSetProfileWaveRequest,
+  SetProfileWaveQuery,
   Record<string, never>
 >;
 
