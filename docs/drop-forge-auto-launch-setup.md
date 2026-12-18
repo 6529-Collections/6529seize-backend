@@ -289,18 +289,29 @@ index/database and its coverage checkpoint; the production indexer is not switch
 to a test chain by the launch settings. Without that evidence, test-chain post-mint
 work safely waits. Earlier signing/phase/recovery exercises remain separate.
 
-At **17:15 Europe/Athens**, one queued preview calculates the Research remainder
-and optional artist payment, showing whether automation/payment is Off or blocked
-by its existing limit. A normal preview is untagged. A mismatch/unavailable-evidence
-warning tags `@dropforgeops` once. Its stored result is never recalculated on retry;
-only failed wave delivery can be retried. A missed preview is not calculated once
-18:00 execution has started. The preview does not sign or approve a transaction.
+At **17:15 Europe/Athens**, the preview checks the Research remainder and optional
+artist payment, including Off settings and the payout limit. A successful preview
+posts once without tagging Ops. While waiting for finality or indexing, verification
+retries about once a minute until 18:00. Other verification failures, including a
+supply mismatch, tag `@dropforgeops` immediately. Once a result is stored, only
+failed wave delivery is retried. A missed preview goes in the audit history only.
+The preview never signs or approves a transaction.
 
-At **18:00**, execution obtains fresh evidence. Disagreement or incomplete coverage
-leaves work outstanding, records both counts/block/indexing progress in Launch,
-and posts the failed attempt. Retry delays are **1 minute, 5 minutes, then 15 minutes**
-within the existing action window. No value is chosen or averaged to break a tie.
-Artist accounting also verifies paid mints and redeemed subscriptions at the cutoff.
+At **18:00**, execution obtains fresh evidence. Launch records the available
+counts, comparison block and indexing progress. A mismatch posts a failure
+immediately and leaves the action outstanding. Supply failures retry after
+**1 minute, 5 minutes, then 15 minutes** within the action window. No value is
+chosen or averaged to break a tie. Artist accounting also verifies paid mints
+and redeemed subscriptions at the cutoff.
+
+For both preview and execution, the **five-minute** limit measures the difference
+between block timestamps. Ethereum finality can advance by several minutes
+between scans. Waiting for Ethereum to finalize a receipt is normal and does
+not start an indexing alert. If the indexer still needs to catch up, verification
+rechecks about once a minute. Ops gets one alert after **10 elapsed minutes**
+of indexing delay, or sooner if a scheduled submission is at risk. A successful
+check must cover the required block to clear that delay. Do not resend a
+transaction while its verification is pending.
 
 After a successful receipt, Research verifies exact mint events and the resulting
 total; Pay Artist verifies the native transfer recipient and value. Both wait for
@@ -414,10 +425,19 @@ Use Launch's Pause/recovery controls for operational intervention. Disabling fla
 does not cancel signed transactions, and disabling both automation and recovery also
 stops receipt reconciliation. Never release an uncertain nonce with a database reset.
 
-An unavailable RPC receipt block defers reconciliation to a later invocation while
-retaining the signed transaction and nonce reservation. A confirmed block-hash
-mismatch still requires reorg investigation; unavailable RPC data alone does not
-mean that the transaction disappeared or should be sent again with a fresh nonce.
+The worker stops submitting signed actions two minutes before their execution
+deadline. If the RPC provider acknowledged a broadcast, the worker continues
+checking for its receipt without rebroadcasting or paging Ops during those two
+minutes. An unresolved transaction with no acknowledgement at the cutoff or
+no receipt at the deadline requires review. The signer stays reserved.
+
+An unavailable RPC receipt block defers reconciliation to a later invocation.
+If a previously confirmed receipt disappears during settlement verification,
+Launch flags the transaction for review and retains its hash and reservation.
+Investigate any confirmed block-hash mismatch before continuing. Never resend
+with a fresh nonce based on unavailable RPC data alone. Before an inactive
+launch is marked complete, the worker rechecks every confirmed manual receipt,
+including partial deliveries.
 
 ## 8. Configure the Launch Automation panel
 
@@ -428,8 +448,12 @@ can view the settings and use Top Up ETH. The creator owner manages contract
 administrators on chain.
 
 Automatic launch Off keeps accepted plans, scheduled reports and transaction
-reconciliation active. Due actions report why they were skipped. Distribution
-administrators choose preparation in EMMA for each plan.
+reconciliation active. Skips caused by turning off launch or artist payment
+stay in the audit history, including when a manual transaction wakes the worker.
+Payout limit warnings remain visible. Ops receives a linked confirmation for
+each verified manual transfer. The separate launch completion notice can arrive
+later, once post-mint Research reconciliation finishes. Distribution administrators
+choose preparation in EMMA for each plan.
 
 Set a positive **Maximum ETH per payout** before turning on **Automatic artist
 payment**. Turn payments Off before clearing the limit. Cap changes apply to
