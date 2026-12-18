@@ -148,7 +148,10 @@ export function desiredAlarm(
     TreatMissingData: 'ignore',
     ActionsEnabled: true,
     AlarmActions: actions,
-    OKActions: actions,
+    // No OK action. A new alarm leaves INSUFFICIENT_DATA for OK at its first
+    // evaluation, which would send one email per alarm the job creates. The
+    // recovery still reaches Discord through the state-change event.
+    OKActions: [],
     Tags: [{ Key: 'ManagedBy', Value: latencySyncName(environment) }]
   };
 }
@@ -481,6 +484,11 @@ export interface SyncSummary {
   foreign: number;
   /** Changes left for the next run because this one reached its limit. */
   deferred: number;
+  /**
+   * Alarms CloudWatch refused in this run, by error name. One refused alarm
+   * does not keep the routes after it from getting theirs.
+   */
+  failed: Record<string, number>;
   /** Only on a dry run: what a real run would do. */
   plan?: {
     put: Omit<PlannedAlarm, 'input'>[];
@@ -525,6 +533,32 @@ async function inactiveAlarms(input: {
  * any window of the last RETIRE_AFTER_DAYS days; `dryRun` changes nothing and
  * returns the plan.
  */
+/** The name only: an SDK message can hold an account id or an ARN. */
+const errorName = (error: unknown): string =>
+  error instanceof Error ? error.name : 'Error';
+
+/**
+ * Writes the planned alarms, paced under the PutMetricAlarm rate limit. An
+ * alarm CloudWatch refuses is counted and the rest are still written.
+ */
+async function writeAlarms(
+  api: LatencyAlarmApi,
+  planned: readonly PlannedAlarm[],
+  summary: SyncSummary,
+  sleep: (milliseconds: number) => Promise<void>
+): Promise<void> {
+  for (const [index, { action, input }] of planned.entries()) {
+    if (index > 0) await sleep(PUT_INTERVAL_MS);
+    try {
+      await api.putAlarm(input);
+      summary[action === 'create' ? 'created' : 'updated'] += 1;
+    } catch (error) {
+      const name = errorName(error);
+      summary.failed[name] = (summary.failed[name] ?? 0) + 1;
+    }
+  }
+}
+
 export async function syncLatencyAlarms(input: {
   environment: Environment;
   policy: LatencyPolicy;
@@ -593,7 +627,8 @@ export async function syncLatencyAlarms(input: {
     removed: 0,
     current: plan.current,
     foreign: plan.foreign,
-    deferred: 0
+    deferred: 0,
+    failed: {}
   };
   if (input.dryRun) {
     summary.plan = {
@@ -612,12 +647,7 @@ export async function syncLatencyAlarms(input: {
     summary.removed = plan.remove.length;
   }
   const limit = input.maxPuts ?? MAX_PUTS_PER_RUN;
-  for (const [index, planned] of plan.put.slice(0, limit).entries()) {
-    if (index > 0) await sleep(PUT_INTERVAL_MS);
-    await api.putAlarm(planned.input);
-    if (planned.action === 'create') summary.created += 1;
-    else summary.updated += 1;
-  }
+  await writeAlarms(api, plan.put.slice(0, limit), summary, sleep);
   summary.deferred = Math.max(0, plan.put.length - limit);
   return summary;
 }

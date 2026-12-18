@@ -116,8 +116,10 @@ test('an alarm names its route and states the threshold, the gate and where to c
   assert.equal(alarm.EvaluationPeriods, 1);
   assert.equal(alarm.DatapointsToAlarm, 1);
   assert.equal(alarm.TreatMissingData, 'ignore');
+  // Email on ALARM only: a new alarm's first OK would otherwise send one
+  // email per alarm the job creates.
   assert.deepEqual(alarm.AlarmActions, [TOPIC]);
-  assert.deepEqual(alarm.OKActions, [TOPIC]);
+  assert.deepEqual(alarm.OKActions, []);
   assert.equal(alarmRoute(stored(alarm)), DROPS);
 });
 
@@ -199,7 +201,7 @@ test('an alarm is rewritten when its threshold, description or actions differ', 
     { Threshold: 999 },
     { AlarmDescription: 'older definition' },
     { AlarmActions: [] },
-    { OKActions: [`${TOPIC}-other`] }
+    { OKActions: [TOPIC] }
   ])
     assert.equal(upToDate({ ...stored(desired), ...change }, desired), false);
 });
@@ -337,7 +339,8 @@ test('a run reads the last window to the minute and gives every busy route its a
     removed: 0,
     current: 0,
     foreign: 0,
-    deferred: 0
+    deferred: 0,
+    failed: {}
   });
   assert.deepEqual(
     api.puts.map((alarm) => [alarm.AlarmName, alarm.Threshold]),
@@ -395,6 +398,37 @@ test('a run that reaches its limit leaves the rest for the next one', async () =
   assert.equal(second.created, 1);
   assert.equal(second.deferred, 0);
   assert.equal(second.current, 2);
+});
+
+test('an alarm CloudWatch refuses does not keep the routes after it from getting theirs', async () => {
+  const routes = ['GET /api/a', 'GET /api/b', 'GET /api/c'];
+  const api = fakeApi({
+    routes,
+    window: Object.fromEntries(routes.map((route) => [route, [500]]))
+  });
+  const put = api.putAlarm;
+  let refuse = true;
+  api.putAlarm = async (alarm) => {
+    if (refuse && alarmRoute(stored(alarm)) === 'GET /api/b')
+      throw Object.assign(new Error('PRIVATE account 123456789012'), {
+        name: 'ValidationError'
+      });
+    await put(alarm);
+  };
+  const first = await run(api);
+  assert.equal(first.created, 2);
+  assert.deepEqual(first.failed, { ValidationError: 1 });
+  assert.equal(JSON.stringify(first).includes('PRIVATE'), false);
+  assert.deepEqual(
+    [...api.alarms.keys()].map((name) => name.split('-api-latency/')[1]),
+    ['GET /api/a', 'GET /api/c']
+  );
+  // The next run tries the refused alarm again.
+  refuse = false;
+  const second = await run(api);
+  assert.equal(second.created, 1);
+  assert.equal(second.current, 2);
+  assert.deepEqual(second.failed, {});
 });
 
 test('retirement removes quiet alarms, whatever their state, and keeps busy or unread ones', async () => {

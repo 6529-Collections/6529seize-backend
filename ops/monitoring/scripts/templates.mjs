@@ -694,7 +694,10 @@ function monitoringTemplate(environment) {
     SOURCE_ACCOUNTS: ref('SourceAccountId'),
     SOURCE_REGION: ref('SourceRegion'),
     ALLOWED_SERVICES: functions.join(','),
-    EVENTS_PER_SERVICE_MINUTE: '120'
+    EVENTS_PER_SERVICE_MINUTE: '120',
+    // Latency policy warnings the normal lane posts in one minute; the
+    // rest of a burst is archived (see collectLatencyAlarm).
+    LATENCY_ALERTS_PER_MINUTE: '10'
   };
   for (const lane of ['Normal', 'Critical']) {
     processingLane(r, lane, common, collectorEnv, {

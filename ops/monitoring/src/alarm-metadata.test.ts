@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cloudWatchAlarmMetadata } from './alarm-metadata.js';
-import { parseAlert, renderAlert } from './contract.js';
+import { normalLaneAlert, parseAlert, renderAlert } from './contract.js';
 import { fixture } from './contract.test.js';
 
 const detail = {
@@ -180,7 +180,7 @@ test('an API latency alarm names its endpoint, statistic, threshold and evaluate
       ...fixture,
       service: 'api',
       severity: 'warning',
-      code: 'PLATFORM_ALARM',
+      code: 'API_LATENCY_ALARM',
       alarm
     })
   );
@@ -203,7 +203,7 @@ test('an API latency alarm names its endpoint, statistic, threshold and evaluate
       ...fixture,
       service: 'api',
       severity: 'recovery',
-      code: 'PLATFORM_RECOVERY',
+      code: 'API_LATENCY_RECOVERY',
       alarm: cloudWatchAlarmMetadata(
         latencyDetail(ROUTE, { recentDatapoints: [812.2], threshold: 1000 })
       )
@@ -214,6 +214,67 @@ test('an API latency alarm names its endpoint, statistic, threshold and evaluate
     `${ROUTE}: p95 latency over a 1-hour window is 812 ms, back under its 1,000 ms alarm threshold.`
   );
   assert.equal(JSON.stringify([raised, recovered]).includes('PRIVATE'), false);
+  // A catalog alarm on the same metric reads the same way under its own code.
+  assert.equal(
+    description(
+      parseAlert({
+        ...fixture,
+        severity: 'critical',
+        code: 'PLATFORM_ALARM',
+        alarm
+      })
+    ).description,
+    raised.description
+  );
+});
+
+test('a latency policy alert carries its own severity and names no endpoint it could not read', () => {
+  const base = { ...fixture, service: 'api' };
+  for (const [code, severity] of [
+    ['API_LATENCY_ALARM', 'warning'],
+    ['API_LATENCY_RECOVERY', 'recovery']
+  ] as const) {
+    assert.equal(parseAlert({ ...base, code, severity }).severity, severity);
+    for (const other of ['error', 'critical', 'warning', 'recovery'])
+      if (other !== severity)
+        assert.throws(
+          () => parseAlert({ ...base, code, severity: other }),
+          /INVALID_ALERT/,
+          `${code} as ${other}`
+        );
+  }
+  assert.equal(
+    description(
+      parseAlert({ ...base, code: 'API_LATENCY_ALARM', severity: 'warning' })
+    ).description,
+    'An API endpoint is at or over its latency threshold.'
+  );
+  assert.equal(
+    description(
+      parseAlert({
+        ...base,
+        code: 'API_LATENCY_RECOVERY',
+        severity: 'recovery'
+      })
+    ).description,
+    'An API endpoint is back under its latency threshold.'
+  );
+});
+
+test('application errors and latency policy alerts take the normal lane, every other alert the protected one', () => {
+  const lane = (code: string, severity: string) =>
+    normalLaneAlert(parseAlert({ ...fixture, code, severity }));
+  assert.equal(lane('API_LATENCY_ALARM', 'warning'), true);
+  assert.equal(lane('API_LATENCY_RECOVERY', 'recovery'), true);
+  assert.equal(lane('SENTRY_ERROR', 'error'), true);
+  for (const [code, severity] of [
+    ['PLATFORM_ALARM', 'critical'],
+    ['PLATFORM_ALARM', 'warning'],
+    ['PLATFORM_RECOVERY', 'recovery'],
+    ['UPTIME_FAILURE', 'critical'],
+    ['UPTIME_RECOVERY', 'recovery']
+  ] as const)
+    assert.equal(lane(code, severity), false, `${code} ${severity}`);
 });
 
 test('a catalog alarm that watches the percentile directly keeps its name and gains the endpoint', () => {

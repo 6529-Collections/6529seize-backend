@@ -189,7 +189,10 @@ See `ops/monitoring/README.md`, "Routes that wait by design".
   older state changes are gone. An endpoint alarm's ALARM and the OK after it
   also go to the alarm email topic and, through the monitoring account, to
   Discord as `PLATFORM_ALARM` and `PLATFORM_RECOVERY`, with the route, the
-  threshold and the evaluated value. Latency policy alarms post as warnings.
+  threshold and the evaluated value. Latency policy alarms post as
+  `API_LATENCY_ALARM` (warning) and `API_LATENCY_RECOVERY`, at most 10 a
+  minute, and send no email for OK. CloudWatch's alarm history is complete;
+  Discord is not when many endpoints change state together.
 
 ## Dashboard and saved queries
 

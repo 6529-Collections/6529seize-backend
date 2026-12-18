@@ -707,20 +707,36 @@ Add `"retire":true` to include the daily removal.
 
 #### What an alert says
 
-ALARM and the OK after it go to the source alarm email topic when the stack
-has `ExistingAlarmTopicArn`; the email from CloudWatch carries the alarm's
-name, description and reason. The same state changes reach Discord as
-`PLATFORM_ALARM` (warning) and `PLATFORM_RECOVERY` for service `api`:
+ALARM goes to the source alarm email topic when the stack has
+`ExistingAlarmTopicArn`; the email from CloudWatch carries the alarm's name,
+description and reason. There is no email for OK: a new alarm's first state
+is OK, so the job would send one for every alarm it creates. ALARM and the OK
+after it reach Discord as `API_LATENCY_ALARM` (warning) and
+`API_LATENCY_RECOVERY` for service `api`:
 
 > POST /api/drops: p95 latency over a 1-hour window is 2,483 ms, at or over
 > its 2,000 ms alarm threshold.
 
 The post's fields repeat the endpoint, the statistic, the period, the
-threshold and the evaluated value. These alarms use the normal lane, not the
-protected one, so many endpoints slowing down together queue behind the
-normal lane's pacing and cannot delay a failure alert. Catalog alarms on
-`6529/Api` `Latency` carry the same endpoint and value and stay on the
-protected lane.
+threshold and the evaluated value.
+
+These alarms use the normal lane, not the protected one. The normal lane's
+rule takes every alarm under the name prefix, its collector refuses any
+other alarm, and its dispatcher posts these two codes beside application
+errors; the protected lane refuses them. Each alert is its own post, paced
+like every post of the normal lane (one every two seconds).
+
+The normal collector admits at most `LATENCY_ALERTS_PER_MINUTE` (10) of them
+a minute. When more endpoints change state together, as in a slowdown of the
+whole API, the rest are archived with reason `SOURCE_ADMISSION_BUDGET` and
+counted in `AdmissionOverflow`, like application events over their budget.
+They do not post, so Discord can miss an endpoint or the recovery of one;
+CloudWatch still emails every ALARM and keeps every state. The bound exists
+because a queued post is given up after 40 receives, which a longer burst of
+single posts would exhaust.
+
+Catalog alarms on `6529/Api` `Latency` carry the same endpoint and value and
+stay on the protected lane as `PLATFORM_ALARM`.
 
 #### Limits and cost
 
@@ -735,6 +751,11 @@ protected lane.
 - The request count comes from the metric's sample count, which can run
   slightly high (see above).
 - `Latency` is the time inside the API. A caller sees more.
+- An alarm removed while in ALARM (its route had no busy hour for 14 days, or
+  was excluded) sends no recovery, so its last Discord post stays a warning.
+- An alarm CloudWatch refuses is counted under `failed` in the job's
+  `6529.ops.api-latency-sync.v1` record, the other routes still get theirs,
+  and the run fails, which raises the job's Errors alarm.
 - Each alarm is a metric math alarm on two metrics, billed as two standard
   alarm metrics a month. The job's metric reads are billed per metric
   requested: one per route with recent data on every run.

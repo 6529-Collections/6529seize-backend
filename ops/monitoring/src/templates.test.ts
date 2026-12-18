@@ -1001,6 +1001,12 @@ test('latency policy alarms reach the normal collector and every other alarm the
       r.CriticalCollector.Properties.Environment.Variables.LANE,
       'critical'
     );
+    // The normal collector posts a bounded number of these warnings a minute.
+    assert.equal(
+      r.NormalCollector.Properties.Environment.Variables
+        .LATENCY_ALERTS_PER_MINUTE,
+      '10'
+    );
     const sends = (id: string) =>
       r[id].Properties.Policies[0].Statement.filter(
         (entry: { Action: string[] }) => entry.Action.includes('sqs:SendMessage')

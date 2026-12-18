@@ -1043,7 +1043,8 @@ against the default threshold (2,000 ms) or the route's bucket in
 own name prefix only. The alarms' state changes take the existing alarm
 forwarding rule to the monitoring account, where the normal lane's rule
 delivers them to the normal collector and queue as warnings that name the
-endpoint, the threshold and the measured value. The API itself is unchanged. See
+endpoint, the threshold and the measured value, at most ten a minute. The API
+itself is unchanged. See
 [the latency policy](../ops/monitoring/README.md#latency-policy-for-every-endpoint).
 
 ### API request budgets

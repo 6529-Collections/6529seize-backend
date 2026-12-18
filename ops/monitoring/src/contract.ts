@@ -10,6 +10,8 @@ export type Code =
   | 'LAMBDA_FAILURE'
   | 'PLATFORM_ALARM'
   | 'PLATFORM_RECOVERY'
+  | 'API_LATENCY_ALARM'
+  | 'API_LATENCY_RECOVERY'
   | 'SENTRY_ERROR'
   | 'UPTIME_FAILURE'
   | 'UPTIME_RECOVERY'
@@ -161,11 +163,43 @@ const CODES = new Set<Code>([
   'LAMBDA_FAILURE',
   'PLATFORM_ALARM',
   'PLATFORM_RECOVERY',
+  'API_LATENCY_ALARM',
+  'API_LATENCY_RECOVERY',
   'SENTRY_ERROR',
   'UPTIME_FAILURE',
   'UPTIME_RECOVERY',
   'LOOP_HEALTH',
   'LOOP_RECOVERY'
+]);
+/**
+ * The severity each code of the API latency policy carries: a warning about
+ * one slow endpoint and the recovery after it.
+ */
+const LATENCY_POLICY_SEVERITY: Partial<Record<Code, Severity>> = {
+  API_LATENCY_ALARM: 'warning',
+  API_LATENCY_RECOVERY: 'recovery'
+};
+/** An alert of the API latency policy, by its code. */
+export const isLatencyPolicyAlert = (alert: Pick<Alert, 'code'>): boolean =>
+  LATENCY_POLICY_SEVERITY[alert.code] !== undefined;
+/**
+ * The lane an alert belongs to. Application errors and the latency policy's
+ * warnings take the normal lane, which paces and bounds them; every other
+ * alert takes the protected lane.
+ */
+export const normalLaneAlert = (
+  alert: Pick<Alert, 'code' | 'severity'>
+): boolean => alert.severity === 'error' || isLatencyPolicyAlert(alert);
+/** Codes of alerts raised from a CloudWatch alarm; they carry its metadata. */
+const ALARM_CODES = new Set<Code>([
+  'PLATFORM_ALARM',
+  'PLATFORM_RECOVERY',
+  'API_LATENCY_ALARM',
+  'API_LATENCY_RECOVERY'
+]);
+const RECOVERY_CODES = new Set<Code>([
+  'PLATFORM_RECOVERY',
+  'API_LATENCY_RECOVERY'
 ]);
 export const hash = (value: string): string =>
   createHash('sha256').update(value).digest('hex');
@@ -238,6 +272,7 @@ export function parseAlert(input: unknown): Alert {
       String(v.severity)
     ) ||
     !CODES.has(v.code as Code) ||
+    (LATENCY_POLICY_SEVERITY[v.code as Code] ?? v.severity) !== v.severity ||
     typeof v.occurredAt !== 'string' ||
     !Number.isFinite(Date.parse(v.occurredAt))
   )
@@ -261,7 +296,7 @@ export function parseAlert(input: unknown): Alert {
   if (release) alert.release = release;
   if (['APPLICATION_ERROR', 'LAMBDA_FAILURE'].includes(alert.code))
     alert.diagnostic = parseDiagnostic(v.diagnostic);
-  if (['PLATFORM_ALARM', 'PLATFORM_RECOVERY'].includes(alert.code)) {
+  if (ALARM_CODES.has(alert.code)) {
     const alarm = parseAlarmMetadata(v.alarm);
     if (alarm) alert.alarm = alarm;
   }
@@ -295,6 +330,8 @@ const DESCRIPTIONS: Record<Code, string> = {
   LAMBDA_FAILURE: 'Lambda invocation failed; recovery status is unknown.',
   PLATFORM_ALARM: 'An infrastructure alarm entered ALARM state.',
   PLATFORM_RECOVERY: 'An infrastructure alarm recovered.',
+  API_LATENCY_ALARM: 'An API endpoint is at or over its latency threshold.',
+  API_LATENCY_RECOVERY: 'An API endpoint is back under its latency threshold.',
   SENTRY_ERROR: 'Sentry reported an application error.',
   UPTIME_FAILURE: 'An independent endpoint check failed.',
   UPTIME_RECOVERY: 'An independent endpoint check recovered.',
@@ -436,7 +473,7 @@ function apiLatencyAlarmDescription(alert: Alert): string | undefined {
     alarm?.namespace !== '6529/Api' ||
     alarm.metric !== 'Latency' ||
     !alarm.endpoint ||
-    !['PLATFORM_ALARM', 'PLATFORM_RECOVERY'].includes(alert.code)
+    !ALARM_CODES.has(alert.code)
   )
     return undefined;
   const statistic = alarm.statistic ? `${alarm.statistic} ` : '';
@@ -447,8 +484,7 @@ function apiLatencyAlarmDescription(alert: Alert): string | undefined {
     alarm.value === undefined ? '' : ` ${milliseconds(alarm.value)},`;
   const threshold =
     alarm.threshold === undefined ? '' : `${milliseconds(alarm.threshold)} `;
-  const verdict =
-    alert.code === 'PLATFORM_RECOVERY' ? 'back under' : 'at or over';
+  const verdict = RECOVERY_CODES.has(alert.code) ? 'back under' : 'at or over';
   return `${alarm.endpoint}: ${statistic}latency${window} is${value} ${verdict} its ${threshold}alarm threshold.`;
 }
 interface AlertField {
