@@ -19,6 +19,7 @@ const mockAttachmentsDb = {
 };
 
 jest.mock('../auth/auth', () => ({
+  ...jest.requireActual('../auth/auth'),
   needsAuthenticatedUser:
     () => (_req: unknown, _res: unknown, next: () => void) =>
       next(),
@@ -44,7 +45,8 @@ import express from 'express';
 import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
-import attachmentsRoutes from './attachments.routes';
+// The attachment uploads are generated routes since wave 4.
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 
 describe('attachment uploads and the upload budget', () => {
   let server: Server;
@@ -53,7 +55,7 @@ describe('attachment uploads and the upload budget', () => {
   beforeAll(async () => {
     const app = express();
     app.use(express.json());
-    app.use('/attachments', attachmentsRoutes);
+    app.use(generatedOpenApiRoutes);
     app.use(customErrorMiddleware());
     server = await new Promise<Server>((resolve) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
