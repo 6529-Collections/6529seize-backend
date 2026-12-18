@@ -65,10 +65,10 @@ const APP_SOURCE = 'src/api-serverless/src/app.ts';
 const API_ROUTES_SOURCE = 'src/api-serverless/src/api-routes.ts';
 const GENERATED_ROUTE_SOURCE =
   'src/api-serverless/src/generated/routes/openapi-generated.routes.ts';
-// Keeps only GET /waves/:id and its logs, far from their baseline lines since
-// the wave writes moved to generated routes; matched by mounted path instead.
+// Has no routes left: the wave writes, GET /waves/:id and its logs moved to
+// generated routes.
 const WAVES_ROUTE_SOURCE = 'src/api-serverless/src/waves/waves.routes.ts';
-// Keeps seven subscription reads far from their baseline lines since the other
+// Keeps the admin allowlists read far from its baseline line since the other
 // subscription reads moved to generated routes; matched by mounted path instead.
 const SUBSCRIPTIONS_ROUTE_SOURCE =
   'src/api-serverless/src/subscriptions/api.subscriptions.routes.ts';
@@ -305,6 +305,8 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/nextgen/proofs/:merkle_root/:address', GENERATED_ROUTE_SOURCE],
   // Wave 4 quiet reads Q4.
   ['/api/waves/:id/logs', GENERATED_ROUTE_SOURCE],
+  // Wave 4 quiet reads Q3.
+  ['/api/waves/:id', GENERATED_ROUTE_SOURCE],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
@@ -337,6 +339,30 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ],
   [
     '/api/subscriptions/consolidation/final/:consolidation_key/:contract/:token_id',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/details/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/top-up/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/upcoming-memes/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/logs/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/redeemed/:consolidation_key',
+    GENERATED_ROUTE_SOURCE
+  ],
+  [
+    '/api/subscriptions/consolidation/:consolidation_key/airdrop-address',
     GENERATED_ROUTE_SOURCE
   ]
 ]);
