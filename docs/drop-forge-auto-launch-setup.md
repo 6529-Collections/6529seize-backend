@@ -329,8 +329,10 @@ worker before the API so it observes manual reservations. Before releasing the
 web UI, verify the API supports manual batch reservations, `RECOVER_AIRDROP`,
 `ABANDON_AIRDROP` and the authenticated recipient lookup
 `GET /drop-forge/launches/{contract}/{claim_id}/network-museum-airdrop`.
-An older API returns 404 for the lookup and prevents Phase 0 from loading
-the saved recipient. Update `memesDistributionHandler` and
+Verify the route with an authenticated Launch admin. A missing or invalid
+allocation returns 400, including for an unknown claim ID. A 404 on the
+correct URL means the route is unavailable, as on an older API. Update
+`memesDistributionHandler` and
 `transactionsProcessingLoop` before the claim writer. Release
 `claimsBuilder` last, before preparation of Meme 595. The writer needs mainnet
 ENS access for `thememes.networkmuseum.6529.eth`. If the name has no valid

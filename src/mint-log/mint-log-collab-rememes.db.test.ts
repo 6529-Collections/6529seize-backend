@@ -1,3 +1,14 @@
+// The generated router builds its auth middleware on import; the endpoints
+// this test reads are public, so authentication passes through.
+jest.mock('@/api/auth/auth', () => {
+  const pass = () => (_req: unknown, _res: unknown, next: () => void) => next();
+  return {
+    ...jest.requireActual('@/api/auth/auth'),
+    needsAuthenticatedUser: pass,
+    maybeAuthenticatedUser: pass
+  };
+});
+
 import 'reflect-metadata';
 import { AuthenticationContext } from '@/auth-context';
 import { legacyCompetitionId } from '@/competitions/competition-id';
@@ -21,8 +32,10 @@ import { RememeSource } from '@/entities/IRememe';
 import { WaveType } from '@/entities/IWave';
 import { env } from '@/env';
 import { rememeAddSpec } from '@/api/rememes/rememe-add-log';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import rememesRoutes from '@/api/rememes/rememes.routes';
-import royaltiesRoutes from '@/api/royalties/royalties.routes';
+import type { GetRoyaltiesUploadsRequest } from '@/api/generated/routes/operations';
+import { handleGetRoyaltiesUploads } from '@/api/royalties/royalties.handlers';
 import { getMemeCollaborationState } from '@/api/meme-collaborations/meme-collaborations.handlers';
 import { fetchRememesUploads } from '@/db-api';
 import { Router } from 'express';
@@ -209,6 +222,22 @@ const rememesUploads = Router().get('/rememes_uploads', async (_req, res) => {
   });
   res.json(result);
 });
+
+/**
+ * GET /royalties/uploads, which the generated router serves, through its
+ * handler: this test compares the data before and after a rebuild. Validation
+ * and the response cache run in royalties-handlers.test.ts.
+ */
+const royaltiesUploads = Router().get(
+  '/royalties/uploads',
+  async (req, res) => {
+    res.json(
+      await handleGetRoyaltiesUploads(
+        req as unknown as GetRoyaltiesUploadsRequest
+      )
+    );
+  }
+);
 
 const MATCH = {
   undeclared: [],
@@ -570,8 +599,9 @@ describeWithSeed(
         apiAnswers(
           [
             ['/rememes', rememesRoutes],
-            ['/royalties', royaltiesRoutes],
-            ['', rememesUploads]
+            ['', rememesUploads],
+            ['', royaltiesUploads],
+            ['', generatedOpenApiRoutes]
           ],
           [
             // Without a sort the list comes in random order.

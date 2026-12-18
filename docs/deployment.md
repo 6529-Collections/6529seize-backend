@@ -68,6 +68,11 @@ actual deployment.
   or release completion. Unrelated PR E2E (for example, Museum tests for a change
   outside Museum) must not delay a release; keep relevant CI checks and report
   the separate E2E status accurately.
+- A request that times out writes no API request record. After a deploy or
+  a schema change, also watch the `seizeAPI` Errors metric and the API
+  Gateway log for "Execution failed due to a timeout error" (queries:
+  `ops/skills/api-endpoint-monitoring/references/recipes.md`, "Lambda
+  invocations, cold starts and timeouts").
 - Coordinate potentially conflicting deployments through GitHub run visibility;
   existing concurrency is repository-scoped. Do not cancel another developer's
   run. Wait for that work to finish when the environment would conflict.
@@ -311,6 +316,75 @@ ALTER TABLE identity_chain_rating_events
 Verify the index is absent. To restore it, rerun the scoped migration
 from the version containing it. Running that scope or a full schema sync
 with this version will also re-enable a hidden index.
+
+### DDL on a table the readers scan
+
+Before a DDL on a table that readers scan heavily, even an online
+`ADD INDEX`:
+
+- Run it at the table's quietest hour.
+- If the new code works without the new index, deploy it before the DDL,
+  so that it leaves the scan soon after the build.
+- Otherwise, accept a slow window and say so in the PR.
+
+After the DDL commits, every Aurora reader reads the table from storage
+again for a few minutes. Statements that scan many of its rows are much
+slower until the readers' caches refill. Creating the index invisible and
+showing it later, or running `ANALYZE TABLE`, does not help: the slowdown
+comes from cold pages, not from the plan, and changing index visibility is
+itself a DDL. On 17 December 2026 an 11-second index build on
+`competition_outbox` left all five readers cold for about 2.5 minutes, and
+six API requests passed the 30-second Lambda timeout.
+
+### Competition entry origin lookup
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=competition-outbox-created-entry-index`, in staging and
+then in production. The scope syncs only `competition_outbox`. Sync adds
+the VIRTUAL generated column `created_entry_id`, a metadata-only
+`ALGORITHM=INSTANT` change that waits at most three seconds for its
+metadata lock. The sync may run only that column add and its
+`typeorm_metadata` row. If its plan holds any other statement, for example
+TypeORM dropping an index someone added by hand, the scope applies nothing
+and fails; `[SCHEMA_SYNC_FAILED]` lists the plan. The scope then builds
+`idx_competition_outbox_created_entry (created_entry_id, competition_id)`
+with `ALGORITHM=INPLACE, LOCK=NONE` and a two-second metadata lock wait.
+Writes continue while it builds. The build reads every outbox row once.
+The scope reports one change for creation or visibility restoration and
+zero on repeat. A later `full` run also ensures both. If the build stops
+with error 1406 (data too long), a stored `COMPETITION_ENTRY_CREATED`
+event names an entry id longer than 36 characters. No index is created,
+and the API keeps the JSON-only check.
+
+The API needs no order. Until the index exists and is visible, it keeps the
+JSON-only form of the entry-origin check. A running API looks again at most
+once a minute and switches to the index on its own. Check it on the writer:
+
+```sql
+SHOW INDEX FROM competition_outbox
+WHERE Key_name = 'idx_competition_outbox_created_entry';
+```
+
+Expect two visible, ascending, non-unique BTREE entries in the column
+order above, with no prefix lengths.
+
+#### Rollback
+
+Keep the column and index during an API rollback; older code ignores
+both. To take the index out of plans, hide it in a dedicated writer
+session. The API then falls back to scanning the competition's outbox, as
+before. Hiding the index is a DDL too: expect the slow window described in
+"DDL on a table the readers scan", and do it at a quiet hour if you can.
+
+```sql
+SET SESSION lock_wait_timeout = 2;
+ALTER TABLE competition_outbox
+  ALTER INDEX idx_competition_outbox_created_entry INVISIBLE,
+  ALGORITHM=INPLACE, LOCK=NONE;
+```
+
+Roll back the API before dropping the column. A process that has seen the
+index keeps using `created_entry_id` until it is replaced.
 
 ### Member list last activity
 

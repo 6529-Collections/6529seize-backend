@@ -357,6 +357,7 @@ export * from '../models/ApiCreateCompetitionEntryRequest';
 export * from '../models/ApiCreateCompetitionRequest';
 export * from '../models/ApiCreateConnectionShareRequest';
 export * from '../models/ApiCreateConnectionShareResponse';
+export * from '../models/ApiCreateDropConflict';
 export * from '../models/ApiCreateDropMedia';
 export * from '../models/ApiCreateDropPart';
 export * from '../models/ApiCreateDropPollRequest';
@@ -764,6 +765,8 @@ export * from '../models/ApiNextgenTdhPage';
 export * from '../models/ApiNextgenToken';
 export * from '../models/ApiNextgenTokenData';
 export * from '../models/ApiNextgenTokenGenerator';
+export * from '../models/ApiNextgenTokenTdh';
+export * from '../models/ApiNextgenTokenTdhRank';
 export * from '../models/ApiNextgenTokenTrait';
 export * from '../models/ApiNextgenTraitSet';
 export * from '../models/ApiNextgenTraitSetOwner';
@@ -1049,6 +1052,7 @@ export * from '../models/ApiWaveGroupRole';
 export * from '../models/ApiWaveGroupValidationRequest';
 export * from '../models/ApiWaveGroupValidationResponse';
 export * from '../models/ApiWaveLog';
+export * from '../models/ApiWaveLogsUnavailable';
 export * from '../models/ApiWaveMentionSearchResult';
 export * from '../models/ApiWaveMetadata';
 export * from '../models/ApiWaveMetadataType';
@@ -1541,6 +1545,7 @@ import { ApiCreateCompetitionEntryRequest } from '../models/ApiCreateCompetition
 import { ApiCreateCompetitionRequest } from '../models/ApiCreateCompetitionRequest';
 import { ApiCreateConnectionShareRequest , ApiCreateConnectionShareRequestTargetClientTypeEnum   , ApiCreateConnectionShareRequestClientTypeEnum     } from '../models/ApiCreateConnectionShareRequest';
 import { ApiCreateConnectionShareResponse    , ApiCreateConnectionShareResponseTargetClientTypeEnum    } from '../models/ApiCreateConnectionShareResponse';
+import { ApiCreateDropConflict } from '../models/ApiCreateDropConflict';
 import { ApiCreateDropMedia } from '../models/ApiCreateDropMedia';
 import { ApiCreateDropPart } from '../models/ApiCreateDropPart';
 import { ApiCreateDropPollRequest } from '../models/ApiCreateDropPollRequest';
@@ -1948,6 +1953,8 @@ import { ApiNextgenTdhPage   , ApiNextgenTdhPageNextEnum   } from '../models/Api
 import { ApiNextgenToken } from '../models/ApiNextgenToken';
 import { ApiNextgenTokenData } from '../models/ApiNextgenTokenData';
 import { ApiNextgenTokenGenerator } from '../models/ApiNextgenTokenGenerator';
+import { ApiNextgenTokenTdh } from '../models/ApiNextgenTokenTdh';
+import { ApiNextgenTokenTdhRank } from '../models/ApiNextgenTokenTdhRank';
 import { ApiNextgenTokenTrait } from '../models/ApiNextgenTokenTrait';
 import { ApiNextgenTraitSet } from '../models/ApiNextgenTraitSet';
 import { ApiNextgenTraitSetOwner } from '../models/ApiNextgenTraitSetOwner';
@@ -2233,6 +2240,7 @@ import { ApiWaveGroupRole } from '../models/ApiWaveGroupRole';
 import { ApiWaveGroupValidationRequest } from '../models/ApiWaveGroupValidationRequest';
 import { ApiWaveGroupValidationResponse } from '../models/ApiWaveGroupValidationResponse';
 import { ApiWaveLog } from '../models/ApiWaveLog';
+import { ApiWaveLogsUnavailable , ApiWaveLogsUnavailableCodeEnum    } from '../models/ApiWaveLogsUnavailable';
 import { ApiWaveMentionSearchResult } from '../models/ApiWaveMentionSearchResult';
 import { ApiWaveMetadata } from '../models/ApiWaveMetadata';
 import { ApiWaveMetadataType } from '../models/ApiWaveMetadataType';
@@ -2720,6 +2728,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWaveCreditScope",
     "ApiWaveCreditType",
     "ApiWaveGroupRole",
+    "ApiWaveLogsUnavailableCodeEnum",
     "ApiWaveMetadataType",
     "ApiWaveOutcomeCredit",
     "ApiWaveOutcomeSubType",
@@ -3081,6 +3090,7 @@ let typeMap: {[index: string]: any} = {
     "ApiCreateCompetitionRequest": ApiCreateCompetitionRequest,
     "ApiCreateConnectionShareRequest": ApiCreateConnectionShareRequest,
     "ApiCreateConnectionShareResponse": ApiCreateConnectionShareResponse,
+    "ApiCreateDropConflict": ApiCreateDropConflict,
     "ApiCreateDropMedia": ApiCreateDropMedia,
     "ApiCreateDropPart": ApiCreateDropPart,
     "ApiCreateDropPollRequest": ApiCreateDropPollRequest,
@@ -3463,6 +3473,8 @@ let typeMap: {[index: string]: any} = {
     "ApiNextgenToken": ApiNextgenToken,
     "ApiNextgenTokenData": ApiNextgenTokenData,
     "ApiNextgenTokenGenerator": ApiNextgenTokenGenerator,
+    "ApiNextgenTokenTdh": ApiNextgenTokenTdh,
+    "ApiNextgenTokenTdhRank": ApiNextgenTokenTdhRank,
     "ApiNextgenTokenTrait": ApiNextgenTokenTrait,
     "ApiNextgenTraitSet": ApiNextgenTraitSet,
     "ApiNextgenTraitSetOwner": ApiNextgenTraitSetOwner,
@@ -3725,6 +3737,7 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveGroupValidationRequest": ApiWaveGroupValidationRequest,
     "ApiWaveGroupValidationResponse": ApiWaveGroupValidationResponse,
     "ApiWaveLog": ApiWaveLog,
+    "ApiWaveLogsUnavailable": ApiWaveLogsUnavailable,
     "ApiWaveMentionSearchResult": ApiWaveMentionSearchResult,
     "ApiWaveMetadata": ApiWaveMetadata,
     "ApiWaveMetrics": ApiWaveMetrics,

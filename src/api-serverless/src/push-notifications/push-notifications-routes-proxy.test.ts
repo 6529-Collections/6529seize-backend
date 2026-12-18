@@ -49,6 +49,10 @@ import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { pushNotificationSettingsDb } from './push-notification-settings.db';
 import { deleteDevice, getDevicesForProfile } from './push-notifications.db';
 import { registerInstallationDevice } from './push-installation.db';
+import {
+  handleGetDevices,
+  handleGetPushNotificationSettings
+} from './push-notifications-reads.handlers';
 import './push-notifications.routes';
 
 function proxyContext() {
@@ -73,6 +77,21 @@ function makeResponse() {
   return res;
 }
 
+// The two reads are generated routes since wave 4: each one sends its
+// handler's result.
+const GENERATED_READS: Record<string, (req: any) => Promise<unknown>> = {
+  '/devices': handleGetDevices,
+  '/settings/:device_id': handleGetPushNotificationSettings
+};
+
+function routeFor(method: string, path: string) {
+  if (method === 'get') {
+    const handler = GENERATED_READS[path];
+    return { handler: (req: any, _res: unknown) => handler(req) };
+  }
+  return mockRoutes.find((it) => it.method === method && it.path === path)!;
+}
+
 const validRegisterBody = {
   token: 'push-token',
   device_id: 'device-1',
@@ -87,12 +106,10 @@ describe('push notification routes for proxy sessions', () => {
     jest.mocked(getAuthenticationContext).mockResolvedValue(proxyContext());
   });
 
-  it('registers every route', () => {
+  it('registers every hand-wired route', () => {
     expect(mockRoutes.map((it) => `${it.method} ${it.path}`)).toEqual([
       'post /register',
-      'get /devices',
       'delete /devices/:device_id',
-      'get /settings/:device_id',
       'put /settings/:device_id'
     ]);
   });
@@ -108,9 +125,7 @@ describe('push notification routes for proxy sessions', () => {
       { body: { drop_quoted: true }, params: { device_id: 'd' } }
     ]
   ])('rejects a proxy on %s %s', async (method, path, req) => {
-    const route = mockRoutes.find(
-      (it) => it.method === method && it.path === path
-    )!;
+    const route = routeFor(method, path);
 
     await expect(route.handler(req, makeResponse())).rejects.toThrow(
       new ForbiddenException('Proxies cannot manage push notifications')
@@ -132,14 +147,10 @@ describe('push notification routes for proxy sessions', () => {
       .mocked(getAuthenticationContext)
       .mockResolvedValue(AuthenticationContext.fromProfileId('member'));
     jest.mocked(getDevicesForProfile).mockResolvedValue([]);
-    const route = mockRoutes.find(
-      (it) => it.method === 'get' && it.path === '/devices'
-    )!;
-    const res = makeResponse();
-
-    await route.handler({ body: {}, params: {} }, res);
+    await expect(
+      handleGetDevices({ body: {}, params: {} } as any)
+    ).resolves.toEqual([]);
 
     expect(getDevicesForProfile).toHaveBeenCalledWith('member');
-    expect(res.send).toHaveBeenCalledWith([]);
   });
 });
