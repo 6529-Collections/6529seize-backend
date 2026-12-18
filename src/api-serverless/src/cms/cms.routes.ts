@@ -7,7 +7,6 @@ import {
   needsAuthenticatedUser
 } from '@/api/auth/auth';
 import { ApiCmsCreateSiteRequest } from '@/api/generated/models/ApiCmsCreateSiteRequest';
-import { ApiCmsPublishedPackage } from '@/api/generated/models/ApiCmsPublishedPackage';
 import { ApiCmsPublishedSite } from '@/api/generated/models/ApiCmsPublishedSite';
 import { ApiCmsPublishPackageRequest } from '@/api/generated/models/ApiCmsPublishPackageRequest';
 import { ApiCmsSite } from '@/api/generated/models/ApiCmsSite';
@@ -55,49 +54,6 @@ const publishPackageSchema = Joi.object<ApiCmsPublishPackageRequest>({
   signature: Joi.object().unknown(true).required(),
   set_primary: Joi.boolean().optional()
 });
-
-router.get(
-  '/profile/:identity/primary',
-  async (
-    req: Request<{ identity: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiCmsPublishedSite>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    res.send(
-      await cmsApiService.getPrimarySiteByIdentity(req.params.identity, {
-        timer
-      })
-    );
-  }
-);
-
-router.get(
-  '/packages/:package_hash',
-  async (
-    req: Request<{ package_hash: string }, any, any, any, any>,
-    res: Response<ApiResponse<ApiCmsPublishedPackage>>
-  ) => {
-    res.send(await cmsApiService.getPackageByHash(req.params.package_hash));
-  }
-);
-
-router.get(
-  '/my/sites',
-  needsAuthenticatedUser(),
-  async (
-    req: Request<any, any, any, any, any>,
-    res: Response<ApiResponse<ApiCmsSite[]>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    res.send(
-      await cmsApiService.listMySites({
-        authenticationContext,
-        timer
-      })
-    );
-  }
-);
 
 router.post(
   '/sites',

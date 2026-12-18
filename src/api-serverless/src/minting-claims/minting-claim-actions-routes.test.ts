@@ -9,6 +9,10 @@ import {
 } from '@/api/minting-claims/minting-claim-actions.api.service';
 import { MEMES_CONTRACT } from '@/constants';
 import { ForbiddenException } from '@/exceptions';
+import {
+  handleGetMintingClaimActionTypes,
+  handleGetMintingClaimActions
+} from '@/api/minting-claims/minting-claims-reads.handlers';
 
 jest.mock('@/api/async.router', () => ({
   asyncRouter: jest.fn(() => ({ get: jest.fn(), post: jest.fn() }))
@@ -49,11 +53,21 @@ const cases = [
   ['get', '/:contract/:claim_id'],
   ['post', '/:contract/:claim_id']
 ] as const;
-function invoke(method: 'get' | 'post', path: string) {
+// The reads are generated routes since wave 4: each one sends its handler's
+// result.
+const GENERATED_READS: Record<string, (req: any) => Promise<unknown>> = {
+  '/:contract/types': handleGetMintingClaimActionTypes,
+  '/:contract/:claim_id': handleGetMintingClaimActions
+};
+function handlerFor(method: 'get' | 'post', path: string) {
+  if (method === 'get') return GENERATED_READS[path];
   const route = routes[method].find((args: unknown[]) => args[0] === path);
   if (!route) throw new Error('Missing route');
+  return route.at(-1);
+}
+function invoke(method: 'get' | 'post', path: string) {
   const response = { json: jest.fn() };
-  const handler = route.at(-1);
+  const handler = handlerFor(method, path);
   return {
     response,
     promise: handler(

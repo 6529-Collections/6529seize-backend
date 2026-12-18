@@ -1,9 +1,21 @@
 import express, { type ErrorRequestHandler } from 'express';
 import type { Server } from 'node:http';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import * as db from './nextgen.db-api';
 import router from './nextgen.routes';
 
 jest.mock('./nextgen.db-api');
+// The generated router builds its auth middleware on import.
+jest.mock('passport', () => ({
+  authenticate: jest.fn(
+    () => (_req: unknown, _res: unknown, next: () => void) => next()
+  ),
+  use: jest.fn()
+}));
+jest.mock('@/redis', () => ({
+  redisGet: jest.fn(async () => null),
+  redisSetJson: jest.fn(async () => undefined)
+}));
 
 const ROOT = '0x' + 'ab'.repeat(32);
 const ADDRESS = '0x0000000000000000000000000000000000000001';
@@ -12,7 +24,10 @@ let baseUrl: string;
 
 beforeAll(async () => {
   const app = express();
+  // As in production: the hand-wired NextGen router, then the generated
+  // one, which serves proofs and burn_proofs.
   app.use('/nextgen', router);
+  app.use(generatedOpenApiRoutes);
   const errors: ErrorRequestHandler = (_error, _req, res, _next) => {
     res.status(500).json({ error: 'failed' });
   };

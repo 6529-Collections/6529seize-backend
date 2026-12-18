@@ -15,17 +15,12 @@ import { equalIgnoreCase } from '@/strings';
 import { Timer } from '@/time';
 import { PaginatedResponse } from '@/api/api-constants';
 import { Logger } from '@/logging';
-import { getPage, getPageSize, returnCSVResult } from '@/api/api-helpers';
+import { getPage, getPageSize } from '@/api/api-helpers';
 import { asyncRouter } from '@/api/async.router';
 import { getWalletOrThrow, needsAuthenticatedUser } from '@/api/auth/auth';
 import { populateDistribution } from '@/api/distributions/api.distributions.service';
-import { ApiUpcomingMemeSubscriptionStatus } from '@/api/generated/models/ApiUpcomingMemeSubscriptionStatus';
-import { NFTFinalSubscription } from '@/api/generated/models/NFTFinalSubscription';
 import { NFTSubscription } from '@/api/generated/models/NFTSubscription';
-import { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 import { RedeemedSubscription } from '@/api/generated/models/RedeemedSubscription';
-import { RedeemedSubscriptionCounts } from '@/api/generated/models/RedeemedSubscriptionCounts';
-import { SubscriptionCounts } from '@/api/generated/models/SubscriptionCounts';
 import { SubscriptionDetails } from '@/api/generated/models/SubscriptionDetails';
 import { SubscriptionTopUp } from '@/api/generated/models/SubscriptionTopUp';
 import { cacheRequest } from '@/api/request-cache';
@@ -59,17 +54,9 @@ import {
 import {
   fetchConsolidationAddresses,
   fetchDetailsForConsolidationKey,
-  fetchFinalSubscription,
-  fetchFinalSubscriptionsByPhase,
   fetchLogsForConsolidationKey,
-  fetchMemeSubscriptionCount,
-  fetchPastMemeSubscriptionCounts,
-  fetchRedeemedMemeSubscriptionCountsDownload,
   fetchRedeemedSubscriptionsForConsolidationKey,
-  fetchSubscriptionUploads,
   fetchTopUpsForConsolidationKey,
-  fetchUpcomingMemeSubscriptionCounts,
-  fetchUpcomingMemeSubscriptionStatusForConsolidationKey,
   fetchUpcomingMemeSubscriptions
 } from '@/api/subscriptions/api.subscriptions.db';
 import { SIGNED_RECORDS_HEADER } from '@/signed-records/record-event';
@@ -80,11 +67,6 @@ import { subscriptionChangeWriter } from '@/subscriptions-identity/records/subsc
 
 const allowlistLogger = Logger.get('SUBSCRIPTIONS_ALLOWLIST');
 const CACHE_EVICTION_TIMEOUT_MS = 1_500;
-const redeemedMemeSubscriptionCountsDownloadQuerySchema = Joi.object<{
-  szn?: number;
-}>({
-  szn: Joi.number().integer().min(1).optional()
-});
 
 async function evictCacheWithContextLogging(
   context: string,
@@ -146,25 +128,6 @@ async function invalidateSubscriptionCache(consolidationKey: string) {
 const router = asyncRouter();
 
 export default router;
-
-function normalizeFinalSubscriptionPhaseName(phaseName: string): string {
-  const trimmedPhaseName = phaseName.trim();
-  const compactPhaseName = trimmedPhaseName.toLowerCase().replace(/\s+/g, '');
-
-  switch (compactPhaseName) {
-    case 'phase0':
-      return 'Phase 0';
-    case 'phase1':
-      return 'Phase 1';
-    case 'phase2':
-      return 'Phase 2';
-    case 'public':
-    case 'publicphase':
-      return 'Public';
-    default:
-      return trimmedPhaseName;
-  }
-}
 
 router.get(
   `/consolidation/details/:consolidation_key`,
@@ -387,150 +350,6 @@ router.get(
   }
 );
 
-router.get(
-  `/consolidation/upcoming-memes/:meme_id/:consolidation_key`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        meme_id: string;
-        consolidation_key: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiUpcomingMemeSubscriptionStatus | string>
-  ) {
-    const memeId = numbers.parseIntOrNull(req.params.meme_id);
-    if (memeId === null || memeId < 1) {
-      return res.status(400).send('Invalid meme ID');
-    }
-
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    const result = await fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
-      consolidationKey,
-      memeId
-    );
-    return res.json(result);
-  }
-);
-
-router.get(
-  `/upcoming-memes-counts`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      any,
-      any,
-      any,
-      {
-        card_count?: string;
-      }
-    >,
-    res: Response<SubscriptionCounts[]>
-  ) {
-    const cardCount = resolveUpcomingCardCount(req.query.card_count);
-    const result = await fetchUpcomingMemeSubscriptionCounts(cardCount);
-    return res.json(result);
-  }
-);
-
-router.get(
-  `/memes/:token_id/count`,
-  cacheRequest(),
-  async function (
-    req: Request<
-      {
-        token_id: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<SubscriptionCounts>
-  ) {
-    const tokenId = numbers.parseIntOrNull(req.params.token_id);
-    if (tokenId === null || tokenId < 1) {
-      throw new BadRequestException('Invalid token ID');
-    }
-
-    const result = await fetchMemeSubscriptionCount(tokenId);
-    return res.json(result);
-  }
-);
-
-router.get(
-  `/redeemed-memes-counts/download`,
-  async function (
-    req: Request<
-      any,
-      any,
-      any,
-      {
-        szn?: string;
-      }
-    >,
-    res: Response<string>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    timer.start('validate_redeemed_meme_subscription_counts_download');
-    const rawSzn = req.query.szn;
-    const parsedSzn = numbers.parseIntOrNull(rawSzn);
-    if (
-      rawSzn !== undefined &&
-      rawSzn !== null &&
-      rawSzn !== '' &&
-      parsedSzn === null
-    ) {
-      throw new BadRequestException(`Invalid szn: ${rawSzn}`);
-    }
-    const params = getValidatedByJoiOrThrow(
-      {
-        szn: parsedSzn ?? undefined
-      },
-      redeemedMemeSubscriptionCountsDownloadQuerySchema
-    );
-    timer.stop('validate_redeemed_meme_subscription_counts_download');
-
-    timer.start('fetch_redeemed_meme_subscription_counts_download');
-    const result = await fetchRedeemedMemeSubscriptionCountsDownload(
-      params.szn
-    );
-    timer.stop('fetch_redeemed_meme_subscription_counts_download');
-
-    return returnCSVResult(
-      params.szn
-        ? `redeemed-memes-counts-szn-${params.szn}`
-        : `redeemed-memes-counts`,
-      result,
-      res
-    );
-  }
-);
-
-router.get(
-  `/redeemed-memes-counts`,
-  async function (
-    req: Request<
-      any,
-      any,
-      any,
-      {
-        page_size?: string;
-        page?: string;
-      }
-    >,
-    res: Response<PaginatedResponse<RedeemedSubscriptionCounts>>
-  ) {
-    const pageSize = getPageSize(req, 20);
-    const page = getPage(req);
-
-    const result = await fetchPastMemeSubscriptionCounts(pageSize, page);
-    return res.json(result);
-  }
-);
-
 router.post(
   `/:consolidation_key/subscription`,
   needsAuthenticatedUser(),
@@ -725,101 +544,6 @@ router.get(
         ens: ensAirdrop[0]?.display ?? ''
       }
     });
-  }
-);
-
-router.get(
-  `/final/:contract/:token_id/phases/:phase_name`,
-  async function (
-    req: Request<
-      {
-        contract: string;
-        token_id: string;
-        phase_name: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<PhaseAirdrop[] | string>
-  ) {
-    const contract = req.params.contract;
-    const tokenId = numbers.parseIntOrNull(req.params.token_id);
-    if (tokenId === null) {
-      return res.status(400).send('Invalid token ID');
-    }
-
-    const phaseName = normalizeFinalSubscriptionPhaseName(
-      req.params.phase_name
-    );
-    const results = await fetchFinalSubscriptionsByPhase(
-      contract,
-      tokenId,
-      phaseName
-    );
-    return res.json(results);
-  }
-);
-
-router.get(
-  `/consolidation/final/:consolidation_key/:contract/:token_id`,
-  async function (
-    req: Request<
-      {
-        consolidation_key: string;
-        contract: string;
-        token_id: string;
-      },
-      any,
-      any,
-      any
-    >,
-    res: Response<NFTFinalSubscription | string>
-  ) {
-    const consolidationKey = req.params.consolidation_key.toLowerCase();
-    const contract = req.params.contract;
-    const tokenId = numbers.parseIntOrNull(req.params.token_id);
-    if (tokenId === null) {
-      return res.status(400).send('Invalid token ID');
-    }
-
-    const result = await fetchFinalSubscription(
-      consolidationKey,
-      contract,
-      tokenId
-    );
-    if (result) {
-      return res.json(result);
-    } else {
-      return res.status(404).send('Not found');
-    }
-  }
-);
-
-router.get(
-  `/uploads`,
-  async function (
-    req: Request<
-      any,
-      any,
-      any,
-      {
-        contract?: string;
-        page_size?: string;
-        page?: string;
-      }
-    >,
-    res: Response<PaginatedResponse<SubscriptionTopUp> | string>
-  ) {
-    const contract = req.query.contract;
-    if (!contract) {
-      throw new BadRequestException('Contract is required');
-    }
-    const pageSize = getPageSize(req, 20);
-    const page = getPage(req);
-
-    const result = await fetchSubscriptionUploads(contract, pageSize, page);
-    return res.json(result);
   }
 );
 
