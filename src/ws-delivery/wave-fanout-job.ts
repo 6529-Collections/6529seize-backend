@@ -26,6 +26,13 @@ export interface DropFramesJob {
   readonly kind: 'drop_frames';
   readonly update_type: DropUpdateRefType;
   readonly reason?: string;
+  /** True for the frame of a drop that was just created. */
+  readonly new_drop?: boolean;
+  /**
+   * Identifies the request's fan-out. With `chunk` it names this job in the
+   * fan-out ledger; absent on jobs queued before the ledger existed.
+   */
+  readonly fanout_id?: string;
   /** Gap marker of a new drop's DROP_UPDATE (waves 1.5); absent otherwise. */
   readonly prev_serial_no?: number | null;
   readonly server_received_at: number | null;
@@ -54,6 +61,14 @@ export type WaveFanoutJob = DropFramesJob | DropCreatedEffectsJob;
 
 /** SQS accepts 256 KiB per message; keep headroom for attributes. */
 export const WAVE_FANOUT_MAX_MESSAGE_BYTES = 240 * 1024;
+
+/**
+ * The queue keeps a message for an hour (`MessageRetentionPeriod` in the
+ * worker's serverless.yaml). An older job can only come from a dead-letter
+ * redrive. The fan-out record has forgotten it by then, so the worker does
+ * not send it.
+ */
+export const WAVE_FANOUT_JOB_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
  * Splits recipients into jobs of at most `chunkSize`. A chunk whose body is
@@ -141,6 +156,8 @@ export function asDropFramesJob(job: Record<string, unknown>): DropFramesJob {
     !Array.isArray(frames.recipients) ||
     !Array.isArray(frames.hidden_drop_ids) ||
     !Array.isArray(frames.author_ids_by_drop_id) ||
+    !(frames.new_drop === undefined || typeof frames.new_drop === 'boolean') ||
+    !(frames.fanout_id === undefined || typeof frames.fanout_id === 'string') ||
     !(
       frames.prev_serial_no === undefined ||
       frames.prev_serial_no === null ||
