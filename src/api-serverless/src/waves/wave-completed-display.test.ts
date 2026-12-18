@@ -50,6 +50,13 @@ const network = id('a'),
   decisionId = id('e'),
   waveId = id('f'),
   rater = id('1');
+const scope = {
+  competitionId: 'site-comp',
+  decision: async () => decisionId,
+  next: async () => {
+    throw new Error('unexpected page');
+  }
+};
 const read = jest.mocked(identityReadsGatewayClient.read);
 const stamp = {
   height: 80,
@@ -168,15 +175,25 @@ it('updates current scores only, never a winner, rank, permission or forecast', 
   expect(output[1]).toBe(winner);
 });
 it('preserves anonymous leaderboard rows, cursor and rank', async () => {
-  read.mockResolvedValueOnce(active).mockResolvedValueOnce(answer(board));
+  read.mockResolvedValueOnce(answer(board));
   const page = {
     data: [
-      { chain_id: null, rank: 1 },
-      { chain_id: entryId, rank: 2 }
+      {
+        entry_id: 'anonymous',
+        competition_id: scope.competitionId,
+        chain_id: null,
+        rank: 1
+      },
+      {
+        entry_id: 'linked',
+        competition_id: scope.competitionId,
+        chain_id: entryId,
+        rank: 2
+      }
     ],
     next_cursor: 'opaque'
   } as ApiCompetitionLeaderboardPage;
-  expect(await displayLeaderboard(page)).toEqual({
+  expect(await displayLeaderboard(page, scope)).toEqual({
     ...page,
     data: [page.data[0], { ...page.data[1], rating: 3, real_time_rating: -12 }]
   });
@@ -330,13 +347,13 @@ const row = {
   chain_id: entryId
 };
 it('updates included cards by authorized entry identity despite sparse ordering, with one root', async () => {
-  read.mockResolvedValueOnce(active).mockResolvedValueOnce(answer(board));
+  read.mockResolvedValueOnce(answer(board));
   const other = { ...activeCard, entry: { ...activeCard.entry, id: 'other' } };
   const page = {
     data: [row],
     cards: [other, activeCard]
   } as unknown as ApiCompetitionLeaderboardPage;
-  const out = await displayLeaderboard(page);
+  const out = await displayLeaderboard(page, scope);
   expect(out.cards?.[0]).toBe(other);
   expect(out.cards?.[1].vote_summary).toEqual({
     ...activeCard.vote_summary,
@@ -353,7 +370,7 @@ it('updates included cards by authorized entry identity despite sparse ordering,
     real_time_rating: -12,
     rank: 5
   });
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(1);
   expect(activeCard.vote_summary.rating).toBe(1);
 });
 it.each([
@@ -364,12 +381,15 @@ it.each([
   { competition_id: 'other' },
   { drop_id: 'other' }
 ])('preserves masked, historical and mismatched cards %#', async (change) => {
-  read.mockResolvedValueOnce(active).mockResolvedValueOnce(answer(board));
+  read.mockResolvedValueOnce(answer(board));
   const card = { ...activeCard, entry: { ...activeCard.entry, ...change } };
-  const out = await displayLeaderboard({
-    data: [row],
-    cards: [card]
-  } as unknown as ApiCompetitionLeaderboardPage);
+  const out = await displayLeaderboard(
+    {
+      data: [row],
+      cards: [card]
+    } as unknown as ApiCompetitionLeaderboardPage,
+    scope
+  );
   expect(out.cards?.[0]).toBe(card);
 });
 it('keeps entry context refresh and individual drop summaries consistent', async () => {
@@ -568,7 +588,7 @@ it('marks completed scores while preserving site order across a score inversion'
     next_cursor: 'site-cursor',
     has_more: true
   } as unknown as ApiCompetitionLeaderboardPage;
-  read.mockResolvedValueOnce(active).mockResolvedValueOnce(
+  read.mockResolvedValueOnce(
     answer({
       decisionId,
       rows: [
@@ -578,7 +598,7 @@ it('marks completed scores while preserving site order across a score inversion'
     })
   );
   await loggerContext.run({}, async () => {
-    const updated = await displayLeaderboard(page);
+    const updated = await displayLeaderboard(page, scope);
     expect(loggerContext.get()?.waveDisplay).toBe('completed');
     expect(updated).toMatchObject({
       data: [
@@ -678,4 +698,270 @@ it('does not relabel a fallback on late gateway completion', async () => {
   } finally {
     jest.useRealTimers();
   }
+});
+
+const oldEntry = {
+  ...row,
+  entry_id: 'old',
+  drop_id: 'previous',
+  chain_id: id('7'),
+  rank: 6
+};
+const oldCard = {
+  ...activeCard,
+  entry: {
+    ...activeCard.entry,
+    id: oldEntry.entry_id,
+    drop_id: oldEntry.drop_id,
+    chain_id: oldEntry.chain_id
+  },
+  drop: { ...entry, id: oldEntry.drop_id, chain_id: oldEntry.chain_id }
+};
+const withdrawn = {
+  decisionId,
+  entryId: oldEntry.chain_id,
+  status: 'withdrawn'
+};
+const linkedPage = {
+  data: [row, oldEntry],
+  cards: [oldCard, activeCard],
+  next_cursor: 'first-cursor',
+  has_more: true
+} as unknown as ApiCompetitionLeaderboardPage;
+
+it('refreshes other scores when a linked leaderboard entry is withdrawn at head', async () => {
+  read
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(answer(withdrawn));
+  await loggerContext.run({}, async () => {
+    const out = await displayLeaderboard(linkedPage, scope);
+    expect(out.data).toEqual([{ ...row, rating: 3, real_time_rating: -12 }]);
+    expect(out.cards?.map((c) => c.entry.id)).toEqual([row.entry_id]);
+    expect(out.cards?.[0].vote_summary).toMatchObject({
+      rating: 3,
+      realtime_rating: -12
+    });
+    expect(out.has_more).toBe(true);
+    expect(out.next_cursor).toBe('first-cursor');
+    expect(loggerContext.get()?.waveDisplay).toBe('completed');
+    expect(linkedPage.cards).toHaveLength(2);
+    expect(linkedPage.data).toHaveLength(2);
+  });
+});
+
+const onlyOld = {
+  ...linkedPage,
+  data: [oldEntry],
+  cards: [oldCard]
+} as unknown as ApiCompetitionLeaderboardPage;
+const onlyActive = {
+  ...linkedPage,
+  data: [row],
+  cards: [activeCard],
+  has_more: false,
+  next_cursor: null
+} as unknown as ApiCompetitionLeaderboardPage;
+const removedBoard = { ...board, rows: [] };
+
+it('follows an empty projection with the original cursor and restores the first page on rollback', async () => {
+  const next = jest.fn().mockResolvedValue(onlyActive);
+  read
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(answer(withdrawn));
+  const out = await displayLeaderboard(onlyOld, { ...scope, next });
+  expect(next).toHaveBeenCalledWith('first-cursor');
+  expect(out).toMatchObject({
+    data: [{ entry_id: row.entry_id, rating: 3, rank: 5 }],
+    cards: [{ entry: { id: row.entry_id } }],
+    has_more: false,
+    next_cursor: null
+  });
+  read.mockResolvedValueOnce(
+    answer(
+      {
+        decisionId,
+        rows: [{ entryId: oldEntry.chain_id, total: 7, score: 2 }]
+      },
+      { root: id('4') }
+    )
+  );
+  expect(await displayLeaderboard(onlyOld, { ...scope, next })).toMatchObject({
+    data: [{ entry_id: oldEntry.entry_id, real_time_rating: 7, rank: 6 }],
+    cards: [{ entry: { id: oldEntry.entry_id } }],
+    next_cursor: 'first-cursor',
+    has_more: true
+  });
+  expect(next).toHaveBeenCalledTimes(1);
+});
+
+it('preserves a genuine empty end after withdrawal', async () => {
+  read
+    .mockResolvedValueOnce(answer(removedBoard))
+    .mockResolvedValueOnce(answer(withdrawn));
+  const tail = { ...onlyOld, has_more: false, next_cursor: null };
+  const out = await displayLeaderboard(tail, scope);
+  expect(out).toEqual({ ...tail, data: [], cards: [] });
+});
+
+it.each([
+  { entryId: id('8') },
+  { status: 'pending' },
+  { status: 'inactive' },
+  { status: 'winner' },
+  { status: 'active', score: 0 },
+  { decisionId: id('8') }
+])(
+  'retains the entire authorized page on unresolved status %#',
+  async (changes) => {
+    read
+      .mockResolvedValueOnce(answer(board))
+      .mockResolvedValueOnce(answer({ ...withdrawn, ...changes }));
+    expect(await displayLeaderboard(linkedPage, scope)).toBe(linkedPage);
+  }
+);
+
+it('never applies a withdrawal from a different root or decision', async () => {
+  read
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(answer(withdrawn, { root: id('3') }));
+  expect(await displayLeaderboard(linkedPage, scope)).toBe(linkedPage);
+  read.mockResolvedValueOnce(answer({ ...board, decisionId: id('4') }));
+  expect(await displayLeaderboard(linkedPage, scope)).toBe(linkedPage);
+});
+
+it('falls back for inconsistent card linkage, hidden cards and repeated entries', async () => {
+  for (const card of [
+    { ...oldCard, entry: { ...oldCard.entry, drop_id: 'other' } },
+    { ...oldCard, entry: { ...oldCard.entry, won_at: 9 } },
+    { ...oldCard, drop: { ...oldCard.drop, moderation: { can_view: false } } }
+  ]) {
+    const page = {
+      ...linkedPage,
+      cards: [card]
+    } as unknown as ApiCompetitionLeaderboardPage;
+    read
+      .mockResolvedValueOnce(answer(board))
+      .mockResolvedValueOnce(answer(withdrawn));
+    expect(await displayLeaderboard(page, scope)).toBe(page);
+  }
+  const repeated = {
+    ...linkedPage,
+    data: linkedPage.data.concat(linkedPage.data)
+  };
+  expect(await displayLeaderboard(repeated, scope)).toBe(repeated);
+});
+
+it('does not load an anonymous or site-only page from the network', async () => {
+  const page = {
+    ...onlyOld,
+    data: onlyOld.data.map((e) => ({ ...e, chain_id: null })),
+    cards: []
+  };
+  const decision = jest.fn();
+  expect(await displayLeaderboard(page, { ...scope, decision })).toBe(page);
+  expect(decision).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it('refuses to infer a decision when its site mapping is absent', async () => {
+  expect(
+    await displayLeaderboard(linkedPage, {
+      ...scope,
+      decision: async () => undefined
+    })
+  ).toBe(linkedPage);
+  expect(read).not.toHaveBeenCalled();
+});
+
+const older = {
+  ...oldEntry,
+  entry_id: 'older',
+  chain_id: id('2'),
+  drop_id: 'older-drop'
+};
+const secondPage = {
+  ...onlyOld,
+  data: [older],
+  cards: [],
+  next_cursor: 'second-cursor'
+} as unknown as ApiCompetitionLeaderboardPage;
+const anotherWithdrawal = { ...withdrawn, entryId: older.chain_id };
+
+it('advances through consecutive withdrawn pages without changing ranks or dropping the next cursor', async () => {
+  const next = jest
+    .fn()
+    .mockResolvedValueOnce(secondPage)
+    .mockResolvedValueOnce({
+      ...onlyActive,
+      has_more: true,
+      next_cursor: 'third-cursor'
+    });
+  read
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(answer(withdrawn))
+    .mockResolvedValueOnce(answer(anotherWithdrawal));
+  const out = await displayLeaderboard(onlyOld, { ...scope, next });
+  expect(next.mock.calls).toEqual([['first-cursor'], ['second-cursor']]);
+  expect(out).toMatchObject({
+    data: [{ entry_id: row.entry_id, rank: 5, rating: 3 }],
+    has_more: true,
+    next_cursor: 'third-cursor'
+  });
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it('discards continuations with a root change, repeated cursor, repeated ID or another competition', async () => {
+  for (const mode of ['root', 'cursor', 'id', 'competition']) {
+    const next = jest.fn().mockResolvedValueOnce({
+      ...secondPage,
+      data: [
+        {
+          ...older,
+          ...(mode === 'competition' ? { competition_id: 'unrelated' } : {}),
+          ...(mode === 'id' ? { chain_id: oldEntry.chain_id } : {})
+        }
+      ],
+      next_cursor: mode === 'cursor' ? 'first-cursor' : 'second-cursor'
+    });
+    read
+      .mockReset()
+      .mockResolvedValueOnce(answer(board))
+      .mockResolvedValueOnce(answer(withdrawn))
+      .mockResolvedValueOnce(
+        answer(anotherWithdrawal, mode === 'root' ? { root: id('4') } : {})
+      );
+    expect(await displayLeaderboard(onlyOld, { ...scope, next })).toBe(onlyOld);
+    expect(next).toHaveBeenCalledTimes(1);
+  }
+});
+it('bounds continuation even if every page is withdrawn', async () => {
+  const last = { ...older, chain_id: id('3'), entry_id: 'last' };
+  const next = jest
+    .fn()
+    .mockResolvedValueOnce(secondPage)
+    .mockResolvedValueOnce({
+      ...secondPage,
+      data: [last],
+      next_cursor: 'third'
+    });
+  read
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(answer(withdrawn))
+    .mockResolvedValueOnce(answer(anotherWithdrawal))
+    .mockResolvedValueOnce(answer({ ...withdrawn, entryId: last.chain_id }));
+  expect(await displayLeaderboard(onlyOld, { ...scope, next })).toBe(onlyOld);
+  expect(next).toHaveBeenCalledTimes(2);
+});
+it('reads an active entry outside the bulk board without changing its identity', async () => {
+  read
+    .mockResolvedValueOnce(answer(board))
+    .mockResolvedValueOnce(
+      answer({ ...withdrawn, status: 'active', total: '6', score: '4' })
+    );
+  const out = await displayLeaderboard(onlyOld, scope);
+  expect(out.data).toEqual([{ ...oldEntry, rating: 4, real_time_rating: 6 }]);
+  expect(out.cards?.[0].vote_summary).toMatchObject({
+    rating: 4,
+    realtime_rating: 6
+  });
 });

@@ -1,3 +1,4 @@
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import { displayLeaderboard } from '@/api/waves/wave-completed-display';
 import { readWaveHub } from '@/api/waves/wave-hub.handlers';
 import {
@@ -399,34 +400,44 @@ export async function handleListCompetitionLeaderboardV3(
   );
   const query = getValidatedByJoiOrThrow(req.query, LeaderboardQuerySchema);
   const ctx = await getContext(req);
-  const page = await toApiLeaderboardPage(
-    await competitionService.listLeaderboard(
+  const readPage = async (cursor = query.cursor) => {
+    const page = await toApiLeaderboardPage(
+      await competitionService.listLeaderboard(
+        wave_id,
+        competition_id,
+        {
+          ...toCursorRequest(query),
+          cursor,
+          sort: query.sort,
+          price_currency: query.price_currency,
+          min_price: query.min_price,
+          max_price: query.max_price,
+          is_additional_action_promised: query.is_additional_action_promised
+        },
+        ctx
+      ),
+      ctx
+    );
+    return withCompetitionCards(
+      page,
+      page.data.map((entry) => entry.entry_id),
       wave_id,
       competition_id,
-      {
-        ...toCursorRequest(query),
-        sort: query.sort,
-        price_currency: query.price_currency,
-        min_price: query.min_price,
-        max_price: query.max_price,
-        is_additional_action_promised: query.is_additional_action_promised
-      },
+      query.include,
       ctx
-    ),
-    ctx
-  );
-  const withCards = await withCompetitionCards(
-    page,
-    page.data.map((entry) => entry.entry_id),
-    wave_id,
-    competition_id,
-    query.include,
-    ctx
-  );
-  // Only score fields can change. Rank, page membership and the next cursor
-  // come from one authorized site query, even when displayed scores cross.
+    );
+  };
+  const page = await readPage();
+  // The authorized site order and opaque cursor survive head withdrawals.
   req.res?.setHeader('X-6529-Leaderboard-Order', 'finalized');
-  return displayLeaderboard(withCards);
+  return displayLeaderboard(page, {
+    competitionId: competition_id,
+    decision: async () =>
+      (await toChainIdsForOutput('competition', [competition_id], ctx)).get(
+        competition_id
+      ),
+    next: readPage
+  });
 }
 
 export async function handleListCompetitionVotersV3(
