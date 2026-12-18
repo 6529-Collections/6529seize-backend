@@ -91,7 +91,7 @@ export async function registerForgeFunding(
 export async function processForgeFunding(
   config: DropForgeConfig,
   delivery: ForgeDelivery
-): Promise<void> {
+): Promise<'PENDING' | 'DONE'> {
   const row = await sqlExecutor.oneOrNull<DropForgeFundingEntity>(
     `SELECT * FROM ${DROP_FORGE_FUNDING_TABLE} WHERE id = :id`,
     { id: delivery.id },
@@ -105,7 +105,7 @@ export async function processForgeFunding(
     throw new LaunchSafetyError(
       'Funding request has not committed or configuration changed'
     );
-  if (row.drop_id) return;
+  if (row.drop_id) return 'DONE';
   const attempts =
     typeof row.attempts === 'string'
       ? (JSON.parse(row.attempts) as NonNullable<
@@ -135,8 +135,7 @@ export async function processForgeFunding(
       throw new LaunchSafetyError(
         'Funding remains unconfirmed after 24 hours; inspect the exact transaction before redrive'
       );
-    await wakeDropForge(delivery, false, 60);
-    return;
+    return 'PENDING';
   }
   const { receipt, attempt } = winner;
   const explorer =
@@ -176,6 +175,7 @@ export async function processForgeFunding(
       'Funding report is durable; push delivery failed'
     );
   }
+  return 'DONE';
 }
 
 function fundingReport(

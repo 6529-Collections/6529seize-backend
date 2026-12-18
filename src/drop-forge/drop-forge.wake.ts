@@ -12,6 +12,7 @@ export interface ForgeDelivery {
   id: string;
   revision: number;
   step?: number;
+  queueHops?: number;
 }
 export const forgeQueueName = (preparation = false) =>
   preparation ? 'memes-distribution' : 'drop-forge-launch';
@@ -81,9 +82,15 @@ export function parseForgeDelivery(body: string): ForgeDelivery {
     (!Number.isSafeInteger(value.step) || value.step < 0)
   )
     throw new LaunchSafetyError('Invalid preparation checkpoint');
+  if (
+    value.queueHops !== undefined &&
+    (!Number.isSafeInteger(value.queueHops) || value.queueHops < 0)
+  )
+    throw new LaunchSafetyError('Invalid launch queue hop count');
   return {
     id: value.id,
     revision: value.revision,
+    ...(value.queueHops === undefined ? {} : { queueHops: value.queueHops }),
     ...(value.step === undefined ? {} : { step: value.step })
   };
 }

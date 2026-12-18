@@ -3472,9 +3472,9 @@ the usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alo
 since the identity switch-on. Grants can no longer be created or changed:
 `POST /xtdh/grants` and `POST /xtdh/grants/{id}` refuse every request with 423
 and code `XTDH_DISABLED`, before authentication, the status identity writes get
-now that identities live on the chain. The grant create and update services
-refuse the same way (`src/xtdh/xtdh-disabled.ts`). Grants still pending stay
-pending.
+now that identities live on the chain. Nothing behind those two routes
+remains: the grant create and update code, its request validation and grant
+limits are removed (December 2026). Grants still pending stay pending.
 
 The two xTDH Lambdas are removed. `xTdhLoop` recalculated the xTDH universe
 and stats from the `xtdh-start.fifo` queue, and `xTdhGrantsReviewerLoop`
@@ -3696,15 +3696,15 @@ the maintained [setup guide](drop-forge-auto-launch-setup.md) for environment va
 IAM/KMS provisioning, deployment order and rollout, and the
 [operations guide](drop-forge-auto-launch.md) for manual evidence and recovery.
 
-| Component                   | Responsibility                                                                                                                                |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api`                       | Authorize operator requests, persist revisioned jobs/launches and publish targeted SQS messages under the SQL lock                            |
-| `memesDistributionHandler`  | Consume `memes-distribution`; snapshot the clicking operator's EMMA inputs, process checkpoints and finalize persisted download lists         |
-| `dropForgeLaunchHandler`    | Consume `drop-forge-launch`; reconcile manual/automatic work, execute due actions, track signed transactions and recover exceptional failures |
-| EventBridge Scheduler       | Deliver one-time future group and crash-watchdog messages to SQS; it does not sign or invoke the handlers directly                            |
-| MySQL                       | Authoritative job checkpoints, exact allocation evidence, signed-intent/nonce reservations and reporting acknowledgements                     |
-| Existing `transactionsLoop` | Complete creator transaction discovery, then record bounded finalized scan coverage, including empty blocks, for post-mint accounting         |
-| AWS KMS                     | Hold the operational private key and sign digests only for the dedicated launch role                                                          |
+| Component | Responsibility |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api` | Authorize operator requests, persist revisioned jobs/launches and publish targeted SQS messages under the SQL lock |
+| `memesDistributionHandler` | Consume `memes-distribution`; snapshot the clicking operator's EMMA inputs, process checkpoints and finalize persisted download lists |
+| `dropForgeLaunchHandler` | Consume `drop-forge-launch`; reconcile manual/automatic work, execute due actions, track signed transactions and recover exceptional failures |
+| EventBridge Scheduler | Deliver one-time phase, Research, verification and crash-watchdog messages to SQS |
+| MySQL | Authoritative job checkpoints, exact allocation evidence, signed-intent/nonce reservations and reporting acknowledgements |
+| Existing `transactionsLoop` | Complete creator transaction discovery, then record bounded finalized scan coverage, including empty blocks, for post-mint accounting |
+| AWS KMS | Hold the operational private key and sign digests only for the dedicated launch role |
 
 Four readiness schedules feed the Launch queue at 17:20, 18:28, 18:58 and
 19:22 Athens time, independently of any launch plan. The consumer resolves the
@@ -3780,7 +3780,7 @@ flowchart LR
   API --> LaunchQueue[Launch SQS]
   PrepQueue --> Prep[memesDistributionHandler]
   LaunchQueue --> Worker[dropForgeLaunchHandler]
-  Worker --> Scheduler[One-time phase / Research / watchdog schedules]
+  Worker --> Scheduler[One-time phase / Research / recheck / watchdog schedules]
   Prep --> Scheduler
   Scheduler --> PrepQueue
   Scheduler --> LaunchQueue
@@ -3812,12 +3812,24 @@ Public becomes eligible one second after Phase 2 closes. See `buildPhaseActions`
 | Research and optional Pay Artist | 18:00 the next day, after public closes at 17:00                 | Research tops up toward `min(310, frozen Craft edition)`; artist payment independently sends the final 50% share to the designated payee |
 | Metadata                         | Immediately after an accepted Craft Update Claim request         | Synchronize republished metadata while preserving active phase configuration and completed allocations                                   |
 
-Eligibility is not guaranteed block inclusion or finality. Admission budgets serial
-transactions and confirmations; new submissions stop two minutes before the action's
-deadline. SQS delays handle short continuations, while longer future wakes use
-one-time Scheduler events. Ordinary readiness failures leave independent later
-groups scheduled; a signed or uncertain transaction still holds the signer lock
-until reconciled. Every action checks confirmed completion before sending work.
+Eligibility does not guarantee block inclusion or finality. Admission budgets serial
+transactions and confirmations. New submissions stop two minutes before the action's
+deadline. Independent schedules keep later groups available after a readiness
+failure. A signed or uncertain transaction holds the signer lock until reconciled.
+Every action checks confirmed completion before sending work.
+
+Launch messages carry an optional `queueHops` count of consecutive
+worker-to-SQS deliveries. New requests and independent Scheduler events start at
+zero. After eight direct rechecks the worker schedules the next check through
+EventBridge, including for manual receipts and wallet funding. Fast receipt
+polls (15 seconds or less) and phases due within a minute can use up to twelve
+direct hops to preserve their cadence. Both paths stay below
+[Lambda's recursive invocation threshold](https://docs.aws.amazon.com/lambda/latest/dg/invocation-recursion.html).
+A verification handoff keeps the requested delay or allows 65 seconds for
+scheduling, whichever is longer. Its schedule name uses the source SQS message
+ID so redelivery can reuse a pending schedule even after a ledger update.
+Phase and preview schedules retain their original group name and due time.
+The worker awaits the handoff before acknowledging the current delivery.
 
 Manual controls acquire a durable lease before prompting the wallet. Confirmed
 transaction evidence carries the action category and credits exact remaining
@@ -4376,7 +4388,7 @@ the web token picker's own limit) and `XTDH_GRANT_MAX_RANGE_WIDTH` per range
 (default 10,000), with range ends no larger than the largest safe integer;
 larger requests got 400. An identity could have at most `XTDH_MAX_PENDING_GRANTS`
 grants waiting for review (default 50); the next one got 409
-`PENDING_GRANT_LIMIT`.
+`PENDING_GRANT_LIMIT`. That code and its three settings are removed.
 
 ### Transfer reconciliation after late indexing
 
@@ -5353,7 +5365,12 @@ Wave responses mark displayed totals with `X-6529-Display`. The value is
 `completed` after a successful projection or `finalized` when the site response
 is used. A response with separate projections from both sources uses `mixed`.
 Competition leaderboards return `X-6529-Leaderboard-Order: finalized`.
-Rank, page membership and the cursor follow the site's authorized query
-even when a completed score crosses another score. Clients should keep the
-returned order when paging. Winners, voter identities and settlement remain
-unchanged.
+The site still sets rank, row order and pagination, even when a completed
+score crosses another score. A linked entry can leave the displayed page
+before finality only when the same Decision at that root confirms its
+withdrawal. Its card leaves with it. The remaining entries keep their ranks
+and the cursor advances by the original page size. If withdrawals empty a
+page, the API can follow up to two more authorized pages with the same
+filters. A gap, conflicting read or exhausted continuation budget restores
+the original site page. A refresh after rollback can show the entry again.
+Winners, voter identities and settlement remain unchanged.

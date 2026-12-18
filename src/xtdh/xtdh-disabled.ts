@@ -20,11 +20,3 @@ export class XTdhDisabledException extends CustomApiCompliantException {
     super(XTDH_DISABLED_STATUS, XTDH_DISABLED_MESSAGE, XTDH_DISABLED_CODE);
   }
 }
-
-/**
- * Refuses an xTDH grant write. The API routes refuse first; the services call
- * this too, so a write that reaches them another way is refused the same way.
- */
-export function assertXTdhGrantWritesAllowed(): void {
-  throw new XTdhDisabledException();
-}

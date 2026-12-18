@@ -1,9 +1,9 @@
 /**
  * An error a transaction throws on purpose, for work whose caller retries it
- * and reports it itself once the retries run out: the xTDH universe's
- * identity snapshot conflict, which SQS retries and the xTDH loop reports on
- * its last attempt. The transaction layer logs it as a warning, so the
- * first tries don't count as operational errors.
+ * and reports it itself once the retries run out. The transaction layer logs
+ * it as a warning, so the first tries don't count as operational errors.
+ * Nothing throws one at present: the last, the xTDH identity snapshot
+ * conflict, went with the xTDH loop.
  */
 export interface RetriedConflict {
   readonly retriedConflict: true;
