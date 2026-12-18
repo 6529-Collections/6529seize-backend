@@ -16,9 +16,9 @@ const BODY = {
   expected_revision: 'a'.repeat(64),
   transaction_digest: 'b'.repeat(64)
 };
-function request(body: unknown = BODY) {
+function request(body: unknown = BODY, id = ID) {
   return {
-    params: { id: ID },
+    params: { id },
     body,
     query: {},
     get: jest.fn(),
@@ -31,6 +31,25 @@ beforeEach(() =>
     .mockResolvedValue(AuthenticationContext.notAuthenticated())
 );
 afterEach(() => jest.clearAllMocks());
+
+test('keeps the existing hexadecimal operation ID format', async () => {
+  const id = '10000000-0000-0000-0000-000000000001';
+  await handlePreflightMarketBatch(request(BODY, id));
+  expect(preflightMarketBatch).toHaveBeenCalledWith(
+    id,
+    expect.any(AuthenticationContext),
+    BODY
+  );
+});
+
+test('rejects malformed operation IDs before calling the service', async () => {
+  const req = request(BODY, 'bad-id');
+  await expect(handlePreflightMarketBatch(req)).rejects.toThrow(
+    'Invalid collecting or trade request.'
+  );
+  expect(preflightMarketBatch).not.toHaveBeenCalled();
+  expect(req.body).toBeUndefined();
+});
 
 test('accepts only small review identity input, sets no-store and scrubs request bodies', async () => {
   const req = request();

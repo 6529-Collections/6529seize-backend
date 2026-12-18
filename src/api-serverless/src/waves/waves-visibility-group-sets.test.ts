@@ -1,4 +1,4 @@
-import * as mysql from 'mysql2';
+import { escapeTestScalar } from '@/tests/_setup/escape-test-scalar';
 import {
   isLegacyCompetitionGetFacadeScope,
   legacyCompetitionGetSql,
@@ -26,8 +26,8 @@ function sent(sql: string, params: Record<string, unknown>): string {
     if (!Object.prototype.hasOwnProperty.call(params, key)) return text;
     const value = params[key];
     return Array.isArray(value)
-      ? value.map((it) => mysql.escape(it)).join(', ')
-      : mysql.escape(value);
+      ? value.map(escapeTestScalar).join(', ')
+      : escapeTestScalar(value);
   });
 }
 

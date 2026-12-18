@@ -80,6 +80,7 @@ import {
   NO_RETRY
 } from '@/identity-chain-mirror/identity-chain-mirror.db';
 import * as mysql from 'mysql2';
+import { escapeTestScalar } from '@/tests/_setup/escape-test-scalar';
 
 /**
  * Database fixtures for the waves chain mirror: the identity mirror's
@@ -258,9 +259,10 @@ export async function seedImportedCompetition(
   const seed = withWaves([wave]);
   for (const row of seed.rows) {
     const columns = Object.keys(row);
+    const values = columns.map((c) => escapeTestScalar(normalize(row[c])));
     await db.execute(
       `insert into ${seed.table} (${columns.map((c) => mysql.escapeId(c)).join(',')})
-       values (${columns.map((c) => mysql.escape(normalize(row[c]))).join(',')})`
+       values (${values.join(',')})`
     );
   }
   const competition = await seedNativeOriginalPrimaryFixture(wave, {}, db);

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import * as mysql from 'mysql2';
+import { formatTestQuery } from '@/tests/_setup/escape-test-scalar';
 import {
   DROP_MEDIA_TABLE,
   DROP_MEDIA_UPLOADS_TABLE,
@@ -49,7 +49,7 @@ type Connection = {
 function sqlOn(connection: Connection): LegacyDmSql {
   const exec = (sql: string, params: readonly unknown[] = []) =>
     new Promise<any>((resolve, reject) =>
-      connection.query(mysql.format(sql, [...params]), (error, result) =>
+      connection.query(formatTestQuery(sql, params), (error, result) =>
         error ? reject(error) : resolve(result)
       )
     );

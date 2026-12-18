@@ -28,8 +28,18 @@ describe('formatNamedParameters', () => {
         { a: "it's", b: [1, 'x', null], c: BigInt(10), d: date, e: true }
       )
     ).toBe(
-      `select * from t where a = 'it\\'s' and b in (1, 'x', NULL) and c = '10' and d = ${mysql.escape(date)} and e = true`
+      `select * from t where a = 'it\\'s' and b in (1, 'x', NULL) and c = 10 and d = ${mysql.escape(date)} and e = true`
     );
+  });
+
+  it('keeps large integers exact and numeric strings quoted', () => {
+    const digits = '9007199254740993';
+    expect(
+      formatNamedParameters('select :id, :label', {
+        id: BigInt(digits),
+        label: digits
+      })
+    ).toBe("select 9007199254740993, '9007199254740993'");
   });
 
   it('leaves placeholders without a parameter as written', () => {

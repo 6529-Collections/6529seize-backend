@@ -32,7 +32,8 @@
   "overrides": {
     "tsx": {
       "esbuild": "0.28.1"
-    }
+    },
+    "fflate": "0.8.4"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.159",

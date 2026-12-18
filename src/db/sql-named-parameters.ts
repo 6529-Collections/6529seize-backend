@@ -19,11 +19,23 @@ export class SqlParameterValueError extends Error {
   }
 }
 
+type ScalarSqlValue =
+  | string
+  | number
+  | bigint
+  | boolean
+  | null
+  | undefined
+  | Date
+  | Buffer;
+
+type BindableSqlValue = ScalarSqlValue | ScalarSqlValue[];
+
 /**
  * True for values the formatter writes as a single SQL literal: strings,
  * numbers, bigints, booleans, null/undefined, Dates and Buffers.
  */
-export function isScalarSqlValue(value: unknown): boolean {
+export function isScalarSqlValue(value: unknown): value is ScalarSqlValue {
   if (value === null || value === undefined) {
     return true;
   }
@@ -44,7 +56,7 @@ export function isScalarSqlValue(value: unknown): boolean {
 }
 
 /** A scalar, or a flat array of scalars (expanded to a comma-separated list). */
-export function isBindableSqlValue(value: unknown): boolean {
+export function isBindableSqlValue(value: unknown): value is BindableSqlValue {
   if (Array.isArray(value)) {
     return value.every(isScalarSqlValue);
   }
@@ -55,7 +67,10 @@ function hasParameter(params: Record<string, unknown>, name: string): boolean {
   return Object.prototype.hasOwnProperty.call(params, name);
 }
 
-function bindableValue(params: Record<string, unknown>, name: string): unknown {
+function bindableValue(
+  params: Record<string, unknown>,
+  name: string
+): BindableSqlValue {
   const value = params[name];
   if (!isBindableSqlValue(value)) {
     throw new SqlParameterValueError(name);

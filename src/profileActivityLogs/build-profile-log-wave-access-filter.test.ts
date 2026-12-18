@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import * as mysql from 'mysql2';
+import { escapeTestScalar } from '@/tests/_setup/escape-test-scalar';
 import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
 import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
@@ -145,8 +146,8 @@ function format(sql: string, params: Record<string, unknown>): string {
     if (!Object.prototype.hasOwnProperty.call(params, key)) return text;
     const value = params[key];
     return Array.isArray(value)
-      ? value.map((item) => mysql.escape(item)).join(', ')
-      : mysql.escape(value);
+      ? value.map(escapeTestScalar).join(', ')
+      : escapeTestScalar(value);
   });
 }
 

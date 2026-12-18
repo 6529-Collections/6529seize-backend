@@ -557,7 +557,7 @@ export async function listMarketOperations(
       before = z
         .object({
           created_at: z.number().int().nonnegative(),
-          id: z.string().uuid()
+          id: z.guid()
         })
         .strict()
         .parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));

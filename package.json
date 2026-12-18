@@ -76,21 +76,27 @@
     "@types/winston": "^2.4.4",
     "@typescript-eslint/eslint-plugin": "^8.32.1",
     "@typescript-eslint/parser": "^8.32.1",
+    "@xhmikosr/decompress": "11.1.4",
+    "decompress": "file:vendor/serverless-decompress",
     "esbuild": "^0.28.1",
     "eslint": "^9.27.0",
     "eslint-config-prettier": "^10.1.5",
     "eslint-plugin-prettier": "^5.4.0",
     "fast-check": "^3.17.0",
+    "file-type": "file:vendor/serverless-file-type",
     "globals": "^16.2.0",
     "jest": "^30.4.2",
     "jest-when": "^3.6.0",
-    "libheif-js": "1.23.5",
+    "libheif-js": "1.23.7",
     "nodemon": "^3.0.1",
     "prettier": "^3.5.3",
     "reflect-metadata": "^0.1.13",
     "rimraf": "^3.0.2",
     "serverless": "^3.40.0",
+    "serverless-esbuild": "^1.60.2",
     "serverless-offline": "^13.9.0",
+    "simple-git": "file:vendor/serverless-simple-git",
+    "simple-git-v4": "npm:simple-git@4.3.0",
     "testcontainers": "^12.0.3",
     "ts-jest": "^29.1.1",
     "ts-jest-mocker": "^0.5.0",
@@ -99,7 +105,7 @@
     "typeorm": "^0.3.31",
     "typescript": "^5.0.4",
     "typescript-eslint": "^8.32.1",
-    "ws": "8.21.0",
+    "ws": "8.23.2",
     "yaml": "2.9.0"
   },
   "dependencies": {
@@ -129,7 +135,7 @@
     "@types/multer": "^2.0.0",
     "@wagmi/chains": "^1.8.0",
     "arweave": "^1.11.6",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "axios-retry": "^4.5.0",
     "bignumber.js": "^9.1.1",
     "bottleneck": "^2.19.5",
@@ -141,10 +147,11 @@
     "ethereum-block-by-date": "^1.4.9",
     "ethers": "^6.16.0",
     "express": "^4.22.3",
+    "file-type-esm": "npm:file-type@21.3.4",
     "firebase-admin": "^13.0.0",
     "fluent-ffmpeg": "^2.1.3",
     "helmet": "^6.2.0",
-    "image-size": "^2.0.4",
+    "image-size": "^2.3.0",
     "imagescript": "^1.3.1",
     "joi": "^17.13.9",
     "json-2-csv": "^5.5.11",
@@ -153,7 +160,7 @@
     "merkletreejs": "^0.6.0",
     "moment-timezone": "^0.5.45",
     "mp4box": "^2.3.0",
-    "mysql2": "3.16.3",
+    "mysql2": "3.26.6",
     "node-cron": "^4.0.0",
     "node-emoji": "^2.2.0",
     "node-fetch": "2.7.0",
@@ -163,21 +170,17 @@
     "passport-jwt": "^4.0.1",
     "pdf-lib": "^1.17.1",
     "redis": "^4.7.0",
-    "sharp": "0.35.5",
+    "sharp": "0.35.6",
     "short-uuid": "^6.0.0",
     "siwe": "^3.0.0",
     "slugify": "^1.6.6",
     "winston": "^3.11.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "overrides": {
-    "adm-zip": "0.6.0",
+    "adm-zip": "0.6.1",
     "serverless": {
-      "tar": "7.5.22",
-      "ws": "8.21.0"
-    },
-    "@serverless/platform-client": {
-      "ws": "8.21.0"
+      "tar": "8.1.7"
     },
     "minimatch@3": {
       "brace-expansion": "1.1.21"
@@ -185,18 +188,24 @@
     "minimatch@5": {
       "brace-expansion": "2.1.7"
     },
-    "minimatch@9": {
-      "brace-expansion": "2.1.7"
-    },
-    "minimatch@10": {
-      "brace-expansion": "5.0.12"
-    },
     "uuid": "11.1.1",
-    "testcontainers": {
-      "undici": "8.10.2"
-    },
     "http-proxy-agent": {
       "@tootallnate/once": "3.0.1"
+    },
+    "websocket-driver": "0.8.3",
+    "ws": "$ws",
+    "jsonpath-plus": "11.3.0",
+    "fflate": "0.8.4",
+    "cross-spawn@6": "6.0.10",
+    "js-yaml@3": "3.15.3",
+    "tar-fs@2": "2.1.6",
+    "undici": "8.14.1",
+    "glob@>=9": "14.0.9",
+    "minimatch@>=7": "11.0.18",
+    "simple-git": "$simple-git",
+    "decompress": "$decompress",
+    "@serverless/utils": {
+      "file-type": "$file-type"
     }
   },
   "packageManager": "npm@10.9.8"
