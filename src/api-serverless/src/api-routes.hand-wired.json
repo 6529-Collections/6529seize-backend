@@ -135,18 +135,8 @@
     "reason": "legacy, migrate"
   },
   {
-    "method": "GET",
-    "path": "/nextgen/:collection_id/allowlist_merkle/:merkle_root?",
-    "reason": "legacy, migrate"
-  },
-  {
     "method": "POST",
     "path": "/nextgen/create_allowlist",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/merkle_roots/:merkle_root",
     "reason": "legacy, migrate"
   },
   {
