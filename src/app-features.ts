@@ -39,10 +39,6 @@ export class AppFeatures {
     return this.isFeatureEnabled('EXPERIMENTAL_BULK_REP');
   }
 
-  public isXTdhEnabled(): boolean {
-    return this.isFeatureEnabled('XTDH');
-  }
-
   /**
    * Waves, groups and decisions move to the 6529 chain: wave, group and
    * decision writes, entries, votes, wave REP and polls are refused here

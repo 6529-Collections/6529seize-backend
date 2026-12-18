@@ -116,11 +116,6 @@ export const tdhManifest: AreaManifest = {
     external_indexed_transfers: { class: 'INDEX' },
     xtdh_grant_tokens: { class: 'INDEX' },
     xtdh_grants: { class: 'INDEX' },
-    xtdh_identity_work: {
-      class: 'EPHEMERAL',
-      why: 'Temporary table of one session.',
-      origin: 'runtime'
-    },
     xtdh_stats_meta: { class: 'INDEX' },
     xtdh_token_grant_stats_a: { class: 'INDEX' },
     xtdh_token_grant_stats_b: { class: 'INDEX' },

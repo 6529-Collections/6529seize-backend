@@ -1,6 +1,9 @@
+import { formatEther, TransactionDescription } from 'ethers';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
-import { TransactionDescription } from 'ethers';
-
+import {
+  deferSupplyVerification,
+  VERIFICATION_RETRY_SECONDS
+} from '@/drop-forge/drop-forge.verification';
 import {
   claimAbi,
   LaunchChain,
@@ -120,35 +123,39 @@ async function assertRecoveryCanonical(
   }
 }
 
-async function assertLatestManualCanonical(
-  record: LaunchRecord,
+export async function assertManualProofCanonical(
+  proof: ManualProof,
   chain: LaunchChain,
-  config: DropForgeConfig
+  config: DropForgeConfig,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<void> {
-  const latest = [...(record.data.manual_transactions ?? [])]
-    .filter((it) => it.state === 'CONFIRMED' || it.state === 'FAILED')
-    .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))[0];
-  if (!latest) return;
-  const receipt = await chain.receipt(latest.hash);
-  const expectedStatus = latest.state === 'FAILED' ? 0 : 1;
+  const receipt =
+    verifiedReceipts?.get(proof.hash) ?? (await chain.receipt(proof.hash));
+  const expectedStatus = proof.state === 'FAILED' ? 0 : 1;
   if (
     receipt?.status !== expectedStatus ||
-    receipt.blockHash !== latest.block_hash ||
+    receipt.blockHash !== proof.block_hash ||
     receipt.confirmations <
-      manualClaimConfirmations(latest.method, config.confirmations)
+      manualClaimConfirmations(proof.method, config.confirmations)
   )
     throw new LaunchSafetyError(
       'A confirmed manual transaction is no longer canonical'
     );
+  verifiedReceipts?.set(proof.hash, receipt);
 }
 
 export async function assertCanonicalManualHistory(
   record: LaunchRecord,
   chain: LaunchChain,
-  config: DropForgeConfig
+  config: DropForgeConfig,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<void> {
   await assertRecoveryCanonical(record, chain, config);
-  await assertLatestManualCanonical(record, chain, config);
+  const latest = [...(record.data.manual_transactions ?? [])]
+    .filter((it) => it.state === 'CONFIRMED' || it.state === 'FAILED')
+    .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))[0];
+  if (latest)
+    await assertManualProofCanonical(latest, chain, config, verifiedReceipts);
 }
 
 function manualAllocations(
@@ -406,6 +413,16 @@ function applyManualTransaction(
   recordManualProof(record, decoded, proof, receipt);
 }
 
+function manualAirdropNotice(
+  action: ManualProof['action']
+): string | undefined {
+  if (action === 'RESEARCH_AIRDROP')
+    return 'Research airdrop confirmed manually';
+  if (action === 'NETWORK_MUSEUM_AIRDROP')
+    return 'Network Museum airdrop confirmed';
+  return undefined;
+}
+
 function recordManualProof(
   record: LaunchRecord,
   decoded: TransactionDescription,
@@ -420,22 +437,18 @@ function recordManualProof(
   proof.state = 'CONFIRMED';
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
-  const museum =
-    decoded.name === 'airdrop' && proof.action === 'NETWORK_MUSEUM_AIRDROP';
-  const description = museum
-    ? 'Network Museum airdrop'
-    : 'Manual ' + decoded.name;
+  const notice =
+    decoded.name === 'airdrop' ? manualAirdropNotice(proof.action) : undefined;
+  const description = notice ?? `Manual ${decoded.name} confirmed`;
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: ${description} confirmed: ${proof.hash}`,
+    `Claim #${record.data.claim_id}: ${description}: ${proof.hash}`,
     false,
     {
       audit_only:
         decoded.name === 'initializeClaim' ||
         (decoded.name === 'updateClaim' && proof.phase !== undefined) ||
-        (decoded.name === 'airdrop' &&
-          !museum &&
-          proof.action !== 'RESEARCH_AIRDROP'),
+        (decoded.name === 'airdrop' && !notice),
       fee_wei: receipt.fee_wei,
       airdrop_counts:
         decoded.name === 'airdrop'
@@ -506,7 +519,17 @@ async function reconcileArtistPayment(
     throw new LaunchSafetyError(
       'Artist payment cannot be credited while its signed intent is unresolved'
     );
-  const receipt = await chain.inspectPayment(record.data, action, proof.hash);
+  const now = Math.floor(Date.now() / 1000);
+  if ((proof.verification_retry_at ?? 0) > now) return false;
+  delete proof.verification_retry_at;
+  let receipt: ChainReceipt | null;
+  try {
+    receipt = await chain.inspectPayment(record.data, action, proof.hash);
+  } catch (error) {
+    if (!deferSupplyVerification(record, error, action)) throw error;
+    proof.verification_retry_at = now + VERIFICATION_RETRY_SECONDS;
+    return false;
+  }
   proof.mined = receipt !== null;
   proof.confirmations = receipt?.confirmations;
   if (!receipt || receipt.confirmations < config.confirmations) return false;
@@ -521,9 +544,12 @@ async function reconcileArtistPayment(
   proof.method = 'PAY_ARTIST';
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
+  const amount = action.payment
+    ? ` · ${formatEther(action.payment.amount_wei)} ETH`
+    : '';
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: Manual artist payment confirmed (${action.id}): ${proof.hash}`,
+    `Claim #${record.data.claim_id}: Artist payment confirmed manually${amount} · ${proof.hash}`,
     false,
     { fee_wei: receipt.fee_wei }
   );
@@ -593,10 +619,11 @@ export async function reconcileManual(
   record: LaunchRecord,
   chain: LaunchChain,
   config: DropForgeConfig,
-  publishedMetadata: string = record.data.metadata
+  publishedMetadata: string = record.data.metadata,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<boolean> {
   if (record.data.manual_lease) return false;
-  await assertCanonicalManualHistory(record, chain, config);
+  await assertCanonicalManualHistory(record, chain, config, verifiedReceipts);
   const pending = (record.data.manual_transactions ?? []).filter(
     (proof) => proof.state === 'PENDING'
   );

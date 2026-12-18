@@ -1,7 +1,14 @@
+import { JsonRpcProvider } from 'ethers';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { assertMuseumAirdropCanStart } from '@/drop-forge/drop-forge.operations';
-import { claimAbi, LaunchChain } from '@/drop-forge/drop-forge.chain';
+import {
+  claimAbi,
+  EthereumLaunchChain,
+  LaunchChain
+} from '@/drop-forge/drop-forge.chain';
+import * as supply from '@/drop-forge/drop-forge.supply';
+import { deferSupplyVerification } from '@/drop-forge/drop-forge.verification';
 import { reconcileManual } from '@/drop-forge/drop-forge.manual';
 import { reportPhaseCompletion } from '@/drop-forge/drop-forge.groups';
 import { mapLaunch } from '@/drop-forge/drop-forge.service';
@@ -9,7 +16,10 @@ import {
   testConfig,
   testLaunchData
 } from '@/drop-forge/drop-forge.test-fixtures';
-import { LaunchRecord } from '@/drop-forge/drop-forge.types';
+import {
+  LaunchRecord,
+  SupplyEvidenceError
+} from '@/drop-forge/drop-forge.types';
 import {
   isResearchAirdrop,
   RESEARCH_AIRDROP_ADDRESS
@@ -230,6 +240,15 @@ it('records confirmed manual research without crediting phase allocations or rep
   await reconcileManual(record, chain, testConfig);
   expect(inspectTransaction).toHaveBeenCalledTimes(1);
   expect(research.credited_tokens).toBe(18);
+  expect(record.data.events.filter((event) => !event.audit_only)).toMatchObject(
+    [
+      {
+        content: expect.stringContaining(
+          'Research airdrop confirmed manually: manual-hash'
+        )
+      }
+    ]
+  );
   chain.receipt.mockResolvedValue(null);
   await expect(reconcileManual(record, chain, testConfig)).rejects.toThrow(
     'canonical'
@@ -365,6 +384,99 @@ it('credits a confirmed manual artist payment once without crediting airdrop all
   await reconcileManual(record, chain, testConfig);
   expect(inspect).toHaveBeenCalledTimes(1);
 });
+it('preserves the indexing timer across unrelated finality waits and lower-block previews', async () => {
+  const { record } = setup();
+  const verifier = new EthereumLaunchChain(testConfig, {} as JsonRpcProvider);
+  const verify = jest.spyOn(supply, 'verifyIndexedSupply');
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000000);
+  const wait = (issue: 'INDEXING' | 'FINALITY', minimumBlock: number) =>
+    deferSupplyVerification(
+      record,
+      new SupplyEvidenceError(
+        { status: 'WAITING', checked_at: Date.now() },
+        issue,
+        issue,
+        minimumBlock
+      )
+    );
+  const preview = async (block_number: number) => {
+    verify.mockResolvedValueOnce({
+      status: 'VERIFIED',
+      checked_at: Date.now(),
+      block_number
+    });
+    await verifier.verifiedSupply(record.data);
+  };
+  try {
+    wait('INDEXING', 101);
+    now.mockReturnValue(1300000);
+    wait('FINALITY', 120);
+    wait('INDEXING', 100);
+    await preview(100);
+    expect(record.data.indexing_delay).toEqual({
+      since: 1000,
+      minimum_block: 101
+    });
+    now.mockReturnValue(1600000);
+    wait('INDEXING', 101);
+    wait('FINALITY', 120);
+    await preview(100);
+    wait('INDEXING', 101);
+    expect(record.data.events).toMatchObject([
+      { error: true, content: expect.stringContaining('10 minutes') }
+    ]);
+    await preview(101);
+    expect(record.data.indexing_delay).toBeUndefined();
+  } finally {
+    verify.mockRestore();
+    now.mockRestore();
+  }
+});
+it('pages once for ten elapsed minutes of indexing delay across retries and restarts, excluding finality', async () => {
+  const { record, chain } = setup();
+  record.data.manual_transactions![0].action = 'PAY_ARTIST';
+  const gap = new SupplyEvidenceError(
+    { status: 'WAITING', checked_at: 1 },
+    'Indexing',
+    'INDEXING'
+  );
+  const finality = new SupplyEvidenceError(
+    { status: 'WAITING', checked_at: 1 },
+    'Finality',
+    'FINALITY'
+  );
+  chain.inspectPayment = jest
+    .fn()
+    .mockRejectedValueOnce(finality)
+    .mockRejectedValue(gap);
+  const clock = jest.spyOn(Date, 'now');
+  let saved = record;
+  const check = async (now: number) => {
+    clock.mockReturnValue(now * 1000);
+    saved = structuredClone(saved);
+    expect(await reconcileManual(saved, chain, testConfig)).toBe(false);
+  };
+  try {
+    await check(1000);
+    expect(saved.data.indexing_delay).toBeUndefined();
+    for (let now = 2000; now < 2600; now += 60) await check(now);
+    await check(2599);
+    expect(saved.data.events).toEqual([]);
+    await check(2600);
+    await check(2660);
+    expect(saved.data.events).toMatchObject([
+      { error: true, content: expect.stringContaining('10 minutes') }
+    ]);
+    expect(saved.data.manual_transactions![0]).toMatchObject({
+      hash: 'manual-hash',
+      state: 'PENDING'
+    });
+    expect(saved.data.actions.at(-1)?.state).toBe('PENDING');
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('reports mined gas for a reverted manual artist payment without crediting it', async () => {
   const { record, chain, receipt } = setup();
   record.data.manual_transactions![0].action = 'PAY_ARTIST';
@@ -440,6 +552,15 @@ it('reconciles one Network Museum copy and protects the managed send against a r
     credited_tokens: 1
   });
   expect(inspectTransaction).toHaveBeenCalledTimes(1);
+  expect(record.data.events.filter((event) => !event.audit_only)).toMatchObject(
+    [
+      {
+        content: expect.stringContaining(
+          'Network Museum airdrop confirmed: manual-hash'
+        )
+      }
+    ]
+  );
   expect(() => assertMuseumAirdropCanStart(record, proof.action)).toThrow(
     'already submitted or completed'
   );
