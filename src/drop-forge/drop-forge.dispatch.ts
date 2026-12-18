@@ -28,6 +28,12 @@ import { POST_MINT_PREVIEW_DELAY } from '@/drop-forge/drop-forge.preview';
 
 const scheduler = new SchedulerClient({});
 const sqs = new SQSClient({});
+// Lambda stops a recursive SQS chain after roughly 16 invocations. Track the
+// chain across ledger revisions and all ticks in each invocation.
+const MAX_QUEUE_HOPS = 8;
+// Keep the fast cadence for an imminent phase or a typical 12-block receipt.
+const MAX_FAST_QUEUE_HOPS = 12;
+const SCHEDULER_LEAD_SECONDS = 65;
 function scheduleName(id: string, key: string): string {
   const digest = createHash('sha256')
     .update(`${id}:${key}`)
@@ -42,17 +48,12 @@ function scheduleConfig() {
     throw new LaunchSafetyError('Launch schedule configuration is missing');
   return { GroupName, RoleArn };
 }
-export async function scheduleLaunch(
+async function scheduleLaunch(
   delivery: ForgeDelivery,
   key: string,
   due: number,
   preparation = false
 ): Promise<void> {
-  const seconds = due - Math.floor(Date.now() / 1000);
-  if (seconds <= 60) {
-    await wakeDropForge(delivery, preparation, Math.max(1, seconds));
-    return;
-  }
   const { GroupName, RoleArn } = scheduleConfig();
   const QueueUrl = await forgeQueueUrl(preparation);
   const attributes = await sqs.send(
@@ -87,9 +88,33 @@ export async function scheduleLaunch(
       throw error;
   }
 }
+export async function queueLaunchCheck(
+  { id, revision, queueHops = 0 }: ForgeDelivery,
+  delay: number,
+  sourceMessageId: string
+): Promise<void> {
+  const limit =
+    delay <= RECEIPT_POLL_SECONDS ? MAX_FAST_QUEUE_HOPS : MAX_QUEUE_HOPS;
+  if (queueHops < limit) {
+    await wakeDropForge(
+      { id, revision, queueHops: queueHops + 1 },
+      false,
+      delay
+    );
+    return;
+  }
+  // A one-time Scheduler delivery starts a fresh chain. Allow time to install
+  // the schedule and never shorten a longer receipt or supply backoff.
+  const due =
+    Math.floor(Date.now() / 1000) + Math.max(delay, SCHEDULER_LEAD_SECONDS);
+  // SQS retains the message ID on redelivery even when the clock or ledger
+  // advanced. A subsequent check gets its own ID, including funding at revision 0.
+  await scheduleLaunch({ id, revision }, `recheck:${sourceMessageId}`, due);
+}
 export async function scheduleLaunchGroups(
   record: LaunchRecord,
-  now: number
+  now: number,
+  queueHops = 0
 ): Promise<void> {
   const groups = new Map<string, number>();
   const previewDue = record.data.phases.at(-1)!.end + POST_MINT_PREVIEW_DELAY;
@@ -103,11 +128,15 @@ export async function scheduleLaunchGroups(
       );
   }
   for (const [group, due] of Array.from(groups.entries())) {
-    await scheduleLaunch(
-      { id: record.id, revision: 0 },
-      `${group}:${due}`,
-      due
-    );
+    const delivery = { id: record.id, revision: 0 };
+    const seconds = due - Math.floor(Date.now() / 1000);
+    if (seconds <= 60 && queueHops < MAX_FAST_QUEUE_HOPS)
+      await wakeDropForge(
+        { ...delivery, queueHops: queueHops + 1 },
+        false,
+        Math.max(1, seconds)
+      );
+    else await scheduleLaunch(delivery, `${group}:${due}`, due);
   }
 }
 export async function launchWatchdog(
@@ -181,6 +210,7 @@ export async function continueLaunch(
   record: LaunchRecord,
   now: number,
   scheduled: boolean,
+  source: { messageId: string; queueHops?: number },
   settings?: DropForgeSettingsEntity
 ): Promise<void> {
   const research = manualResearchCheck(record, SUBMISSION_CUTOFF_SECONDS);
@@ -238,10 +268,10 @@ export async function continueLaunch(
       : Infinity
   );
   if (Number.isFinite(delay))
-    await wakeDropForge(
-      { id: record.id, revision: record.revision },
-      false,
-      delay
+    await queueLaunchCheck(
+      { id: record.id, revision: record.revision, queueHops: source.queueHops },
+      delay,
+      source.messageId
     );
 }
 
