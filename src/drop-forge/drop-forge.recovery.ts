@@ -1,4 +1,8 @@
 import { Transaction } from 'ethers';
+import {
+  deferSupplyVerification,
+  VERIFICATION_RETRY_SECONDS
+} from '@/drop-forge/drop-forge.verification';
 import { isRetryableProviderError } from '@/ethereum-rpc/ethereum-rpc-client';
 import { ApiDropForgeRecoveryRequest } from '@/api/generated/models/ApiDropForgeRecoveryRequest';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
@@ -25,7 +29,10 @@ import {
   recordObservedCompletion
 } from '@/drop-forge/drop-forge.completion';
 import { assertCanonicalManualHistory } from '@/drop-forge/drop-forge.manual';
-import { sourceMatchesLaunch } from '@/drop-forge/drop-forge.plan';
+import {
+  launchPreparationSeconds,
+  sourceMatchesLaunch
+} from '@/drop-forge/drop-forge.plan';
 import {
   RecoveryEvidence,
   validateRecoveryTransaction
@@ -438,6 +445,7 @@ export class DropForgeRecovery {
     }
   }
   async tick(launch: string): Promise<void> {
+    let activeHash: string | undefined;
     try {
       const work = await this.repository.wallet(
         this.walletId,
@@ -448,6 +456,7 @@ export class DropForgeRecovery {
             (it) => it.id === pending.action_id
           )!;
           if (!action.recovery || action.recovery.outcome) return null;
+          activeHash = action.hash;
           if (await this.settle(record, action, pending, ctx)) return null;
           const attempt = [...action.recovery.attempts]
             .reverse()
@@ -480,6 +489,13 @@ export class DropForgeRecovery {
       await this.repository.change(
         launch,
         (record) => {
+          const action = activeHash
+            ? record.data.actions.find((item) => item.hash === activeHash)
+            : undefined;
+          if (action && this.deferSpeedUp(record, action, error)) return;
+          // The failed wallet transaction rolled back. Clear the wait on the
+          // freshly locked action while retaining its settlement reservation.
+          delete action?.supply_evidence?.wait_for;
           setLaunchState(
             record,
             'BLOCKED',
@@ -492,6 +508,27 @@ export class DropForgeRecovery {
       );
     }
   }
+  // Preparation, signing and broadcast each recheck a requested speed-up.
+  // Preserve the original transaction and let a cancellation supersede the wait.
+  private deferSpeedUp(
+    record: LaunchRecord,
+    action: LaunchAction,
+    error: unknown
+  ): boolean {
+    if (
+      !action.recovery ||
+      action.recovery.outcome ||
+      action.recovery.cancel_requested
+    )
+      return false;
+    const now = Math.floor(Date.now() / 1000);
+    const atRisk =
+      now + launchPreparationSeconds(this.config, 1) >= action.deadline;
+    if (!deferSupplyVerification(record, error, action, atRisk)) return false;
+    action.retry_at = now + VERIFICATION_RETRY_SECONDS;
+    return true;
+  }
+
   private async sign(
     id: string,
     actionId: string,
@@ -630,17 +667,21 @@ export class DropForgeRecovery {
     pending: Reservation,
     ctx: RequestContext
   ): Promise<boolean> {
-    if (!this.chain.recoveryEvidence)
-      throw new LaunchSafetyError('Recovery evidence verification unavailable');
-    const recovery = action.recovery!;
-    for (const attempt of recovery.attempts) {
-      if (!attempt.hash) continue;
-      const evidence = await this.chain.recoveryEvidence(
-        record.data,
-        action,
-        attempt
-      );
-      if (!evidence) continue;
+    const now = Math.floor(Date.now() / 1000);
+    if ((action.settlement_retry_at ?? 0) > now) return true;
+    let winner:
+      | { attempt: RecoveryAttempt; evidence: RecoveryEvidence }
+      | undefined;
+    try {
+      winner = await this.readWinner(record, action);
+    } catch (error) {
+      if (!deferSupplyVerification(record, error, action)) throw error;
+      action.settlement_retry_at = now + VERIFICATION_RETRY_SECONDS;
+      await this.repository.save(record, ctx);
+      return true;
+    }
+    if (winner) {
+      const { attempt, evidence } = winner;
       if (
         !evidence.finalized ||
         evidence.receipt.confirmations < this.config.confirmations
@@ -650,6 +691,7 @@ export class DropForgeRecovery {
         throw new LaunchSafetyError(
           'Winning receipt has an unknown execution status'
         );
+      delete action.settlement_retry_at;
       await this.applyRecoveryEvidence(
         record,
         action,
@@ -660,7 +702,30 @@ export class DropForgeRecovery {
       );
       return true;
     }
-    return false;
+    if (action.settlement_retry_at !== undefined)
+      throw new LaunchSafetyError(
+        'Confirmed recovery receipt disappeared during verification. Check the transaction before continuing.'
+      );
+    return (
+      !action.recovery!.cancel_requested &&
+      !!action.supply_evidence?.wait_for &&
+      (action.retry_at ?? 0) > now
+    );
+  }
+
+  private async readWinner(record: LaunchRecord, action: LaunchAction) {
+    if (!this.chain.recoveryEvidence)
+      throw new LaunchSafetyError('Recovery evidence verification unavailable');
+    for (const attempt of action.recovery!.attempts) {
+      if (!attempt.hash) continue;
+      const evidence = await this.chain.recoveryEvidence(
+        record.data,
+        action,
+        attempt
+      );
+      if (evidence) return { attempt, evidence };
+    }
+    return undefined;
   }
 }
 
