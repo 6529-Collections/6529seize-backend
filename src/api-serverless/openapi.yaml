@@ -22776,6 +22776,17 @@ paths:
         - ProfileCIC
       summary: Get a rater's profile NIC rating and remaining allowance
       operationId: getProfileCicRatingByRater
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-cic-reads.handlers"
+          name: handleGetProfileCicRatingByRater
       parameters:
         - name: identity
           in: path
@@ -22945,6 +22956,17 @@ paths:
         - ProfileCIC
       summary: Get profile CIC ratings by rater
       operationId: getProfileCicRatingsByRater
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-cic-reads.handlers"
+          name: handleGetProfileCicRatingsByRater
       parameters:
         - name: identity
           in: path
@@ -23001,6 +23023,19 @@ paths:
         - ProfileCIC
       summary: Get profile CIC overview
       operationId: getProfileCicOverview
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-cic-reads.handlers"
+          name: handleGetProfileCicOverview
       parameters:
         - name: identity
           in: path
@@ -23041,6 +23076,19 @@ paths:
         - ProfileCIC
       summary: Get profile CIC contributors
       operationId: getProfileCicContributors
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-cic-reads.handlers"
+          name: handleGetProfileCicContributors
       parameters:
         - name: identity
           in: path
@@ -23106,6 +23154,17 @@ paths:
         - ProfileREP
       summary: Get profile REP rating
       operationId: getProfileRepRating
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepRating
       parameters:
         - name: identity
           in: path
@@ -23139,6 +23198,17 @@ paths:
         - ProfileREP
       summary: Get profile REP ratings by rater
       operationId: getProfileRepRatingsByRater
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepRatingsByRater
       parameters:
         - name: identity
           in: path
@@ -23200,6 +23270,17 @@ paths:
         - ProfileREP
       summary: Get the REP a profile received, grouped by category
       operationId: getProfileRepRatingsReceived
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepRatingsReceived
       parameters:
         - name: identity
           in: path
@@ -23243,6 +23324,19 @@ paths:
         - ProfileREP
       summary: Get profile REP overview
       operationId: getProfileRepOverview
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepOverview
       parameters:
         - name: identity
           in: path
@@ -23283,6 +23377,19 @@ paths:
         - ProfileREP
       summary: Get profile REP categories
       operationId: getProfileRepCategories
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepCategories
       parameters:
         - name: identity
           in: path
@@ -23330,6 +23437,19 @@ paths:
         - ProfileREP
       summary: Get profile REP contributors for category
       operationId: getProfileRepCategoryContributors
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepCategoryContributors
       parameters:
         - name: identity
           in: path
