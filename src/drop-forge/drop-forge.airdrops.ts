@@ -1,5 +1,6 @@
 import {
   type AirdropPolicy,
+  airdropProof,
   recoverAirdrop,
   rememberSubmission,
   resolveReplacement
@@ -176,15 +177,9 @@ function attachProof(
   return false;
 }
 
-function proofFor(record: LaunchRecord | null, attempt: AirdropAttempt) {
-  return record?.data.manual_transactions?.find(
-    (p) => p.hash.toLowerCase() === attempt.hash
-  );
-}
-
 function settled(attempt: AirdropAttempt, record: LaunchRecord | null) {
   if (!attempt.confirmed) return false;
-  const proof = proofFor(record, attempt);
+  const proof = airdropProof(record, attempt);
   return !record || !!proof?.batches || proof?.state === 'CONFIRMED';
 }
 
@@ -198,7 +193,7 @@ async function reconcileAttempt(
 ): Promise<{ changed?: boolean; released?: boolean; error?: string }> {
   const { hash, batches, id } = attempt;
   if (!hash) return {};
-  const proof = proofFor(record, attempt);
+  const proof = airdropProof(record, attempt);
   if (settled(attempt, record)) return {};
   const result = await inspectReservation(
     attempt,
@@ -404,15 +399,9 @@ async function updateAttempt(
       ctx
     );
   if (request.operation === 'RECOVER_AIRDROP')
-    return recoverAirdrop(
-      policy,
-      claim,
-      attempt,
-      request.hash!.toLowerCase(),
-      ctx
-    );
+    return recoverAirdrop(policy, claim, attempt, request.hash!, ctx);
   const hash = request.hash!.toLowerCase();
-  if (attempt.hash && attempt.hash !== hash)
+  if (attempt.hash && attempt.hash.toLowerCase() !== hash)
     throw new LaunchSafetyError(
       'A different transaction is already registered for this batch'
     );

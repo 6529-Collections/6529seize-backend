@@ -125,9 +125,8 @@ export async function readyLaunch(
       await dropForgeRepository.assertPrepared(data, currentSource.rows, txCtx);
       data.manual_transactions = (
         await evidenceForClaim(config, claim, txCtx)
-      ).map(({ hash, action }) => ({
-        hash,
-        action,
+      ).map((proof) => ({
+        ...proof,
         state: 'PENDING' as const
       }));
       const saved: LaunchRecord = {
@@ -489,11 +488,7 @@ export async function coordinateManual(
     manualSignerLockId(config),
     async (pending, txCtx) => {
       const found = await dropForgeRepository.find(id, txCtx);
-      if (
-        operation === 'BEGIN' &&
-        txCtx.connection &&
-        actionHint?.endsWith('_AIRDROP')
-      ) {
+      if (operation === 'BEGIN' && actionHint?.endsWith('_AIRDROP')) {
         const attempts = await airdropAttempts.list(id, txCtx);
         if (
           attempts.some((a) => a.batches.some((b) => b.action === actionHint))
@@ -547,7 +542,7 @@ export function assertMuseumAirdropCanStart(
   if (
     museum?.state === 'CONFIRMED' ||
     record.data.manual_transactions?.some(
-      (proof) => proof.action === actionHint && proof.state === 'PENDING'
+      (proof) => isMuseumEvidence(proof) && proof.state === 'PENDING'
     )
   )
     throw new LaunchSafetyError(

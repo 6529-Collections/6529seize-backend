@@ -1,5 +1,5 @@
 import { getAddress, ZeroAddress } from 'ethers';
-import { getEthereumRpcProvider } from '@/ethereum-rpc/ethereum-rpc-provider';
+import { getEthereumRpcClient } from '@/ethereum-rpc/ethereum-rpc-client';
 import { getMintTimelineDetails } from '@/memes-calendar';
 
 export const EPOCH_1_AIRDROP_POLICY = 'EPOCH_1';
@@ -9,8 +9,8 @@ export const NETWORK_MUSEUM_ENS = 'thememes.networkmuseum.6529.eth';
 
 export async function resolveNetworkMuseumAllocation() {
   try {
-    const wallet =
-      await getEthereumRpcProvider(1).resolveName(NETWORK_MUSEUM_ENS);
+    // Use the mainnet client's bounded lookup while the claim insert is open.
+    const wallet = await getEthereumRpcClient().resolveName(NETWORK_MUSEUM_ENS);
     if (wallet && getAddress(wallet) !== ZeroAddress)
       return { address: getAddress(wallet), count: 1 };
   } catch {

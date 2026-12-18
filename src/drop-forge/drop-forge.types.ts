@@ -171,6 +171,7 @@ export interface LaunchData {
   completion_flags?: string[];
   manual_transactions?: Array<{
     hash: string;
+    museum_transfer?: true;
     state: 'PENDING' | 'CONFIRMED' | 'FAILED';
     submitted_at?: number;
     verification_retry_at?: number;

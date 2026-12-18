@@ -382,7 +382,6 @@ export class DropForgeWorker {
     record: LaunchRecord,
     ctx: RequestContext
   ): Promise<boolean> {
-    if (!ctx.connection) return false;
     const attempts = await airdropAttempts.list(record.id, ctx);
     const { changed, held } = await reconcileAirdrops(
       attempts,

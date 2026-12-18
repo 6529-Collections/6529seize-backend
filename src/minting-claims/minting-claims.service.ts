@@ -199,10 +199,7 @@ export class MintingClaimsService {
 
   async createClaimForDrop(dropId: string, ctx: RequestContext): Promise<void> {
     const nextClaimId = await this.resolveNextClaimId(ctx);
-    const museum =
-      airdropPolicyForMint(nextClaimId) === NETWORK_MUSEUM_AIRDROP_POLICY
-        ? await resolveNetworkMuseumAllocation()
-        : null;
+    const policy = airdropPolicyForMint(nextClaimId);
     const [mediasByDrop, metadatas] = await Promise.all([
       this.dropsDb.getDropMedia([dropId], ctx.connection),
       this.dropsDb.findMetadataByDropIds([dropId], ctx.connection)
@@ -231,7 +228,13 @@ export class MintingClaimsService {
         Object.assign(row, collaboration.artwork);
     }
     const enriched = await this.enrichRowWithComputedDetails(row);
+    // The unique (contract, claim_id) insert must succeed before the ENS call.
+    // Resolution failure rolls back the claim along with its allocations.
     await this.mintingClaimsDb.createMintingClaim([enriched], ctx);
+    const museum =
+      policy === NETWORK_MUSEUM_AIRDROP_POLICY
+        ? await resolveNetworkMuseumAllocation()
+        : null;
     await this.saveMemeCardMappingIfMainStageWinner(dropId, nextClaimId, ctx);
 
     const airdropConfigEntries = parseAirdropConfigFromMetadatas(metadatas);

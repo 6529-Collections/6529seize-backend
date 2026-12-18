@@ -78,6 +78,24 @@ it('accepts concurrent Ready clicks as one immediately due launch', async () => 
   expect(a.data.actions[0].due).toBe(1100);
   expect(a.data.managed).toBe(true);
 });
+it('keeps the Museum marker and original action when building Launch from saved evidence', async () => {
+  const hash = '0x' + 'ab'.repeat(32);
+  jest.mocked(dropForgeRepository.source).mockResolvedValue(testMuseumSource);
+  await storeEvidence(
+    testConfig,
+    595,
+    hash,
+    'PHASE0_AIRDROP',
+    {},
+    undefined,
+    true
+  );
+  const launch = await readyLaunch(595, {});
+  const saved = await dropForgeRepository.find(launch.id, {});
+  expect(saved?.data.manual_transactions).toEqual([
+    { hash, action: 'PHASE0_AIRDROP', museum_transfer: true, state: 'PENDING' }
+  ]);
+});
 it('accepts a legacy finalized distribution and rejects stale allocations', async () => {
   jest.mocked(dropForgeRepository.assertPrepared).mockRestore();
   const claim = 91;

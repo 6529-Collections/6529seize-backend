@@ -87,16 +87,31 @@ async function checkReplacement(
   return 'speedup';
 }
 
+export function airdropProof(
+  record: LaunchRecord | null,
+  attempt: AirdropAttempt
+) {
+  const hash = attempt.hash?.toLowerCase();
+  return record?.data.manual_transactions?.find(
+    (proof) => proof.hash.toLowerCase() === hash
+  );
+}
+
 export async function recoverAirdrop(
   policy: AirdropPolicy,
   claim: number,
   attempt: AirdropAttempt,
-  hash: string,
+  enteredHash: string,
   ctx: RequestContext
 ) {
   if (attempt.confirmed)
     throw new LaunchSafetyError('This batch is already confirmed.');
-  if (hash === attempt.hash || hash === attempt.replacement_hash) return;
+  const hash = enteredHash.toLowerCase();
+  if (
+    hash === attempt.hash?.toLowerCase() ||
+    hash === attempt.replacement_hash?.toLowerCase()
+  )
+    return;
   if (!attempt.hash) {
     // A manually pasted hash must match before it can become authoritative.
     const tx = await inspectEnteredHash(policy, claim, attempt, hash);
@@ -126,10 +141,11 @@ async function replacementOutcome(
   const needed = manualClaimConfirmations('airdrop', policy.confirmations);
   const receipt = await readDropForgeReceipt(provider, hash);
   if (!receipt) {
-    // A replacement may itself be dropped. The original can still win.
+    // A dropped replacement lets reconcileAttempt verify the original transfer.
+    // It credits a success or releases a confirmed revert after checking calldata.
     const original = await readDropForgeReceipt(provider, attempt.hash!);
     return original && original.confirmations >= needed
-      ? 'original'
+      ? 'inspect-original'
       : 'waiting';
   }
   if (receipt.confirmations < needed) return 'waiting';
@@ -174,9 +190,9 @@ export async function resolveReplacement(
     };
   }
   if (kind === 'waiting') return { waiting: true };
-  if (kind === 'original') return {};
+  if (kind === 'inspect-original') return {};
   const proofs = record?.data.manual_transactions;
-  const prior = proofs?.find((p) => p.hash.toLowerCase() === attempt.hash);
+  const prior = airdropProof(record, attempt);
   if (prior && prior.state !== 'PENDING')
     return { error: 'The original transaction has already been reconciled.' };
   if (kind === 'cancel') {

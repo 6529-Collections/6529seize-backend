@@ -1,4 +1,5 @@
 import { JsonRpcProvider } from 'ethers';
+import { airdropAttempts } from '@/drop-forge/drop-forge.airdrops.repository';
 import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import * as config from '@/drop-forge/drop-forge.config';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
@@ -47,6 +48,7 @@ beforeEach(() => {
   record.data.actions.forEach((action) => {
     action.state = 'CONFIRMED';
   });
+  jest.spyOn(airdropAttempts, 'list').mockResolvedValue([]);
   jest.spyOn(config, 'getDropForgeConfig').mockReturnValue(testConfig);
   jest.spyOn(config, 'launchConfigured').mockReturnValue(true);
   jest
@@ -231,6 +233,36 @@ describe('Museum transaction evidence before a launch', () => {
       expect(lock).not.toHaveBeenCalled();
     }
   );
+
+  it('checks the Museum marker even when a pending Launch proof has another action', async () => {
+    record.state = 'ARMED';
+    record.data.manual_transactions = [
+      {
+        hash,
+        state: 'PENDING',
+        action: 'PHASE0_AIRDROP',
+        museum_transfer: true
+      }
+    ];
+    jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue([]);
+    jest
+      .spyOn(dropForgeRepository, 'wallet')
+      .mockImplementation(async (_id, fn) =>
+        fn({ launch_id: null, action_id: null }, {})
+      );
+    await expect(
+      coordinateManual(
+        1,
+        testConfig.signer,
+        'BEGIN',
+        undefined,
+        undefined,
+        hint,
+        {}
+      )
+    ).rejects.toThrow('already submitted or completed');
+    expect(record.data.manual_lease).toBeUndefined();
+  });
 
   it('retires a reverted draft proof before granting the replacement lease', async () => {
     record.state = 'DRAFT';

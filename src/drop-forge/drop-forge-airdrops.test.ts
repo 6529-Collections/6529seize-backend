@@ -652,8 +652,18 @@ it('uses the verified nonce after reload and adopts only the confirmed speed-up'
   );
   await expect(request(other, reserve)).rejects.toThrow('already completed');
 });
+it('matches a mixed-case stored hash on repeated submissions and recovery', async () => {
+  const recover = await submitForRecovery();
+  ledger[0].hash = '0x' + 'Ab'.repeat(32);
+  await request(operator, { ...recover, operation: Op.RecordAirdrop, hash });
+  await request(operator, { ...recover, hash });
+  expect(airdropAttempts.record).toHaveBeenCalledTimes(1);
+  expect(airdropAttempts.candidate).not.toHaveBeenCalled();
+});
+
 it('keeps a cancellation reserved until confirmed, clears the stale pending proof and allows retry', async () => {
   const recover = await submitForRecovery();
+  ledger[0].hash = '0x' + 'Ab'.repeat(32);
   const record = {
     data: {
       ...testLaunchData(),
@@ -789,6 +799,32 @@ it('holds automation for a pending replacement and credits the original if it wi
   expect(result.retained[0].replacement_hash).toBeUndefined();
   expect(airdropAttempts.adopt).not.toHaveBeenCalled();
 });
+it('releases a reverted original only after verification when a speed-up disappears', async () => {
+  const recover = await submitForRecovery();
+  replacementTx.mockResolvedValue(repriced);
+  const reverted = { ...receipt, status: 0 };
+  const read = jest
+    .spyOn(chain, 'readDropForgeReceipt')
+    .mockImplementation(async (_provider, txHash) =>
+      txHash === hash ? { ...reverted, confirmations: 5 } : null
+    );
+  await request(operator, recover);
+  await expect(request(other, reserve)).rejects.toThrow('already reserved');
+  read.mockImplementation(async (_provider, txHash) =>
+    txHash === hash ? reverted : null
+  );
+  jest.mocked(chain.inspectDropForgeTransaction).mockResolvedValue({
+    nonce: 4,
+    calldata,
+    receipt: reverted
+  });
+  expect((await status()).reservations).toEqual([]);
+  expect(airdropAttempts.confirm).not.toHaveBeenCalled();
+  expect(airdropAttempts.adopt).not.toHaveBeenCalled();
+  expect(evidence.storeEvidence).not.toHaveBeenCalled();
+  await expect(request(other, reserve)).resolves.toHaveProperty('lease_id');
+});
+
 it('keeps the original and the replacement on RPC failure without hiding other batches', async () => {
   const recover = await submitForRecovery();
   replacementTx.mockResolvedValue(repriced);
