@@ -257,23 +257,37 @@ describe('GET /profiles/:identity/cic/ratings/by-rater', () => {
     });
   });
 
-  it("takes the web app's lowercase order with no request drift", async () => {
-    const requestDrift = responseMismatches(
-      'getProfileCicRatingsByRater',
-      'request'
-    );
-    await fetch(
-      `${baseUrl}/target/cic/ratings/by-rater?given=false&order=desc&order_by=rating&page=1&page_size=10`
-    );
-    expect(requestDrift()).toEqual([]);
-    await fetch(`${baseUrl}/target/cic/ratings/by-rater?order=sideways`);
-    expect(requestDrift()).toEqual([
-      expect.objectContaining({
-        outcome: 'request_invalid_accepted',
-        instancePath: '/order'
-      })
-    ]);
-  });
+  it.each([
+    ['cic', 'getProfileCicRatingsByRater'],
+    ['rep', 'getProfileRepRatingsByRater']
+  ])(
+    'takes any order, order_by, page and page_size on the %s list with no request drift',
+    async (matter, operationId) => {
+      const requestDrift = responseMismatches(operationId, 'request');
+      for (const query of [
+        'given=false&order=desc&order_by=rating&page=1&page_size=10',
+        'order=Asc&order_by=RATING',
+        'order=sideways&order_by=newest',
+        'page=0&page_size=5000'
+      ]) {
+        const response = await fetch(
+          `${baseUrl}/target/${matter}/ratings/by-rater?${query}`
+        );
+        expect(response.status).toBe(200);
+      }
+      expect(requestDrift()).toEqual([]);
+
+      // given stays a boolean: the service reads only the literal "true", so
+      // TRUE is answered as false, unlike a boolean.
+      await fetch(`${baseUrl}/target/${matter}/ratings/by-rater?given=TRUE`);
+      expect(requestDrift()).toEqual([
+        expect.objectContaining({
+          outcome: 'request_invalid_accepted',
+          instancePath: '/given'
+        })
+      ]);
+    }
+  );
 
   it('turns the header to completed when the service says so', async () => {
     jest

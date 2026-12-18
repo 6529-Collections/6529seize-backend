@@ -6280,8 +6280,8 @@ export interface GetProfileCicRatingsByRaterQuery {
   "given"?: boolean;
   "page"?: number;
   "page_size"?: number;
-  "order"?: "ASC" | "DESC" | "asc" | "desc";
-  "order_by"?: "last_modified" | "rating";
+  "order"?: string;
+  "order_by"?: string;
 }
 
 export type GetProfileCicRatingsByRaterResponse = ApiRatingWithProfileInfoAndLevelPage;
@@ -6489,8 +6489,8 @@ export interface GetProfileRepRatingsByRaterQuery {
   "given"?: boolean;
   "page"?: number;
   "page_size"?: number;
-  "order"?: "ASC" | "DESC" | "asc" | "desc";
-  "order_by"?: "last_modified" | "rating";
+  "order"?: string;
+  "order_by"?: string;
   "category"?: string;
 }
 

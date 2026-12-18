@@ -31,13 +31,6 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   ],
   'schema ApiProfileCmsPointerEvent.properties.event_type.enum': ['unpublish'],
   'schema ApiPushNotificationSettings.required': ['subscription_coverage'],
-  // The two ratings-by-rater lists compare order case-insensitively; the web
-  // app sends lowercase desc to the CIC list (wave 4 PR C, the spec follows
-  // the code).
-  'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:order.schema.enum':
-    ['asc', 'desc'],
-  'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:order.schema.enum':
-    ['asc', 'desc'],
   // The explicitly configured Drop Forge alert shortcut extends existing groups.
   'schema ApiDropGroupMention.enum': ['DROPS_6529'],
   // Mention suggestions include the requested display level; existing response
@@ -251,6 +244,42 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   [
     'GET /profiles/{identity}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
     '^[\\p{L}\\p{N}?!,.\\x27"() ]{1,100}$'
+  ],
+  // The two ratings-by-rater lists never refuse a query value: order and
+  // order_by fall back to descending and last_modified, a page below 1 reads
+  // the first page, and page_size has no upper limit (wave 4 PR C, the spec
+  // follows the code).
+  [
+    'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:page.schema',
+    { type: 'number' }
+  ],
+  [
+    'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:page_size.schema',
+    { type: 'number' }
+  ],
+  [
+    'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:order.schema',
+    { type: 'string' }
+  ],
+  [
+    'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:order_by.schema',
+    { type: 'string' }
+  ],
+  [
+    'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:page.schema',
+    { type: 'number' }
+  ],
+  [
+    'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:page_size.schema',
+    { type: 'number' }
+  ],
+  [
+    'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:order.schema',
+    { type: 'string' }
+  ],
+  [
+    'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:order_by.schema',
+    { type: 'string' }
   ],
   // Transactions pages hold at most 50 rows and accept the mints filter.
   ['GET /transactions.parameters.query:page_size.schema.maximum', 50],
