@@ -11,7 +11,8 @@ import {
 import {
   buildDropFramesJobs,
   DropFramesJob,
-  QueuedRecipient
+  QueuedRecipient,
+  WAVE_FANOUT_JOB_MAX_AGE_MS
 } from '@/ws-delivery/wave-fanout-job';
 import {
   fanoutChunkSize,
@@ -1105,15 +1106,17 @@ export class WsListenersNotifier {
   /**
    * Two-phase fan-out: the request sends only to the sockets that have the
    * wave open, and the wave fan-out worker sends to everyone else. Returns
-   * null when the whole audience is sent here as before: the caller is
-   * inside a transaction, the audience is small, or the viewers could not
-   * be read.
+   * null when the whole audience is sent here as before: the queue has
+   * been failing, the caller is inside a transaction, the audience is
+   * small, or the viewers could not be read.
    */
   private async splitForAsyncFanout(
     recipients: readonly WaveRecipient[],
     waveId: string,
     ctx: RequestContext
   ): Promise<AsyncFanoutSplit | null> {
+    // The queue has been failing: do not make this request wait on it.
+    if (this.fanoutQueue.isAccepting?.() === false) return null;
     // A caller inside a transaction has not committed yet: the worker would
     // read the state from before the change, or send a frame for a change
     // that is then rolled back.
@@ -1247,7 +1250,8 @@ export class WsListenersNotifier {
    * it is claimed, failures are logged and a redelivery is skipped, because
    * sending it again would repeat frames to recipients that already have
    * them. A chunk is also skipped when a newer frame of the same kind went
-   * out for the drop, or the drop was deleted.
+   * out for the drop, the drop was deleted, or the job is older than the
+   * queue keeps a message.
    */
   async deliverQueuedDropFrames(job: DropFramesJob): Promise<void> {
     const startedAt = Date.now();
@@ -1268,7 +1272,12 @@ export class WsListenersNotifier {
     };
     let skipped: string | null = null;
     try {
-      skipped = await this.sendQueuedChunk(job, frames, measurement);
+      // Only a dead-letter redrive delivers a job this old, and the fan-out
+      // record no longer knows whether it was sent, replaced or deleted.
+      skipped =
+        startedAt - job.enqueued_at > WAVE_FANOUT_JOB_MAX_AGE_MS
+          ? 'expired'
+          : await this.sendQueuedChunk(job, frames, measurement);
     } finally {
       measurement.emit({
         drop_id: job.drop.id,

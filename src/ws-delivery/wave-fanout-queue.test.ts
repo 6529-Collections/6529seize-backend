@@ -13,6 +13,7 @@ jest.mock('@/logging', () => ({
 
 import { GetQueueUrlCommand, SendMessageCommand } from '@aws-sdk/client-sqs';
 import {
+  FanoutQueueBreaker,
   fanoutChunkSize,
   inlineFanoutLimit,
   isAsyncFanoutEnabled,
@@ -116,5 +117,110 @@ describe('wave fan-out queue', () => {
   it('sends nothing for an empty hand-off', async () => {
     expect(await new SqsWaveFanoutQueue().enqueue([])).toEqual([]);
     expect(mockSend).not.toHaveBeenCalled();
+  });
+
+  describe('breaker', () => {
+    const failingQueue = () => {
+      let now = 1_000_000;
+      const queue = new SqsWaveFanoutQueue(new FanoutQueueBreaker(() => now));
+      return {
+        queue,
+        advance: (milliseconds: number) => {
+          now += milliseconds;
+        }
+      };
+    };
+
+    it('stops accepting after three failed hand-offs in a row, without calling SQS', async () => {
+      mockSend.mockRejectedValue(new Error('timeout'));
+      const { queue } = failingQueue();
+
+      for (let handOff = 0; handOff < 3; handOff++) {
+        expect(queue.isAccepting()).toBe(true);
+        expect(await queue.enqueue([job('a')])).toEqual([job('a')]);
+      }
+
+      expect(queue.isAccepting()).toBe(false);
+      expect(mockSend).toHaveBeenCalledTimes(3);
+      expect(await queue.enqueue([job('a'), job('b')])).toEqual([
+        job('a'),
+        job('b')
+      ]);
+      expect(mockSend).toHaveBeenCalledTimes(3);
+      expect(mockLoggerError).toHaveBeenCalledWith({
+        code: 'WAVE_FANOUT_QUEUE_BREAKER_OPEN'
+      });
+    });
+
+    it('counts a hand-off with any rejected job, and an unresolved queue, as failed', async () => {
+      delete process.env.WAVE_FANOUT_QUEUE_URL;
+      const { queue } = failingQueue();
+      // The queue cannot be resolved.
+      mockSend.mockRejectedValueOnce(new Error('no queue'));
+      await queue.enqueue([job('a')]);
+      // Resolved, then one of two sends is rejected, twice.
+      mockSend
+        .mockResolvedValueOnce({ QueueUrl: 'https://sqs.example/q' })
+        .mockResolvedValueOnce({ MessageId: 'a' })
+        .mockRejectedValueOnce(new Error('throttled'))
+        .mockResolvedValueOnce({ MessageId: 'a' })
+        .mockRejectedValueOnce(new Error('throttled'));
+      await queue.enqueue([job('a'), job('b')]);
+      expect(queue.isAccepting()).toBe(true);
+      await queue.enqueue([job('a'), job('b')]);
+
+      expect(queue.isAccepting()).toBe(false);
+    });
+
+    it('starts over after a hand-off that is fully accepted', async () => {
+      const { queue } = failingQueue();
+      mockSend
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockResolvedValueOnce({ MessageId: 'a' })
+        .mockRejectedValueOnce(new Error('timeout'))
+        .mockRejectedValueOnce(new Error('timeout'));
+
+      for (let handOff = 0; handOff < 5; handOff++) {
+        await queue.enqueue([job('a')]);
+      }
+
+      expect(queue.isAccepting()).toBe(true);
+    });
+
+    it('probes after thirty seconds and opens again on the first failure', async () => {
+      mockSend.mockRejectedValue(new Error('timeout'));
+      const { queue, advance } = failingQueue();
+      for (let handOff = 0; handOff < 3; handOff++) {
+        await queue.enqueue([job('a')]);
+      }
+
+      advance(29_999);
+      expect(queue.isAccepting()).toBe(false);
+      advance(1);
+      expect(queue.isAccepting()).toBe(true);
+
+      await queue.enqueue([job('a')]);
+      expect(mockSend).toHaveBeenCalledTimes(4);
+      expect(queue.isAccepting()).toBe(false);
+    });
+
+    it('closes when the probe is accepted', async () => {
+      mockSend.mockRejectedValue(new Error('timeout'));
+      const { queue, advance } = failingQueue();
+      for (let handOff = 0; handOff < 3; handOff++) {
+        await queue.enqueue([job('a')]);
+      }
+      advance(30_000);
+      mockSend.mockReset();
+      mockSend
+        .mockResolvedValueOnce({ MessageId: 'a' })
+        .mockRejectedValueOnce(new Error('timeout'));
+
+      expect(await queue.enqueue([job('a')])).toEqual([]);
+      await queue.enqueue([job('a')]);
+
+      expect(queue.isAccepting()).toBe(true);
+    });
   });
 });

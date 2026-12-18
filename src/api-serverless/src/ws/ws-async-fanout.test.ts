@@ -83,7 +83,10 @@ function harness({
   };
   const viewerContexts = jest.fn().mockResolvedValue({});
   const findBlockedProfilePairs = jest.fn().mockResolvedValue([]);
-  const queue = { enqueue: jest.fn(enqueue) };
+  const queue = {
+    enqueue: jest.fn(enqueue),
+    isAccepting: jest.fn().mockReturnValue(true)
+  };
   const ledger = {
     markLatest: jest.fn().mockResolvedValue(undefined),
     markDeleted: jest.fn().mockResolvedValue(undefined),
@@ -287,6 +290,19 @@ describe('two-phase websocket fan-out', () => {
         );
       }
     );
+
+    it('sends to everyone itself while the queue is not accepting', async () => {
+      const h = harness({ online: recipients(6, [0]) });
+      h.queue.isAccepting.mockReturnValue(false);
+
+      await h.notifier.notifyAboutDropUpdate(createDrop(), {});
+
+      expect(h.appWebSockets.send).toHaveBeenCalledTimes(6);
+      expect(h.connections.findProfileIdsViewingWave).not.toHaveBeenCalled();
+      expect(h.queue.enqueue).not.toHaveBeenCalled();
+      // Still recorded: an older frame may be queued from before.
+      expect(h.ledger.markLatest).toHaveBeenCalledTimes(1);
+    });
 
     it('records nothing while the flag is off', async () => {
       process.env.WS_ASYNC_FANOUT = 'false';
@@ -524,7 +540,6 @@ describe('two-phase websocket fan-out', () => {
       await worker.notifier.deliverQueuedDropFrames(
         queuedJob({
           server_received_at: 1000,
-          enqueued_at: 2000,
           recipients: [{ c: 'c-4', p: 'p-4', e: JWT_EXPIRY }]
         })
       );
@@ -689,6 +704,46 @@ describe('two-phase websocket fan-out', () => {
         expect(record).toMatchObject({ skipped: reason, fanout_sent: 0 });
       }
     );
+
+    it.each([
+      ['with', 'fanout-1'],
+      ['without', undefined]
+    ])(
+      'skips a job older than the queue keeps one, %s a fan-out id',
+      async (_label, fanoutId) => {
+        process.env.AWS_LAMBDA_FUNCTION_NAME = 'waveFanoutWorker';
+        const stdout = jest
+          .spyOn(process.stdout, 'write')
+          .mockImplementation(() => true);
+        const worker = harness({ online: [] });
+
+        await worker.notifier.deliverQueuedDropFrames(
+          queuedJob({
+            fanout_id: fanoutId,
+            enqueued_at: Date.now() - 61 * 60 * 1000
+          })
+        );
+
+        expect(worker.ledger.staleReason).not.toHaveBeenCalled();
+        expect(worker.ledger.claim).not.toHaveBeenCalled();
+        expect(worker.viewerContexts).not.toHaveBeenCalled();
+        expect(worker.appWebSockets.send).not.toHaveBeenCalled();
+        const record = stdout.mock.calls
+          .map(([line]) => JSON.parse(String(line)))
+          .find((line) => line.event === 'WAVE_FANOUT');
+        expect(record).toMatchObject({ skipped: 'expired', fanout_sent: 0 });
+      }
+    );
+
+    it('still sends a job just inside that age', async () => {
+      const worker = harness({ online: [] });
+
+      await worker.notifier.deliverQueuedDropFrames(
+        queuedJob({ enqueued_at: Date.now() - 59 * 60 * 1000 })
+      );
+
+      expect(worker.appWebSockets.send).toHaveBeenCalledTimes(1);
+    });
 
     it('sends a job queued without a fan-out id as before', async () => {
       const worker = harness({ online: [] });

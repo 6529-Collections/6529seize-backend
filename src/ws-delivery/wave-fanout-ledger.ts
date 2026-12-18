@@ -1,6 +1,7 @@
 import { Logger } from '@/logging';
 import { redisGet, redisSetIfAbsent, redisSetJson } from '@/redis';
 import { Time } from '@/time';
+import { WAVE_FANOUT_JOB_MAX_AGE_MS } from './wave-fanout-job';
 
 /**
  * A short Redis record of queued fan-outs. With it a queued chunk is not
@@ -43,8 +44,11 @@ export interface FanoutFrameKey {
 
 export type StaleFanoutReason = 'superseded' | 'deleted';
 
-/** A little longer than the queue keeps a message. */
-const RECORD_TTL = Time.minutes(65);
+/**
+ * A little longer than the queue keeps a message. The worker does not send
+ * an older job, so no job outlives its record.
+ */
+const RECORD_TTL = Time.millis(WAVE_FANOUT_JOB_MAX_AGE_MS + 5 * 60 * 1000);
 
 const latestKey = ({ dropId, updateType, reason }: FanoutFrameKey) =>
   `wave_fanout:latest:${updateType}:${reason ?? ''}:${dropId}`;
