@@ -352,10 +352,11 @@ the parent name.
 
 The shared-calendar foundation is a separately merged prerequisite. Confirm its
 rollout in the target environment using [calendar maintenance](shared-memes-calendar.md).
-Already-current `claimsBuilder`, `subscriptionsDaily` and `helpBotReplyLoop` do not
-need redeployment for an automation-only release: their code is unchanged by this
-feature, and they are not reporting dependencies for `@dropforgeops`. The calendar
-guide also covers retired network settings and year-round timing coverage.
+For an automation-only release, already-current `subscriptionsDaily` and
+`helpBotReplyLoop` need no redeployment for `@dropforgeops` reporting.
+The Network Museum release requires the `claimsBuilder` deployment above even
+when the shared calendar is current. The calendar guide also covers retired
+network settings and year-round timing coverage.
 
 Apply the generated monitoring stack updates before enabling either workflow.
 No additional existing reporting-consumer redeploy is required for the new

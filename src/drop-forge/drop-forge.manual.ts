@@ -668,23 +668,32 @@ export async function verifiedMuseumReverts(
   const proofs = (await evidenceForClaim(config, claim, ctx)).filter(
     isMuseumEvidence
   );
-  // A missing receipt is ambiguous. Only a confirmed revert clears the guard.
-  const reverts = await Promise.all(
-    proofs.map(async ({ hash }) => {
-      const receipt = await chain.receipt(hash);
-      if (receipt?.status === 1)
-        throw new LaunchSafetyError(
-          'The Network Museum airdrop is already completed. Review the recorded transaction before resuming.'
-        );
-      if (
-        receipt?.status !== 0 ||
-        receipt.confirmations < requiredConfirmations
-      )
-        throw new MuseumTransferEvidenceError(
-          `The Network Museum airdrop outcome is still uncertain. Check transaction ${hash} in the sending wallet. Drop Forge requires a confirmed revert before it can retry.`
-        );
-      return [hash.toLowerCase(), receipt] as const;
-    })
+  // Check every result first. A faster failed lookup must not mask a successful transfer.
+  const results = await Promise.allSettled(
+    proofs.map(async ({ hash }) => ({
+      hash,
+      receipt: await chain.receipt(hash)
+    }))
   );
+  if (
+    results.some(
+      (result) =>
+        result.status === 'fulfilled' && result.value.receipt?.status === 1
+    )
+  )
+    throw new LaunchSafetyError(
+      'The Network Museum airdrop is already completed. Review the recorded transaction before resuming.'
+    );
+
+  // Only confirmed reverts clear the guard.
+  const reverts = results.map((result) => {
+    if (result.status === 'rejected') throw result.reason;
+    const { hash, receipt } = result.value;
+    if (receipt?.status !== 0 || receipt.confirmations < requiredConfirmations)
+      throw new MuseumTransferEvidenceError(
+        `The Network Museum airdrop outcome is still uncertain. Check transaction ${hash} in the sending wallet. Drop Forge requires a confirmed revert before it can retry.`
+      );
+    return [hash.toLowerCase(), receipt] as const;
+  });
   return new Map(reverts);
 }

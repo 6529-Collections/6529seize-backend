@@ -202,6 +202,36 @@ describe('Museum transaction evidence before a launch', () => {
     }
   );
 
+  it.each(['missing', 'unavailable'] as const)(
+    'blocks Museum BEGIN as already completed when another receipt is %s',
+    async (issue) => {
+      const completedHash = '0x' + 'cd'.repeat(32);
+      jest.spyOn(evidence, 'evidenceForClaim').mockResolvedValue([
+        { hash, action: hint },
+        { hash: completedHash, action: 'TEAM_AIRDROP', museum_transfer: true }
+      ]);
+      const read = jest.spyOn(EthereumLaunchChain.prototype, 'receipt');
+      if (issue === 'missing') read.mockResolvedValueOnce(null);
+      else read.mockRejectedValueOnce(new Error('Receipt lookup failed'));
+      read.mockResolvedValueOnce({ ...receipt, status: 1 });
+      const lock = jest.spyOn(dropForgeRepository, 'wallet');
+
+      await expect(
+        coordinateManual(
+          1,
+          testConfig.signer,
+          'BEGIN',
+          undefined,
+          undefined,
+          hint,
+          {}
+        )
+      ).rejects.toThrow('already completed');
+      expect(read).toHaveBeenCalledWith(completedHash);
+      expect(lock).not.toHaveBeenCalled();
+    }
+  );
+
   it('retires a reverted draft proof before granting the replacement lease', async () => {
     record.state = 'DRAFT';
     record.data.manual_transactions = [
