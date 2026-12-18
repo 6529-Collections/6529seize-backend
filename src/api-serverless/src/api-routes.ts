@@ -12,7 +12,6 @@ import chainRoutes from './chain/chain.routes';
 import { identityFreezeMiddleware } from './identity-freeze/identity-freeze.middleware';
 import { chainIdInputs } from '@/api/chain-ids/chain-id-inputs.middleware';
 import { wavesFreezeMiddleware } from '@/api/waves-freeze/waves-freeze.middleware';
-import pushNotificationsRoutes from './push-notifications/push-notifications.routes';
 import bulkRepRoutes from './ratings/bulk-rep.routes';
 import rememesRoutes from './rememes/rememes.routes';
 import royaltiesRoutes from './royalties/royalties.routes';
@@ -77,7 +76,6 @@ export function registerApiRoutes(apiRouter: Router): void {
   apiRouter.use(``, distributionsRoutes);
   apiRouter.use(`/waves`, wavesRoutes);
   apiRouter.use(`/policies`, policiesRoutes);
-  apiRouter.use(`/push-notifications`, pushNotificationsRoutes);
   apiRouter.use(`/xtdh`, xtdhRoutes);
   apiRouter.use(``, generatedOpenApiRoutes);
 }

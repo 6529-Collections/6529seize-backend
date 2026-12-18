@@ -1,22 +1,3 @@
-const mockRoutes: { method: string; path: string; handler: any }[] = [];
-
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: () => {
-    const register =
-      (method: string) =>
-      (path: string, ...handlers: any[]) => {
-        mockRoutes.push({ method, path, handler: handlers.at(-1) });
-      };
-    return {
-      get: register('get'),
-      post: register('post'),
-      put: register('put'),
-      delete: register('delete'),
-      use: jest.fn()
-    };
-  }
-}));
-
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser: () => jest.fn()
@@ -55,9 +36,9 @@ import {
 } from './push-notifications-reads.handlers';
 import {
   handleDeleteDevice,
+  handleRegisterPushNotificationToken,
   handleUpdatePushNotificationSettings
 } from './push-notifications-writes.handlers';
-import './push-notifications.routes';
 
 function proxyContext() {
   return new AuthenticationContext({
@@ -75,28 +56,15 @@ function proxyContext() {
   });
 }
 
-function makeResponse() {
-  const res = { status: jest.fn(), send: jest.fn() };
-  res.status.mockReturnValue(res);
-  return res;
-}
-
-// Every route but register is generated since wave 4: each one sends its
-// handler's result.
-const GENERATED: Record<string, (req: any) => Promise<unknown>> = {
+// Every push notification route is generated since wave 4: each one sends
+// its handler's result.
+const HANDLERS: Record<string, (req: any) => Promise<unknown>> = {
+  'post /register': handleRegisterPushNotificationToken,
   'get /devices': handleGetDevices,
   'delete /devices/:device_id': handleDeleteDevice,
   'get /settings/:device_id': handleGetPushNotificationSettings,
   'put /settings/:device_id': handleUpdatePushNotificationSettings
 };
-
-function routeFor(method: string, path: string) {
-  const handler = GENERATED[`${method} ${path}`];
-  if (handler) {
-    return { handler: (req: any, _res: unknown) => handler(req) };
-  }
-  return mockRoutes.find((it) => it.method === method && it.path === path)!;
-}
 
 const validRegisterBody = {
   token: 'push-token',
@@ -112,12 +80,6 @@ describe('push notification routes for proxy sessions', () => {
     jest.mocked(getAuthenticationContext).mockResolvedValue(proxyContext());
   });
 
-  it('registers every hand-wired route', () => {
-    expect(mockRoutes.map((it) => `${it.method} ${it.path}`)).toEqual([
-      'post /register'
-    ]);
-  });
-
   it.each([
     ['post', '/register', { body: validRegisterBody, params: {} }],
     ['get', '/devices', { body: {}, params: {} }],
@@ -129,9 +91,9 @@ describe('push notification routes for proxy sessions', () => {
       { body: { drop_quoted: true }, params: { device_id: 'd' } }
     ]
   ])('rejects a proxy on %s %s', async (method, path, req) => {
-    const route = routeFor(method, path);
+    const handler = HANDLERS[`${method} ${path}`];
 
-    await expect(route.handler(req, makeResponse())).rejects.toThrow(
+    await expect(handler(req)).rejects.toThrow(
       new ForbiddenException('Proxies cannot manage push notifications')
     );
 

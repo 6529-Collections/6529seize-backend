@@ -25424,6 +25424,12 @@ paths:
         - Push Notifications
       summary: Register a push notification token
       operationId: registerPushNotificationToken
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/push-notifications/push-notifications-writes.handlers"
+          name: handleRegisterPushNotificationToken
       requestBody:
         required: true
         content:
@@ -25433,6 +25439,10 @@ paths:
       responses:
         "201":
           description: Push notification token registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiRegisterPushNotificationTokenResponse"
         "400":
           description: Invalid request
         "401":
@@ -57293,6 +57303,14 @@ components:
         platform:
           type: string
           description: Optional platform (ios, android, web)
+    ApiRegisterPushNotificationTokenResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+          description: Always true. Failures answer with an error status instead.
     ApiRememe:
       type: object
       required:
