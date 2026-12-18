@@ -491,8 +491,9 @@ describe('committed generated routes', () => {
         contract.validatesResponse ? ['r'] : []
       ]);
     }
-    // A route that returns its result checks it. A raw route checks it only
-    // when its one 2xx documents a JSON body, so the CSV routes do not.
+    // A route that returns its result checks it, except a 204 that has no
+    // body to check. A raw route checks it only when its one 2xx documents a
+    // JSON body, so the CSV routes do not.
     const rawOperationIds = routes
       .split(/\n(?=router\.\w+\()/)
       .filter((route) => route.includes('runOpenApiRawOperation('))
@@ -505,8 +506,24 @@ describe('committed generated routes', () => {
         documentsJsonSuccess(spec, contract.route, contract.method)
       ]);
     }
+    const noContentOperationIds = routes
+      .split(/\n(?=router\.\w+\()/)
+      .filter((route) =>
+        /runOpenApiOperation\(req, res, .*, 204\);/.test(route)
+      )
+      .map((route) => /openApiOperation\('([^']+)'\)/.exec(route)?.[1] ?? '');
+    for (const operationId of noContentOperationIds) {
+      expect([
+        operationId,
+        contracts.find(([id]) => id === operationId)
+      ]).toEqual([
+        operationId,
+        [operationId, expect.objectContaining({ validatesResponse: false })]
+      ]);
+    }
     expect(contracts.filter(([, c]) => c.validatesResponse).length).toBe(
-      (routes.match(/runOpenApiOperation\(req, res/g)?.length ?? 0) +
+      (routes.match(/runOpenApiOperation\(req, res/g)?.length ?? 0) -
+        noContentOperationIds.length +
         rawOperationIds.filter(
           (operationId) =>
             openApiOperationContracts[operationId].validatesResponse

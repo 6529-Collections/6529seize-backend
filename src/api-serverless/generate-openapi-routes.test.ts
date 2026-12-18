@@ -22,7 +22,9 @@ function withDocumentedAuth(document: OpenApiDocument): OpenApiDocument {
       Object.fromEntries(
         Object.entries(item).map(([method, operation]) => [
           method,
-          operation?.security || !operation?.['x-6529-router']
+          Array.isArray(operation) ||
+          operation?.security ||
+          !operation?.['x-6529-router']
             ? operation
             : {
                 ...operation,
