@@ -31,6 +31,13 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   ],
   'schema ApiProfileCmsPointerEvent.properties.event_type.enum': ['unpublish'],
   'schema ApiPushNotificationSettings.required': ['subscription_coverage'],
+  // The two ratings-by-rater lists compare order case-insensitively; the web
+  // app sends lowercase desc to the CIC list (wave 4 PR C, the spec follows
+  // the code).
+  'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:order.schema.enum':
+    ['asc', 'desc'],
+  'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:order.schema.enum':
+    ['asc', 'desc'],
   // The explicitly configured Drop Forge alert shortcut extends existing groups.
   'schema ApiDropGroupMention.enum': ['DROPS_6529'],
   // Mention suggestions include the requested display level; existing response
@@ -180,6 +187,13 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   // a collector with no TDH record.
   ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.type', 'number'],
   ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.format', 'double'],
+  // REP category contributors take the categories the code's pattern takes:
+  // any letter or digit and the apostrophe. The double quote stays allowed,
+  // since dropping it would tighten the contract.
+  [
+    'GET /profiles/{identity}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27"() ]{1,100}$'
+  ],
   // Transactions pages hold at most 50 rows and accept the mints filter.
   ['GET /transactions.parameters.query:page_size.schema.maximum', 50],
   [

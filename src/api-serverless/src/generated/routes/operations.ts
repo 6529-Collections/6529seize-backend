@@ -6280,7 +6280,7 @@ export interface GetProfileCicRatingsByRaterQuery {
   "given"?: boolean;
   "page"?: number;
   "page_size"?: number;
-  "order"?: "ASC" | "DESC";
+  "order"?: "ASC" | "DESC" | "asc" | "desc";
   "order_by"?: "last_modified" | "rating";
 }
 
@@ -6489,7 +6489,7 @@ export interface GetProfileRepRatingsByRaterQuery {
   "given"?: boolean;
   "page"?: number;
   "page_size"?: number;
-  "order"?: "ASC" | "DESC";
+  "order"?: "ASC" | "DESC" | "asc" | "desc";
   "order_by"?: "last_modified" | "rating";
   "category"?: string;
 }

@@ -199,7 +199,10 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-function responseMismatches(operationId: string) {
+function responseMismatches(
+  operationId: string,
+  direction: 'request' | 'response' = 'response'
+) {
   const warn = jest.spyOn(Logger.prototype, 'warn');
   return () =>
     warn.mock.calls
@@ -208,7 +211,7 @@ function responseMismatches(operationId: string) {
       .map((line) => JSON.parse(line.slice(line.indexOf(' ') + 1)))
       .filter(
         (fields) =>
-          fields.operationId === operationId && fields.direction === 'response'
+          fields.operationId === operationId && fields.direction === direction
       );
 }
 
@@ -422,18 +425,29 @@ describe('GET /profiles/:identity/rep/categories/:category/contributors', () => 
     ).not.toHaveBeenCalled();
   });
 
-  it("takes a category with an apostrophe, as the code's pattern does", async () => {
-    const response = await fetch(
-      `${baseUrl}/target/rep/categories/Builder's%20Club/contributors`
-    );
-    expect(response.status).toBe(200);
-    expect(
-      profileRepOverviewApiService.getCategoryContributors
-    ).toHaveBeenCalledWith(
-      expect.objectContaining({ category: "Builder's Club" }),
-      expect.anything()
-    );
-  });
+  it.each([
+    ["Builder's%20Club", "Builder's Club"],
+    ['%C3%91and%C3%BA%202', 'Ñandú 2']
+  ])(
+    "takes %s as the code's pattern does, with no request drift",
+    async (encoded, category) => {
+      const requestDrift = responseMismatches(
+        'getProfileRepCategoryContributors',
+        'request'
+      );
+      const response = await fetch(
+        `${baseUrl}/target/rep/categories/${encoded}/contributors`
+      );
+      expect(response.status).toBe(200);
+      expect(
+        profileRepOverviewApiService.getCategoryContributors
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ category }),
+        expect.anything()
+      );
+      expect(requestDrift()).toEqual([]);
+    }
+  );
 });
 
 describe('GET /profiles/:identity/rep/ratings/received', () => {

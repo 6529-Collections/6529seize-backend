@@ -155,7 +155,10 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
-function responseMismatches(operationId: string) {
+function responseMismatches(
+  operationId: string,
+  direction: 'request' | 'response' = 'response'
+) {
   const warn = jest.spyOn(Logger.prototype, 'warn');
   return () =>
     warn.mock.calls
@@ -164,7 +167,7 @@ function responseMismatches(operationId: string) {
       .map((line) => JSON.parse(line.slice(line.indexOf(' ') + 1)))
       .filter(
         (fields) =>
-          fields.operationId === operationId && fields.direction === 'response'
+          fields.operationId === operationId && fields.direction === direction
       );
 }
 
@@ -252,6 +255,24 @@ describe('GET /profiles/:identity/cic/ratings/by-rater', () => {
       identity: 'Target',
       matter: RateMatter.CIC
     });
+  });
+
+  it("takes the web app's lowercase order with no request drift", async () => {
+    const requestDrift = responseMismatches(
+      'getProfileCicRatingsByRater',
+      'request'
+    );
+    await fetch(
+      `${baseUrl}/target/cic/ratings/by-rater?given=false&order=desc&order_by=rating&page=1&page_size=10`
+    );
+    expect(requestDrift()).toEqual([]);
+    await fetch(`${baseUrl}/target/cic/ratings/by-rater?order=sideways`);
+    expect(requestDrift()).toEqual([
+      expect.objectContaining({
+        outcome: 'request_invalid_accepted',
+        instancePath: '/order'
+      })
+    ]);
   });
 
   it('turns the header to completed when the service says so', async () => {

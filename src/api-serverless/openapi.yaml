@@ -22995,11 +22995,16 @@ paths:
         - name: order
           in: query
           required: false
+          description: >-
+            Sort direction, descending by default. Case does not matter:
+            `asc` in any case sorts ascending, any other value descending.
           schema:
             type: string
             enum:
               - ASC
               - DESC
+              - asc
+              - desc
         - name: order_by
           in: query
           required: false
@@ -23017,6 +23022,10 @@ paths:
                 $ref: "#/components/schemas/ApiRatingWithProfileInfoAndLevelPage"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/cic/overview:
     get:
       tags:
@@ -23068,8 +23077,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCicOverview"
+        "400":
+          description: A query value the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/cic/contributors:
     get:
       tags:
@@ -23121,8 +23140,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCicContributorsPage"
+        "400":
+          description: A query value the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/rep/rating:
     post:
       tags:
@@ -23192,6 +23221,10 @@ paths:
                 $ref: "#/components/schemas/ApiRepRating"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/rep/ratings/by-rater:
     get:
       tags:
@@ -23237,11 +23270,16 @@ paths:
         - name: order
           in: query
           required: false
+          description: >-
+            Sort direction, descending by default. Case does not matter:
+            `asc` in any case sorts ascending, any other value descending.
           schema:
             type: string
             enum:
               - ASC
               - DESC
+              - asc
+              - desc
         - name: order_by
           in: query
           required: false
@@ -23264,6 +23302,10 @@ paths:
                 $ref: "#/components/schemas/ApiRatingWithProfileInfoAndLevelPage"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/rep/ratings/received:
     get:
       tags:
@@ -23369,8 +23411,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiRepOverview"
+        "400":
+          description: A query value the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/rep/categories:
     get:
       tags:
@@ -23429,8 +23481,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiRepCategoriesPage"
+        "400":
+          description: A query value the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /profiles/{identity}/rep/categories/{category}/contributors:
     get:
       tags:
@@ -23464,7 +23526,7 @@ paths:
             type: string
             minLength: 1
             maxLength: 100
-            pattern: ^[a-zA-Z0-9?!,."() ]{1,100}$
+            pattern: ^[\p{L}\p{N}?!,.\x27"() ]{1,100}$
         - name: direction
           in: query
           required: false
@@ -23490,8 +23552,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiRepContributorsPage"
+        "400":
+          description: A query value or a category the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /rep/categories:
     get:
       tags:
