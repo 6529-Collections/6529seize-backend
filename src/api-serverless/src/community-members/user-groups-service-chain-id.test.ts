@@ -4,6 +4,7 @@ import { xTdhGrantApiConverter } from '@/api/xtdh/grants/xtdh-grant.api-converte
 import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
 import { moderationPresentationService } from '@/content-moderation/moderation-presentation.service';
 import {
+  GroupBeneficiaryGrantMatchMode,
   GroupTdhInclusionStrategy,
   UserGroupEntity
 } from '@/entities/IUserGroup';
@@ -63,6 +64,8 @@ describe('UserGroupsService group chain ids', () => {
   const ctx: RequestContext = {};
   let toChainIds: jest.SpyInstance;
   let service: UserGroupsService;
+  let getByIds: jest.Mock;
+  let getForExport: jest.Mock;
 
   beforeEach(() => {
     jest
@@ -82,13 +85,13 @@ describe('UserGroupsService group chain ids', () => {
       .mockResolvedValue(
         new Map([[IMPORTED_GROUP_ID, IMPORTED_GROUP_CHAIN_ID]])
       );
+    getByIds = jest
+      .fn()
+      .mockResolvedValue([group(IMPORTED_GROUP_ID), group(SITE_ONLY_GROUP_ID)]);
+    getForExport = jest.fn();
     const userGroupsDb = {
-      getByIds: jest
-        .fn()
-        .mockResolvedValue([
-          group(IMPORTED_GROUP_ID),
-          group(SITE_ONLY_GROUP_ID)
-        ]),
+      getByIds,
+      getByIdWithoutVisibilityCheck: getForExport,
       findIdentityGroupsIdsAndIdentityCountsByGroupIds: jest
         .fn()
         .mockResolvedValue({})
@@ -102,6 +105,55 @@ describe('UserGroupsService group chain ids', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
+
+  it.each([GroupTdhInclusionStrategy.XTDH, GroupTdhInclusionStrategy.BOTH])(
+    'normalizes only unused %s selectors and preserves export definitions',
+    async (strategy) => {
+      const original = Object.freeze({
+        ...group(IMPORTED_GROUP_ID),
+        tdh_inclusion_strategy: strategy,
+        is_private: true,
+        rep_min: 25,
+        owns_meme: true,
+        owns_meme_tokens: '["42"]'
+      });
+      getByIds.mockResolvedValue([
+        original,
+        { ...original, id: 'floor', tdh_min: 0 },
+        { ...original, id: 'ceiling', tdh_max: 0 },
+        { ...original, id: 'range', tdh_min: 10, tdh_max: 20 },
+        { ...original, id: 'grant', is_beneficiary_of_grant_id: 'legacy' },
+        {
+          ...original,
+          id: 'mode',
+          is_beneficiary_of_grant_match_mode:
+            GroupBeneficiaryGrantMatchMode.ALL_TOKENS
+        }
+      ]);
+      getForExport.mockResolvedValue(original);
+      const response = await service.getApiGroupsByIds(
+        [IMPORTED_GROUP_ID, 'floor', 'ceiling', 'range', 'grant', 'mode'],
+        ctx
+      );
+      const [saved] = await service.findByIdsForExport(
+        [IMPORTED_GROUP_ID],
+        ctx
+      );
+      expect(saved.group.tdh.inclusion_strategy).toBe(strategy);
+      expect(response[0]).toEqual({
+        ...saved,
+        group: {
+          ...saved.group,
+          tdh: { min: null, max: null, inclusion_strategy: 'TDH' }
+        }
+      });
+      expect(
+        response.slice(1).map((row) => row.group.tdh.inclusion_strategy)
+      ).toEqual(Array(5).fill(strategy));
+      expect(response[4].group.is_beneficiary_of_grant_id).toBe('legacy');
+      expect(original.tdh_inclusion_strategy).toBe(strategy);
+    }
+  );
 
   it('gives each group its chain id, or null while it is not on the chain', async () => {
     const result = await service.getApiGroupsByIds(

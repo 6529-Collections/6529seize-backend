@@ -786,6 +786,7 @@ flowchart TD
     SeizeAPI --> NftLinkRefreshQueue["SQS: nft-link-refreshes"] --> NftLinkRefresherLoop["nftLinkRefresherLoop"]
     NftLinkRefresherLoop --> NftLinkPreviewQueue["SQS: nft-link-media-previews"] --> NftLinkMediaPreviewLoop["nftLinkMediaPreviewLoop"]
     SeizeAPI --> PushQueue["SQS: firebase-push-notifications"] --> PushNotificationsHandler["pushNotificationsHandler"]
+    SeizeAPI --> WaveFanoutQueue["SQS: wave-fanout"] --> WaveFanoutWorker["waveFanoutWorker"]
     SeizeAPI --> HelpBotQueue["SQS: help-bot-replies"] --> HelpBotReplyLoop["helpBotReplyLoop"]
     EventBridge --> HelpBotDailyCreditsQueue["SQS: help-bot-daily-activity-credits.fifo"] --> HelpBotDailyActivityCreditLoop["helpBotDailyActivityCreditLoop"]
     SeizeAPI --> ReleaseNotesQueue["SQS: release-note-generation"] --> ReleaseNotesGenerationLoop["releaseNotesGenerationLoop"]
@@ -911,6 +912,7 @@ reset behavior, and the required writer-before-collector deployment order.
 | `nftLinkRefresherLoop`           | SQS `nft-link-refreshes`                                                                                                            | Resolve external NFT links.                                                                                                                                                             |
 | `nftLinkMediaPreviewLoop`        | SQS `nft-link-media-previews`                                                                                                       | Generate media previews for NFT links.                                                                                                                                                  |
 | `pushNotificationsHandler`       | SQS `firebase-push-notifications`                                                                                                   | Deliver Firebase pushes and recipient-scoped WebSocket notification invalidations after notification rows are durable; also content-free `e2ee_wake` notifications for encrypted chats. |
+| `waveFanoutWorker`               | SQS `wave-fanout` (dead letters: `wave-fanout-dlq`)                                                                                 | With `WS_ASYNC_FANOUT` on: send drop, rating and reaction WebSocket frames to the recipients a request did not send to itself.                                                          |
 | `helpBotReplyLoop`               | SQS `help-bot-replies`                                                                                                              | Answer `@help6529` interactions and direct follow-ups to bot replies.                                                                                                                   |
 | `helpBotDailyActivityCreditLoop` | SQS `help-bot-daily-activity-credits.fifo`, woken by a one-minute EventBridge rule                                                  | Complete leftover daily-activity requests without a grant; removed in a later change.                                                                                                   |
 | `releaseNotesGenerationLoop`     | SQS `release-note-generation`                                                                                                       | Publish production Backend, Frontend, and Desktop release notes as `ci6529`.                                                                                                            |
@@ -1030,8 +1032,22 @@ filter _type = "6529.api.request.v1"
 ```
 
 The per-endpoint dashboard `seize-monitoring-{env}-api-endpoints`, the saved
-queries and the alarm catalog built on these records live in
-[`ops/monitoring`](../ops/monitoring/README.md).
+queries, the latency policy and the alarm catalog built on these records live
+in [`ops/monitoring`](../ops/monitoring/README.md).
+
+In production, every busy endpoint has a latency alarm; staging has none.
+The scheduled Lambda `seize-monitoring-prod-api-latency-sync` in the
+production monitoring source stack reads
+the `6529/Api` `Latency` metric every 15 minutes and keeps one CloudWatch
+alarm per route that had 100 requests in an hour: p95 over a sliding hour
+against the default threshold (2,000 ms) or the route's bucket in
+`ops/monitoring/api-latency-policy.json`. Its role can write alarms under its
+own name prefix only. The alarms' state changes take the existing alarm
+forwarding rule to the monitoring account, where the normal lane's rule
+delivers them to the normal collector and queue as warnings that name the
+endpoint, the threshold and the measured value, at most ten a minute. The API
+itself is unchanged. See
+[the latency policy](../ops/monitoring/README.md#latency-policy-for-every-endpoint).
 
 ### API request budgets
 
@@ -2342,6 +2358,8 @@ Senders call the API Gateway `@connections` management API at `API_GATEWAY_WS_EN
 
 Because the execute-api endpoint stays enabled, a client could open a socket there and skip the distribution's web ACL (sanctions blocks) and its post-quantum TLS. The distribution adds `X-6529-Origin-Verify` to its origin requests, from one version of the Secrets Manager secret `ws-origin-verify` in the API's region. Before authentication, `$connect` compares SHA-256 digests of that header with the `header` and `also_accept` values of the secret's current version (`src/api-serverless/src/ws/ws-origin-verification.ts`). The secret's `mode` is `off`, `report` (count and log, allow) or `enforce` (answer 403 with no database read, so no connection row and no `$disconnect`). No secret means off. Each container caches the policy for five minutes and rereads it in the background once it holds one; a failed read keeps the last policy, and a container that never read one allows handshakes and logs an error. A deleted secret is unreadable through its recovery window, so rollback is a `mode` change, not a deletion. `seizeAPI` reads the secret with its existing Secrets Manager grant. Each checked handshake adds one `OriginChecks` count to `6529/WebSocketConnections` by `Environment`, `Mode`, `Outcome` and `Path`; no header value is logged. The `@connections` calls never reach `$connect`.
 
+Two-phase fan-out is behind `WS_ASYNC_FANOUT=true` for `seizeAPI` (off by default; flags may sit in the Lambda's secret). With it on, a drop, rating or reaction frame for an audience above `WS_INLINE_WHOLE_AUDIENCE_MAX` sockets (default 16) is split. The request sends only to open-wave viewers: sockets subscribed to the wave, and the other sockets of profiles that have such a socket, up to `WS_INLINE_FANOUT_MAX` (default 64). Everyone else goes into `wave-fanout` jobs of `WS_FANOUT_CHUNK_SIZE` (default 150, at most 500) recipients. A job carries the audience-neutral drop, the anonymity inputs and each recipient's connection, profile and stored JWT expiry. `waveFanoutWorker` reads viewer contexts, credits and reactions once per chunk and sends with the same payload code, JWT fence and delivery policy as the API. The hand-off is awaited: recipients the queue does not accept, or that do not fit a message, are sent to by the request. If the viewers cannot be read, the request sends to everyone, as with the flag off. A caller that is still inside a database transaction never splits: its frames are sent whole by the request, as with the flag off, so the worker never reads uncommitted state. A short Redis record (`wave_fanout:*` keys, 65 minutes) keeps queued delivery in step with the request. Each fan-out has an id. With the flag on, the request records every frame as the newest of its kind (drop, frame type and update reason) before it sends or hands off, also a frame it sends whole. The worker checks the record when a chunk arrives, again after it has read the payload inputs, and between batches of 50 sends. It stops once a newer frame of that kind was recorded, so an older queued frame can follow a newer one only within a batch that was already being sent. A new drop's own frame is never replaced. A delete is recorded too, and the same checks stop the deleted drop's queued frames. A chunk is claimed just before its first send. A redelivery of a claimed chunk is skipped, and when a hand-off times out the request and the worker both claim the chunk, so only one of them sends it. A chunk is retried only when it fails before the claim. If a worker dies after the claim, the recipients it had not reached miss that frame; clients repair missed frames from REST. The record fails open: while Redis is unavailable, chunks are sent as if it did not exist, so a frame can then repeat or arrive late. The worker does not send a job older than an hour (`skipped: expired`): only a dead-letter redrive delivers one, and the record has forgotten it by then, so dead-lettered jobs are not redriven. Each hand-off makes one attempt per message. After three failed hand-offs in a row a container stops splitting for 30 seconds and sends to everyone itself, so a failing queue does not hold requests; the first hand-off after that is a probe. Skipped chunks carry `skipped` (`superseded`, `deleted`, `duplicate` or `expired`) in their record. `WAVE_FANOUT` records carry `Stage` (`inline` or `async`), the handed-off and fallen-back recipients and the queue wait; the worker writes one `WAVE_JOB` record per job. Deploy `waveFanoutWorker` (it creates the queues) before `api`; turning the flag off is the rollback and needs no deploy.
+
 The scheduled `webSocketDeliveryLoop` drains due markers every minute, rechecks stored JWT expiry, and sends `RESYNC_REQUIRED`. It never replays competition outbox events, notifications or winner effects. Updated clients invalidate active HTTP queries after a staggered delay, including after reconnect and app/tab resume. Only an isolated persistently blocked listener that advertised `recovery_capability=resync_v1` may be closed, after observing healthy peers; confirmed transport closure precedes subscription deletion. Widespread failures inhibit that close policy. Existing 410 cleanup and error reporting for non-429 provider failures remain intact. Authentication and notification-identity acknowledgements have priority; legacy failures return an explicit failed outcome and never enqueue a substitute refresh marker.
 
 The scheduled worker uses a dedicated Redis Cluster client against the existing ElastiCache Serverless primary. The client follows slot redirects for recovery queue reads, health snapshots, and send bookkeeping. The worker and the API use the same Redis keys and Lua scripts, so deploy or roll back `webSocketDeliveryLoop` independently while the API continues writing recovery state. Local runs use the shared standalone client unless `WS_DELIVERY_REDIS_CLUSTER=true` is configured.
@@ -2653,6 +2671,21 @@ snapshots. See [vote activity operations](native-competition-runtime-runbook.md#
 The public profile API omits the internal competition scope column. Native
 outbox receipts preserve historical starts/transitions; a configuration update
 first enqueues due transitions for its prior version before replacing it.
+
+`GET /waves/{id}/logs` reads a whole wave's activity (no `drop_id`) from two
+tables: `profile_activity_logs` for created, commented and clapped drops, and
+`competition_vote_history` for vote edits. A read that asks for more than vote
+edits takes each requested type's first `offset + limit` rows from an index and
+merges only those: `profile_activity_logs(additional_data_2, type, created_at)`
+for the log types, and vote history's `(activity_wave_id, activity_created_at)`
+index for vote edits. The log index is declared on `ProfileActivityLog` with
+`synchronize: false` and built only by the `profile-activity-log-wave-index`
+scope of `dbMigrationsLoop`, never by a full run. The API looks for it on the
+read pool at most once a minute and remembers it once found. Without it, the
+read falls back to scanning and sorting all of the wave's activity under the
+five-second budget. Rows of one second are ordered by source, then by vote
+sequence or log id, so pages do not repeat or skip rows. See
+[whole-wave activity logs](deployment.md#whole-wave-activity-logs).
 
 `waveLeaderboardSnapshotterLoop` and `waveDecisionExecutionLoop` remain existing
 Lambda units and execute only native work. Per-competition execution mode,
@@ -5277,7 +5310,21 @@ Wave responses mark displayed totals with `X-6529-Display`. The value is
 `completed` after a successful projection or `finalized` when the site response
 is used. A response with separate projections from both sources uses `mixed`.
 Competition leaderboards return `X-6529-Leaderboard-Order: finalized`.
-Rank, page membership and the cursor follow the site's authorized query
-even when a completed score crosses another score. Clients should keep the
-returned order when paging. Winners, voter identities and settlement remain
-unchanged.
+The site still sets rank, row order and pagination, even when a completed
+score crosses another score. A linked entry can leave the displayed page
+before finality only when the same Decision at that root confirms its
+withdrawal. Its card leaves with it. A masked row and its matching card stay
+as the site returned them, without a network lookup. The remaining entries keep their ranks
+and the cursor advances by the original page size. If withdrawals empty a
+page, the API can follow up to two more authorized pages with the same
+filters. A gap, conflicting read or exhausted continuation budget restores
+the original site page. A refresh after rollback can show the entry again.
+Winners, voter identities and settlement remain unchanged.
+
+The Wave pending entries endpoint can return `rating` and
+`real_time_rating` together for a visible submission in an unrestricted
+public ranking. The API checks the entry, Wave and published Decision at
+the same completed block and matches the site's configuration version.
+It omits both values if it cannot verify that view. The optional checks
+cover up to three Decisions per request and have a 500 ms budget.
+Previews have no rank and do not enter the leaderboard's page count.

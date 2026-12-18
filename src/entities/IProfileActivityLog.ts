@@ -1,6 +1,12 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
 
+/** A wave's logs of one type, in time order. The wave id is additional_data_2. */
+export const PROFILE_ACTIVITY_LOG_WAVE_INDEX = {
+  name: 'idx_pal_wave_type_created_at',
+  columns: ['additional_data_2', 'type', 'created_at']
+};
+
 @Entity(PROFILES_ACTIVITY_LOGS_TABLE)
 @Index(['profile_id', 'additional_data_1', 'type', 'created_at'])
 @Index(['proxy_id', 'additional_data_1', 'type', 'created_at'])
@@ -9,6 +15,12 @@ import { PROFILES_ACTIVITY_LOGS_TABLE } from '@/constants';
 @Index('idx_pal_proxy_type_created_at', ['proxy_id', 'type', 'created_at'])
 @Index('idx_pal_target_type_created_at', ['target_id', 'type', 'created_at'])
 @Index('idx_pal_competition_created_at', ['competition_id', 'created_at', 'id'])
+// Built by dbMigrationsLoop's own scope using explicit online DDL.
+@Index(
+  PROFILE_ACTIVITY_LOG_WAVE_INDEX.name,
+  PROFILE_ACTIVITY_LOG_WAVE_INDEX.columns,
+  { synchronize: false }
+)
 export class ProfileActivityLog {
   @PrimaryColumn({ type: 'varchar', length: 100 })
   readonly id!: string;

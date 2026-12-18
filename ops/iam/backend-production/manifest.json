@@ -81,6 +81,12 @@
       "file": "ValidatorRosterProductionDeployment.json",
       "characters": 4460,
       "sha256": "fbb97c030e05cfbc214fa61422b781d7934b1fb9c865844ec6e0b9ccaa4b122d"
+    },
+    {
+      "name": "WaveFanoutWorkerProductionDeployment",
+      "file": "WaveFanoutWorkerProductionDeployment.json",
+      "characters": 5260,
+      "sha256": "87c90efd1bd5f13fd5eae018258c419cdd83dd5f871e30bcafe40ec1160796c1"
     }
   ]
 }

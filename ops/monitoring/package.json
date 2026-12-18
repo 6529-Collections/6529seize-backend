@@ -32,12 +32,14 @@
   "overrides": {
     "tsx": {
       "esbuild": "0.28.1"
-    }
+    },
+    "fflate": "0.8.4"
   },
   "devDependencies": {
     "@types/aws-lambda": "^8.10.159",
     "@types/node": "^22.19.11",
     "esbuild": "^0.28.1",
+    "fast-check": "^3.23.2",
     "tsx": "^4.21.0",
     "typescript": "^5.9.3",
     "yaml": "^2.9.1"

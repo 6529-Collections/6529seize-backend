@@ -75,6 +75,11 @@ import {
 } from './profile-rating-rater-index';
 import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
 import {
+  applyProfileActivityLogWaveIndex,
+  PROFILE_ACTIVITY_LOG_WAVE_INDEX_SCOPE
+} from './profile-activity-log-wave-index';
+import { ProfileActivityLog } from '@/entities/IProfileActivityLog';
+import {
   applyCompetitionOutboxCreatedEntryIndex,
   COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE,
   isCompetitionOutboxCreatedEntryColumnStatement
@@ -186,6 +191,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
       scope !== PROFILE_RATING_RATER_INDEX_SCOPE &&
+      scope !== PROFILE_ACTIVITY_LOG_WAVE_INDEX_SCOPE &&
       scope !== COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE &&
       scope !== TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE &&
       scope !== DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE &&
@@ -522,6 +528,22 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     });
     logger.info(
       `[FINISHED PROFILE RATING RATER INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === PROFILE_ACTIVITY_LOG_WAVE_INDEX_SCOPE) {
+    // Operator-run only: a full run never builds this index.
+    const changedIndexes = await doInDbContext(
+      applyProfileActivityLogWaveIndex,
+      {
+        logger,
+        entities: [ProfileActivityLog],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED PROFILE ACTIVITY LOG WAVE INDEX] changed_indexes=${changedIndexes}`
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
