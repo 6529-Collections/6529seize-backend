@@ -485,11 +485,7 @@ test('source catalog coverage is complete and monitoring delivery has no applica
           s.aws_region[env] === sourceRegion &&
           !(
             env === 'prod' &&
-            [
-              'signedRecordLogLoop',
-              'validatorRosterLoop',
-              'waveFanoutWorker'
-            ].includes(s.name)
+            ['signedRecordLogLoop', 'validatorRosterLoop'].includes(s.name)
           )
       )
       .flatMap((s) => s.verification_targets);
