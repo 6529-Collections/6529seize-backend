@@ -1,4 +1,9 @@
-import { aDecisionConfig } from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
+import { verifiedRankings } from './wave-pending-entries-scores';
+import { nativeCompetitionRecord } from '@/waves-chain-mirror/waves-chain-mirror.objects';
+import {
+  aDecisionConfig,
+  aDecisionDoc
+} from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
 import {
   chainId,
   entryManifestDoc,
@@ -188,6 +193,91 @@ function fixture() {
     request
   };
 }
+
+function mirroredRanking() {
+  const draft = aDecisionDoc({}, { time_lock_ms: null });
+  return nativeCompetitionRecord(
+    {
+      ...draft,
+      participation: { ...draft.participation, required_media: [] }
+    } as never,
+    {
+      id: competition,
+      waveId: site,
+      chainId: decision,
+      configVersion: 2,
+      createdAt: time,
+      now: time
+    }
+  );
+}
+
+it('accepts a native ranking after its actual configuration and mirror decoding', async () => {
+  const c = mirroredRanking();
+  const stored = JSON.stringify(c.participation_config);
+  const db = new WavesChainMirrorDb(
+    () =>
+      ({
+        oneOrNull: async () => ({
+          wave_id: site,
+          participation_config: stored,
+          main_stage: 0
+        }),
+        execute: async () => []
+      }) as never
+  );
+  const restored = await db.nativeEntryContext(competition, []);
+  expect(restored?.participation.anonymous_submissions).toBe(false);
+  const { invoke, target } = ranking({
+    policy: { ...c, participation_config: stored }
+  });
+  target.mockResolvedValue(restored);
+  expect((await invoke()).data[0]).toMatchObject({
+    rating: 0,
+    real_time_rating: -17
+  });
+});
+
+it('skips all optional policy reads above the three Decision bound', async () => {
+  const { lookup } = ranking();
+  const c = mirroredRanking();
+  const decisions = new Map(
+    [1, 2, 3, 4].map((n) => [chainId(n), { ...c, chain_id: chainId(n) }])
+  );
+  const allowed = await verifiedRankings(
+    decisions,
+    wave,
+    { ...read, at: 'head', slot: 1, time },
+    Date.now() + 1000
+  );
+  expect(allowed.size).toBe(0);
+  expect(lookup).not.toHaveBeenCalled();
+});
+
+it('stops at the 500ms policy deadline even if the gateway does not answer', async () => {
+  jest.useFakeTimers();
+  try {
+    const { lookup } = ranking();
+    lookup.mockImplementation(() => new Promise(() => {}));
+    const c = { ...mirroredRanking(), chain_id: decision };
+    const pending = verifiedRankings(
+      new Map([[decision, c]]),
+      wave,
+      { ...read, at: 'head', slot: 1, time },
+      Date.now() + 1000
+    );
+    expect(lookup).toHaveBeenCalledTimes(2);
+    const done = jest.fn();
+    const receipt = pending.then(done);
+    await jest.advanceTimersByTimeAsync(499);
+    expect(done).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    await receipt;
+    expect(done).toHaveBeenCalledWith(new Set());
+  } finally {
+    jest.useRealTimers();
+  }
+});
 
 const participation = { group_id: null, anonymous_submissions: false };
 function ranking(
