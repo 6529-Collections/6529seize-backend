@@ -37,7 +37,22 @@ export interface ReviewedJoiRule {
  * which Joi reports with ordinary types. Add an entry only after reviewing
  * its Sentry issue.
  */
-export const REVIEWED_JOI_RULES: ReadonlyArray<ReviewedJoiRule> = [];
+export const REVIEWED_JOI_RULES: ReadonlyArray<ReviewedJoiRule> = [
+  {
+    operationId: 'getDistributions',
+    type: 'object.unknown',
+    path: '<key>',
+    reason:
+      'The query schema refuses keys it does not list; OpenAPI 3.0 cannot forbid extra query parameters.'
+  },
+  {
+    operationId: 'getLightDrops',
+    type: 'string.guid',
+    path: 'wave_id',
+    reason:
+      'wave_id is a Joi guid() or empty; format: uuid would refuse the empty value and the GUID forms Joi takes.'
+  }
+];
 
 const reviewedKeys = reviewedJoiRuleKeys(REVIEWED_JOI_RULES);
 

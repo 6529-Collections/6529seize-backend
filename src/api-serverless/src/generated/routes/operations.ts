@@ -5061,7 +5061,7 @@ export interface GetNextgenCollectionTokensQuery {
   "page_size"?: number;
   "traits"?: string;
   "sort"?: "id" | "rarity_score" | "statistical_score" | "single_trait_rarity" | "random" | "listed_price" | "last_sale" | "highest_sale";
-  "sort_direction"?: "ASC" | "DESC";
+  "sort_direction"?: string;
   "show_normalised"?: boolean;
   "show_trait_count"?: boolean;
   "listed"?: boolean;
