@@ -1041,9 +1041,9 @@ alarm per route that had 100 requests in an hour: p95 over a sliding hour
 against the default threshold (2,000 ms) or the route's bucket in
 `ops/monitoring/api-latency-policy.json`. Its role can write alarms under its
 own name prefix only. The alarms' state changes take the existing alarm
-forwarding rule to the monitoring account, where a second rule routes them to
-the normal collector and queue as warnings that name the endpoint, the
-threshold and the measured value. The API itself is unchanged. See
+forwarding rule to the monitoring account, where the normal lane's rule
+delivers them to the normal collector and queue as warnings that name the
+endpoint, the threshold and the measured value. The API itself is unchanged. See
 [the latency policy](../ops/monitoring/README.md#latency-policy-for-every-endpoint).
 
 ### API request budgets

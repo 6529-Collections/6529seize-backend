@@ -293,6 +293,32 @@ function fallbackEncryption(r) {
   };
 }
 
+// Which events a lane's rule delivers to its collector. Application events
+// take the normal lane and alarm state changes the protected one, except the
+// latency policy's alarms: one alarm per API route can change state together
+// when the whole API slows down, and those are warnings, so they queue behind
+// the normal lane's pacing and leave the protected lane to failures. Every
+// alarm matches exactly one of the two rules.
+function laneEvents(normal) {
+  const alarms = (alarmName) => ({
+    source: ['aws.cloudwatch'],
+    region: [ref('SourceRegion')],
+    'detail-type': ['CloudWatch Alarm State Change'],
+    detail: { alarmName: [alarmName] }
+  });
+  const latencyAlarms = { prefix: sub(LATENCY_ALARM_PREFIX) };
+  if (!normal) return alarms({ 'anything-but': latencyAlarms });
+  return {
+    $or: [
+      {
+        source: ['6529.ops'],
+        'detail-type': ['6529.ops.error.v1', '6529.ops.loop-health.v1']
+      },
+      alarms(latencyAlarms)
+    ]
+  };
+}
+
 function processingLane(r, lane, common, collectorEnv, permissions) {
   const {
     db,
@@ -324,21 +350,7 @@ function processingLane(r, lane, common, collectorEnv, permissions) {
       EventBusName: ref('EventBus'),
       EventPattern: {
         account: [ref('SourceAccountId')],
-        source: [normal ? '6529.ops' : 'aws.cloudwatch'],
-        ...(normal ? {} : { region: [ref('SourceRegion')] }),
-        'detail-type': normal
-          ? ['6529.ops.error.v1', '6529.ops.loop-health.v1']
-          : ['CloudWatch Alarm State Change'],
-        // Latency policy alarms take the normal lane (NormalAlarmRule).
-        ...(normal
-          ? {}
-          : {
-              detail: {
-                alarmName: [
-                  { 'anything-but': { prefix: sub(LATENCY_ALARM_PREFIX) } }
-                ]
-              }
-            })
+        ...laneEvents(normal)
       },
       Targets: [
         {
@@ -695,42 +707,6 @@ function monitoringTemplate(environment) {
       sendCritical
     });
   }
-  // One alarm per API route can change state together when the whole API
-  // slows down. Those alarms are warnings: they queue behind the normal
-  // lane's pacing and leave the protected lane to failures.
-  r.NormalAlarmRule = {
-    Type: 'AWS::Events::Rule',
-    Properties: {
-      EventBusName: ref('EventBus'),
-      EventPattern: {
-        account: [ref('SourceAccountId')],
-        source: ['aws.cloudwatch'],
-        region: [ref('SourceRegion')],
-        'detail-type': ['CloudWatch Alarm State Change'],
-        detail: { alarmName: [{ prefix: sub(LATENCY_ALARM_PREFIX) }] }
-      },
-      Targets: [
-        {
-          Id: 'NormalAlarm',
-          Arn: attr('NormalCollector'),
-          DeadLetterConfig: { Arn: attr('EventDeadLetters') },
-          RetryPolicy: {
-            MaximumEventAgeInSeconds: 86400,
-            MaximumRetryAttempts: 185
-          }
-        }
-      ]
-    }
-  };
-  r.NormalAlarmInvocation = {
-    Type: 'AWS::Lambda::Permission',
-    Properties: {
-      Action: 'lambda:InvokeFunction',
-      FunctionName: ref('NormalCollector'),
-      Principal: 'events.amazonaws.com',
-      SourceArn: attr('NormalAlarmRule')
-    }
-  };
   r.EventDeadLettersPolicy = {
     Type: 'AWS::SQS::QueuePolicy',
     Properties: {
@@ -743,11 +719,7 @@ function monitoringTemplate(environment) {
           Resource: attr('EventDeadLetters'),
           Condition: {
             ArnEquals: {
-              'aws:SourceArn': [
-                attr('NormalRule'),
-                attr('CriticalRule'),
-                attr('NormalAlarmRule')
-              ]
+              'aws:SourceArn': [attr('NormalRule'), attr('CriticalRule')]
             }
           }
         }
@@ -1182,14 +1154,18 @@ function addApiLatencySync(r) {
                   ':*'
               )
             ),
-            // These reads have no resource-level form.
+            // Metric reads have no resource-level form.
             statement(
-              [
-                'cloudwatch:ListMetrics',
-                'cloudwatch:GetMetricData',
-                'cloudwatch:DescribeAlarms'
-              ],
+              ['cloudwatch:ListMetrics', 'cloudwatch:GetMetricData'],
               '*'
+            ),
+            // Listing alarms by name prefix is authorized against every alarm
+            // of the account and region; a narrower resource denies the call.
+            statement(
+              ['cloudwatch:DescribeAlarms'],
+              sub(
+                'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:*'
+              )
             ),
             // It can write and delete its own alarms and no others.
             statement(

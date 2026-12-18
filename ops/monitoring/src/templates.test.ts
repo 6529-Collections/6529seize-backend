@@ -891,11 +891,8 @@ test('the source stack runs the latency alarm sync on a schedule with rights to 
       statements.map((entry: { Action: string[] }) => entry.Action),
       [
         ['logs:CreateLogStream', 'logs:PutLogEvents'],
-        [
-          'cloudwatch:ListMetrics',
-          'cloudwatch:GetMetricData',
-          'cloudwatch:DescribeAlarms'
-        ],
+        ['cloudwatch:ListMetrics', 'cloudwatch:GetMetricData'],
+        ['cloudwatch:DescribeAlarms'],
         [
           'cloudwatch:PutMetricAlarm',
           'cloudwatch:DeleteAlarms',
@@ -907,10 +904,16 @@ test('the source stack runs the latency alarm sync on a schedule with rights to 
       named(statements[0].Resource),
       `arn:\${AWS::Partition}:logs:\${AWS::Region}:\${AWS::AccountId}:log-group:/aws/lambda/${latencySyncName(env)}:*`
     );
+    // Only the two metric reads, which have no resource-level form, are
+    // granted on every resource.
     assert.equal(statements[1].Resource, '*');
+    assert.equal(
+      statements[2].Resource['Fn::Sub'],
+      'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:*'
+    );
     // Writes reach the alarms of the latency policy and nothing else.
     assert.equal(
-      named(statements[2].Resource),
+      named(statements[3].Resource),
       `arn:\${AWS::Partition}:cloudwatch:\${AWS::Region}:\${AWS::AccountId}:alarm:${latencyAlarmPrefix(env)}*`
     );
 
@@ -945,47 +948,46 @@ test('latency policy alarms reach the normal collector and every other alarm the
     ).Resources;
     const prefix = (value: { 'Fn::Sub': string }) =>
       value['Fn::Sub'].replaceAll('${Environment}', env);
-    const alarms = {
-      account: [{ Ref: 'SourceAccountId' }],
+    const alarms = (alarmName: unknown) => ({
       source: ['aws.cloudwatch'],
       region: [{ Ref: 'SourceRegion' }],
-      'detail-type': ['CloudWatch Alarm State Change']
-    };
-    const critical = r.CriticalRule.Properties.EventPattern;
-    const normal = r.NormalAlarmRule.Properties.EventPattern;
-    const { detail: criticalDetail, ...criticalRest } = critical;
-    const { detail: normalDetail, ...normalRest } = normal;
-    assert.deepEqual(criticalRest, alarms);
-    assert.deepEqual(normalRest, alarms);
-    // The two rules split every alarm name between them on one prefix.
-    const excluded = criticalDetail.alarmName[0]['anything-but'].prefix;
-    const included = normalDetail.alarmName[0].prefix;
-    assert.deepEqual(excluded, included);
-    assert.equal(prefix(included), latencyAlarmPrefix(env));
-    assert.equal(criticalDetail.alarmName.length, 1);
-    assert.equal(normalDetail.alarmName.length, 1);
-
-    assert.deepEqual(r.NormalAlarmRule.Properties.Targets, [
-      {
-        Id: 'NormalAlarm',
-        Arn: { 'Fn::GetAtt': ['NormalCollector', 'Arn'] },
-        DeadLetterConfig: { Arn: { 'Fn::GetAtt': ['EventDeadLetters', 'Arn'] } },
-        RetryPolicy: {
-          MaximumEventAgeInSeconds: 86400,
-          MaximumRetryAttempts: 185
-        }
-      }
-    ]);
-    assert.deepEqual(r.NormalAlarmInvocation.Properties, {
-      Action: 'lambda:InvokeFunction',
-      FunctionName: { Ref: 'NormalCollector' },
-      Principal: 'events.amazonaws.com',
-      SourceArn: { 'Fn::GetAtt': ['NormalAlarmRule', 'Arn'] }
+      'detail-type': ['CloudWatch Alarm State Change'],
+      detail: { alarmName: [alarmName] }
     });
+    const latency = r.NormalRule.Properties.EventPattern.$or[1].detail
+      .alarmName[0].prefix;
+    assert.equal(prefix(latency), latencyAlarmPrefix(env));
+    // The two rules split every alarm name between them on one prefix: the
+    // normal lane takes the latency policy's alarms beside application
+    // events, and the protected lane every other alarm.
+    assert.deepEqual(r.NormalRule.Properties.EventPattern, {
+      account: [{ Ref: 'SourceAccountId' }],
+      $or: [
+        {
+          source: ['6529.ops'],
+          'detail-type': ['6529.ops.error.v1', '6529.ops.loop-health.v1']
+        },
+        alarms({ prefix: latency })
+      ]
+    });
+    assert.deepEqual(r.CriticalRule.Properties.EventPattern, {
+      account: [{ Ref: 'SourceAccountId' }],
+      ...alarms({ 'anything-but': { prefix: latency } })
+    });
+    // No rule, permission or queue policy is added for it.
+    assert.deepEqual(
+      Object.keys(r)
+        .filter((id) => r[id].Type === 'AWS::Events::Rule')
+        .filter((id) =>
+          JSON.stringify(r[id].Properties.Targets).includes('Collector')
+        )
+        .sort((left, right) => left.localeCompare(right)),
+      ['CriticalRule', 'NormalRule']
+    );
     assert.deepEqual(
       r.EventDeadLettersPolicy.Properties.PolicyDocument.Statement[0].Condition
         .ArnEquals['aws:SourceArn'],
-      ['NormalRule', 'CriticalRule', 'NormalAlarmRule'].map((id) => ({
+      ['NormalRule', 'CriticalRule'].map((id) => ({
         'Fn::GetAtt': [id, 'Arn']
       }))
     );

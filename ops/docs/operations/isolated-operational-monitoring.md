@@ -202,8 +202,8 @@ to `main`.
    preserves an existing stack's value, and the command refuses it for a stack
    without that role. The boundary must allow the role's
    CloudWatch and Logs actions. Deploy the monitoring stack first: its
-   collector reads the endpoint and value of these alarms and routes them to
-   the normal lane. A latency alarm that reaches an older collector still
+   normal lane takes these alarms and its collector reads their endpoint and
+   value. A latency alarm that reaches an older monitoring stack still
    posts, on the protected lane and without the endpoint.
    The region is
    derived from the catalog. Cross-region forwarding uses the monitoring bus

@@ -616,12 +616,38 @@
               "Ref": "SourceAccountId"
             }
           ],
-          "source": [
-            "6529.ops"
-          ],
-          "detail-type": [
-            "6529.ops.error.v1",
-            "6529.ops.loop-health.v1"
+          "$or": [
+            {
+              "source": [
+                "6529.ops"
+              ],
+              "detail-type": [
+                "6529.ops.error.v1",
+                "6529.ops.loop-health.v1"
+              ]
+            },
+            {
+              "source": [
+                "aws.cloudwatch"
+              ],
+              "region": [
+                {
+                  "Ref": "SourceRegion"
+                }
+              ],
+              "detail-type": [
+                "CloudWatch Alarm State Change"
+              ],
+              "detail": {
+                "alarmName": [
+                  {
+                    "prefix": {
+                      "Fn::Sub": "seize-monitoring-${Environment}-api-latency/"
+                    }
+                  }
+                ]
+              }
+            }
           ]
         },
         "Targets": [
@@ -1406,80 +1432,6 @@
         ]
       }
     },
-    "NormalAlarmRule": {
-      "Type": "AWS::Events::Rule",
-      "Properties": {
-        "EventBusName": {
-          "Ref": "EventBus"
-        },
-        "EventPattern": {
-          "account": [
-            {
-              "Ref": "SourceAccountId"
-            }
-          ],
-          "source": [
-            "aws.cloudwatch"
-          ],
-          "region": [
-            {
-              "Ref": "SourceRegion"
-            }
-          ],
-          "detail-type": [
-            "CloudWatch Alarm State Change"
-          ],
-          "detail": {
-            "alarmName": [
-              {
-                "prefix": {
-                  "Fn::Sub": "seize-monitoring-${Environment}-api-latency/"
-                }
-              }
-            ]
-          }
-        },
-        "Targets": [
-          {
-            "Id": "NormalAlarm",
-            "Arn": {
-              "Fn::GetAtt": [
-                "NormalCollector",
-                "Arn"
-              ]
-            },
-            "DeadLetterConfig": {
-              "Arn": {
-                "Fn::GetAtt": [
-                  "EventDeadLetters",
-                  "Arn"
-                ]
-              }
-            },
-            "RetryPolicy": {
-              "MaximumEventAgeInSeconds": 86400,
-              "MaximumRetryAttempts": 185
-            }
-          }
-        ]
-      }
-    },
-    "NormalAlarmInvocation": {
-      "Type": "AWS::Lambda::Permission",
-      "Properties": {
-        "Action": "lambda:InvokeFunction",
-        "FunctionName": {
-          "Ref": "NormalCollector"
-        },
-        "Principal": "events.amazonaws.com",
-        "SourceArn": {
-          "Fn::GetAtt": [
-            "NormalAlarmRule",
-            "Arn"
-          ]
-        }
-      }
-    },
     "EventDeadLettersPolicy": {
       "Type": "AWS::SQS::QueuePolicy",
       "Properties": {
@@ -1515,12 +1467,6 @@
                     {
                       "Fn::GetAtt": [
                         "CriticalRule",
-                        "Arn"
-                      ]
-                    },
-                    {
-                      "Fn::GetAtt": [
-                        "NormalAlarmRule",
                         "Arn"
                       ]
                     }

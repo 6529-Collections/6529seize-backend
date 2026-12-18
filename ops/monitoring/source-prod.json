@@ -7353,10 +7353,18 @@
                   "Effect": "Allow",
                   "Action": [
                     "cloudwatch:ListMetrics",
-                    "cloudwatch:GetMetricData",
-                    "cloudwatch:DescribeAlarms"
+                    "cloudwatch:GetMetricData"
                   ],
                   "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "cloudwatch:DescribeAlarms"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:*"
+                  }
                 },
                 {
                   "Effect": "Allow",

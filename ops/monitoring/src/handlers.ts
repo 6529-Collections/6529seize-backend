@@ -248,65 +248,110 @@ export async function collect(
   await collectAlarm(event);
 }
 
+type AlarmDetails = ReturnType<typeof cloudWatchAlarmMetadata>;
+
+/** The dimensions of an alarm on one metric; none for any other alarm. */
+function alarmDimensions(
+  detail: Record<string, unknown>
+): Record<string, unknown> {
+  const { metrics } = record(detail.configuration);
+  return Array.isArray(metrics) && metrics.length === 1
+    ? record(record(record(record(metrics[0]).metricStat).metric).dimensions)
+    : {};
+}
+
+/** A throttle alarm of a Lambda that has a processing-health policy. */
+function isLoopThrottleAlarm(
+  metadata: AlarmDetails,
+  dimensions: Record<string, unknown>,
+  service: string
+): boolean {
+  return (
+    metadata?.namespace === 'AWS/Lambda' &&
+    metadata.metric === 'Throttles' &&
+    Object.keys(dimensions).length === 1 &&
+    policiesFor(environment()).some((policy) => policy.service === service)
+  );
+}
+
+/**
+ * An alarm the latency policy keeps for one API route: a warning about
+ * slowness, not a failed platform component.
+ */
+function isLatencyPolicyAlarm(
+  alarmIdentity: string,
+  metadata: AlarmDetails
+): boolean {
+  return (
+    alarmIdentity.startsWith(latencyAlarmPrefix(environment())) &&
+    metadata?.endpoint !== undefined
+  );
+}
+
+function alarmAlert(
+  event: EventBridgeEvent<string, unknown>,
+  alarm: {
+    identity: string;
+    recovered: boolean;
+    service: string;
+    metadata: AlarmDetails;
+    latencyPolicy: boolean;
+  }
+): Alert {
+  const raised = alarm.latencyPolicy ? 'warning' : 'critical';
+  return {
+    _type: EVENT_TYPE,
+    eventId: `alarm:${event.id}`,
+    occurredAt: event.time,
+    environment: environment(),
+    service: alarm.latencyPolicy ? API_SERVICE : alarm.service,
+    severity: alarm.recovered ? 'recovery' : raised,
+    code: alarm.recovered ? 'PLATFORM_RECOVERY' : 'PLATFORM_ALARM',
+    alarm: alarm.metadata,
+    fingerprint: hash(
+      `${event.account}:${event.region}:${alarm.identity}:${
+        alarm.recovered ? 'OK' : 'ALARM'
+      }`
+    )
+  };
+}
+
 export async function collectAlarm(
   event: EventBridgeEvent<string, unknown>,
   controlRules: readonly LowCpuControlRule[] = LOW_CPU_CONTROLS
 ): Promise<void> {
   const detail = record(event.detail);
   const state = record(detail.state).value;
-  const configuration = record(detail.configuration);
-  const metrics = Array.isArray(configuration.metrics)
-    ? configuration.metrics
-    : [];
-  const dimensions =
-    metrics.length === 1
-      ? record(record(record(record(metrics[0]).metricStat).metric).dimensions)
-      : {};
+  const dimensions = alarmDimensions(detail);
   const service =
     token(dimensions.FunctionName, 100) ??
     token(dimensions.QueueName, 100) ??
     'platform';
-  const alarmIdentity =
+  const identity =
     typeof detail.alarmName === 'string' ? detail.alarmName : event.id;
   const metadata = cloudWatchAlarmMetadata(detail);
-  if (
-    metadata?.namespace === 'AWS/Lambda' &&
-    metadata.metric === 'Throttles' &&
-    Object.keys(dimensions).length === 1 &&
-    policiesFor(environment()).some((policy) => policy.service === service)
-  ) {
+  if (state !== 'ALARM' && state !== 'OK') return;
+  const recovered = state === 'OK';
+  if (isLoopThrottleAlarm(metadata, dimensions, service)) {
     // Missing data preserves the last known contention state. Accept a later OK
     // even when its immediate predecessor was INSUFFICIENT_DATA, not ALARM.
-    if (state !== 'ALARM' && state !== 'OK') return;
     await receiveLoopThrottle(
       service,
-      state === 'ALARM',
+      !recovered,
       Date.parse(event.time) / 1000,
-      `${event.account}:${event.region}:${alarmIdentity}`
+      `${event.account}:${event.region}:${identity}`
     );
     return;
   }
-  if (state !== 'ALARM' && state !== 'OK') return;
-  if (state === 'OK' && record(detail.previousState).value !== 'ALARM') return;
-  // An alarm the latency policy keeps for one API route: a warning about
-  // slowness, not a failed platform component.
-  const latencyPolicy =
-    alarmIdentity.startsWith(latencyAlarmPrefix(environment())) &&
-    metadata?.endpoint !== undefined;
-  const raised = latencyPolicy ? 'warning' : 'critical';
-  const alert: Alert = {
-    _type: EVENT_TYPE,
-    eventId: `alarm:${event.id}`,
-    occurredAt: event.time,
-    environment: environment(),
-    service: latencyPolicy ? API_SERVICE : service,
-    severity: state === 'OK' ? 'recovery' : raised,
-    code: state === 'OK' ? 'PLATFORM_RECOVERY' : 'PLATFORM_ALARM',
-    alarm: metadata,
-    fingerprint: hash(
-      `${event.account}:${event.region}:${alarmIdentity}:${state}`
-    )
-  };
+  if (recovered && record(detail.previousState).value !== 'ALARM') return;
+  const latencyPolicy = isLatencyPolicyAlarm(identity, metadata);
+  const alert = alarmAlert(event, {
+    identity,
+    recovered,
+    service,
+    metadata,
+    latencyPolicy
+  });
   const control = classifyLowCpuControl(event, environment(), controlRules);
   if (control) {
     await archiveLowCpuControl(alert, control);
