@@ -60,7 +60,7 @@ export function handleRankCollectTdhPurchases(
           z.literal(90),
           z.literal(365)
         ]),
-        plan_id: z.string().uuid().optional()
+        plan_id: z.guid().optional()
       })
       .strict()
       .parse(req.body);

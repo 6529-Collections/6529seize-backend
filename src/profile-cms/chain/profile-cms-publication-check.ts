@@ -59,6 +59,7 @@ const publicationSchema = z
           })
           .strict(),
         types: z.record(
+          z.string(),
           z.array(
             z.object({ name: boundedString, type: boundedString }).strict()
           )
