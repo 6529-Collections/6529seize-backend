@@ -83,7 +83,8 @@ function checkIndex(db: SqlExecutor, now: number): Promise<boolean> {
     })
     .then((usable) => {
       // The index was forgotten while this check ran: what it saw is older
-      // than the refused read, so it changes nothing.
+      // than the refused read, so it changes nothing. The forget cleared
+      // `checking` already; by now it may hold a newer check.
       if (startedAfter !== forgotten) return false;
       known = { usable, checkedAt: now };
       checking = undefined;
@@ -142,6 +143,12 @@ export interface WaveLogsPage {
  * Rows of one second are ordered by source, then by vote sequence or log id.
  * Each branch orders its own rows the same way, so a branch's first
  * offset + limit rows always hold its share of the merged page.
+ *
+ * Both tie-breakers are the tables' primary keys (the log's id; vote
+ * history's sequence, one auto-increment across all competitions), which
+ * InnoDB keeps as the last column of each index. So every branch's order is
+ * its index's order and names each row once: no branch sorts, and none reads
+ * past its limit.
  */
 export function waveLogsByTypeSql(
   page: WaveLogsPage,

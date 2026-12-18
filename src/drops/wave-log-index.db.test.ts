@@ -17,7 +17,11 @@ import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { DropsDb } from './drops.db';
-import { resetWaveLogIndexUsable, waveLogIndexUsable } from './wave-log-index';
+import {
+  resetWaveLogIndexUsable,
+  waveLogIndexUsable,
+  waveLogsByTypeSql
+} from './wave-log-index';
 
 const { DROP_CREATED, DROP_COMMENT, DROP_CLAPPED, DROP_VOTE_EDIT } =
   ProfileActivityLogType;
@@ -68,6 +72,15 @@ const otherRows = {
   otherWaveLog: row('log-90', DROP_CREATED, 25, 'wave-2'),
   otherWaveVote: row('vote-z', DROP_VOTE_EDIT, 45, 'wave-2')
 };
+// Votes of other waves, so that one wave is a small part of vote history.
+const otherWavesVotes = Array.from({ length: 120 }, (_, index) =>
+  row(
+    `vote-other-${index}`,
+    DROP_VOTE_EDIT,
+    index % 60,
+    `wave-${10 + (index % 30)}`
+  )
+);
 
 /** created_at, then source (votes after logs), then vote sequence or log id. */
 function expectedIds(
@@ -99,7 +112,9 @@ describeWithSeed(
     },
     {
       table: COMPETITION_VOTE_HISTORY_TABLE,
-      rows: [...votes, otherRows.otherWaveVote].map(archivedVoteActivity)
+      rows: [...votes, otherRows.otherWaveVote, ...otherWavesVotes].map(
+        archivedVoteActivity
+      )
     }
   ],
   () => {
@@ -177,6 +192,44 @@ describeWithSeed(
             read(types, direction, offset, pageSize)
           ).resolves.toEqual(expected.slice(offset, offset + pageSize));
         }
+      }
+    );
+
+    it.each([PageSortDirection.DESC, PageSortDirection.ASC])(
+      'reads every branch in index order and sorts only the merged rows (%s)',
+      async (direction) => {
+        await sqlExecutor.execute(
+          `ANALYZE TABLE ${PROFILES_ACTIVITY_LOGS_TABLE}, ${COMPETITION_VOTE_HISTORY_TABLE}`
+        );
+        const { sql, params } = waveLogsByTypeSql(
+          {
+            wave_id: 'wave-1',
+            log_types: typeSets[0],
+            sort_direction: direction,
+            offset: 3,
+            limit: 3
+          },
+          5000
+        );
+        const [plan] = await sqlExecutor.execute<Record<string, string>>(
+          `EXPLAIN FORMAT=TREE ${sql}`,
+          params
+        );
+        const tree = Object.values(plan)[0];
+        const occurrences = (part: string) => tree.split(part).length - 1;
+        // Vote history's primary key is sequence alone, so its
+        // (wave, created_at) index already holds the branch's order.
+        expect(tree).toContain(
+          'Index lookup on h using idx_competition_vote_activity_wave_time'
+        );
+        expect(
+          occurrences(
+            `Index lookup on ${PROFILES_ACTIVITY_LOGS_TABLE} using ${PROFILE_ACTIVITY_LOG_WAVE_INDEX.name}`
+          )
+        ).toBe(3);
+        // The only sort is the one that merges the branches' rows.
+        expect(occurrences('Sort')).toBe(1);
+        expect(occurrences('Table scan on h')).toBe(0);
       }
     );
 
