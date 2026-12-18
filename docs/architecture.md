@@ -2672,6 +2672,21 @@ The public profile API omits the internal competition scope column. Native
 outbox receipts preserve historical starts/transitions; a configuration update
 first enqueues due transitions for its prior version before replacing it.
 
+`GET /waves/{id}/logs` reads a whole wave's activity (no `drop_id`) from two
+tables: `profile_activity_logs` for created, commented and clapped drops, and
+`competition_vote_history` for vote edits. A read that asks for more than vote
+edits takes each requested type's first `offset + limit` rows from an index and
+merges only those: `profile_activity_logs(additional_data_2, type, created_at)`
+for the log types, and vote history's `(activity_wave_id, activity_created_at)`
+index for vote edits. The log index is declared on `ProfileActivityLog` with
+`synchronize: false` and built only by the `profile-activity-log-wave-index`
+scope of `dbMigrationsLoop`, never by a full run. The API looks for it on the
+read pool at most once a minute and remembers it once found. Without it, the
+read falls back to scanning and sorting all of the wave's activity under the
+five-second budget. Rows of one second are ordered by source, then by vote
+sequence or log id, so pages do not repeat or skip rows. See
+[whole-wave activity logs](deployment.md#whole-wave-activity-logs).
+
 `waveLeaderboardSnapshotterLoop` and `waveDecisionExecutionLoop` remain existing
 Lambda units and execute only native work. Per-competition execution mode,
 lifecycle, locks, command idempotency receipts, signature nonces, outbox leases,
