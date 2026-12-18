@@ -51,7 +51,14 @@ export function fanoutChunkSize(): number {
  * caller, which then does the work inline. Nothing is fired and forgotten.
  */
 export interface WaveFanoutQueue {
-  /** Returns the jobs that were NOT accepted. */
+  /**
+   * Returns the jobs that were NOT accepted, so the caller does their work
+   * itself. Delivery is at least once: a send that timed out after SQS took
+   * the message is reported as not accepted, and a standard queue may deliver
+   * a message twice. A recipient can then get a frame twice. Frames are
+   * snapshots keyed by drop id, so a repeat replaces equal content; a client's
+   * live unread count may run one high until its next list refresh.
+   */
   enqueue(jobs: readonly WaveFanoutJob[]): Promise<WaveFanoutJob[]>;
 }
 

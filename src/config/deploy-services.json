@@ -21,7 +21,8 @@
         "dbMigrationsLoop",
         "artworkDocumentationProcessor",
         "memesDistributionHandler",
-        "dropForgeLaunchHandler"
+        "dropForgeLaunchHandler",
+        "waveFanoutWorker"
       ]
     },
     {
