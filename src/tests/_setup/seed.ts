@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { sqlExecutor } from '../../sql-executor';
 import * as mysql from 'mysql2';
+import { escapeTestScalar } from '@/tests/_setup/escape-test-scalar';
 import { resetTestDatabase } from '@/tests/_setup/testDatabase';
 import { profileDatabasePhase } from '@/tests/_setup/test-profiling';
 
@@ -40,7 +41,7 @@ function buildInsertSql(table: string, row: Record<string, any>): string {
     .map((column) => mysql.escapeId(column))
     .join(', ');
   const escapedValues = columns
-    .map((column) => mysql.escape(normalizeSeedValue(row[column])))
+    .map((column) => escapeTestScalar(normalizeSeedValue(row[column])))
     .join(', ');
 
   return `INSERT INTO ${mysql.escapeId(table)} (${escapedColumns}) VALUES (${escapedValues})`;

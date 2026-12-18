@@ -1,4 +1,4 @@
-import * as mysql from 'mysql2';
+import { escapeTestScalar } from '@/tests/_setup/escape-test-scalar';
 import { PROXY_PIN_STATEMENT_BYTES } from '@/db/proxy-session-pinning';
 import { DropsDb } from '@/drops/drops.db';
 import { SqlExecutor } from '@/sql-executor';
@@ -194,8 +194,8 @@ function format(sql: string, params: Record<string, unknown>): string {
     if (!Object.prototype.hasOwnProperty.call(params, key)) return text;
     const value = params[key];
     return Array.isArray(value)
-      ? value.map((item) => mysql.escape(item)).join(', ')
-      : mysql.escape(value);
+      ? value.map(escapeTestScalar).join(', ')
+      : escapeTestScalar(value);
   });
 }
 
