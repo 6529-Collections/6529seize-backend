@@ -3964,10 +3964,11 @@ API shows the archived profile's last handle and wallet.
 The schedule invokes the Lambda asynchronously, so a throw gets two more
 tries a few minutes apart, and each try reruns the table dumps.
 
-A second schedule, at 03:00, 06:00, 09:00 and 12:00 UTC with the event
-`{"job": "xtdhGrantsFile"}`, writes the day's file when the daily run
-couldn't (`retryXTdhGrantsFile`). It runs no table dump. Outside 11 to 14
-December it only logs that it skipped, with no database or S3 call. It
+The 01:00 UTC daily dump remains scheduled. The separate grant retry
+schedule has been retired. An explicit `{"job": "xtdhGrantsFile"}` event
+still calls `retryXTdhGrantsFile` without running a table dump. Outside
+11 to 14 December 2026 it logs a skip without calling the database or S3.
+During that window it retries a missing grant file. It
 sends a HEAD for the file's key first, and stops when the file is out. A
 404 or a 403 both count as missing, since S3 answers 403 for a missing key
 when the role can't list the bucket. The write is then conditional

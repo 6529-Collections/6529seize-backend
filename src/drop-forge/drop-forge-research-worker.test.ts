@@ -422,34 +422,47 @@ it('waits for Research instead of finishing at the Public update, then signs one
   expect(signer.sign).toHaveBeenCalledTimes(1);
 });
 
-it('retains a mined Research intent across indexing lag and restart without signing or broadcasting another delivery', async () => {
-  const f = setup();
-  f.start();
-  await f.worker.tick();
-  f.acknowledge();
-  await f.worker.tick();
-  const hash = f.research.hash;
-  f.confirm();
-  f.advance(61);
-  f.chain.verifySettlement.mockRejectedValueOnce(
-    new SupplyEvidenceError(
-      { status: 'WAITING', checked_at: 1, rpc_total: 305, db_total: 287 },
-      'Indexing lag'
-    )
-  );
-  f.acknowledge();
-  await f.restart().tick();
-  expect(f.research.state).toBe('SIGNED');
-  expect(f.pending.launch_id).toBe(f.record.id);
-  expect(f.research.hash).toBe(hash);
-  f.advance(61);
-  f.acknowledge();
-  await f.restart().tick();
-  expect(f.research.state).toBe('CONFIRMED');
-  expect(f.pending.launch_id).toBeNull();
-  expect(f.signer.sign).toHaveBeenCalledTimes(1);
-  expect(f.chain.broadcast).toHaveBeenCalledTimes(1);
-});
+it.each([true, false])(
+  'keeps mined Research reserved through a supply wait and restart (receipt still present: %s)',
+  async (receiptPresent) => {
+    const f = setup();
+    f.start();
+    await f.worker.tick();
+    f.acknowledge();
+    await f.worker.tick();
+    const hash = f.research.hash;
+    f.confirm();
+    f.advance(61);
+    f.chain.verifySettlement.mockRejectedValueOnce(
+      new SupplyEvidenceError(
+        { status: 'WAITING', checked_at: 1 },
+        'Indexing lag',
+        'INDEXING'
+      )
+    );
+    f.acknowledge();
+    await f.restart().tick();
+    expect(f.research.state).toBe('SIGNED');
+    expect(f.data.events.filter((event) => event.error)).toEqual([]);
+    expect(f.research.settlement_retry_at).toBe((await f.chain.now()) + 60);
+    expect(f.pending.launch_id).toBe(f.record.id);
+    expect(f.research.hash).toBe(hash);
+    f.advance(61);
+    f.acknowledge();
+    if (!receiptPresent) f.chain.receipt.mockResolvedValueOnce(null);
+    await f.restart().tick();
+    if (receiptPresent) {
+      expect(f.research.state).toBe('CONFIRMED');
+      expect(f.pending.launch_id).toBeNull();
+    } else {
+      expect(f.research.state).toBe('SIGNED');
+      expect(f.record.error).toContain('receipt disappeared');
+      expect(f.pending.launch_id).toBe(f.record.id);
+    }
+    expect(f.signer.sign).toHaveBeenCalledTimes(1);
+    expect(f.chain.broadcast).toHaveBeenCalledTimes(1);
+  }
+);
 
 it('blocks unexpected confirmed delivery evidence and keeps its reservation for operator recovery', async () => {
   const f = setup();
@@ -540,7 +553,7 @@ function expiredManualResearch(total: number) {
 }
 
 it.each(['RUNNING', 'BLOCKED'] as const)(
-  'completes a %s launch once the index catches up with manual Research',
+  'clears obsolete #584 indexing errors while a %s launch waits for manual Research finality',
   async (state) => {
     const { worker, research, record, chain, signer, advance } =
       expiredManualResearch(305);
@@ -555,16 +568,15 @@ it.each(['RUNNING', 'BLOCKED'] as const)(
       research.supply_evidence = evidence;
       throw new SupplyEvidenceError(
         evidence,
-        'Waiting for finalized post-mint evidence'
+        'Waiting for finalized post-mint evidence',
+        'FINALITY'
       );
     });
     await worker.tick();
     expect(research.state).toBe('PENDING');
-    expect(record.state).toBe(state);
-    expect(record.error).toBe(
-      state === 'BLOCKED' ? FINALIZED_INDEXING_LAG_WARNING : null
-    );
-    expect(research.research_recheck?.failures).toBe(1);
+    expect(record.state).toBe(state === 'BLOCKED' ? 'PAUSED' : state);
+    expect(record.error).toBeNull();
+    expect(research.research_recheck?.failures).toBe(0);
     expect(record.data.events).toEqual([]);
     expect(record.data.wallet_blocks).toHaveProperty('post-mint');
 
@@ -585,6 +597,196 @@ it.each(['RUNNING', 'BLOCKED'] as const)(
   }
 );
 
+it('does not count normal finality as failed Research checks or repeated delivery attempts', async () => {
+  const { worker, research, record, chain, advance, signer } =
+    expiredManualResearch(305);
+  chain.completed.mockRejectedValue(
+    new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: 1 },
+      'Waiting for finality',
+      'FINALITY'
+    )
+  );
+  for (let minute = 0; minute <= 15; minute++) {
+    await worker.tick();
+    expect(research.research_recheck).toMatchObject({
+      failures: 0,
+      retry_at: (await chain.now()) + 60
+    });
+    advance(60);
+  }
+  expect(record.data.events).toEqual([]);
+  expect(chain.prepare).not.toHaveBeenCalled();
+  expect(signer.sign).not.toHaveBeenCalled();
+});
+
+it('immediately flags a real manual Research accounting discrepancy', async () => {
+  const { worker, record, research, chain } = expiredManualResearch(305);
+  chain.completed.mockRejectedValue(
+    new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: 1, db_total: 300, rpc_total: 305 },
+      'Mint accounting mismatch',
+      'INVALID'
+    )
+  );
+  await worker.tick();
+  expect(record.data.events).toMatchObject([
+    {
+      error: true,
+      content: expect.stringContaining('Mint accounting mismatch')
+    }
+  ]);
+  expect(research.research_review_block).toBe(100);
+  expect(chain.prepare).not.toHaveBeenCalled();
+});
+
+it('preserves the supply wait when the pre-broadcast clock refresh fails', async () => {
+  const f = setup();
+  f.start();
+  await f.worker.tick();
+  f.acknowledge();
+  const verify = f.chain.verify.getMockImplementation()!;
+  f.chain.verify.mockImplementation(async () => {
+    if (f.research.state !== 'SIGNED') return verify();
+    f.chain.now.mockRejectedValueOnce(
+      new LaunchRpcReadError('Clock unavailable')
+    );
+    throw new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: Date.now() },
+      'Waiting for indexing',
+      'INDEXING'
+    );
+  });
+  await f.worker.tick();
+  expect(f.research).toMatchObject({
+    state: 'SIGNED',
+    retry_at: (await f.chain.now()) + 60,
+    supply_evidence: { wait_for: 'INDEXING' }
+  });
+  expect(f.pending.launch_id).toBe(f.record.id);
+  expect(f.chain.broadcast).not.toHaveBeenCalled();
+  expect(f.data.events.filter((event) => event.error)).toEqual([]);
+});
+
+it.each([true, false])(
+  'watches an acknowledged broadcast through the cutoff without resending (mined: %s)',
+  async (mined) => {
+    const f = setup();
+    f.start();
+    await f.worker.tick();
+    f.acknowledge();
+    f.advance(
+      f.research.deadline -
+        SUBMISSION_CUTOFF_SECONDS -
+        (await f.chain.now()) -
+        10
+    );
+    await f.worker.tick();
+    expect(f.chain.broadcast).toHaveBeenCalledTimes(1);
+    const hash = f.research.hash;
+    f.acknowledge();
+    f.advance(10);
+    await f.restart().tick();
+    f.advance(61);
+    await f.restart().tick();
+    expect(f.research).toMatchObject({ state: 'SIGNED', hash });
+    expect(f.pending.launch_id).toBe(f.record.id);
+    expect(f.research.retry_at).toBeUndefined();
+    expect(f.record.state).toBe('RUNNING');
+    expect(f.data.events.filter((event) => event.error)).toEqual([]);
+    if (mined) f.confirm();
+    f.advance(f.research.deadline - (await f.chain.now()));
+    await f.restart().tick();
+    if (mined) {
+      expect(f.research.state).toBe('CONFIRMED');
+      expect(f.pending.launch_id).toBeNull();
+    } else {
+      expect(f.record.state).toBe('BLOCKED');
+      expect(f.record.error).toContain('Execution deadline reached');
+      expect(f.pending.launch_id).toBe(f.record.id);
+    }
+    expect(f.chain.broadcast).toHaveBeenCalledTimes(1);
+    expect(f.signer.sign).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('does not treat an unacknowledged broadcast as an accepted submission at cutoff', async () => {
+  const f = setup();
+  f.start();
+  await f.worker.tick();
+  f.acknowledge();
+  f.chain.broadcast.mockRejectedValueOnce(new Error('RPC timed out'));
+  await f.worker.tick();
+  expect(f.research.broadcast_possible).toBe(true);
+  expect(f.research.broadcast_accepted).toBeUndefined();
+  f.acknowledge();
+  f.advance(
+    f.research.deadline - SUBMISSION_CUTOFF_SECONDS - (await f.chain.now())
+  );
+  await f.restart().tick();
+  expect(f.record.state).toBe('BLOCKED');
+  expect(f.record.error).toContain('Execution deadline reached');
+  expect(f.pending.launch_id).toBe(f.record.id);
+  expect(f.chain.broadcast).toHaveBeenCalledTimes(1);
+  expect(f.signer.sign).toHaveBeenCalledTimes(1);
+});
+
+it.each(['INDEXING', 'FINALITY', 'READY'] as const)(
+  'closes the window when pre-broadcast verification reaches the cutoff (%s)',
+  async (result) => {
+    const f = setup();
+    f.start();
+    await f.worker.tick();
+    f.acknowledge();
+    const verify = f.chain.verify.getMockImplementation()!;
+    f.chain.verify.mockImplementation(async () => {
+      if (f.research.state !== 'SIGNED') return verify();
+      f.advance(
+        f.research.deadline - SUBMISSION_CUTOFF_SECONDS - (await f.chain.now())
+      );
+      if (result !== 'READY')
+        throw new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: Date.now() },
+          result,
+          result
+        );
+    });
+    await f.worker.tick();
+    expect(f.record.state).toBe('BLOCKED');
+    expect(f.record.error).toContain('Execution deadline reached');
+    expect(f.research).toMatchObject({
+      state: 'SIGNED',
+      window_reported: true,
+      hash: expect.any(String)
+    });
+    expect(f.research.retry_at).toBeUndefined();
+    expect(f.pending.launch_id).toBe(f.record.id);
+    expect(f.chain.broadcast).not.toHaveBeenCalled();
+  }
+);
+
+it('warns once when an indexing gap threatens a scheduled delivery before ten minutes elapse', async () => {
+  const f = setup();
+  f.start();
+  f.advance(f.research.deadline - f.research.due - 210);
+  f.chain.completed.mockRejectedValue(
+    new SupplyEvidenceError(
+      { status: 'WAITING', checked_at: 1 },
+      'Indexing',
+      'INDEXING'
+    )
+  );
+  await f.worker.tick();
+  f.acknowledge();
+  f.advance(60);
+  await f.restart().tick();
+  expect(f.data.events).toMatchObject([
+    { error: true, content: expect.stringContaining('deadline') }
+  ]);
+  expect(f.chain.prepare).not.toHaveBeenCalled();
+  expect(f.signer.sign).not.toHaveBeenCalled();
+});
+
 it('closes an already settled blocked launch on a targeted delivery exactly once', async () => {
   const { worker, research, record, chain, signer, save } =
     expiredManualResearch(305);
@@ -598,7 +800,7 @@ it('closes an already settled blocked launch on a targeted delivery exactly once
 
   expect(record.error).toBeNull();
   expect(record.data.events.map(({ content }) => content)).toEqual([
-    'All launch work completed, including post-mint Research reconciliation.'
+    'Launch complete. Final supply verified after the manual Research airdrop.'
   ]);
   expect(chain.receipt).toHaveBeenCalledWith('manual-research');
   expect(chain.receipt).toHaveBeenCalledTimes(1);
@@ -642,6 +844,67 @@ it('leaves other blocked reasons in place when all actions are settled', async (
   expect(chain.receipt).not.toHaveBeenCalled();
   expect(save).not.toHaveBeenCalled();
 });
+
+it.each([
+  { reason: 'missing', receipt: null },
+  {
+    reason: 'reverted',
+    receipt: { status: 0, blockHash: 'first', confirmations: 12 }
+  },
+  {
+    reason: 'replaced',
+    receipt: { status: 1, blockHash: 'other', confirmations: 12 }
+  },
+  {
+    reason: 'shallow',
+    receipt: { status: 1, blockHash: 'first', confirmations: 5 }
+  },
+  {
+    reason: 'verified',
+    receipt: { status: 1, blockHash: 'first', confirmations: 6 }
+  }
+])(
+  'checks an earlier manual partial credit at closure ($reason)',
+  async ({ reason, receipt }) => {
+    const { worker, research, record, data, chain, signer } =
+      expiredManualResearch(305);
+    record.state = 'PAUSED';
+    research.state = 'CONFIRMED';
+    research.hash = 'manual-research';
+    research.block_hash = 'canonical';
+    research.manual_hashes!.unshift('first-credit');
+    data.manual_transactions!.unshift({
+      hash: 'first-credit',
+      action: 'RESEARCH_AIRDROP',
+      method: 'airdrop',
+      state: 'CONFIRMED',
+      block_number: 80,
+      block_hash: 'first'
+    });
+    chain.receipt.mockImplementation(async (hash) =>
+      hash === 'first-credit'
+        ? receipt && { ...receipt, blockNumber: 80 }
+        : {
+            status: 1,
+            blockNumber: 100,
+            blockHash: 'canonical',
+            confirmations: 12
+          }
+    );
+    await worker.tick(record.id);
+    expect(chain.receipt).toHaveBeenCalledWith('first-credit');
+    expect(chain.receipt).toHaveBeenCalledTimes(2);
+    if (reason === 'verified') expect(record.state).toBe('COMPLETED');
+    else {
+      expect(record.state).toBe('BLOCKED');
+      expect(record.error).toContain(
+        'manual transaction is no longer canonical'
+      );
+    }
+    expect(signer.sign).not.toHaveBeenCalled();
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  }
+);
 
 it('detects a removed Research receipt mined after the artist payment', async () => {
   const { worker, research, record, data, chain, signer, save } =
