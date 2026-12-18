@@ -935,6 +935,62 @@ describe('UserGroupsService eligibility computation semantics', () => {
     (getRedisClient as jest.Mock).mockReturnValue(buildRedisMock());
   });
 
+  it.each([
+    { tdh: 100, xtdh: -0.1, expected: ['ceiling', 'explicit'] },
+    { tdh: 99, xtdh: 1, expected: ['floor', 'explicit'] }
+  ])(
+    'keeps saved eligibility for TDH $tdh and xTDH $xtdh',
+    async ({ tdh, xtdh, expected }) => {
+      const db = buildUserGroupsDbMock();
+      const groups = [
+        // Dropping the last bound would let every non-banned user through.
+        buildUserGroup({
+          id: 'floor',
+          profile_group_id: null,
+          excluded_profile_group_id: 'other-ban',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH,
+          tdh_min: 100
+        }),
+        buildUserGroup({
+          id: 'ceiling',
+          profile_group_id: null,
+          excluded_profile_group_id: 'other-ban',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH,
+          tdh_max: 0
+        }),
+        buildUserGroup({
+          id: 'not-listed',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH
+        }),
+        buildUserGroup({
+          id: 'excluded',
+          profile_group_id: null,
+          excluded_profile_group_id: 'ban',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH
+        }),
+        buildUserGroup({
+          id: 'explicit',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH
+        })
+      ];
+      db.getAllWaveRelatedGroups.mockResolvedValue(groups.map((row) => row.id));
+      db.getByIds.mockResolvedValue(groups);
+      db.getIdentityByProfileId.mockResolvedValue({
+        profile_id: PROFILE_ID,
+        rep: 0,
+        cic: 0,
+        tdh,
+        xtdh,
+        level_raw: 0
+      });
+      db.getGroupsUserIsEligibleByIdentity.mockResolvedValue(['explicit']);
+      db.getGroupsUserIsExcludedFromByIdentity.mockResolvedValue(['excluded']);
+      await expect(
+        buildService(db).getGroupsUserIsEligibleFor(PROFILE_ID)
+      ).resolves.toEqual(expected);
+    }
+  );
+
   it('keeps the sequential elimination semantics across all criteria types', async () => {
     // Sequential reference semantics: banned-by-identity split first, then
     // simple metrics -> total sent cic/rep -> ownings -> granular ratings ->
