@@ -11,6 +11,8 @@ import { DbQueryOptions } from '@/db-query.options';
 import { RecordRuleError } from '@/signed-records/record-index';
 import { sqlExecutor } from '@/sql-executor';
 import {
+  ELIGIBILITY_PENDING_MESSAGE,
+  SUBSCRIPTION_ELIGIBILITY_PENDING,
   SUBSCRIPTION_OVER_ELIGIBILITY,
   subscriptionOverEligibilityMessage
 } from '@/subscriptionsDaily/subscription-eligibility';
@@ -169,18 +171,22 @@ async function countSync(
   rows: readonly CardRow[],
   mode: { automatic: boolean; subscribeAllEditions: boolean }
 ): Promise<CardEffect[]> {
-  if (!mode.automatic || !mode.subscribeAllEditions) return [];
+  if (!mode.automatic) return [];
   const automatic = rows.filter(
     (row) => row.subscribed && row.automaticSubscription
   );
   if (!automatic.length) return [];
-  const forecast = await fetchSubscriptionEligibilityForecast(
-    scope.consolidationKey,
-    scope.options
-  );
+  const forecast = mode.subscribeAllEditions
+    ? await fetchSubscriptionEligibilityForecast(
+        scope.consolidationKey,
+        scope.options
+      )
+    : undefined;
   const updates: CardEffect[] = [];
   for (const row of automatic) {
-    const { defaultCount } = getSubscriptionCardCounts(row.tokenId, forecast);
+    const defaultCount = forecast
+      ? getSubscriptionCardCounts(row.tokenId, forecast).defaultCount
+      : 1;
     if (row.subscribedCount === defaultCount) continue;
     updates.push({
       contract: MEMES_CONTRACT,
@@ -303,13 +309,25 @@ async function cardEffects(
     await assertOpen(scope, tokenId);
   }
   const mode = await modeOf(scope);
-  const { defaultCount: eligibility } = getSubscriptionCardCounts(
-    tokenId,
-    await fetchSubscriptionEligibilityForecast(
-      scope.consolidationKey,
-      scope.options
-    )
-  );
+  const { defaultCount: eligibility, awaitingHoldings } =
+    getSubscriptionCardCounts(
+      tokenId,
+      await fetchSubscriptionEligibilityForecast(
+        scope.consolidationKey,
+        scope.options
+      )
+    );
+  if (
+    scope.rules &&
+    subscribed &&
+    mode?.subscribeAllEditions &&
+    awaitingHoldings
+  ) {
+    throw new RecordRuleError(
+      ELIGIBILITY_PENDING_MESSAGE,
+      SUBSCRIPTION_ELIGIBILITY_PENDING
+    );
+  }
   const count = mode?.subscribeAllEditions ? eligibility : 1;
   return effects(scope, {
     mode: null,

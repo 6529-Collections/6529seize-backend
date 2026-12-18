@@ -40,6 +40,8 @@ import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { sqlExecutor } from '@/sql-executor';
 import {
   MINIMUM_SUBSCRIPTION_ELIGIBILITY,
+  ELIGIBILITY_PENDING_MESSAGE,
+  SUBSCRIPTION_ELIGIBILITY_PENDING,
   SUBSCRIPTION_OVER_ELIGIBILITY,
   subscriptionOverEligibilityMessage
 } from '@/subscriptionsDaily/subscription-eligibility';
@@ -423,8 +425,8 @@ async function updateSubscribeAllEditionsInternal(
   });
 }
 
-// Stored automatic quantities can predate the latest holdings. Only open
-// all-editions rows follow the forecast. Manual choices keep their request.
+// Open automatic rows follow the current preference, even if the daily job
+// already saved a provisional quantity. Manual choices keep their request.
 function followsAutomaticQuantity(
   subscription: StoredSubscription | undefined,
   mode: SubscriptionMode | null | undefined
@@ -432,8 +434,7 @@ function followsAutomaticQuantity(
   return !!(
     subscription?.subscribed &&
     subscription.automatic_subscription &&
-    mode?.automatic &&
-    mode.subscribe_all_editions
+    mode?.automatic
   );
 }
 
@@ -532,6 +533,7 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
     memeId,
     forecast
   );
+  const automaticCount = automaticEditionCount(mode, subscriptionEligibility);
   if (subscription && !subscription.subscribed) {
     return {
       subscribed: false,
@@ -546,9 +548,7 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
     return {
       subscribed: true,
       eligibility: subscriptionEligibility,
-      count: projected
-        ? subscriptionEligibility
-        : (subscription.subscribed_count ?? 1),
+      count: projected ? automaticCount : (subscription.subscribed_count ?? 1),
       source: projected
         ? ApiUpcomingMemeSubscriptionStatusSourceEnum.Automatic
         : ApiUpcomingMemeSubscriptionStatusSourceEnum.Manual
@@ -566,7 +566,7 @@ export async function fetchUpcomingMemeSubscriptionStatusForConsolidationKey(
   return {
     subscribed: true,
     eligibility: subscriptionEligibility,
-    count: mode?.subscribe_all_editions ? subscriptionEligibility : 1,
+    count: automaticCount,
     source: ApiUpcomingMemeSubscriptionStatusSourceEnum.Automatic
   };
 }
@@ -593,10 +593,18 @@ export async function updateSubscription(
 
   const mode = await fetchSubscriptionModeForConsolidationKey(consolidationKey);
   let subscribedCount = 1;
-  const { defaultCount: subscriptionEligibility } = getSubscriptionCardCounts(
-    tokenId,
-    await fetchSubscriptionEligibilityForecast(consolidationKey)
-  );
+  const { defaultCount: subscriptionEligibility, awaitingHoldings } =
+    getSubscriptionCardCounts(
+      tokenId,
+      await fetchSubscriptionEligibilityForecast(consolidationKey)
+    );
+  if (subscribed && mode?.subscribe_all_editions && awaitingHoldings) {
+    throw new CustomApiCompliantException(
+      400,
+      ELIGIBILITY_PENDING_MESSAGE,
+      SUBSCRIPTION_ELIGIBILITY_PENDING
+    );
+  }
   if (mode?.subscribe_all_editions) {
     subscribedCount = subscriptionEligibility;
   }
@@ -949,13 +957,20 @@ function getEffectiveSubscriptionCount(
   return Math.min(requestedCount, Math.max(0, affordableCount));
 }
 
-function projectedAutomaticCount(
+function projectedEligibility(
   tokenId: number,
   forecast: SubscriptionEligibilityForecast | undefined
 ): number {
   return forecast
     ? getSubscriptionCardCounts(tokenId, forecast).defaultCount
     : MINIMUM_SUBSCRIPTION_ELIGIBILITY;
+}
+
+function automaticEditionCount(
+  mode: SubscriptionMode | null | undefined,
+  eligibility: number
+) {
+  return mode?.subscribe_all_editions ? eligibility : 1;
 }
 
 function countUpcomingSubscriptions(
@@ -973,15 +988,17 @@ function countUpcomingSubscriptions(
     // A saved opt-out also takes precedence over automatic mode.
     explicit.add(key);
     if (!sub.subscribed) continue;
-    const requested = followsAutomaticQuantity(sub, modes.get(key))
-      ? projectedAutomaticCount(tokenId, forecasts.get(key))
-      : (sub.subscribed_count ?? 1);
+    const eligibility = projectedEligibility(tokenId, forecasts.get(key));
+    const mode = modes.get(key);
+    const requested = followsAutomaticQuantity(sub, mode)
+      ? automaticEditionCount(mode, eligibility)
+      : Math.min(sub.subscribed_count ?? 1, eligibility);
     total += getEffectiveSubscriptionCount(balances.get(key) ?? 0, requested);
   }
   modes.forEach((mode, key) => {
     if (explicit.has(key)) return;
     const requested = mode.subscribe_all_editions
-      ? projectedAutomaticCount(tokenId, forecasts.get(key))
+      ? projectedEligibility(tokenId, forecasts.get(key))
       : 1;
     total += getEffectiveSubscriptionCount(balances.get(key) ?? 0, requested);
   });
@@ -1042,12 +1059,22 @@ async function fetchEffectiveUpcomingMemeSubscriptionCounts(
   const modes = new Map(
     autoSubs.map((mode) => [mode.consolidation_key.toLowerCase(), mode])
   );
-  const forecasts = await forecastsByRowKey(
+  const forecastKeys = new Set(
     autoSubs
       .filter((mode) => mode.subscribe_all_editions)
-      .map((mode) => mode.consolidation_key),
-    tables
+      .map((mode) => mode.consolidation_key.toLowerCase())
   );
+  // A single edition always fits the minimum eligibility.
+  for (const sub of subs) {
+    if (
+      sub.token_id > cutoffMemeId &&
+      sub.subscribed &&
+      sub.subscribed_count > 1
+    ) {
+      forecastKeys.add(sub.consolidation_key.toLowerCase());
+    }
+  }
+  const forecasts = await forecastsByRowKey(Array.from(forecastKeys), tables);
 
   const counts: SubscriptionCounts[] = [];
   for (const id of tokenIds) {

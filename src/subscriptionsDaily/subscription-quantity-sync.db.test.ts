@@ -164,7 +164,7 @@ describeWithSeed(
         automaticRow(558, 'auto', false),
         automaticRow(600, 'auto', false),
         automaticRow(599, 'auto', true, false),
-        automaticRow(557, 'one'),
+        { ...automaticRow(557, 'one'), subscribed_count: 1 },
         automaticRow(557, 'disabled'),
         automaticRow(557, 'auto', true, true, '0xother')
       ]
@@ -300,7 +300,6 @@ describeWithSeed(
         [558, 'auto'],
         [600, 'auto'],
         [599, 'auto'],
-        [557, 'one'],
         [557, 'disabled']
       ] as const) {
         expect((await saved(id, key))?.subscribed_count).toBe(11);
@@ -339,9 +338,13 @@ describeWithSeed(
       ).toBe(11);
     });
 
-    it('synchronizes when all-eligible preference is enabled while retaining manual future quantities', async () => {
+    it('synchronizes both edition preferences while retaining manual quantities and priority', async () => {
+      const before = await saved(557);
       await updateSubscribeAllEditions('auto', false);
-      expect((await saved(557))?.subscribed_count).toBe(11);
+      expect(await saved(557)).toEqual({ ...before, subscribed_count: 1 });
+      expect((await saved(600))?.subscribed_count).toBe(11);
+      expect((await saved(599))?.subscribed_count).toBe(11);
+      expect((await saved(555))?.subscribed_count).toBe(11);
       await updateSubscribeAllEditions('auto', true);
       expect((await saved(557))?.subscribed_count).toBe(24);
       expect((await saved(600))?.subscribed_count).toBe(11);
@@ -356,6 +359,7 @@ describeWithSeed(
 
     it('limits normal synchronization to the supplied consolidation keys', async () => {
       expect(await sync(['one'])).toEqual([]);
+      expect((await saved(557, 'one'))?.subscribed_count).toBe(1);
       expect((await saved(557))?.subscribed_count).toBe(11);
     });
 

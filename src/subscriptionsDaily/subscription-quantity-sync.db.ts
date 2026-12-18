@@ -21,6 +21,7 @@ interface AutomaticSubscriptionQuantity {
   token_id: number;
   consolidation_key: string;
   subscribed_count: number;
+  subscribe_all_editions: boolean;
 }
 
 /** Reconcile a committed reset in bounded transactions, evicting each committed page. */
@@ -113,12 +114,13 @@ async function fetchAutomaticQuantityPage(
   options: DbQueryOptions
 ): Promise<AutomaticSubscriptionQuantity[]> {
   return sqlExecutor.execute<AutomaticSubscriptionQuantity>(
-    `SELECT subscription.id, subscription.token_id, subscription.consolidation_key, subscription.subscribed_count
+    `SELECT subscription.id, subscription.token_id, subscription.consolidation_key, subscription.subscribed_count, mode.subscribe_all_editions
          FROM ${SUBSCRIPTIONS_NFTS_TABLE} subscription
          JOIN ${SUBSCRIPTIONS_MODE_TABLE} mode USING (consolidation_key)
          WHERE subscription.contract = :contract AND subscription.token_id > :cutoff
            AND subscription.subscribed = true AND subscription.automatic_subscription = true
-           AND mode.automatic = true AND mode.subscribe_all_editions = true
+           AND mode.automatic = true
+           AND (mode.subscribe_all_editions = true OR subscription.subscribed_count <> 1)
            AND subscription.id > :afterId
            ${chunk ? 'AND subscription.consolidation_key IN (:chunk)' : ''}
          ORDER BY subscription.id LIMIT ${BATCH_SIZE}`,
@@ -132,12 +134,20 @@ async function synchronizeBatch(
   options: DbQueryOptions
 ): Promise<string[]> {
   const forecasts = await fetchSubscriptionEligibilityForecasts(
-    subscriptions.map((subscription) => subscription.consolidation_key),
+    subscriptions
+      .filter((row) => row.subscribe_all_editions)
+      .map((row) => row.consolidation_key),
     options
   );
+  const singleIds: number[] = [];
   const idsByCount = new Map<number, number[]>();
   const changedKeys = new Set<string>();
   for (const subscription of subscriptions) {
+    if (!subscription.subscribe_all_editions) {
+      singleIds.push(subscription.id);
+      changedKeys.add(subscription.consolidation_key);
+      continue;
+    }
     const forecast = forecasts.get(
       subscription.consolidation_key.toLowerCase()
     );
@@ -150,8 +160,10 @@ async function synchronizeBatch(
     idsByCount.set(count, ids);
     changedKeys.add(subscription.consolidation_key);
   }
+  if (singleIds.length)
+    await updateAutomaticQuantities(1, singleIds, false, options);
   for (const [count, ids] of Array.from(idsByCount)) {
-    await updateAutomaticQuantities(count, ids, options);
+    await updateAutomaticQuantities(count, ids, true, options);
   }
   return Array.from(changedKeys);
 }
@@ -159,6 +171,7 @@ async function synchronizeBatch(
 async function updateAutomaticQuantities(
   count: number,
   ids: number[],
+  allEditions: boolean,
   options: DbQueryOptions
 ): Promise<void> {
   // Recheck intent at WRITE time: a manual update committed after the
@@ -170,9 +183,9 @@ async function updateAutomaticQuantities(
          subscription.updated_at = subscription.updated_at
      WHERE subscription.id IN (:ids)
        AND subscription.subscribed = true AND subscription.automatic_subscription = true
-       AND mode.automatic = true AND mode.subscribe_all_editions = true
+       AND mode.automatic = true AND mode.subscribe_all_editions = :allEditions
        AND subscription.subscribed_count <> :count`,
-    { count, ids },
+    { count, ids, allEditions },
     options
   );
 }

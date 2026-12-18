@@ -97,6 +97,12 @@ beforeEach(() => {
     ) {
       return [{ count: 7 }];
     }
+    if (sql.startsWith('SELECT subscription.id')) {
+      // Only automatic rows participate in the joined quantity sync.
+      return savedSubscriptions
+        .filter((sub) => sub.automatic_subscription && sub.subscribed)
+        .map((sub) => ({ ...sub, subscribe_all_editions: true }));
+    }
     if (
       sql.trimStart().startsWith('SELECT') &&
       sql.includes(SUBSCRIPTIONS_NFTS_TABLE)

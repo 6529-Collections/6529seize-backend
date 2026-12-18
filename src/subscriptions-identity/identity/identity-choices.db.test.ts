@@ -508,6 +508,17 @@ describeWithSeed('identity choices against the legacy writes', [], () => {
         [104, 1, 7, 0, 'kept']
       ]);
       expect(await stateOf('identity')).toEqual(legacy);
+
+      const one = { type: 'subs.all-editions' as const, all: false };
+      await legacyChange(one);
+      await identityChange(one);
+      const single = await stateOf('legacy');
+      expect(single.cards).toEqual([
+        [102, 1, 1, 1, 'kept'],
+        [103, 1, 1, 1, 'kept'],
+        [104, 1, 7, 0, 'kept']
+      ]);
+      expect(await stateOf('identity')).toEqual(single);
     }
   );
 

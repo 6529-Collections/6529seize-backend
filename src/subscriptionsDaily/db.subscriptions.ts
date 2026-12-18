@@ -18,10 +18,7 @@ import {
   deferSubscriptionWrites,
   executorSink
 } from '@/subscription-key-width/subscription-deferred-writes';
-export {
-  fetchSubscriptionEligibility,
-  fetchSubscriptionEligibilityForKeys
-} from './subscription-eligibility.db';
+export { fetchSubscriptionEligibilityForKeys } from './subscription-eligibility.db';
 
 export async function fetchAllAutoSubscriptions() {
   return await getDataSource()

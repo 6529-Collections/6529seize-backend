@@ -27,7 +27,7 @@ import {
   SqlExecutor
 } from '@/sql-executor';
 import {
-  loadSubscriptionSeasons,
+  loadSubscriptionForecastBasis,
   readSubscriptionEligibilityForecasts
 } from '@/subscriptionsDaily/subscription-eligibility.db';
 import type { SubscriptionRolloverForecast } from '@/subscriptionsDaily/subscription-eligibility';
@@ -493,7 +493,7 @@ export class SubscriptionCoverageRepository extends LazyDbAccessCompatibleServic
       }
 
       const options = queryOptions(ctx);
-      const seasons = await loadSubscriptionSeasons(this.db, options);
+      const basis = await loadSubscriptionForecastBasis(this.db, options);
       const result = new Map<string, SubscriptionCoverageSourceData>();
       for (let offset = 0; offset < keys.length; offset += MAX_KEYS_PER_QUERY) {
         const chunk = keys.slice(offset, offset + MAX_KEYS_PER_QUERY);
@@ -503,11 +503,11 @@ export class SubscriptionCoverageRepository extends LazyDbAccessCompatibleServic
             this.fetchModes(chunk, ctx),
             this.fetchEvidenceKeys(chunk, ctx),
             this.fetchSelections(chunk, tokenIds, ctx),
-            seasons.length
+            basis
               ? readSubscriptionEligibilityForecasts(
                   this.db,
                   chunk,
-                  seasons,
+                  basis,
                   options
                 )
               : null

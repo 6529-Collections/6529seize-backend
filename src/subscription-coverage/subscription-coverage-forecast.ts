@@ -125,19 +125,15 @@ function requestedMintsForSelection(
   readonly requestedMints: number;
   readonly source: SubscriptionCoverageIntentSource;
 } {
-  if (mode === SubscriptionCoverageMode.Manual) {
+  if (
+    mode === SubscriptionCoverageMode.Automatic &&
+    selection.automaticSubscription
+  ) {
     return {
-      requestedMints: Math.min(selection.subscribedCount, eligibilityCount),
-      source: SubscriptionCoverageIntentSource.Manual
-    };
-  }
-
-  if (selection.automaticSubscription) {
-    const requestedMints = subscribeAllEditions
-      ? eligibilityCount
-      : Math.min(selection.subscribedCount, eligibilityCount);
-    return {
-      requestedMints,
+      requestedMints: implicitAutomaticRequestedMints(
+        subscribeAllEditions,
+        eligibilityCount
+      ),
       source: SubscriptionCoverageIntentSource.Automatic
     };
   }

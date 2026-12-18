@@ -9,10 +9,16 @@ function createExecutor(
     readonly consolidation_key: string;
     readonly sets: number | string;
     readonly unique_cards?: number;
-  }> = []
+  }> = [],
+  indexed = false
 ) {
   const execute = jest.fn(
-    async (sql: string, params?: { seasonId?: number; cardCount?: number }) => {
+    async (
+      sql: string,
+      params?: { seasonId?: number; cardCount?: number; first?: number }
+    ) => {
+      if (indexed && sql.includes('MAX(mint.block)'))
+        return [{ token_id: params?.first, mint_block: 11, owner_block: 12 }];
       if (sql.includes('FROM memes_seasons')) {
         return [
           { id: 16, start_index: 527, end_index: 527, count: 1 },
@@ -130,16 +136,13 @@ describe('SubscriptionCoverageRepository source loading', () => {
   });
 
   it('rechecks incomplete multi-set totals and reads the opening projection in batches', async () => {
-    const { executor, execute } = createExecutor([
-      { consolidation_key: 'skipped', sets: 10, unique_cards: 36 },
-      { consolidation_key: 'complete', sets: 10, unique_cards: 37 }
-    ]);
-    jest.mocked(executor.oneOrNull).mockResolvedValue({
-      indexed_cards: 1,
-      mint_block: 11,
-      owner_block: 12,
-      pending_mint_owner: 0
-    });
+    const { executor, execute } = createExecutor(
+      [
+        { consolidation_key: 'skipped', sets: 10, unique_cards: 36 },
+        { consolidation_key: 'complete', sets: 10, unique_cards: 37 }
+      ],
+      true
+    );
     const read = execute.getMockImplementation()!;
     execute.mockImplementation(async (sql, params) => {
       if (sql.includes('FROM nft_owners_consolidation')) {
@@ -220,8 +223,15 @@ describe('SubscriptionCoverageRepository source loading', () => {
 
     expect(result).toHaveProperty('size', 501);
     expect(
-      execute.mock.calls.filter(([sql]) => !sql.includes('FROM memes_seasons'))
+      execute.mock.calls.filter(
+        ([sql]) =>
+          !sql.includes('FROM memes_seasons') &&
+          !sql.includes('MAX(mint.block)')
+      )
     ).toHaveLength(10);
+    expect(
+      execute.mock.calls.filter(([sql]) => sql.includes('MAX(mint.block)'))
+    ).toHaveLength(1);
     expect(
       execute.mock.calls.filter(([sql]) => sql.includes('FROM memes_seasons'))
     ).toHaveLength(1);
