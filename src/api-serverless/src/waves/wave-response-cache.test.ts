@@ -418,19 +418,26 @@ describe('anonymous GET /waves/:id response cache', () => {
   });
 });
 
-describe('waves router wiring', () => {
-  // The async router wraps handlers, so the wiring is checked in the source.
-  const source = readFileSync(path.join(__dirname, 'waves.routes.ts'), 'utf8');
+describe('GET /waves/:id wiring', () => {
+  // The generated router wraps handlers, so the wiring is checked in the source.
+  const routes = readFileSync(
+    path.join(__dirname, '../generated/routes/openapi-generated.routes.ts'),
+    'utf8'
+  );
+  const handler = readFileSync(
+    path.join(__dirname, 'wave-by-id.handler.ts'),
+    'utf8'
+  );
 
   it('mounts the anonymous cache on GET /waves/:id after authentication', () => {
-    expect(source).toMatch(
-      /router\.get\(\s*'\/:id',\s*maybeAuthenticatedUser\(\),\s*anonymousWaveResponseCache\(\),/
+    expect(routes).toMatch(
+      /router\.get\(\s*'\/waves\/:id',\s*openApiOperation\('getWaveById'\),\s*maybeAuthenticatedUser\(\),\s*anonymousWaveResponseCache\(\) as RouteMiddleware,/
     );
   });
 
-  it('marks the response with the viewer before sending it', () => {
-    expect(source).toMatch(
-      /markShareableWaveResponse\(res, profileId, wave\);\s*res\.send\(wave\);/
+  it('marks the response with the viewer before returning it', () => {
+    expect(handler).toMatch(
+      /markShareableWaveResponse\(req\.res, profileId, wave\);\s*\}\s*return wave;/
     );
   });
 });

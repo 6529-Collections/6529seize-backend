@@ -1,8 +1,12 @@
 import { Response } from 'express';
 import * as Joi from 'joi';
+import { fetchEns } from '@/db-api';
+import { fetchAirdropAddressForConsolidationKey } from '@/delegationsLoop/db.delegations';
 import { getPage, getPageSize, returnCSVResult } from '@/api/api-helpers';
 import {
   DownloadRedeemedMemeSubscriptionCountsRequest,
+  GetAirdropAddressRequest,
+  GetAirdropAddressResponse,
   GetFinalSubscriptionRequest,
   GetFinalSubscriptionResponse,
   GetFinalSubscriptionsByPhaseRequest,
@@ -11,28 +15,44 @@ import {
   GetMemeSubscriptionCountResponse,
   GetRedeemedMemeSubscriptionCountsRequest,
   GetRedeemedMemeSubscriptionCountsResponse,
+  GetRedeemedSubscriptionsRequest,
+  GetRedeemedSubscriptionsResponse,
+  GetSubscriptionDetailsRequest,
+  GetSubscriptionDetailsResponse,
+  GetSubscriptionLogsRequest,
+  GetSubscriptionLogsResponse,
+  GetSubscriptionTopUpsRequest,
+  GetSubscriptionTopUpsResponse,
   GetSubscriptionUploadsRequest,
   GetSubscriptionUploadsResponse,
   GetUpcomingMemeSubscriptionCountsRequest,
   GetUpcomingMemeSubscriptionCountsResponse,
   GetUpcomingMemeSubscriptionStatusRequest,
-  GetUpcomingMemeSubscriptionStatusResponse
+  GetUpcomingMemeSubscriptionStatusResponse,
+  GetUpcomingMemeSubscriptionsRequest,
+  GetUpcomingMemeSubscriptionsResponse
 } from '@/api/generated/routes/operations';
 import {
+  fetchDetailsForConsolidationKey,
   fetchFinalSubscription,
   fetchFinalSubscriptionsByPhase,
+  fetchLogsForConsolidationKey,
   fetchMemeSubscriptionCount,
   fetchPastMemeSubscriptionCounts,
   fetchRedeemedMemeSubscriptionCountsDownload,
+  fetchRedeemedSubscriptionsForConsolidationKey,
   fetchSubscriptionUploads,
+  fetchTopUpsForConsolidationKey,
   fetchUpcomingMemeSubscriptionCounts,
-  fetchUpcomingMemeSubscriptionStatusForConsolidationKey
+  fetchUpcomingMemeSubscriptionStatusForConsolidationKey,
+  fetchUpcomingMemeSubscriptions
 } from '@/api/subscriptions/api.subscriptions.db';
 import { resolveUpcomingCardCount } from '@/api/subscriptions/subscription-request-validation';
 import { sendText } from '@/api/raw-route-answers';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { BadRequestException } from '@/exceptions';
 import { numbers } from '@/numbers';
+import { subscriptionReadScope } from '@/subscriptions-identity/identity/subscription-tables';
 import { Timer } from '@/time';
 
 /** Path and query values as Express parsed them: validation works on a copy. */
@@ -220,4 +240,112 @@ export async function handleGetFinalSubscription(
   } else {
     sendText(res, 404, 'Not found');
   }
+}
+
+export async function handleGetSubscriptionDetails(
+  req: GetSubscriptionDetailsRequest,
+  res: Response<GetSubscriptionDetailsResponse>
+): Promise<void> {
+  const consolidationKey = req.params.consolidation_key.toLowerCase();
+
+  const result = await fetchDetailsForConsolidationKey(consolidationKey);
+  if (result) {
+    res.json(result);
+  } else {
+    sendText(res, 404, 'Not found');
+  }
+}
+
+export async function handleGetSubscriptionTopUps(
+  req: GetSubscriptionTopUpsRequest,
+  res: Response<GetSubscriptionTopUpsResponse>
+): Promise<void> {
+  const consolidationKey = req.params.consolidation_key.toLowerCase();
+  const pageSize = getPageSize(req, 20);
+  const page = getPage(req);
+
+  const result = await fetchTopUpsForConsolidationKey(
+    consolidationKey,
+    pageSize,
+    page
+  );
+  if (result) {
+    res.json(result);
+  } else {
+    sendText(res, 404, 'Not found');
+  }
+}
+
+export async function handleGetUpcomingMemeSubscriptions(
+  req: GetUpcomingMemeSubscriptionsRequest
+): Promise<GetUpcomingMemeSubscriptionsResponse> {
+  const query = req.query as unknown as RawQuery;
+  const consolidationKey = req.params.consolidation_key.toLowerCase();
+  const cardCount = resolveUpcomingCardCount(query.card_count);
+
+  return await fetchUpcomingMemeSubscriptions(consolidationKey, cardCount);
+}
+
+export async function handleGetSubscriptionLogs(
+  req: GetSubscriptionLogsRequest,
+  res: Response<GetSubscriptionLogsResponse>
+): Promise<void> {
+  const consolidationKey = req.params.consolidation_key.toLowerCase();
+  const pageSize = getPageSize(req, 20);
+  const page = getPage(req);
+
+  const result = await fetchLogsForConsolidationKey(
+    consolidationKey,
+    pageSize,
+    page
+  );
+  if (result) {
+    res.json(result);
+  } else {
+    sendText(res, 404, 'Not found');
+  }
+}
+
+export async function handleGetRedeemedSubscriptions(
+  req: GetRedeemedSubscriptionsRequest,
+  res: Response<GetRedeemedSubscriptionsResponse>
+): Promise<void> {
+  const consolidationKey = req.params.consolidation_key.toLowerCase();
+  const pageSize = getPageSize(req, 20);
+  const page = getPage(req);
+
+  const result = await fetchRedeemedSubscriptionsForConsolidationKey(
+    consolidationKey,
+    pageSize,
+    page
+  );
+  if (result) {
+    res.json(result);
+  } else {
+    sendText(res, 404, 'Not found');
+  }
+}
+
+export async function handleGetAirdropAddress(
+  req: GetAirdropAddressRequest
+): Promise<GetAirdropAddressResponse> {
+  const consolidationKey = req.params.consolidation_key.toLowerCase();
+  // After the identity switch the key may be a principal id; the airdrop
+  // rule still reads the identity's consolidation key.
+  const scope = await subscriptionReadScope(consolidationKey);
+  const result = await fetchAirdropAddressForConsolidationKey(
+    scope.consolidationKey
+  );
+  const ensTdhWallet = await fetchEns(result.tdh_wallet);
+  const ensAirdrop = await fetchEns(result.airdrop_address);
+  return {
+    tdh_wallet: {
+      address: result.tdh_wallet,
+      ens: ensTdhWallet[0]?.display ?? ''
+    },
+    airdrop_address: {
+      address: result.airdrop_address,
+      ens: ensAirdrop[0]?.display ?? ''
+    }
+  };
 }
