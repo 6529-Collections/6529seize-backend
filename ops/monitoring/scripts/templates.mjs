@@ -1261,13 +1261,11 @@ function addApiLatencySync(r) {
 
 // Services live on staging whose production log groups do not exist yet.
 // Enroll each one's production log groups after its production rollout
-// creates them: signedRecordLogLoop, and validatorRosterLoop and
-// waveFanoutWorker, whose first production deploys wait for an
-// administrator-attached deploy policy.
+// creates them: signedRecordLogLoop, and validatorRosterLoop, whose first
+// production deploy waits for an administrator-attached deploy policy.
 const PROD_SOURCE_DEFERRED = new Set([
   'signedRecordLogLoop',
-  'validatorRosterLoop',
-  'waveFanoutWorker'
+  'validatorRosterLoop'
 ]);
 
 function sourceTemplate(environment) {

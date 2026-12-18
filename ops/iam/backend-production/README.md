@@ -286,27 +286,24 @@ them fails (seen on staging, 2026-11-07).
 id goes. Replace it with the account id before validating and installing. Its
 manifest entry measures the committed file's compact JSON, placeholder
 included; with the id filled in, the document is 5,284 compact characters.
-Install it as a customer-managed policy named
-`WaveFanoutWorkerProductionDeployment` and attach it to this environment's
-deployment role, through the administrative identity after Access Analyzer
-validation and positive/negative simulation, before the worker's first
-production deploy. The existing policies, trust policy and runtime role remain
-unchanged. It is not installed yet.
+An administrative identity installed it on 2026-12-18 as a customer-managed
+policy named `WaveFanoutWorkerProductionDeployment` attached to this
+environment's deployment role, after Access Analyzer validation and
+positive/negative simulation. The role now has 14 of its 20 managed-policy
+attachments (`verification.json`, `later_installations`, records the checks).
+The existing policies, trust policy and runtime role are unchanged. The
+worker's first production deploy followed the same day and created the stack,
+both queues, the queue mapping and the alarms.
 
-Rollout order: install the policy, deploy `waveFanoutWorker` (which creates
-the queues), deploy `api`, then set `WS_ASYNC_FANOUT=true` for `seizeAPI`. The
-API's runtime role already may send to the queue. With the setting on and no
-queue, every hand-off is refused and the request sends to everyone itself, as
-it does today.
+`WS_ASYNC_FANOUT=true` for `seizeAPI` turns the queued sends on; it is a
+separate decision. The API's runtime role already may send to the queue. With
+the setting on and the queue unreachable, every hand-off is refused and the
+request sends to everyone itself.
 
 The service catalog lists `waveFanoutWorker` as a dependency of `api`. That
-entry states the order for a release that includes the worker; nothing deploys
-a dependency automatically, and `Deploy a service` deploys only the service it
-is dispatched for. Until this policy is installed and the worker has had its
-first production deploy, deploy `api` to production on its own: with
-`WS_ASYNC_FANOUT` unset it does not use the queue. Do not dispatch
-`waveFanoutWorker` for production before the policy is attached, because the
-deploy role cannot create its stack.
+entry states the order for a release that changes both; nothing deploys a
+dependency automatically, and `Deploy a service` deploys only the service it
+is dispatched for.
 
 ## Claims media recovery alarm
 

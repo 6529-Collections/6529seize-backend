@@ -30,9 +30,7 @@ to that service's deploy verification targets and structured-log coverage.
 Production source coverage for `signedRecordLogLoop` is deferred until its
 production rollout creates both Lambdas and log groups, and for
 `validatorRosterLoop` until its first production deploy (which waits for the
-`ValidatorRosterProductionDeployment` policy) creates its log group. The same
-holds for `waveFanoutWorker`, whose first production deploy waits for the
-`WaveFanoutWorkerProductionDeployment` policy. Remove a
+`ValidatorRosterProductionDeployment` policy) creates its log group. Remove a
 service from `PROD_SOURCE_DEFERRED` in `scripts/templates.mjs` and regenerate
 the templates when that happens. Staging source coverage remains enabled. The production source
 inventory no longer includes `rpcProxy` because the Lambda is absent from that
