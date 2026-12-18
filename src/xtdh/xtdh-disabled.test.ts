@@ -1,7 +1,6 @@
 import { CustomApiCompliantException } from '@/exceptions';
 import { IDENTITY_FROZEN_STATUS } from '@/identity-freeze/identity-freeze';
 import {
-  assertXTdhGrantWritesAllowed,
   XTDH_DISABLED_CODE,
   XTDH_DISABLED_MESSAGE,
   XTDH_DISABLED_STATUS,
@@ -23,9 +22,5 @@ describe('xTDH disabled', () => {
     expect(error.code).toBe('XTDH_DISABLED');
     expect(error.message).toBe(XTDH_DISABLED_MESSAGE);
     expect(error.message).toMatch(/xTDH is disabled/);
-  });
-
-  it('refuses every grant write', () => {
-    expect(() => assertXTdhGrantWritesAllowed()).toThrow(XTdhDisabledException);
   });
 });

@@ -1,26 +1,7 @@
 // A wave made on the chain whose read group admits everyone, read through
-// 6529.io's own GET /waves/:id (waves.routes.ts) and GET /waves
+// 6529.io's own GET /waves/:id (wave-by-id.handler.ts) and GET /waves
 // (wave-reads.handlers.ts) handlers, with the real services over the
 // database.
-const mockRoutes: { method: string; path: string; handler: any }[] = [];
-
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: () => {
-    const register =
-      (method: string) =>
-      (path: string, ...handlers: any[]) => {
-        mockRoutes.push({ method, path, handler: handlers.at(-1) });
-      };
-    return {
-      get: register('get'),
-      post: register('post'),
-      put: register('put'),
-      delete: register('delete'),
-      use: jest.fn()
-    };
-  }
-}));
-
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser: () => jest.fn(),
@@ -64,7 +45,7 @@ import { WavesChainObjectsMirror } from './waves-chain-mirror.objects';
 import { WavesChainObjectsDb } from './waves-chain-mirror.objects.db';
 import { defaultObjectEffects } from './waves-chain-mirror.objects.effects';
 import { PlanCounter } from './waves-chain-mirror.plan-support';
-import '@/api/waves/waves.routes';
+import { handleGetWaveById } from '@/api/waves/wave-by-id.handler';
 import { handleGetWaves } from '@/api/waves/wave-reads.handlers';
 
 const NOW = 1_765_000_000_000;
@@ -75,15 +56,15 @@ const OTHER = 'profile-2';
 const EVERYONE = chainWord('0e');
 const W = chainWord('0b');
 
-const route = (method: string, path: string) =>
-  mockRoutes.find((it) => it.method === method && it.path === path)!.handler;
-
 async function seesById(auth: AuthenticationContext): Promise<boolean> {
   jest.mocked(getAuthenticationContext).mockResolvedValue(auth);
-  const res = { locals: {}, send: jest.fn() };
   try {
-    await route('get', '/:id')({ params: { id: W }, query: {} }, res);
-    return res.send.mock.calls[0]?.[0]?.id === W;
+    const wave = await handleGetWaveById({
+      params: { id: W },
+      query: {},
+      res: { locals: {} }
+    } as never);
+    return wave.id === W;
   } catch {
     return false;
   }
@@ -248,8 +229,11 @@ describe('a wave on the chain whose read group admits everyone, through the wave
 
     // A wave made on the chain has its chain id as its id.
     jest.mocked(getAuthenticationContext).mockResolvedValue(creator);
-    const res = { locals: {}, send: jest.fn() };
-    await route('get', '/:id')({ params: { id: W }, query: {} }, res);
-    expect(res.send.mock.calls[0][0]).toMatchObject({ id: W, chain_id: W });
+    const wave = await handleGetWaveById({
+      params: { id: W },
+      query: {},
+      res: { locals: {} }
+    } as never);
+    expect(wave).toMatchObject({ id: W, chain_id: W });
   });
 });

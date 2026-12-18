@@ -1,0 +1,54 @@
+{
+  "description": "Wave 4 quiet batch Q3, signed in as nativeqa0929: GET /api/waves/{id} on the public identity, RANK and APPROVE waves, the private \"Native Phase 3 private child\" wave the caller can see, an unknown wave and an unknown chain id. A signed-in request never reads or fills the shared anonymous cache. GETs only. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "identity wave",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-signed-in"
+      }
+    },
+    {
+      "name": "rank wave",
+      "path": "/api/waves/0cf342e4-471c-47f4-8574-c13f4c7f5109",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-signed-in"
+      }
+    },
+    {
+      "name": "approve wave",
+      "path": "/api/waves/4a447457-22ca-4a00-87f1-a69c51d7379a",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-signed-in"
+      }
+    },
+    {
+      "name": "private wave the caller can see",
+      "path": "/api/waves/ad98ba4b-52a0-448c-b322-6ab7d92efb4c",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-signed-in"
+      }
+    },
+    {
+      "name": "unknown uuid",
+      "path": "/api/waves/00000000-0000-0000-0000-000000000000",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-signed-in"
+      }
+    },
+    {
+      "name": "unknown chain id",
+      "path": "/api/waves/0xabababababababababababababababababababababababababababababababab",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-signed-in"
+      }
+    }
+  ]
+}

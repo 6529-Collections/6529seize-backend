@@ -12,6 +12,7 @@ import { RedeemedSubscription } from '@/api/generated/models/RedeemedSubscriptio
 import { RedeemedSubscriptionCounts } from '@/api/generated/models/RedeemedSubscriptionCounts';
 import { SubscriptionCounts } from '@/api/generated/models/SubscriptionCounts';
 import { SubscriptionDetails } from '@/api/generated/models/SubscriptionDetails';
+import { SubscriptionLog } from '@/api/generated/models/SubscriptionLog';
 import { SubscriptionTopUp } from '@/api/generated/models/SubscriptionTopUp';
 import {
   ADDRESS_CONSOLIDATION_KEY,
@@ -153,7 +154,7 @@ export async function fetchLogsForConsolidationKey(
   consolidationKey: string,
   pageSize: number,
   page: number
-): Promise<PaginatedResponse<SubscriptionTopUp>> {
+): Promise<PaginatedResponse<SubscriptionLog>> {
   const scope = await subscriptionReadScope(consolidationKey);
   const filters = constructFilters(
     '',
