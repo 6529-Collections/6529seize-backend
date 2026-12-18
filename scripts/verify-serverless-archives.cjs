@@ -2,25 +2,35 @@
 // in a native Node process, where it can also load ESM dependencies.
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
-const AdmZip = require('adm-zip');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 
 async function verify() {
+  const fromServerless = createRequire(
+    require.resolve('serverless/bin/serverless.js')
+  );
   const fromDownloader = createRequire(
-    require.resolve('@serverless/utils/download')
+    fromServerless.resolve('@serverless/utils/download')
   );
   const fileType = fromDownloader('file-type');
   const decompress = fromDownloader('decompress');
-  const zip = new AdmZip();
-  zip.addFile('a.txt', Buffer.from('first'));
-  zip.addFile('b.txt', Buffer.from('second'));
-  const bytes = zip.toBuffer();
+  assert.equal(fromServerless('decompress'), decompress);
+  const bytes = readFileSync(
+    join(
+      __dirname,
+      '../src/artwork-documentation/museum/fixtures/synthetic-installation.zip'
+    )
+  );
 
   assert.equal((await fileType.fromBuffer(bytes)).ext, 'zip');
   const files = await decompress(bytes, {
-    filter: (file) => file.path === 'b.txt'
+    filter: (file) => file.path === 'README.txt'
   });
   assert.equal(files.length, 1);
-  assert.equal(files[0].data.toString(), 'second');
+  assert.match(
+    files[0].data.toString(),
+    /^Synthetic installation test package\./
+  );
 }
 
 verify().catch((error) => {
