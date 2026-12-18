@@ -8,6 +8,7 @@ import {
   MINTING_MERKLE_ROOTS_TABLE,
   MEME_COLLABORATIONS_TABLE
 } from '@/constants';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import type { DbQueryOptions } from '@/db-query.options';
 import { sqlExecutor } from '@/sql-executor';
 import { subscriptionTables } from '@/subscriptions-identity/identity/subscription-tables';
@@ -305,6 +306,25 @@ export interface MintingClaimRow {
   animation_details: string | null;
 }
 
+// Only legacy Team writes need to check for a conflicting saved allocation.
+export async function hasSavedMuseumAllocation(
+  contract: string,
+  cardId: number,
+  options: DbQueryOptions
+) {
+  const rows = await sqlExecutor.execute<{ present: number }>(
+    `SELECT 1 AS present FROM ${DISTRIBUTION_TABLE}
+     WHERE contract = :contract AND card_id = :cardId AND phase = :museumPhase LIMIT 1`,
+    {
+      contract: contract.toLowerCase(),
+      cardId,
+      museumPhase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+    },
+    options
+  );
+  return rows.length > 0;
+}
+
 export async function fetchMintingClaimByDropId(
   contract: string,
   dropId: string,
@@ -316,7 +336,10 @@ export async function fetchMintingClaimByDropId(
      WHERE contract = :contract
        AND drop_id = :dropId
      LIMIT 1`,
-    { contract: contract.toLowerCase(), dropId },
+    {
+      contract: contract.toLowerCase(),
+      dropId
+    },
     options
   );
   return rows.length > 0 ? rows[0] : null;
@@ -333,7 +356,10 @@ export async function fetchMintingClaimByClaimId(
      WHERE contract = :contract
        AND claim_id = :claimId
      LIMIT 1`,
-    { contract: contract.toLowerCase(), claimId },
+    {
+      contract: contract.toLowerCase(),
+      claimId
+    },
     options
   );
   return rows.length > 0 ? rows[0] : null;
@@ -363,7 +389,12 @@ export async function fetchMintingClaimsPage(
      FROM ${MINTING_CLAIMS_TABLE} claim
      WHERE contract = :contract
      ORDER BY claim_id DESC LIMIT :limit OFFSET :offset`,
-    { contract: contract.toLowerCase(), limit, offset, launchChainId }
+    {
+      contract: contract.toLowerCase(),
+      limit,
+      offset,
+      launchChainId
+    }
   );
 }
 

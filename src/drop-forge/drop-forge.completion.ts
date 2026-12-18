@@ -1,3 +1,4 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { clearSettledLaunchRetries } from '@/drop-forge/drop-forge.wallet-retry';
 import {
   reportActionSkip,
@@ -98,6 +99,8 @@ function flagsForLabel(label: string, separatePublic: boolean): string[] {
       return ['ARTIST_AIRDROP'];
     case 'Airdrop - Team':
       return ['TEAM_AIRDROP'];
+    case DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM:
+      return ['NETWORK_MUSEUM_AIRDROP'];
     case 'Research airdrop':
       return ['RESEARCH_AIRDROP'];
     default: {

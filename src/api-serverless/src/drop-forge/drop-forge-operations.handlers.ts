@@ -1,5 +1,11 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
+import { coordinateAirdrop } from '@/drop-forge/drop-forge.airdrops';
+import { airdropCategories } from '@/drop-forge/drop-forge.airdrop-allocations';
 import * as Joi from 'joi';
-import { isAddress } from 'ethers';
+import { isAddress, ZeroAddress } from 'ethers';
+import { fetchDistributionPhaseAirdrops } from '@/api/distributions/api.distributions.db';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import type { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
 import { getAuthenticatedWalletOrNull } from '@/api/auth/auth';
 import { authenticateSubscriptionsAdmin } from '@/api/subscriptions/api.subscriptions.allowlist';
 import { assertLaunchAccess, mapLaunch } from '@/drop-forge/drop-forge.service';
@@ -28,6 +34,7 @@ import {
   ReadyDropForgeLaunchRequest,
   UpdateDropForgeMetadataRequest,
   CoordinateDropForgeManualActionRequest,
+  GetDropForgeMuseumAirdropRequest,
   GetLatestDropForgeProcessRequest,
   GetDropForgePreparationRequest,
   GetDropForgeCompletedListRequest
@@ -89,6 +96,34 @@ export async function updateDropForgeMetadata(
     );
   });
 }
+export async function getDropForgeMuseumAirdrop(
+  req: GetDropForgeMuseumAirdropRequest
+): Promise<PhaseAirdrop> {
+  const { contract, claim_id } = getValidatedByJoiOrThrow(req.params, params);
+  await assertLaunchAccess(getAuthenticatedWalletOrNull(req), contract);
+  if (!usesNetworkMuseumPolicy(claim_id))
+    throw new BadRequestException(
+      'Network Museum airdrops do not apply to this claim'
+    );
+  const rows = await fetchDistributionPhaseAirdrops(
+    contract,
+    claim_id,
+    DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  );
+  const [entry] = rows;
+  if (
+    rows.length !== 1 ||
+    !isAddress(entry.wallet) ||
+    entry.wallet === ZeroAddress ||
+    Number(entry.amount) !== 1
+  ) {
+    throw new BadRequestException(
+      'Expected one Network Museum wallet with one copy. Check the distribution.'
+    );
+  }
+  return { wallet: entry.wallet, amount: 1 };
+}
+
 export async function coordinateDropForgeManualAction(
   req: CoordinateDropForgeManualActionRequest
 ): Promise<ApiDropForgeManualResponse> {
@@ -100,6 +135,7 @@ export async function coordinateDropForgeManualAction(
         action: Joi.string().valid(
           'ARTIST_AIRDROP',
           'TEAM_AIRDROP',
+          'NETWORK_MUSEUM_AIRDROP',
           'PHASE0_AIRDROP',
           'PHASE1_AIRDROP',
           'PHASE2_AIRDROP',
@@ -107,17 +143,78 @@ export async function coordinateDropForgeManualAction(
           'RESEARCH_AIRDROP',
           'PAY_ARTIST'
         ),
-        operation: Joi.string().valid('BEGIN', 'SUBMIT', 'CANCEL').required(),
-        lease_id: Joi.string().guid(),
+        operation: Joi.string()
+          .valid(
+            'BEGIN',
+            'SUBMIT',
+            'CANCEL',
+            'AIRDROP_STATUS',
+            'RESERVE_AIRDROP',
+            'RECORD_AIRDROP',
+            'RECOVER_AIRDROP',
+            'ABANDON_AIRDROP',
+            'REJECT_AIRDROP'
+          )
+          .required(),
+        batches: Joi.array()
+          .min(1)
+          .max(8)
+          .items(
+            Joi.object({
+              action: Joi.string()
+                .valid(...airdropCategories)
+                .required(),
+              recipients: Joi.array()
+                .min(1)
+                .max(1000)
+                .items(
+                  Joi.object({
+                    wallet: Joi.string()
+                      .lowercase()
+                      .pattern(/^0x[0-9a-f]{40}$/)
+                      .required(),
+                    amount: Joi.number()
+                      .integer()
+                      .min(1)
+                      .max(0xffffffff)
+                      .required()
+                  })
+                )
+                .required()
+            })
+          )
+          .when('operation', {
+            is: 'RESERVE_AIRDROP',
+            then: Joi.required(),
+            otherwise: Joi.forbidden()
+          }),
+        lease_id: Joi.string()
+          .guid()
+          .when('operation', {
+            is: Joi.valid(
+              'RECORD_AIRDROP',
+              'REJECT_AIRDROP',
+              'ABANDON_AIRDROP',
+              'RECOVER_AIRDROP'
+            ),
+            then: Joi.required()
+          }),
         hash: Joi.string()
           .pattern(/^0x[\da-fA-F]{64}$/)
           .when('operation', {
-            is: 'SUBMIT',
+            is: Joi.valid('SUBMIT', 'RECORD_AIRDROP', 'RECOVER_AIRDROP'),
             then: Joi.required(),
             otherwise: Joi.forbidden()
           })
       })
     );
+    if (body.operation.includes('AIRDROP')) {
+      const wallet = getAuthenticatedWalletOrNull(req);
+      await assertLaunchAccess(wallet, contract);
+      return coordinateAirdrop(claim_id, wallet!, body, {
+        timer: Timer.getFromRequest(req)
+      });
+    }
     // The legacy manual UI still operates when the new automation is disabled.
     if (
       !launchConfigured() ||

@@ -171,6 +171,7 @@ export interface LaunchData {
   completion_flags?: string[];
   manual_transactions?: Array<{
     hash: string;
+    museum_transfer?: true;
     state: 'PENDING' | 'CONFIRMED' | 'FAILED';
     submitted_at?: number;
     verification_retry_at?: number;
@@ -179,6 +180,7 @@ export interface LaunchData {
     reverted?: boolean;
     verification_error?: string;
     action?: string;
+    batches?: import('@/api/generated/models/ApiDropForgeAirdropBatch').ApiDropForgeAirdropBatch[];
     method?: string;
     phase?: number;
     display_phase?: number;

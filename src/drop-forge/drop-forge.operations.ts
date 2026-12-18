@@ -1,8 +1,14 @@
+import { airdropAttempts } from './drop-forge.airdrops.repository';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { hasUnassignedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
 import {
   fetchDistributionReserveWallets,
   refreshNormalizedAirdrops
 } from '@/api/distributions/normalized-airdrops';
+import {
+  airdropPolicyForMint,
+  NETWORK_MUSEUM_AIRDROP_POLICY
+} from '@/minting-claims/memes-airdrop-policy';
 import { mintCard } from '@/mint-log/mint-log-parts';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import { randomUUID, createHash } from 'node:crypto';
@@ -22,14 +28,26 @@ import {
 } from '@/drop-forge/drop-forge.plan';
 import { standardLaunchPlan } from '@/drop-forge/drop-forge.schedule';
 import { assertCompletedProcessUnchanged } from '@/drop-forge/drop-forge.workflow';
-import { claimAbi, EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
+import {
+  ChainReceipt,
+  claimAbi,
+  EthereumLaunchChain
+} from '@/drop-forge/drop-forge.chain';
 import { dropForgePreparationRepository } from '@/drop-forge/drop-forge.preparation.repository';
 import { validateForgeReporting } from '@/drop-forge/drop-forge.reporting-access';
 import {
   evidenceForClaim,
+  isMuseumEvidence,
   storeEvidence
 } from '@/drop-forge/drop-forge.evidence';
-import { tagManualConfiguration } from '@/drop-forge/drop-forge.manual';
+import {
+  plannedMuseumWallet,
+  hasReservedNonMuseumAllocation,
+  isNetworkMuseumTransfer,
+  museumCopiesInTransfer,
+  tagManualConfiguration,
+  verifiedMuseumReverts
+} from '@/drop-forge/drop-forge.manual';
 import { LaunchRecord, LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
@@ -107,7 +125,10 @@ export async function readyLaunch(
       await dropForgeRepository.assertPrepared(data, currentSource.rows, txCtx);
       data.manual_transactions = (
         await evidenceForClaim(config, claim, txCtx)
-      ).map((proof) => ({ ...proof, state: 'PENDING' as const }));
+      ).map((proof) => ({
+        ...proof,
+        state: 'PENDING' as const
+      }));
       const saved: LaunchRecord = {
         id,
         revision: current?.revision ?? 0,
@@ -236,6 +257,207 @@ export async function requestMetadataUpdate(
   );
   return (await dropForgeRepository.find(id, ctx))!;
 }
+type ManualRequest = {
+  wallet: string;
+  operation: string;
+  lease?: string;
+  hash?: string;
+  actionHint?: string;
+  calldata?: string;
+};
+
+async function prepareManualSubmission(
+  id: string,
+  config: ReturnType<typeof getDropForgeConfig>,
+  chain: EthereumLaunchChain,
+  claim: number,
+  request: ManualRequest,
+  ctx: RequestContext
+): Promise<ManualRequest> {
+  const { hash, wallet, lease, actionHint } = request;
+  if (!hash) throw new LaunchSafetyError('Transaction hash is required');
+  const data = (await dropForgeRepository.find(id, ctx))?.data;
+  const held = data?.manual_lease;
+  const owned = held && ownsManualLease(held, wallet, lease) ? held : undefined;
+  const hintedCategory = owned?.action ?? actionHint;
+  let calldata: string | undefined;
+  if (hintedCategory === 'PAY_ARTIST')
+    await chain.inspectPaymentSubmission(hash, wallet);
+  else
+    calldata = (
+      await chain.inspectTransaction(config.creator, claim, hash, wallet)
+    ).calldata;
+  let museumWallet = plannedMuseumWallet(data);
+  if (
+    !museumWallet &&
+    calldata &&
+    (hintedCategory === 'NETWORK_MUSEUM_AIRDROP' ||
+      airdropPolicyForMint(claim) === NETWORK_MUSEUM_AIRDROP_POLICY)
+  ) {
+    const source = await dropForgeRepository.source(config.creator, claim, ctx);
+    museumWallet = source.rows.find(
+      (row) => row.phase === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+    )?.wallet;
+  }
+  const { category, museumTransfer } = classifyClaimSubmission(
+    claim,
+    calldata,
+    data,
+    museumWallet,
+    hintedCategory
+  );
+  if (museumTransfer) {
+    await archiveMuseumSubmission(config, id, claim, hash, category, ctx);
+  } else {
+    await storeEvidence(config, claim, hash, data ? undefined : category, ctx);
+  }
+  return {
+    ...request,
+    lease: owned?.id ?? lease,
+    actionHint: category,
+    calldata
+  };
+}
+
+function classifyClaimSubmission(
+  claim: number,
+  calldata: string | undefined,
+  data: LaunchRecord['data'] | undefined,
+  museumWallet: string | undefined,
+  category: string | undefined
+): { category: string | undefined; museumTransfer: boolean } {
+  const ordinary = { category, museumTransfer: false };
+  if (
+    category !== 'NETWORK_MUSEUM_AIRDROP' &&
+    airdropPolicyForMint(claim) !== NETWORK_MUSEUM_AIRDROP_POLICY
+  )
+    return ordinary;
+  const decoded = calldata
+    ? claimAbi.parseTransaction({ data: calldata })
+    : null;
+  const exactMuseumTransfer = isNetworkMuseumTransfer(decoded, museumWallet);
+  if (category === 'NETWORK_MUSEUM_AIRDROP' && !exactMuseumTransfer)
+    throw new LaunchSafetyError(
+      'The transaction must send exactly one copy to the Network Museum'
+    );
+  if (exactMuseumTransfer)
+    return hasReservedNonMuseumAllocation(data, category, museumWallet)
+      ? ordinary
+      : { category: 'NETWORK_MUSEUM_AIRDROP', museumTransfer: true };
+
+  // A mixed airdrop keeps its category for reconciliation. Guard the Museum
+  // copy independently when the category cannot account for what was sent.
+  const copies = museumCopiesInTransfer(decoded, museumWallet);
+  return {
+    category,
+    museumTransfer:
+      copies > BigInt(0) &&
+      !hasReservedNonMuseumAllocation(data, category, museumWallet, copies)
+  };
+}
+
+function manualSignerLockId(
+  config: ReturnType<typeof getDropForgeConfig>
+): string {
+  return `${config.chainId}:${config.signer.toLowerCase()}`;
+}
+
+async function archiveMuseumSubmission(
+  config: ReturnType<typeof getDropForgeConfig>,
+  id: string,
+  claim: number,
+  hash: string,
+  category: string | undefined,
+  ctx: RequestContext
+): Promise<void> {
+  // Commit the hash before updating Launch, under the same lock as BEGIN.
+  await dropForgeRepository.wallet(
+    manualSignerLockId(config),
+    async (_, txCtx) => {
+      const current = await dropForgeRepository.find(id, txCtx);
+      const action = submittedProof(current?.data, hash)?.action;
+      // Preserve an existing category while recording the verified transfer.
+      await storeEvidence(
+        config,
+        claim,
+        hash,
+        action ?? category,
+        txCtx,
+        undefined,
+        true
+      );
+    },
+    { timer: ctx.timer }
+  );
+}
+
+async function assertMuseumEvidenceUnchanged(
+  config: ReturnType<typeof getDropForgeConfig>,
+  claim: number,
+  reverts: ReadonlyMap<string, ChainReceipt>,
+  ctx: RequestContext
+): Promise<void> {
+  const proofs = await evidenceForClaim(config, claim, ctx);
+  if (
+    proofs.some(
+      (proof) =>
+        isMuseumEvidence(proof) && !reverts.has(proof.hash.toLowerCase())
+    )
+  )
+    throw new LaunchSafetyError(
+      'Network Museum transaction evidence changed; refresh and try again'
+    );
+}
+
+function recordMuseumReverts(
+  record: LaunchRecord,
+  reverts: ReadonlyMap<string, ChainReceipt>
+): void {
+  for (const proof of record.data.manual_transactions ?? []) {
+    if (proof.state !== 'PENDING') continue;
+    const receipt = reverts.get(proof.hash.toLowerCase());
+    if (!receipt) continue;
+    proof.state = 'FAILED';
+    proof.method = 'airdrop';
+    proof.block_number = receipt.blockNumber;
+    proof.block_hash = receipt.blockHash;
+    proof.confirmations = receipt.confirmations;
+    proof.mined = true;
+    delete proof.verification_error;
+  }
+}
+
+async function beginManualOperation(
+  record: LaunchRecord,
+  chain: EthereumLaunchChain,
+  { wallet, actionHint }: ManualRequest,
+  pendingOnClaim: boolean,
+  reverts: ReadonlyMap<string, ChainReceipt>
+): Promise<string> {
+  recordMuseumReverts(record, reverts);
+  assertMuseumAirdropCanStart(record, actionHint);
+  if (pendingOnClaim || record.data.manual_lease)
+    throw new LaunchSafetyError(
+      'A transaction is already in flight; wait for reconciliation before manual work'
+    );
+  const id = randomUUID();
+  record.data.manual_lease = {
+    id,
+    wallet,
+    action: actionHint,
+    previous_state: record.state,
+    nonce: await chain.nonce(wallet, true)
+  };
+  record.state = 'PAUSED';
+  addLaunchEvent(
+    record,
+    `Claim #${record.data.claim_id}: Automatic execution paused for a manual transaction.`,
+    false,
+    { audit_only: true }
+  );
+  return id;
+}
+
 export async function coordinateManual(
   claim: number,
   wallet: string,
@@ -250,76 +472,49 @@ export async function coordinateManual(
   const config = getDropForgeConfig();
   const chain = new EthereumLaunchChain(config);
   const id = launchId(config.chainId, config.creator, claim);
-  let calldata: string | undefined;
-  let submittedCategory: string | undefined;
-  let submittedLease = lease;
-  if (operation === 'SUBMIT') {
-    if (!hash) throw new LaunchSafetyError('Transaction hash is required');
-    const data = (await dropForgeRepository.find(id, ctx))?.data;
-    const held = data?.manual_lease;
-    if (held && ownsManualLease(held, wallet, lease)) {
-      submittedLease = held.id;
-      submittedCategory = held.action;
-    }
-    submittedCategory ??= actionHint;
-    if (submittedCategory === 'PAY_ARTIST')
-      await chain.inspectPaymentSubmission(hash, wallet);
-    else
-      calldata = (
-        await chain.inspectTransaction(config.creator, claim, hash, wallet)
-      ).calldata;
-    // Archive a managed transaction independently of the lease. Assign its
-    // category in the same transaction that accepts the submission.
-    await storeEvidence(
-      config,
-      claim,
-      hash,
-      data ? undefined : submittedCategory,
-      ctx
-    );
-  }
+  const request = { wallet, operation, lease, hash, actionHint };
+  const submission =
+    operation === 'SUBMIT'
+      ? await prepareManualSubmission(id, config, chain, claim, request, ctx)
+      : request;
+  const museumBegin =
+    operation === 'BEGIN' && actionHint === 'NETWORK_MUSEUM_AIRDROP';
+  const reverts = museumBegin
+    ? await verifiedMuseumReverts(config, chain, claim, ctx)
+    : new Map<string, ChainReceipt>();
+
   let leaseId: string | null = null;
-  await dropForgeRepository.wallet(
-    `${config.chainId}:${config.signer.toLowerCase()}`,
+  const rejection = await dropForgeRepository.wallet(
+    manualSignerLockId(config),
     async (pending, txCtx) => {
       const found = await dropForgeRepository.find(id, txCtx);
+      if (operation === 'BEGIN' && actionHint?.endsWith('_AIRDROP')) {
+        const attempts = await airdropAttempts.list(id, txCtx);
+        if (
+          attempts.some((a) => a.batches.some((b) => b.action === actionHint))
+        )
+          throw new LaunchSafetyError('Airdrop already reserved or completed');
+      }
+      if (museumBegin)
+        await assertMuseumEvidenceUnchanged(config, claim, reverts, txCtx);
       if (!found) return;
-      await dropForgeRepository.change(
+      return dropForgeRepository.change(
         id,
         async (record) => {
           if (operation === 'BEGIN') {
-            if (pending.launch_id === id || record.data.manual_lease)
-              throw new LaunchSafetyError(
-                'A transaction is already in flight; wait for reconciliation before manual work'
-              );
-            leaseId = randomUUID();
-            record.data.manual_lease = {
-              id: leaseId,
-              wallet,
-              action: actionHint,
-              previous_state: record.state,
-              nonce: await chain.nonce(wallet, true)
-            };
-            record.state = 'PAUSED';
-            addLaunchEvent(
+            leaseId = await beginManualOperation(
               record,
-              `Claim #${claim}: Automatic execution paused for a manual transaction.`,
-              false,
-              { audit_only: true }
+              chain,
+              request,
+              pending.launch_id === id,
+              reverts
             );
             return;
           }
-          await finishManualOperation(
+          return finishManualOperation(
             record,
             chain,
-            {
-              wallet,
-              operation,
-              lease: submittedLease,
-              hash,
-              actionHint: submittedCategory,
-              calldata
-            },
+            submission,
             txCtx,
             config
           );
@@ -330,7 +525,29 @@ export async function coordinateManual(
     },
     ctx
   );
+  if (rejection) throw rejection;
   return leaseId;
+}
+
+export function assertMuseumAirdropCanStart(
+  record: LaunchRecord,
+  actionHint: string | undefined
+): void {
+  if (actionHint !== 'NETWORK_MUSEUM_AIRDROP') return;
+  const museum = record.data.actions.find(
+    (action) =>
+      action.kind === 'AIRDROP' &&
+      action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  );
+  if (
+    museum?.state === 'CONFIRMED' ||
+    record.data.manual_transactions?.some(
+      (proof) => isMuseumEvidence(proof) && proof.state === 'PENDING'
+    )
+  )
+    throw new LaunchSafetyError(
+      'The Network Museum airdrop is already submitted or completed'
+    );
 }
 
 function ownsManualLease(
@@ -344,38 +561,40 @@ function ownsManualLease(
   );
 }
 
+async function assertManualNonceUnchanged(
+  chain: EthereumLaunchChain,
+  wallet: string,
+  nonce: number
+): Promise<void> {
+  const [latest, pending] = await Promise.all([
+    chain.nonce(wallet, false),
+    chain.nonce(wallet, true)
+  ]);
+  if (latest !== nonce || pending !== nonce)
+    throw new LaunchSafetyError(
+      'Manual transaction outcome is uncertain; register its hash before resuming'
+    );
+}
+
 async function finishManualOperation(
   record: LaunchRecord,
   chain: EthereumLaunchChain,
-  submission: {
-    wallet: string;
-    operation: string;
-    lease: string | undefined;
-    hash: string | undefined;
-    actionHint: string | undefined;
-    calldata: string | undefined;
-  },
+  submission: ManualRequest,
   ctx: RequestContext,
   config: ReturnType<typeof getDropForgeConfig>
-): Promise<void> {
+): Promise<LaunchSafetyError | void> {
   const { wallet, operation, lease, hash, actionHint, calldata } = submission;
   const held = record.data.manual_lease;
-  if (
+  const ownershipChanged =
     held &&
     (!ownsManualLease(held, wallet, lease) ||
-      (operation === 'SUBMIT' && lease === undefined))
-  )
+      (operation === 'SUBMIT' && lease === undefined));
+  const verifiedMuseumSubmission =
+    operation === 'SUBMIT' && hash && actionHint === 'NETWORK_MUSEUM_AIRDROP';
+  if (ownershipChanged && !verifiedMuseumSubmission)
     throw new LaunchSafetyError('Manual operation ownership changed');
-  if (operation === 'CANCEL' && held) {
-    const [latest, pendingNonce] = await Promise.all([
-      chain.nonce(wallet, false),
-      chain.nonce(wallet, true)
-    ]);
-    if (latest !== held.nonce || pendingNonce !== held.nonce)
-      throw new LaunchSafetyError(
-        'Manual transaction outcome is uncertain; register its hash before resuming'
-      );
-  }
+  if (operation === 'CANCEL' && held)
+    await assertManualNonceUnchanged(chain, wallet, held.nonce);
   const registered =
     operation === 'SUBMIT' && hash
       ? await attachSubmittedProof(
@@ -387,24 +606,48 @@ async function finishManualOperation(
           ctx
         )
       : false;
-  if (held) {
-    record.state =
-      held.previous_state === 'COMPLETED' ? 'RUNNING' : held.previous_state;
-    delete record.data.manual_lease;
-  }
-  if (!registered && !held) return;
-  const message = registered
-    ? 'Manual transaction evidence recorded: ' + hash
-    : 'Manual wallet hold released.';
-  addLaunchEvent(record, `Claim #${record.data.claim_id}: ${message}`, false, {
-    audit_only: true
-  });
+  // Commit an already broadcast Museum transaction for reconciliation before
+  // reporting the stale lease. Leave the other operator’s hold untouched.
+  if (ownershipChanged)
+    return new LaunchSafetyError('Manual operation ownership changed');
+  if (!held) return;
+  record.state =
+    held.previous_state === 'COMPLETED' ? 'RUNNING' : held.previous_state;
+  delete record.data.manual_lease;
+  if (!registered)
+    addLaunchEvent(
+      record,
+      `Claim #${record.data.claim_id}: Manual wallet hold released.`,
+      false,
+      { audit_only: true }
+    );
 }
 
 function submittedProof(data: LaunchRecord['data'] | undefined, hash: string) {
   return data?.manual_transactions?.find(
     (proof) => proof.hash.toLowerCase() === hash.toLowerCase()
   );
+}
+
+function replaceableProofAction(
+  existing: ReturnType<typeof submittedProof>
+): string | undefined {
+  return existing?.state === 'PENDING' && existing.verification_error
+    ? existing.action
+    : undefined;
+}
+
+function museumProofReplacement(
+  existing: ReturnType<typeof submittedProof>
+): string | undefined {
+  if (!existing?.action || existing.action === 'NETWORK_MUSEUM_AIRDROP')
+    return undefined;
+  const replaceAction = replaceableProofAction(existing);
+  if (!replaceAction)
+    throw new LaunchSafetyError(
+      'Transaction evidence is already assigned to another claim or action'
+    );
+  return replaceAction;
 }
 
 async function attachSubmittedProof(
@@ -415,12 +658,12 @@ async function attachSubmittedProof(
   calldata: string | undefined,
   ctx: RequestContext
 ): Promise<boolean> {
-  const existing = submittedProof(record.data, hash);
   if (actionHint) {
+    const existing = submittedProof(record.data, hash);
     const replaceAction =
-      existing?.state === 'PENDING' && existing.verification_error
-        ? existing.action
-        : undefined;
+      actionHint === 'NETWORK_MUSEUM_AIRDROP'
+        ? museumProofReplacement(existing)
+        : replaceableProofAction(existing);
     await storeEvidence(
       config,
       record.data.claim_id,
@@ -430,7 +673,20 @@ async function attachSubmittedProof(
       replaceAction
     );
   }
-  return registerManualTransaction(record, hash, actionHint, calldata);
+  const registered = registerManualTransaction(
+    record,
+    hash,
+    actionHint,
+    calldata
+  );
+  if (registered)
+    addLaunchEvent(
+      record,
+      `Claim #${record.data.claim_id}: Manual transaction evidence recorded: ${hash}`,
+      false,
+      { audit_only: true }
+    );
+  return registered;
 }
 
 function registerManualTransaction(

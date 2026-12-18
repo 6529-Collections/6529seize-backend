@@ -1,4 +1,6 @@
 import {
+  fetchMintingClaimByClaimId,
+  fetchMintingClaimByDropId,
   fetchMintingClaimsPage,
   updateMintingClaimIfEditable,
   updateMintingClaimIfNotUploading
@@ -26,8 +28,24 @@ it('looks up launch plan existence for the requested claim page and chain', asyn
     expect.stringContaining(
       "launch.id = CONCAT(:launchChainId, ':', :contract, ':', claim.claim_id)"
     ),
-    { contract: '0xabc', limit: 10, offset: 20, launchChainId: 1 }
+    {
+      contract: '0xabc',
+      limit: 10,
+      offset: 20,
+      launchChainId: 1
+    }
   );
+});
+
+it('does not access the distribution table on list or single claim reads', async () => {
+  const execute = jest.mocked(sqlExecutor.execute);
+  execute.mockClear().mockResolvedValue([]);
+  await fetchMintingClaimsPage('0xABC', 10, 0, null);
+  await fetchMintingClaimByClaimId('0xABC', 595);
+  await fetchMintingClaimByDropId('0xABC', 'drop');
+  expect(execute).toHaveBeenCalledTimes(3);
+  for (const [query] of execute.mock.calls)
+    expect(query).not.toMatch(/distribution|museum/i);
 });
 
 describe('updateMintingClaimIfEditable', () => {

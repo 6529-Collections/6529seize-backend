@@ -1,3 +1,8 @@
+import {
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+  DISTRIBUTION_PHASE_AIRDROP_TEAM
+} from '@/airdrop-phases';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { waitingForPhaseAirdrops } from '@/drop-forge/drop-forge.worker';
 import { formatLaunchReport } from '@/drop-forge/drop-forge.reports';
 import {
@@ -247,4 +252,43 @@ describe('Drop Forge launch planning', () => {
       '[Transaction](https://etherscan.io/tx/'
     );
   });
+});
+
+it('plans the fixed Museum allocation as its own Phase 0 action before subscriptions', () => {
+  const museum = {
+    phase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+    wallet: NETWORK_MUSEUM_ALLOCATION.address.toLowerCase(),
+    count: 1,
+    count_airdrop: 1,
+    count_allowlist: 0
+  };
+  const source = { ...testSource, rows: [...testSource.rows, museum] };
+  expect(() => buildLaunchPlan(testConfig, 594, testPlan, source, 0)).toThrow(
+    'Network Museum allocations do not match'
+  );
+  const actions = buildLaunchPlan(testConfig, 595, testPlan, source, 0).actions;
+  expect(actions[1]).toMatchObject({
+    phase: 0,
+    label: museum.phase,
+    recipients: [{ address: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }]
+  });
+  expect(actions[2]).toMatchObject({
+    phase: 0,
+    label: 'Phase 0 Subscription Airdrops'
+  });
+  expect(() =>
+    buildLaunchPlan(
+      testConfig,
+      595,
+      testPlan,
+      {
+        ...source,
+        rows: [
+          ...source.rows,
+          { ...museum, phase: DISTRIBUTION_PHASE_AIRDROP_TEAM }
+        ]
+      },
+      0
+    )
+  ).toThrow('Network Museum allocations do not match');
 });

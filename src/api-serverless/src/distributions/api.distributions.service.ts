@@ -1,3 +1,5 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
+import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { computeAllowlistMerkle } from '@/api/minting-claims/allowlist-merkle';
 import {
@@ -8,6 +10,8 @@ import {
 } from '@/airdrop-phases';
 import {
   deleteMintingMerkleForPhase,
+  fetchMintingClaimByClaimId,
+  hasSavedMuseumAllocation,
   insertMintingMerkleProofs,
   insertMintingMerkleRoot
 } from '@/api/minting-claims/api.minting-claims.db';
@@ -32,6 +36,7 @@ import {
   Distribution
 } from '@/entities/IDistribution';
 import { sqlExecutor } from '@/sql-executor';
+import { DbPoolName } from '@/db-query.options';
 
 const automaticAirdropPhaseSet = new Set<string>(
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES
@@ -241,6 +246,30 @@ export async function replaceMemesTeamAirdrops(
   airdrops: Array<{ address: string; count: number }>,
   ctx: RequestContext
 ): Promise<void> {
+  // The claim and its initial allocations commit together. Rejecting uploads
+  // before the claim exists closes the race with the claim builder.
+  const claim = await fetchMintingClaimByClaimId(contract, cardId, {
+    wrappedConnection: ctx.connection,
+    forcePool: DbPoolName.WRITE
+  });
+  if (!claim)
+    throw new LaunchSafetyError(
+      'Build the claim before uploading Team airdrops'
+    );
+  if (usesNetworkMuseumPolicy(Number(cardId)))
+    throw new LaunchSafetyError(
+      'Team airdrops are unavailable under the Network Museum policy'
+    );
+  if (
+    await hasSavedMuseumAllocation(contract, cardId, {
+      wrappedConnection: ctx.connection,
+      forcePool: DbPoolName.WRITE
+    })
+  )
+    throw new LaunchSafetyError(
+      'Team airdrops are unavailable because a saved Network Museum allocation conflicts with the Epoch 1 policy'
+    );
+
   const wallets = await fetchDistributionReserveWallets(ctx);
   const reserved = wallets.length
     ? await sqlExecutor.execute<{ wallet: string }>(

@@ -3815,6 +3815,41 @@ KMS signing authority; the distribution handler uses the clicking operator's
 encrypted EMMA authorization, and the wave posting profile is configured separately
 from the on-chain wallet. All execution flags default to disabled.
 
+### Manual airdrop protection
+
+Claim creation selects the scheduled mint's airdrop policy. Starting with Meme
+595 it resolves `thememes.networkmuseum.6529.eth` on Ethereum mainnet and
+stores one copy for that wallet in the same transaction as the claim.
+A failed or zero-address lookup leaves preparation retryable. Neither manual
+nor automatic execution looks the name up again. Existing claims retain their
+recipient when ENS changes. Claim lists and details derive the policy from
+the mint schedule. When Phase 0 needs the Museum recipient, the Launch API
+checks operator access and reads the saved allocation for that card only.
+
+The manual endpoint reserves each batch in `drop_forge_airdrops` before the
+wallet opens. Reservations belong to a chain, creator, claim and operator.
+Conflicts compare recipients within the same category, so a Museum wallet can
+also receive its subscription. The launch worker and API serialize decisions
+under the same signer lock. Manual-only claims need no Launch plan or KMS key.
+Status checks read a snapshot first. They take the lock and read again when
+a submitted transaction needs verification or Launch is missing its proof.
+
+The API commits a submitted hash before trying to update Launch. A reload or
+the launch worker can recover that evidence. Receipt checks include the
+sending wallet, proxy, claim, exact recipients and quantities, canonical block,
+confirmation depth and mint events. Verified deliveries remain protected.
+The submitting operator can recover a missing hash. A pasted hash must match
+the reservation before the API records it. For replacements, the API compares
+the wallet, chain and nonce with the original submission. A speed-up must
+also match the original destination, value and calldata. The original stays
+reserved until a transaction wins and reaches the confirmation threshold.
+
+A rejected wallet request with unchanged nonce, a verified cancellation or
+a verified revert frees the batch. If a wallet prompt was closed without a
+submission, the owner can explicitly release the reservation after the API
+checks wallet activity and pending Launch transactions. Unknown outcomes
+stay reserved. There is no automatic timeout.
+
 ### Drop Forge exceptional transaction recovery
 
 The existing Launch API queues revision-checked administrator recovery requests.

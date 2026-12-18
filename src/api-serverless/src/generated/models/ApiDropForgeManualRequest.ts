@@ -10,11 +10,19 @@
  * Do not edit the class manually.
  */
 
+import { ApiDropForgeAirdropBatch } from '../models/ApiDropForgeAirdropBatch';
 import { HttpFile } from '../http/http';
 
+/**
+* Only RESERVE_AIRDROP accepts batches and requires at least one. RECORD_AIRDROP and RECOVER_AIRDROP require lease_id and hash. Use RECOVER_AIRDROP for a wallet replacement or a recovered hash. REJECT_AIRDROP requires lease_id after a definite wallet rejection. ABANDON_AIRDROP requires lease_id and explicit confirmation by the original operator that they dismissed the wallet without submitting. SUBMIT requires hash.
+*/
 export class ApiDropForgeManualRequest {
     'action'?: ApiDropForgeManualRequestActionEnum;
     'operation': ApiDropForgeManualRequestOperationEnum;
+    /**
+    * Allocations to reserve together before prompting the wallet.
+    */
+    'batches'?: Array<ApiDropForgeAirdropBatch>;
     'lease_id'?: string;
     'hash'?: string;
 
@@ -33,6 +41,12 @@ export class ApiDropForgeManualRequest {
             "name": "operation",
             "baseName": "operation",
             "type": "ApiDropForgeManualRequestOperationEnum",
+            "format": ""
+        },
+        {
+            "name": "batches",
+            "baseName": "batches",
+            "type": "Array<ApiDropForgeAirdropBatch>",
             "format": ""
         },
         {
@@ -59,6 +73,7 @@ export class ApiDropForgeManualRequest {
 export enum ApiDropForgeManualRequestActionEnum {
     ArtistAirdrop = 'ARTIST_AIRDROP',
     TeamAirdrop = 'TEAM_AIRDROP',
+    NetworkMuseumAirdrop = 'NETWORK_MUSEUM_AIRDROP',
     Phase0Airdrop = 'PHASE0_AIRDROP',
     Phase1Airdrop = 'PHASE1_AIRDROP',
     Phase2Airdrop = 'PHASE2_AIRDROP',
@@ -69,6 +84,12 @@ export enum ApiDropForgeManualRequestActionEnum {
 export enum ApiDropForgeManualRequestOperationEnum {
     Begin = 'BEGIN',
     Submit = 'SUBMIT',
-    Cancel = 'CANCEL'
+    Cancel = 'CANCEL',
+    ReserveAirdrop = 'RESERVE_AIRDROP',
+    RecordAirdrop = 'RECORD_AIRDROP',
+    RejectAirdrop = 'REJECT_AIRDROP',
+    RecoverAirdrop = 'RECOVER_AIRDROP',
+    AbandonAirdrop = 'ABANDON_AIRDROP',
+    AirdropStatus = 'AIRDROP_STATUS'
 }
 

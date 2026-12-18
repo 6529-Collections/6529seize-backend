@@ -1,4 +1,5 @@
 import { Transaction } from 'ethers';
+import { airdropAttempts } from '@/drop-forge/drop-forge.airdrops.repository';
 import { MEMES_CONTRACT } from '@/constants';
 import { DropForgeWorker } from '@/drop-forge/drop-forge.worker';
 import { DropForgeRepository } from '@/drop-forge/drop-forge.repository';
@@ -312,7 +313,24 @@ function setup(total = 287) {
     }
   };
 }
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  jest.spyOn(airdropAttempts, 'list').mockResolvedValue([]);
+});
+afterEach(() => jest.restoreAllMocks());
+
+it('stops before preparing or signing without a transactional reservation check', async () => {
+  const { worker, start, chain, signer } = setup();
+  start();
+  jest.mocked(airdropAttempts.list).mockRestore();
+  await expect(worker.tick()).rejects.toThrow(
+    'Airdrop reservation requires a transaction'
+  );
+  expect(chain.prepare).not.toHaveBeenCalled();
+  expect(signer.sign).not.toHaveBeenCalled();
+  expect(chain.broadcast).not.toHaveBeenCalled();
+});
+
 it('reports a closed execution window after wallet retries are exhausted', async () => {
   const { worker, research, record, chain, advance, start } = setup();
   const cutoff = research.deadline - SUBMISSION_CUTOFF_SECONDS;

@@ -23,6 +23,8 @@ export function actionDescription(
   if (action.kind === 'PAY_ARTIST') return 'Pay Artist';
   if (action.label === 'Airdrop - Artist') return 'Artist airdrops';
   if (action.label === 'Airdrop - Team') return 'Team airdrops';
+  if (action.label === 'Airdrop - Network Museum')
+    return 'Network Museum airdrop';
   if (action.label) return action.label;
   if (action.kind === 'INITIALIZE') return 'claim initialization';
   if (action.kind === 'METADATA') return 'Update published metadata';
