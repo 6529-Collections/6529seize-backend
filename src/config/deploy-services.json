@@ -22,7 +22,8 @@
         "artworkDocumentationProcessor",
         "websocketOutboundHandler",
         "memesDistributionHandler",
-        "dropForgeLaunchHandler"
+        "dropForgeLaunchHandler",
+        "waveFanoutWorker"
       ]
     },
     {
