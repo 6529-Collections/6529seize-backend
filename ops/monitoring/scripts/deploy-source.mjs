@@ -63,6 +63,26 @@ if (
   !new RegExp(`^arn:[^:]+:sns:${region}:${account}:[a-zA-Z0-9_-]+$`).test(topic)
 )
   throw new Error('Wrong source alarm topic');
+// The permissions boundary for the role of the API latency alarm job, where
+// the deploying identity may only manage bounded roles. Undefined keeps the
+// stack's value. Only the stack of an environment in api-latency-policy.json
+// has that role and takes the parameter.
+const boundary = process.env.SOURCE_SERVICE_ROLE_BOUNDARY_ARN;
+const takesBoundary = Object.hasOwn(
+  JSON.parse(readFileSync(`source-${environment}.json`, 'utf8')).Parameters,
+  'ServiceRoleBoundaryArn'
+);
+if (boundary && !takesBoundary)
+  throw new Error(
+    `The ${environment} source stack has no role that takes a permissions boundary`
+  );
+if (
+  boundary &&
+  !new RegExp(
+    `^arn:[^:]+:iam::${account}:policy/[A-Za-z0-9+=,.@_/-]+$`
+  ).test(boundary)
+)
+  throw new Error('Wrong source service role boundary');
 run([
   's3api',
   'head-bucket',
@@ -165,7 +185,10 @@ if (preflightOnly) {
     '--parameter-overrides',
     `Environment=${environment}`,
     `MonitoringEventBusArn=${bus}`,
-    ...(topic === undefined ? [] : [`ExistingAlarmTopicArn=${topic}`])
+    ...(topic === undefined ? [] : [`ExistingAlarmTopicArn=${topic}`]),
+    ...(boundary === undefined || !takesBoundary
+      ? []
+      : [`ServiceRoleBoundaryArn=${boundary}`])
   ]);
   run([
     'cloudformation',

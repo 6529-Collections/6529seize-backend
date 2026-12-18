@@ -6,6 +6,13 @@ import {
   checkAlarmRoutes,
   parseAlarmCatalog
 } from './api-endpoints.mjs';
+import {
+  LATENCY_POLICY,
+  LATENCY_POLICY_GENERATED,
+  checkPolicyRoutes,
+  generatedLatencyPolicy,
+  parseLatencyPolicy
+} from './api-latency-policy.mjs';
 import { scanApiRoutes } from './api-routes.mjs';
 import { loopPolicies } from './loop-policies.mjs';
 
@@ -36,9 +43,22 @@ const retainedFunctions = new Set(
 const apiAlarms = parseAlarmCatalog(
   JSON.parse(await readFile(new URL(ALARM_CATALOG, base), 'utf8'))
 );
-// Only alarms need the route inventory; unresolved registrations alone never
-// fail generation.
-if (apiAlarms.length) checkAlarmRoutes(apiAlarms, scanApiRoutes());
+const latencyPolicy = parseLatencyPolicy(
+  JSON.parse(await readFile(new URL(LATENCY_POLICY, base), 'utf8'))
+);
+// The route inventory backs every route the catalog and the latency policy
+// name; unresolved registrations alone never fail generation.
+const apiRouteScan = scanApiRoutes();
+if (apiAlarms.length) checkAlarmRoutes(apiAlarms, apiRouteScan);
+checkPolicyRoutes(latencyPolicy, apiRouteScan);
+const latencyPolicyPath = new URL(LATENCY_POLICY_GENERATED, base);
+const latencyPolicySource = `${JSON.stringify(generatedLatencyPolicy(latencyPolicy), null, 2)}\n`;
+if (process.argv.includes('--check')) {
+  if ((await readFile(latencyPolicyPath, 'utf8')) !== latencyPolicySource)
+    throw new Error(
+      `Stale ${LATENCY_POLICY_GENERATED}: run generate after changing ${LATENCY_POLICY}`
+    );
+} else await writeFile(latencyPolicyPath, latencyPolicySource);
 // Each environment has one regional source stack, in the API's region;
 // deploy-source.mjs refuses multi-region coverage. A catalog service deployed
 // to another region (dropVideoConversionInvokerLoop in prod, next to the
@@ -113,6 +133,10 @@ const document = (description) => ({
   Outputs: {}
 });
 const environmentParameter = parameter({ AllowedValues: ['prod', 'staging'] });
+// Names of src/api-latency-alarms.ts: the alarms the latency policy keeps and
+// the job that keeps them. templates.test.ts holds the two in step.
+const LATENCY_ALARM_PREFIX = 'seize-monitoring-${Environment}-api-latency/';
+const LATENCY_SYNC_NAME = 'seize-monitoring-${Environment}-api-latency-sync';
 
 function serializeLogSubscriptions(resources) {
   const ids = Object.keys(resources)
@@ -269,6 +293,32 @@ function fallbackEncryption(r) {
   };
 }
 
+// Which events a lane's rule delivers to its collector. Application events
+// take the normal lane and alarm state changes the protected one, except the
+// latency policy's alarms: one alarm per API route can change state together
+// when the whole API slows down, and those are warnings, so they queue behind
+// the normal lane's pacing and leave the protected lane to failures. Every
+// alarm matches exactly one of the two rules.
+function laneEvents(normal) {
+  const alarms = (alarmName) => ({
+    source: ['aws.cloudwatch'],
+    region: [ref('SourceRegion')],
+    'detail-type': ['CloudWatch Alarm State Change'],
+    detail: { alarmName: [alarmName] }
+  });
+  const latencyAlarms = { prefix: sub(LATENCY_ALARM_PREFIX) };
+  if (!normal) return alarms({ 'anything-but': latencyAlarms });
+  return {
+    $or: [
+      {
+        source: ['6529.ops'],
+        'detail-type': ['6529.ops.error.v1', '6529.ops.loop-health.v1']
+      },
+      alarms(latencyAlarms)
+    ]
+  };
+}
+
 function processingLane(r, lane, common, collectorEnv, permissions) {
   const {
     db,
@@ -283,7 +333,7 @@ function processingLane(r, lane, common, collectorEnv, permissions) {
   const normal = lane === 'Normal';
   r[`${lane}Collector`] = functionResource(
     'collect',
-    collectorEnv,
+    { ...collectorEnv, LANE: lane.toLowerCase() },
     normal
       ? [db, archiveWrite, sendNormal]
       : [
@@ -300,11 +350,7 @@ function processingLane(r, lane, common, collectorEnv, permissions) {
       EventBusName: ref('EventBus'),
       EventPattern: {
         account: [ref('SourceAccountId')],
-        source: [normal ? '6529.ops' : 'aws.cloudwatch'],
-        ...(normal ? {} : { region: [ref('SourceRegion')] }),
-        'detail-type': normal
-          ? ['6529.ops.error.v1', '6529.ops.loop-health.v1']
-          : ['CloudWatch Alarm State Change']
+        ...laneEvents(normal)
       },
       Targets: [
         {
@@ -648,7 +694,10 @@ function monitoringTemplate(environment) {
     SOURCE_ACCOUNTS: ref('SourceAccountId'),
     SOURCE_REGION: ref('SourceRegion'),
     ALLOWED_SERVICES: functions.join(','),
-    EVENTS_PER_SERVICE_MINUTE: '120'
+    EVENTS_PER_SERVICE_MINUTE: '120',
+    // Latency policy warnings the normal lane posts in one minute; the
+    // rest of a burst is archived (see collectLatencyAlarm).
+    LATENCY_ALERTS_PER_MINUTE: '10'
   };
   for (const lane of ['Normal', 'Critical']) {
     processingLane(r, lane, common, collectorEnv, {
@@ -1033,7 +1082,8 @@ function addApiEndpointMonitoring(resources, environment) {
     apiEndpointResources({
       environment,
       alarms: apiAlarms,
-      apiFunction: targets[0]
+      apiFunction: targets[0],
+      latencyAlarms: latencyPolicy.environments.includes(environment)
     })
   );
 }
@@ -1071,6 +1121,140 @@ function platformAlarm(name, metric, environment) {
         loopInventory[environment].some((p) => p.service === name)
           ? []
           : when('HasAlarmTopic', [ref('ExistingAlarmTopicArn')], [])
+    }
+  };
+}
+
+// The job that keeps one latency alarm per busy API route in step with
+// api-latency-policy.json (src/api-latency-alarms.ts).
+function addApiLatencySync(r) {
+  const logGroup = '/aws/lambda/' + LATENCY_SYNC_NAME;
+  r.ApiLatencySyncRole = {
+    Type: 'AWS::IAM::Role',
+    Properties: {
+      RoleName: sub(LATENCY_SYNC_NAME),
+      // Lets an identity that may only manage bounded roles deploy this one.
+      PermissionsBoundary: when(
+        'HasServiceRoleBoundary',
+        ref('ServiceRoleBoundaryArn')
+      ),
+      AssumeRolePolicyDocument: policy([
+        {
+          Effect: 'Allow',
+          Principal: { Service: 'lambda.amazonaws.com' },
+          Action: 'sts:AssumeRole'
+        }
+      ]),
+      Policies: [
+        {
+          PolicyName: 'Sync',
+          PolicyDocument: policy([
+            statement(
+              ['logs:CreateLogStream', 'logs:PutLogEvents'],
+              sub(
+                'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:' +
+                  logGroup +
+                  ':*'
+              )
+            ),
+            // Metric reads have no resource-level form.
+            statement(
+              ['cloudwatch:ListMetrics', 'cloudwatch:GetMetricData'],
+              '*'
+            ),
+            // Listing alarms by name prefix is authorized against every alarm
+            // of the account and region; a narrower resource denies the call.
+            statement(
+              ['cloudwatch:DescribeAlarms'],
+              sub(
+                'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:*'
+              )
+            ),
+            // It can write and delete its own alarms and no others.
+            statement(
+              [
+                'cloudwatch:PutMetricAlarm',
+                'cloudwatch:DeleteAlarms',
+                'cloudwatch:TagResource'
+              ],
+              sub(
+                'arn:${AWS::Partition}:cloudwatch:${AWS::Region}:${AWS::AccountId}:alarm:' +
+                  LATENCY_ALARM_PREFIX +
+                  '*'
+              )
+            )
+          ])
+        }
+      ]
+    }
+  };
+  r.ApiLatencySync = {
+    Type: 'AWS::Serverless::Function',
+    // Its log group exists, with retention, before the first run writes.
+    DependsOn: ['ApiLatencySyncLogs'],
+    Properties: {
+      CodeUri: 'dist/',
+      Handler: 'handlers.syncApiLatencyAlarms',
+      Runtime: 'nodejs24.x',
+      FunctionName: sub(LATENCY_SYNC_NAME),
+      Role: attr('ApiLatencySyncRole'),
+      Architectures: ['arm64'],
+      // A first run creates about a hundred alarms, 350 ms apart.
+      Timeout: 300,
+      MemorySize: 256,
+      ReservedConcurrentExecutions: 1,
+      // The next scheduled run is the retry.
+      EventInvokeConfig: {
+        MaximumEventAgeInSeconds: 300,
+        MaximumRetryAttempts: 0
+      },
+      Environment: {
+        Variables: {
+          ENVIRONMENT: ref('Environment'),
+          ALARM_TOPIC_ARN: ref('ExistingAlarmTopicArn')
+        }
+      },
+      Events: {
+        Schedule: {
+          Type: 'Schedule',
+          Properties: { Schedule: 'cron(0/15 * * * ? *)', Enabled: true }
+        },
+        // Daily, between two sync runs: also removes alarms of routes that
+        // went quiet.
+        Retire: {
+          Type: 'Schedule',
+          Properties: {
+            Schedule: 'cron(7 3 * * ? *)',
+            Input: JSON.stringify({ retire: true }),
+            Enabled: true
+          }
+        }
+      }
+    }
+  };
+  r.ApiLatencySyncLogs = {
+    Type: 'AWS::Logs::LogGroup',
+    Properties: {
+      LogGroupName: sub(logGroup),
+      RetentionInDays: 30
+    }
+  };
+  // Like every other Lambda here, a failed run alarms at once. While runs
+  // fail, new routes and policy changes do not reach the alarms.
+  r.ApiLatencySyncErrors = {
+    Type: 'AWS::CloudWatch::Alarm',
+    Properties: {
+      AlarmName: sub(LATENCY_SYNC_NAME + '-Errors'),
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Errors',
+      Dimensions: [{ Name: 'FunctionName', Value: ref('ApiLatencySync') }],
+      Statistic: 'Sum',
+      Period: 60,
+      EvaluationPeriods: 1,
+      Threshold: 1,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+      TreatMissingData: 'notBreaching',
+      AlarmActions: when('HasAlarmTopic', [ref('ExistingAlarmTopicArn')], [])
     }
   };
 }
@@ -1129,6 +1313,19 @@ function sourceTemplate(environment) {
       'Fn::Not': [{ 'Fn::Equals': [ref('ExistingAlarmTopicArn'), ''] }]
     }
   };
+  // The latency policy lists the environments that keep its alarms; only
+  // their stack has the job, its role and the role's boundary parameter.
+  const latencySync = latencyPolicy.environments.includes(environment);
+  if (latencySync) {
+    // The permissions boundary for the job's role. Empty: no boundary.
+    doc.Parameters.ServiceRoleBoundaryArn = parameter({
+      Default: '',
+      AllowedPattern: '^$|^arn:[^:]+:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$'
+    });
+    doc.Conditions.HasServiceRoleBoundary = {
+      'Fn::Not': [{ 'Fn::Equals': [ref('ServiceRoleBoundaryArn'), ''] }]
+    };
+  }
   const r = doc.Resources;
   r.RelayDeadLetters = {
     Type: 'AWS::SQS::Queue',
@@ -1318,6 +1515,7 @@ function sourceTemplate(environment) {
   addWorkerQueueAlarms(r);
   addNftRefreshAlarms(r);
   addApiEndpointMonitoring(r, environment);
+  if (latencySync) addApiLatencySync(r);
   serializeLogSubscriptions(r);
   doc.Outputs = {
     LogRelayRoleArn: { Value: attr('LogRole') },
