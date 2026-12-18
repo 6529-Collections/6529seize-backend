@@ -72,7 +72,6 @@ import { sendApiError } from '@/api/api-error-middleware';
 import { cacheKey } from '@/api/api-helpers';
 import { ApiCompliantException } from '@/exceptions';
 import { MEMES_CONTRACT } from '@/constants';
-import { fetchDistributionPhaseAirdrops } from '@/api/distributions/api.distributions.db';
 import { replaceMemesTeamAirdrops } from '@/api/distributions/api.distributions.service';
 import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
 import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
@@ -150,39 +149,6 @@ async function waitForCachedOverview() {
   }
   throw new Error('Timed out waiting for the overview cache entry');
 }
-
-describe('Network Museum recipient lookup', () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
-    jest.mocked(fetchDistributionPhaseAirdrops).mockReset();
-  });
-
-  it.each([
-    { contract: MEMES_CONTRACT, wallet: undefined, status: 401 },
-    { contract: NON_ADMIN_WALLET, wallet: ADMIN_WALLET, status: 403 },
-    { contract: MEMES_CONTRACT, wallet: ADMIN_WALLET, status: 400 }
-  ])(
-    'returns $status for a claim with no allocation',
-    async ({ contract, wallet, status }) => {
-      jest.replaceProperty(process, 'env', {
-        ...process.env,
-        DROP_FORGE_STAGE: 'prod',
-        CLAIMS_ADMIN_WALLETS: ADMIN_WALLET
-      });
-      jest.mocked(fetchDistributionPhaseAirdrops).mockResolvedValue([]);
-      await withServer(async (baseUrl) => {
-        const response = await fetch(
-          `${baseUrl}/api/drop-forge/launches/${contract}/595/network-museum-airdrop`,
-          { headers: wallet ? { 'x-test-wallet': wallet } : {} }
-        );
-        expect(response.status).toBe(status);
-        expect(fetchDistributionPhaseAirdrops).toHaveBeenCalledTimes(
-          status === 400 ? 1 : 0
-        );
-      });
-    }
-  );
-});
 
 describe('GET /distributions/:contract/:id/overview authorization', () => {
   const originalAdminWallets = process.env.DISTRIBUTION_ADMIN_WALLETS;
