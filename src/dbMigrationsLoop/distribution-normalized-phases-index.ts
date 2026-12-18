@@ -55,11 +55,7 @@ async function assertPhasesFitTheIndex(runner: QueryRunner): Promise<void> {
     );
 }
 
-/**
- * For the log only: the table's secondary index bytes, read past the cached
- * statistics. Its growth across the build is the new index's size.
- */
-async function secondaryIndexBytes(runner: QueryRunner): Promise<number> {
+async function readSecondaryIndexBytes(runner: QueryRunner): Promise<number> {
   const [setting]: { expiry: number | string }[] = await runner.query(
     'SELECT @@SESSION.information_schema_stats_expiry AS expiry'
   );
@@ -73,11 +69,29 @@ async function secondaryIndexBytes(runner: QueryRunner): Promise<number> {
        WHERE table_schema = DATABASE() AND table_name = ?`,
       [TABLE]
     );
-    return Number(row.bytes);
+    const bytes = Number(row?.bytes);
+    if (!Number.isFinite(bytes)) throw new Error('No index length');
+    return bytes;
   } finally {
     await runner.query('SET SESSION information_schema_stats_expiry = ?', [
       expiry
     ]);
+  }
+}
+
+/**
+ * For the log only: the table's secondary index bytes, read past the cached
+ * statistics, or null when they cannot be read. Their growth across the
+ * build is the new index's size. A failed read never fails the step.
+ */
+async function secondaryIndexBytes(
+  runner: QueryRunner
+): Promise<number | null> {
+  try {
+    return await readSecondaryIndexBytes(runner);
+  } catch (e) {
+    logger.warn(`[INDEX SIZE] unavailable: ${(e as Error).message}`);
+    return null;
   }
 }
 
@@ -155,8 +169,12 @@ export async function applyDistributionNormalizedPhasesIndex(
     }
     const endedAt = Time.currentMillis();
     const bytesAfter = await secondaryIndexBytes(runner);
+    const growth =
+      bytesBefore === null || bytesAfter === null
+        ? 'unknown'
+        : bytesAfter - bytesBefore;
     logger.info(
-      `[ALTER END] at=${new Date(endedAt).toISOString()} took_ms=${endedAt - startedAt} secondary_index_bytes=${bytesBefore}->${bytesAfter} growth=${bytesAfter - bytesBefore}`
+      `[ALTER END] at=${new Date(endedAt).toISOString()} took_ms=${endedAt - startedAt} secondary_index_bytes=${bytesBefore ?? 'unknown'}->${bytesAfter ?? 'unknown'} growth=${growth}`
     );
     if ((await pendingChange(runner)) !== null)
       throw new Error(`${LABEL} index is not visible`);
