@@ -61,7 +61,7 @@ describe('wave fan-out queue', () => {
     process.env.WS_INLINE_FANOUT_MAX = '-5';
     expect(inlineFanoutLimit()).toBe(64);
     process.env.WS_FANOUT_CHUNK_SIZE = '99999';
-    expect(fanoutChunkSize()).toBe(1000);
+    expect(fanoutChunkSize()).toBe(500);
   });
 
   it.each([

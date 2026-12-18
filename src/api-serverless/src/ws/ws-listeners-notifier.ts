@@ -21,6 +21,12 @@ import {
   waveFanoutQueue,
   wholeAudienceInlineMax
 } from '@/ws-delivery/wave-fanout-queue';
+import {
+  FanoutFrameKey,
+  waveFanoutLedger,
+  WaveFanoutLedger
+} from '@/ws-delivery/wave-fanout-ledger';
+import { randomUUID } from 'node:crypto';
 import { RequestContext } from '@/request.context';
 import {
   attachmentStatusUpdateMessage,
@@ -144,6 +150,15 @@ interface DropFrames {
 interface AsyncFanoutSplit {
   readonly inline: WaveRecipient[];
   readonly deferred: WaveRecipient[];
+}
+
+function fanoutFrameKey(frames: DropFrames): FanoutFrameKey {
+  return {
+    dropId: frames.audienceDrop.id,
+    updateType: frames.updateType,
+    reason: frames.reason,
+    newDrop: frames.newDrop
+  };
 }
 
 function queuedToRecipient(recipient: QueuedRecipient): WaveRecipient {
@@ -728,7 +743,8 @@ export class WsListenersNotifier {
       IdentityChainIds,
       'findByProfileIds'
     > = identityChainIds,
-    private readonly fanoutQueue: WaveFanoutQueue = waveFanoutQueue
+    private readonly fanoutQueue: WaveFanoutQueue = waveFanoutQueue,
+    private readonly fanoutLedger: WaveFanoutLedger = waveFanoutLedger
   ) {}
 
   async notifyAboutCompetitionUpdate(
@@ -1065,9 +1081,9 @@ export class WsListenersNotifier {
   /**
    * Two-phase fan-out, behind `WS_ASYNC_FANOUT`: the request sends only to
    * the sockets that have the wave open, and the wave fan-out worker sends to
-   * everyone else. Returns null when the whole audience is sent here: the
-   * setting is off, the audience is small, nobody is left for the worker, or
-   * the viewers could not be read.
+   * everyone else. Returns null when the whole audience is sent here as
+   * before: the setting is off, the caller is inside a transaction, the
+   * audience is small, or the viewers could not be read.
    */
   private async splitForAsyncFanout(
     recipients: readonly WaveRecipient[],
@@ -1075,6 +1091,10 @@ export class WsListenersNotifier {
     ctx: RequestContext
   ): Promise<AsyncFanoutSplit | null> {
     if (!isAsyncFanoutEnabled()) return null;
+    // A caller inside a transaction has not committed yet: the worker would
+    // read the state from before the change, or send a frame for a change
+    // that is then rolled back.
+    if (ctx.connection) return null;
     if (recipients.length <= wholeAudienceInlineMax()) return null;
     const viewingProfileIds = await this.findViewingProfileIds(waveId, ctx);
     if (!viewingProfileIds) return null;
@@ -1091,9 +1111,10 @@ export class WsListenersNotifier {
       (isViewer ? viewers : others).push(recipient);
     }
     const limit = inlineFanoutLimit();
-    const deferred = [...viewers.slice(limit), ...others];
-    if (!deferred.length) return null;
-    return { inline: viewers.slice(0, limit), deferred };
+    return {
+      inline: viewers.slice(0, limit),
+      deferred: [...viewers.slice(limit), ...others]
+    };
   }
 
   /** Null when the read fails: the caller then sends to everyone itself. */
@@ -1122,11 +1143,16 @@ export class WsListenersNotifier {
     measurement: FanoutMeasurement,
     ctx: RequestContext
   ): Promise<void> {
+    const fanoutId = randomUUID();
+    // Recorded before the hand-off, and also when nobody is deferred, so a
+    // queued chunk of an older frame is never sent after this one.
+    await this.fanoutLedger.markLatest(fanoutFrameKey(frames), fanoutId);
     const { jobs, unqueueable } = buildDropFramesJobs(
       {
         update_type: frames.updateType,
         ...(frames.reason === undefined ? {} : { reason: frames.reason }),
         new_drop: frames.newDrop,
+        fanout_id: fanoutId,
         server_received_at: serverReceivedAt,
         enqueued_at: Date.now(),
         drop: frames.audienceDrop,
@@ -1141,8 +1167,7 @@ export class WsListenersNotifier {
       fanoutChunkSize()
     );
     // The viewers' sends and the hand-off run together; both are awaited.
-    const enqueueStartedAt = Date.now();
-    const [, rejected] = await Promise.all([
+    const [, handOff] = await Promise.all([
       this.deliverDropFrames(
         frames,
         split.inline,
@@ -1150,23 +1175,16 @@ export class WsListenersNotifier {
         measurement,
         ctx
       ),
-      this.fanoutQueue.enqueue(jobs).then((notAccepted) => {
-        const rejectedRecipients = notAccepted.reduce(
-          (total, job) => total + job.recipients.length,
-          0
-        );
-        measurement.handedOff(
-          split.deferred.length - unqueueable.length - rejectedRecipients,
-          Date.now() - enqueueStartedAt
-        );
-        return notAccepted;
-      })
+      this.handOff(fanoutId, jobs)
     ]);
-    // Whatever the queue did not accept is sent here, never dropped.
-    const fallback = [
-      ...unqueueable,
-      ...rejected.flatMap((job) => job.recipients)
-    ];
+    // Whatever the queue did not take is sent here, never dropped.
+    const fallback = [...unqueueable, ...handOff.notTaken];
+    if (jobs.length) {
+      measurement.handedOff(
+        split.deferred.length - fallback.length,
+        handOff.milliseconds
+      );
+    }
     if (!fallback.length) return;
     measurement.fellBack(fallback.length);
     await this.deliverDropFrames(
@@ -1179,11 +1197,37 @@ export class WsListenersNotifier {
   }
 
   /**
+   * Hands the jobs to the queue and returns the recipients it did not take.
+   * A job reported as rejected may have reached the queue after all (a send
+   * that timed out), so each rejected chunk is claimed first: whichever
+   * side claims a chunk sends it, and the other leaves it alone.
+   */
+  private async handOff(
+    fanoutId: string,
+    jobs: readonly DropFramesJob[]
+  ): Promise<{ notTaken: QueuedRecipient[]; milliseconds: number }> {
+    if (!jobs.length) return { notTaken: [], milliseconds: 0 };
+    const startedAt = Date.now();
+    const rejected = await this.fanoutQueue.enqueue(jobs);
+    const milliseconds = Date.now() - startedAt;
+    const claimed = await Promise.all(
+      rejected.map(async (job) =>
+        (await this.fanoutLedger.claim(fanoutId, job.chunk))
+          ? job.recipients
+          : []
+      )
+    );
+    return { notTaken: claimed.flat(), milliseconds };
+  }
+
+  /**
    * Worker side of the two-phase fan-out: sends one queued chunk. Payload
    * inputs that depend on the recipient are read here, once per chunk. A
-   * failure before any send is rethrown so SQS retries the chunk; once sends
-   * have started, failures are logged instead, because a retry would repeat
-   * frames to recipients that already have them.
+   * failure before the chunk is claimed is rethrown so SQS retries it. Once
+   * it is claimed, failures are logged and a redelivery is skipped, because
+   * sending it again would repeat frames to recipients that already have
+   * them. A chunk is also skipped when a newer frame of the same kind went
+   * out for the drop, or the drop was deleted.
    */
   async deliverQueuedDropFrames(job: DropFramesJob): Promise<void> {
     const startedAt = Date.now();
@@ -1202,31 +1246,58 @@ export class WsListenersNotifier {
       newDrop: job.new_drop === true,
       reason: job.reason
     };
+    let skipped: string | null = null;
     try {
-      const sends = await this.prepareDropFrames(
-        frames,
-        job.recipients.map(queuedToRecipient),
-        measurement,
-        {}
-      );
-      try {
-        await this.sendToAll(sends, job.server_received_at, measurement);
-      } catch (error) {
-        logDropNotificationFailure(
-          this.logger,
-          `${job.update_type} queued chunk ${job.chunk}`,
-          job.drop,
-          error
-        );
-      }
+      skipped = await this.sendQueuedChunk(job, frames, measurement);
     } finally {
       measurement.emit({
         drop_id: job.drop.id,
         wave_id: job.drop.wave?.id ?? null,
         chunk: job.chunk,
-        queue_wait_ms: startedAt - job.enqueued_at
+        queue_wait_ms: startedAt - job.enqueued_at,
+        ...(skipped === null ? {} : { skipped })
       });
     }
+  }
+
+  /** Returns why the chunk was not sent, or null when it was. */
+  private async sendQueuedChunk(
+    job: DropFramesJob,
+    frames: DropFrames,
+    measurement: FanoutMeasurement
+  ): Promise<string | null> {
+    // Jobs queued before the ledger existed carry no id and are just sent.
+    const fanoutId = job.fanout_id;
+    if (fanoutId !== undefined) {
+      const stale = await this.fanoutLedger.staleReason(
+        fanoutFrameKey(frames),
+        fanoutId
+      );
+      if (stale) return stale;
+    }
+    const sends = await this.prepareDropFrames(
+      frames,
+      job.recipients.map(queuedToRecipient),
+      measurement,
+      {}
+    );
+    if (
+      fanoutId !== undefined &&
+      !(await this.fanoutLedger.claim(fanoutId, job.chunk))
+    ) {
+      return 'duplicate';
+    }
+    try {
+      await this.sendToAll(sends, job.server_received_at, measurement);
+    } catch (error) {
+      logDropNotificationFailure(
+        this.logger,
+        `${job.update_type} queued chunk ${job.chunk}`,
+        job.drop,
+        error
+      );
+    }
+    return null;
   }
 
   /** Reads per-recipient payload inputs once, then sends. */
@@ -1619,6 +1690,13 @@ export class WsListenersNotifier {
       serverReceivedAt
     );
     try {
+      // Recorded once the delete is committed, so a frame of the drop that
+      // is still queued is not sent after this one.
+      if (isAsyncFanoutEnabled() && !ctx.connection) {
+        await this.fanoutLedger.markDeleted(
+          dropInfos.map((dropInfo) => dropInfo.drop_id)
+        );
+      }
       const onlineClients =
         await this.wsConnectionRepository.getCurrentlyOnlineCommunityMemberConnectionIds(
           {

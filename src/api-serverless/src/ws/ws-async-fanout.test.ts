@@ -46,6 +46,7 @@ function queuedJob(overrides: Partial<DropFramesJob> = {}): DropFramesJob {
     update_type: WsMessageType.DROP_UPDATE,
     server_received_at: null,
     enqueued_at: Date.now(),
+    fanout_id: 'fanout-1',
     chunk: 0,
     drop: createDrop(),
     hidden_drop_ids: [],
@@ -83,13 +84,20 @@ function harness({
   const viewerContexts = jest.fn().mockResolvedValue({});
   const findBlockedProfilePairs = jest.fn().mockResolvedValue([]);
   const queue = { enqueue: jest.fn(enqueue) };
+  const ledger = {
+    markLatest: jest.fn().mockResolvedValue(undefined),
+    markDeleted: jest.fn().mockResolvedValue(undefined),
+    staleReason: jest.fn().mockResolvedValue(null),
+    claim: jest.fn().mockResolvedValue(true)
+  };
   const notifier = new WsListenersNotifier(
     appWebSockets as never,
     connections as never,
     { getViewerContextsForDrop: viewerContexts, findBlockedProfilePairs },
     getByDropIds ? { getByDropIds } : undefined,
     undefined,
-    queue
+    queue as never,
+    ledger
   );
   const sentTo = () =>
     appWebSockets.send.mock.calls.map(([call]) => call.connectionId as string);
@@ -102,6 +110,7 @@ function harness({
     appWebSockets,
     connections,
     queue,
+    ledger,
     viewerContexts,
     findBlockedProfilePairs,
     sentTo,
@@ -236,6 +245,61 @@ describe('two-phase websocket fan-out', () => {
 
       expect(h.sentTo()).toEqual(['c-0', 'c-1', 'c-2']);
       expect(h.queue.enqueue).not.toHaveBeenCalled();
+      // Still recorded as the newest frame: an older one may be queued.
+      expect(h.ledger.markLatest).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends to everyone itself when the caller is inside a transaction', async () => {
+      const h = harness({ online: recipients(6, [0]) });
+
+      await h.notifier.notifyAboutDropUpdate(createDrop(), {
+        connection: {} as never
+      });
+
+      expect(h.appWebSockets.send).toHaveBeenCalledTimes(6);
+      expect(h.connections.findProfileIdsViewingWave).not.toHaveBeenCalled();
+      expect(h.queue.enqueue).not.toHaveBeenCalled();
+      expect(h.ledger.markLatest).not.toHaveBeenCalled();
+    });
+
+    it('records the frame as the newest of its kind before queueing it', async () => {
+      const h = harness({ online: recipients(8, [0]) });
+
+      await h.notifier.notifyAboutDropUpdate(
+        createDrop(),
+        {},
+        { reason: 'POLL_RESPONSE' }
+      );
+
+      const [[frame, fanoutId]] = h.ledger.markLatest.mock.calls;
+      expect(frame).toEqual({
+        dropId: 'drop-1',
+        updateType: WsMessageType.DROP_UPDATE,
+        reason: 'POLL_RESPONSE',
+        newDrop: false
+      });
+      expect(fanoutId).toEqual(expect.any(String));
+      expect(h.queuedJobs().map((job) => job.fanout_id)).toEqual([
+        fanoutId,
+        fanoutId,
+        fanoutId
+      ]);
+      expect(h.ledger.markLatest.mock.invocationCallOrder[0]).toBeLessThan(
+        h.queue.enqueue.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('gives each fan-out its own id', async () => {
+      const h = harness({ online: recipients(5, [0]) });
+
+      await h.notifier.notifyAboutDropUpdate(createDrop(), {});
+      await h.notifier.notifyAboutDropUpdate(createDrop(), {});
+
+      const [[first], [second]] = h.queue.enqueue.mock.calls as unknown as [
+        [DropFramesJob[]],
+        [DropFramesJob[]]
+      ];
+      expect(first[0].fanout_id).not.toBe(second[0].fanout_id);
     });
 
     it('sends to everyone itself when the viewers cannot be read', async () => {
@@ -277,6 +341,33 @@ describe('two-phase websocket fan-out', () => {
 
       // The viewer, then the rejected second chunk.
       expect(h.sentTo()).toEqual(['c-0', 'c-4', 'c-5', 'c-6']);
+      expect(h.ledger.claim).toHaveBeenCalledTimes(1);
+      expect(h.ledger.claim).toHaveBeenCalledWith(
+        h.queuedJobs()[1].fanout_id,
+        1
+      );
+    });
+
+    it('leaves a rejected chunk to the worker when the worker claimed it first', async () => {
+      process.env.AWS_LAMBDA_FUNCTION_NAME = 'api';
+      const stdout = jest
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
+      const h = harness({
+        online: recipients(8, [0]),
+        // The send timed out, but the queue had taken the message.
+        enqueue: async (jobs) => [jobs[1]]
+      });
+      h.ledger.claim.mockResolvedValue(false);
+
+      await h.notifier.notifyAboutDropUpdate(createDrop(), {});
+
+      expect(h.sentTo()).toEqual(['c-0']);
+      const record = stdout.mock.calls
+        .map(([line]) => JSON.parse(String(line)))
+        .find((line) => line.event === 'WAVE_FANOUT');
+      expect(record.fanout_handed_off).toBe(7);
+      expect(record.fanout_fell_back).toBe(0);
     });
 
     it('does not finish until the queue has answered', async () => {
@@ -346,6 +437,38 @@ describe('two-phase websocket fan-out', () => {
         expect(record.fanout_fell_back).toBe(10 - 2 - queued.length);
       }
     );
+  });
+
+  describe('when a drop is deleted', () => {
+    const deleted = [
+      { drop_id: 'drop-1', wave_id: 'wave-1', drop_serial: 42 },
+      { drop_id: 'drop-2', wave_id: 'wave-1', drop_serial: 43 }
+    ];
+
+    it('records the deleted drops before sending the delete frames', async () => {
+      const h = harness({ online: recipients(2) });
+
+      await h.notifier.notifyAboutDropDeletes(deleted, null, {});
+
+      expect(h.ledger.markDeleted).toHaveBeenCalledWith(['drop-1', 'drop-2']);
+      expect(h.ledger.markDeleted.mock.invocationCallOrder[0]).toBeLessThan(
+        h.appWebSockets.send.mock.invocationCallOrder[0]
+      );
+      expect(h.appWebSockets.send).toHaveBeenCalledTimes(4);
+    });
+
+    it.each([
+      ['the flag is off', 'false', {}],
+      ['the delete is not committed yet', 'true', { connection: {} as never }]
+    ])('records nothing while %s', async (_label, flag, ctx) => {
+      process.env.WS_ASYNC_FANOUT = flag;
+      const h = harness({ online: recipients(2) });
+
+      await h.notifier.notifyAboutDropDeletes(deleted, null, ctx);
+
+      expect(h.ledger.markDeleted).not.toHaveBeenCalled();
+      expect(h.appWebSockets.send).toHaveBeenCalledTimes(4);
+    });
   });
 
   describe('in the worker', () => {
@@ -456,6 +579,85 @@ describe('two-phase websocket fan-out', () => {
       ).rejects.toThrow('db down');
 
       expect(worker.appWebSockets.send).not.toHaveBeenCalled();
+      // Not claimed, so the retry can still send it.
+      expect(worker.ledger.claim).not.toHaveBeenCalled();
+    });
+
+    it('claims the chunk before its first send', async () => {
+      const worker = harness({ online: [] });
+
+      await worker.notifier.deliverQueuedDropFrames(queuedJob({ chunk: 2 }));
+
+      expect(worker.ledger.claim).toHaveBeenCalledWith('fanout-1', 2);
+      expect(worker.ledger.claim.mock.invocationCallOrder[0]).toBeLessThan(
+        worker.appWebSockets.send.mock.invocationCallOrder[0]
+      );
+    });
+
+    it('skips a redelivered chunk that was already claimed', async () => {
+      process.env.AWS_LAMBDA_FUNCTION_NAME = 'waveFanoutWorker';
+      const stdout = jest
+        .spyOn(process.stdout, 'write')
+        .mockImplementation(() => true);
+      const worker = harness({ online: [] });
+      worker.ledger.claim.mockResolvedValue(false);
+
+      await expect(
+        worker.notifier.deliverQueuedDropFrames(queuedJob())
+      ).resolves.toBeUndefined();
+
+      expect(worker.appWebSockets.send).not.toHaveBeenCalled();
+      const record = stdout.mock.calls
+        .map(([line]) => JSON.parse(String(line)))
+        .find((line) => line.event === 'WAVE_FANOUT');
+      expect(record).toMatchObject({ skipped: 'duplicate', fanout_sent: 0 });
+    });
+
+    it.each(['superseded', 'deleted'] as const)(
+      'skips a %s chunk without reading its payload inputs',
+      async (reason) => {
+        process.env.AWS_LAMBDA_FUNCTION_NAME = 'waveFanoutWorker';
+        const stdout = jest
+          .spyOn(process.stdout, 'write')
+          .mockImplementation(() => true);
+        const worker = harness({ online: [] });
+        worker.ledger.staleReason.mockResolvedValue(reason);
+
+        await worker.notifier.deliverQueuedDropFrames(
+          queuedJob({ reason: 'POLL_RESPONSE' })
+        );
+
+        expect(worker.ledger.staleReason).toHaveBeenCalledWith(
+          {
+            dropId: 'drop-1',
+            updateType: WsMessageType.DROP_UPDATE,
+            reason: 'POLL_RESPONSE',
+            newDrop: false
+          },
+          'fanout-1'
+        );
+        expect(worker.viewerContexts).not.toHaveBeenCalled();
+        expect(worker.ledger.claim).not.toHaveBeenCalled();
+        expect(worker.appWebSockets.send).not.toHaveBeenCalled();
+        const record = stdout.mock.calls
+          .map(([line]) => JSON.parse(String(line)))
+          .find((line) => line.event === 'WAVE_FANOUT');
+        expect(record).toMatchObject({ skipped: reason, fanout_sent: 0 });
+      }
+    );
+
+    it('sends a job queued without a fan-out id as before', async () => {
+      const worker = harness({ online: [] });
+      worker.ledger.staleReason.mockResolvedValue('superseded');
+      worker.ledger.claim.mockResolvedValue(false);
+
+      await worker.notifier.deliverQueuedDropFrames(
+        queuedJob({ fanout_id: undefined })
+      );
+
+      expect(worker.ledger.staleReason).not.toHaveBeenCalled();
+      expect(worker.ledger.claim).not.toHaveBeenCalled();
+      expect(worker.appWebSockets.send).toHaveBeenCalledTimes(1);
     });
 
     it('does not fail the chunk once sends have started', async () => {

@@ -114,6 +114,23 @@ describe('wave fan-out jobs', () => {
     );
   });
 
+  it('accepts a string or absent fan-out id and rejects anything else', () => {
+    const [job] = buildDropFramesJobs(
+      { ...base(), fanout_id: 'fanout-1' },
+      recipients(1),
+      10
+    ).jobs;
+    expect(asDropFramesJob({ ...job }).fanout_id).toBe('fanout-1');
+    const { fanout_id, ...withoutId } = job;
+    expect(asDropFramesJob(withoutId).fanout_id).toBeUndefined();
+    expect(() => asDropFramesJob({ ...job, fanout_id: 7 })).toThrow(
+      'Malformed'
+    );
+    expect(() => asDropFramesJob({ ...job, fanout_id: null })).toThrow(
+      'Malformed'
+    );
+  });
+
   it('reads job envelopes and validates a drop_frames job strictly', () => {
     const [job] = buildDropFramesJobs(base(), recipients(2), 10).jobs;
     const envelope = parseWaveJobEnvelope(JSON.stringify(job));

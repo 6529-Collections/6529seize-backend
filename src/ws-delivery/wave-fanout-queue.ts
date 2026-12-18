@@ -40,9 +40,13 @@ export function wholeAudienceInlineMax(): number {
   return Number.isSafeInteger(value) && value >= 0 ? Math.min(value, 1000) : 16;
 }
 
-/** Recipients per queued job; each job is sent by one worker invocation. */
+/**
+ * Recipients per queued job; each job is sent by one worker invocation. One
+ * container sends about 300 frames a second, so the cap of 500 keeps a
+ * chunk's sends far inside the worker's 15 second timeout.
+ */
 export function fanoutChunkSize(): number {
-  return positiveInt('WS_FANOUT_CHUNK_SIZE', 150, 1000);
+  return positiveInt('WS_FANOUT_CHUNK_SIZE', 150, 500);
 }
 
 /**
@@ -53,13 +57,11 @@ export function fanoutChunkSize(): number {
 export interface WaveFanoutQueue {
   /**
    * Returns the jobs that were NOT accepted, so the caller does their work
-   * itself. Delivery is at least once: a send that timed out after SQS took
-   * the message is reported as not accepted, and a standard queue may deliver
-   * a message twice. A recipient can then get a frame twice. Frames are
-   * snapshots keyed by drop id, so a repeat replaces equal content; a client's
-   * live unread count may run one high until its next list refresh.
+   * itself. A send that timed out after SQS took the message is reported as
+   * not accepted, and a standard queue may deliver a message twice: the
+   * fan-out ledger is what keeps such a job from being sent twice.
    */
-  enqueue(jobs: readonly WaveFanoutJob[]): Promise<WaveFanoutJob[]>;
+  enqueue<T extends WaveFanoutJob>(jobs: readonly T[]): Promise<T[]>;
 }
 
 export class SqsWaveFanoutQueue implements WaveFanoutQueue {
@@ -96,7 +98,7 @@ export class SqsWaveFanoutQueue implements WaveFanoutQueue {
     return this.queueUrl;
   }
 
-  async enqueue(jobs: readonly WaveFanoutJob[]): Promise<WaveFanoutJob[]> {
+  async enqueue<T extends WaveFanoutJob>(jobs: readonly T[]): Promise<T[]> {
     if (!jobs.length) return [];
     let queueUrl: string;
     try {

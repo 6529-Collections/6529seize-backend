@@ -29,6 +29,11 @@ export interface DropFramesJob {
   readonly reason?: string;
   /** True for the frame of a drop that was just created. */
   readonly new_drop?: boolean;
+  /**
+   * Identifies the request's fan-out. With `chunk` it names this job in the
+   * fan-out ledger; absent on jobs queued before the ledger existed.
+   */
+  readonly fanout_id?: string;
   readonly server_received_at: number | null;
   readonly enqueued_at: number;
   /** 0-based position of this chunk, so open-wave viewers go out first. */
@@ -130,7 +135,8 @@ export function asDropFramesJob(job: Record<string, unknown>): DropFramesJob {
     !Array.isArray(frames.recipients) ||
     !Array.isArray(frames.hidden_drop_ids) ||
     !Array.isArray(frames.author_ids_by_drop_id) ||
-    !(frames.new_drop === undefined || typeof frames.new_drop === 'boolean')
+    !(frames.new_drop === undefined || typeof frames.new_drop === 'boolean') ||
+    !(frames.fanout_id === undefined || typeof frames.fanout_id === 'string')
   )
     throw new Error('Malformed drop_frames job');
   return { ...frames, kind: 'drop_frames' } as DropFramesJob;
