@@ -348,7 +348,7 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     {
       type: 'string',
       description:
-        'Full portable CMS package, as the JSON text it is stored as. Parse it to get the package object. package_hash, payload_hash, schema, storage, and signature must match the sibling request fields.'
+        'Full portable CMS package, as the JSON text it is stored as. The publish request sends it as an object (ApiCmsPublishPackageRequest.package_json).'
     }
   ],
   [
@@ -356,7 +356,7 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     {
       type: 'string',
       description:
-        'The storage locations sent at publish time, as the JSON text they are stored as (an array of locations).'
+        'The storage locations, as the JSON text they are stored as. The publish request sends them as an array (ApiCmsPublishPackageRequest.storage).'
     }
   ],
   [
@@ -364,7 +364,7 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     {
       type: 'string',
       description:
-        'The signature envelope sent at publish time, as the JSON text it is stored as.'
+        'The signature envelope, as the JSON text it is stored as. The publish request sends it as an object (ApiCmsPublishPackageRequest.signature).'
     }
   ]
 ]);
