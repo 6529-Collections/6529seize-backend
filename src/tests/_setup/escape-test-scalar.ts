@@ -1,5 +1,8 @@
 import * as mysql from 'mysql2';
-import { isBindableSqlValue, isScalarSqlValue } from '@/db/sql-named-parameters';
+import {
+  isBindableSqlValue,
+  isScalarSqlValue
+} from '@/db/sql-named-parameters';
 
 export function escapeTestScalar(value: unknown): string {
   if (!isScalarSqlValue(value)) {
