@@ -425,13 +425,21 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     }
   }
 
-  function recordRejection(state: OperationState, error: unknown): void {
+  function recordRejection(
+    state: OperationState,
+    req: Request,
+    error: unknown
+  ): void {
     try {
       if (error instanceof RequestValidationException) {
+        // Without a body, a key Joi refused can only be in the query.
+        const bodyless =
+          !hasRequestBody(req) &&
+          (req.body === undefined || isEmptyObject(req.body));
         state.joiRejection = {
           type: error.joiType,
           path: error.joiPath,
-          ...(state.contract.body ? {} : { bodyless: true })
+          ...(bodyless ? { bodyless: true } : {})
         };
       }
     } catch (error_) {
@@ -501,7 +509,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     try {
       result = await handler();
     } catch (error) {
-      recordRejection(state, error);
+      recordRejection(state, req as Request, error);
       throw error;
     }
     setSuccessStatus(res, successStatus);
@@ -586,7 +594,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     try {
       await handler();
     } catch (error) {
-      recordRejection(state, error);
+      recordRejection(state, req as Request, error);
       throw error;
     }
   }

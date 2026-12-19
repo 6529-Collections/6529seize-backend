@@ -124,10 +124,10 @@ built only from the spec.
 
 Joi rules that OpenAPI cannot express can be marked log-only per operation,
 type and path in `REVIEWED_JOI_RULES`
-(`src/api-serverless/src/openapi-validation/openapi-joi-rules.ts`). On an
-operation without a request body, Joi's `object.unknown` (a query key the
-schema does not list) is always log-only: OpenAPI 3.0 cannot forbid extra
-query parameters.
+(`src/api-serverless/src/openapi-validation/openapi-joi-rules.ts`). On a
+request that carried no body, Joi's `object.unknown` (a query key the schema
+does not list) is always log-only: OpenAPI 3.0 cannot forbid extra query
+parameters.
 
 Query values the spec forbids but the handler bounds or replaces itself (a
 page size clamped to its maximum, an unlisted sort that falls back to the
