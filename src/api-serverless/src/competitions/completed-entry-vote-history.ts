@@ -76,6 +76,7 @@ async function aboveIndex(
   });
   if (!page.head || !sameHead(scope.read, page.read))
     throw new Error('Incomplete or moved Wave branch');
+  scope.remainingMs();
   const blocks = [...page.blocks, ...page.head];
   validate(blocks, scope);
   const keys = Array.from(eventLookups(blocks).votes.values()).filter(
@@ -83,6 +84,7 @@ async function aboveIndex(
   );
   if (keys.length > MAX_EVENTS) throw new Error('Vote display budget');
   if (!keys.length) return [];
+  scope.remainingMs();
   const [objects, votes] = await Promise.all([
     index.eventObjects({ entries: [scope.entry], decisions: [scope.decision] }),
     index.eventVotes(keys)
@@ -135,6 +137,7 @@ function change(event: LoggedVote) {
 async function logRows(events: LoggedVote[], snapshot: VoteSnapshot) {
   const changes = events.filter((e) => e.origin !== 'RELEASE').map(change);
   if (changes.length > MAX_EVENTS) throw new Error('Vote display budget');
+  snapshot.scope.remainingMs();
   const profiles = await mapVoters(changes.map((e) => e.voter));
   const after = new Map(snapshot.votes.map((v) => [v.voter_id, v.vote]));
   // Check continuity back from the same-root vote list, including withdrawals.
@@ -180,6 +183,7 @@ export async function completedLogs(
     return null;
   const cursor = parseEventCursor(applied.eventsCursor);
   if (cursor && cursor.network !== scope.read.network) return null;
+  scope.remainingMs();
   const [indexed, recent] = await Promise.all([
     mirror.decisionVoteEvents(
       scope.decision,
@@ -199,8 +203,14 @@ export async function completedLogs(
     params.limit,
     params.sort_direction,
     ctx,
-    { changes, from, network: scope.read.network }
+    {
+      changes,
+      from,
+      network: scope.read.network,
+      timeoutMs: scope.remainingMs()
+    }
   );
+  scope.remainingMs();
   const end = await index.loadState();
   return usable(end, scope) &&
     end.eventsNext === from &&

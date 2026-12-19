@@ -444,6 +444,92 @@ it('retains access denial ahead of all reads and never manufactures an event for
   expect(durable).not.toHaveBeenCalled();
   expect(gateway.read).not.toHaveBeenCalled();
 });
+it('skips an unready gateway and accepts the next complete head without caching a failure', async () => {
+  jest.mocked(gateway.getHead).mockResolvedValueOnce({ ready: false } as never);
+  expect(await read()).toBeNull();
+  expect(identityChainMirrorDb.getState).not.toHaveBeenCalled();
+  expect(gateway.read).not.toHaveBeenCalled();
+  update([3]);
+  const next = { ...stamp, height: 102, headHeight: 102, root: id(55) };
+  jest
+    .mocked(gateway.getHead)
+    .mockResolvedValue({ ...next, ready: true } as never);
+  const original = jest.mocked(gateway.read).getMockImplementation()!;
+  jest
+    .mocked(gateway.read)
+    .mockImplementation(async (path, params, options) => {
+      const result = await original(path, params, options);
+      return { ...result, read: next } as never;
+    });
+  expect((await read())?.scope.read).toEqual(next);
+});
+
+it('rejects a different same-height wave or decision before reading any votes', async () => {
+  const original = jest.mocked(gateway.read).getMockImplementation()!;
+  for (const mismatchPath of [
+    '/v1/waves/' + wave,
+    '/v1/decisions/' + decision
+  ]) {
+    jest
+      .mocked(gateway.read)
+      .mockImplementation(async (path, params, options) => {
+        const result = await original(path, params, options);
+        return (
+          path === mismatchPath
+            ? { ...result, read: { ...stamp, root: id(55) } }
+            : result
+        ) as never;
+      });
+    expect(await read()).toBeNull();
+  }
+  expect(
+    jest
+      .mocked(gateway.read)
+      .mock.calls.some(([path]) => path.endsWith('/votes'))
+  ).toBe(false);
+});
+
+it('never issues follow-up reads after a timed-out visibility check settles', async () => {
+  jest.useFakeTimers();
+  try {
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    jest.mocked(assertWaveVisible).mockImplementationOnce(async () => {
+      await wait;
+      return site as never;
+    });
+    const result = read();
+    await jest.advanceTimersByTimeAsync(1800);
+    expect(await result).toBeNull();
+    expect(assertWaveVisible).toHaveBeenCalledTimes(1);
+    finish();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(chainIdResolver.toChainIds).not.toHaveBeenCalled();
+    expect(gateway.read).not.toHaveBeenCalled();
+    expect(identityChainMirrorDb.getState).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+it('binds each completed page to its own network, height and root', async () => {
+  historyState();
+  const mark = jest.spyOn(loggerContext, 'setVoteStamp');
+  await voters(1);
+  expect(mark).toHaveBeenLastCalledWith(network + ':101:' + stamp.root);
+  branch = id(44);
+  jest.spyOn(gateway, 'getCompletedChanges').mockResolvedValue({
+    read: { ...stamp, root: branch },
+    blocks: [],
+    head: []
+  } as never);
+  await history();
+  expect(mark).toHaveBeenLastCalledWith(network + ':101:' + branch);
+  incomplete = true;
+  await history();
+  expect(mark).toHaveBeenCalledTimes(2);
+});
 function historyState() {
   const state = {
     network,
@@ -486,6 +572,36 @@ function history() {
     ctx
   );
 }
+it('passes the remaining milliseconds to SQL and discards a late query without more index work', async () => {
+  jest.useFakeTimers();
+  try {
+    historyState();
+    jest.spyOn(gateway, 'getCompletedChanges').mockImplementation(async () => {
+      jest.setSystemTime(Date.now() + 375);
+      return { read: stamp, blocks: [], head: [] } as never;
+    });
+    jest.mocked(db.logs).mockImplementationOnce(async () => {
+      jest.setSystemTime(Date.now() + 1425);
+      return [];
+    });
+    await history();
+    expect(db.logs).toHaveBeenNthCalledWith(
+      1,
+      entry,
+      0,
+      50,
+      'DESC',
+      ctx,
+      expect.objectContaining({ timeoutMs: 1425 })
+    );
+    expect(db.logs).toHaveBeenNthCalledWith(2, entry, 0, 50, 'DESC', ctx);
+    expect(index.loadState).toHaveBeenCalledTimes(1);
+    expect(identityChainMirrorDb.getState).toHaveBeenCalledTimes(1);
+    expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('finalized');
+  } finally {
+    jest.useRealTimers();
+  }
+});
 it('falls back to committed history on a same-height replacement or an index move during the read', async () => {
   const state = historyState();
   jest.spyOn(gateway, 'getCompletedChanges').mockResolvedValue({
@@ -567,6 +683,7 @@ it.each([
     expect(db.logs).toHaveBeenCalledWith(entry, 0, 50, 'DESC', ctx, {
       network,
       from: 101,
+      timeoutMs: expect.any(Number),
       changes: [
         {
           height: 101,

@@ -12,7 +12,10 @@ import { word } from '@/api/waves/wave-completed-display';
 
 // Only a verified acting account can receive a personal display projection.
 // Cached role claims alone cannot establish that the delegation still exists.
-export async function voteViewer(ctx: RequestContext) {
+export async function voteViewer(
+  ctx: RequestContext,
+  remainingMs: () => number
+) {
   const auth = ctx.authenticationContext;
   const action = ProfileProxyActionType.READ_WAVE;
   try {
@@ -25,6 +28,7 @@ export async function voteViewer(ctx: RequestContext) {
     const voter = auth.getActingAsId();
     const actor = auth.authenticatedProfileId;
     if (!voter) return null;
+    remainingMs();
     const current = identityReadsFromChain()
       ? (
           await chainIdentityReads.byWallet(
@@ -35,6 +39,7 @@ export async function voteViewer(ctx: RequestContext) {
           auth.authenticatedWallet,
           ctx.timer
         );
+    remainingMs();
     if (current !== actor) return null;
     if (
       actor !== voter &&
@@ -45,9 +50,11 @@ export async function voteViewer(ctx: RequestContext) {
       }))
     )
       return null;
+    remainingMs();
     const ids = await chainIdResolver.toChainIds('identity', [voter], ctx);
     const principal = ids.get(voter);
     if (!word(principal)) return null;
+    remainingMs();
     const verified = await wavesChainMirrorDb.profilesOfPrincipals([principal]);
     if (
       verified.get(principal) !== voter ||

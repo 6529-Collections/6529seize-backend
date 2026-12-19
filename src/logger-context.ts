@@ -19,6 +19,7 @@ export interface LoggerContextValue {
    * (ChainIdentityReads); the response then says so in a header.
    */
   identitySource?: 'mirror';
+  voteStamp?: string | null;
   waveDisplay?: 'completed' | 'finalized' | 'mixed';
 }
 
@@ -48,6 +49,15 @@ export const loggerContext = {
     if (store) {
       store.waveDisplay =
         store.waveDisplay && store.waveDisplay !== source ? 'mixed' : source;
+    }
+  },
+  setVoteStamp(value: string) {
+    const store = storage.getStore();
+    if (store) {
+      store.voteStamp =
+        store.voteStamp === undefined || store.voteStamp === value
+          ? value
+          : null;
     }
   },
   setIdentitySource(source: 'mirror') {

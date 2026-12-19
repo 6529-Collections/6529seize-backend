@@ -4,7 +4,8 @@ import { completedLogs } from './completed-entry-vote-history';
 import {
   completedVotes,
   DisplayVote,
-  VoteCompetition
+  VoteCompetition,
+  VoteSnapshot
 } from './completed-entry-votes';
 import { competitionDropVotesDb } from '@/competitions/competition-drop-votes.db';
 import {
@@ -90,7 +91,7 @@ export async function completedSummary(
           top.map((v) => v.voter_id),
           ctx
         ),
-        voteViewer(ctx)
+        voteViewer(ctx, snapshot.scope.remainingMs)
       ]);
       const ownVote = viewer
         ? snapshot.votes.find((v) => v.voter_id === viewer.voter)
@@ -123,13 +124,36 @@ async function visibleContext(drop: DropEntity, ctx: RequestContext) {
     throw new NotFoundException('Decision entry not found');
   return { entry, competition };
 }
+// Keep the provenance attached to its exact result until every cursor check
+// succeeds. A late projection can never mutate the response headers.
+async function votePage<T>(
+  competition: VoteCompetition,
+  entry: CompetitionEntry,
+  ctx: RequestContext,
+  project: (snapshot: VoteSnapshot) => Promise<T | null>
+) {
+  const live = await completedVotes(
+    competition,
+    entry,
+    ctx,
+    async (snapshot) => {
+      const page = await project(snapshot);
+      return page === null ? null : { page, read: snapshot.scope.read };
+    }
+  );
+  loggerContext.setWaveDisplay(live ? 'completed' : 'finalized');
+  if (!live) return null;
+  const { network, height, root } = live.read;
+  loggerContext.setVoteStamp(`${network}:${height}:${root}`);
+  return live.page;
+}
 export async function competitionDropVoters(
   drop: DropEntity,
   params: { page: number; page_size: number; sort_direction: string },
   ctx: RequestContext
 ): Promise<ApiDropVotersPage> {
   const { entry, competition } = await visibleContext(drop, ctx);
-  const live = await completedVotes<ApiDropVotersPage | null>(
+  const live = await votePage<ApiDropVotersPage>(
     competition,
     entry,
     ctx,
@@ -152,7 +176,6 @@ export async function competitionDropVoters(
       };
     }
   );
-  loggerContext.setWaveDisplay(live ? 'completed' : 'finalized');
   if (live) return live;
   const [rows, totals] = await Promise.all([
     competitionDropVotesDb.voters(
@@ -184,13 +207,14 @@ export async function competitionDropVoteLogs(
   ctx: RequestContext
 ): Promise<ApiDropVoteEditLog[]> {
   const { entry, competition } = await visibleContext(drop, ctx);
-  const live = await completedVotes<ApiDropVoteEditLog[] | null>(
+  const live = await votePage<ApiDropVoteEditLog[]>(
     competition,
     entry,
     ctx,
     async (snapshot) => {
       const changes = await completedLogs(entry, snapshot, params, ctx);
       if (!changes) return null;
+      snapshot.scope.remainingMs();
       const people = await identityFetcher.getApiIdentityOverviewsByIds(
         changes.map((row) => row.voter_profile_id),
         ctx
@@ -205,7 +229,6 @@ export async function competitionDropVoteLogs(
       }));
     }
   );
-  loggerContext.setWaveDisplay(live ? 'completed' : 'finalized');
   if (live) return live;
   const rows = await competitionDropVotesDb.logs(
     entry,
