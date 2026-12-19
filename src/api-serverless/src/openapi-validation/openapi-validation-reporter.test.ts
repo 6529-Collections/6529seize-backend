@@ -61,6 +61,19 @@ describe('classifyRequest', () => {
     [true, 400, joi('custom'), 'request_valid_rejected_permanent'],
     [true, 400, joi('any.custom'), 'request_valid_rejected_permanent'],
     [true, 400, undefined, 'request_valid_rejected_business'],
+    [true, 400, joi('object.unknown'), 'request_valid_rejected'],
+    [
+      true,
+      400,
+      { type: 'object.unknown', path: '<key>', bodyless: true },
+      'request_valid_rejected_permanent'
+    ],
+    [
+      true,
+      400,
+      { type: 'string.max', path: 'a', bodyless: true },
+      'request_valid_rejected'
+    ],
     [true, 200, undefined, undefined],
     [true, 401, undefined, undefined],
     [true, 404, joi('string.max'), undefined],
@@ -78,6 +91,24 @@ describe('classifyRequest', () => {
       ).toBe(outcome);
     }
   );
+});
+
+describe('classifyRequest with a reviewed leniency', () => {
+  it.each([
+    [200, 'request_invalid_accepted_reviewed'],
+    [304, 'request_invalid_accepted_reviewed'],
+    [400, 'request_invalid_rejected'],
+    [500, 'request_invalid_server_error']
+  ])('status %s is %s', (statusCode, outcome) => {
+    expect(
+      classifyRequest({
+        operationId: 'op',
+        requestValid: false,
+        reviewedLeniency: true,
+        statusCode
+      })
+    ).toBe(outcome);
+  });
 });
 
 describe('isDocumentedStatus', () => {

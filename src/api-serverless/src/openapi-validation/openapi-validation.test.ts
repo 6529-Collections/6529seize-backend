@@ -27,6 +27,7 @@ import type {
   OpenApiValidatorSet
 } from '@/api/openapi-validation/openapi-validation.types';
 import { openOpenApiValidators } from '@/api/openapi-validation/openapi-validator-files';
+import { reviewedLeniencyKeys } from '@/api/openapi-validation/openapi-reviewed-leniencies';
 import type { OpenApiValidationSettings } from '@/api/openapi-validation/openapi-validation-config';
 
 const SECRET = 'value-not-for-logs';
@@ -218,6 +219,7 @@ function createHarness(
     validated?: boolean;
     configure?: (app: Express) => void;
     contracts?: Record<string, OpenApiOperationContract>;
+    reviewedLeniencies?: ReadonlySet<string>;
   } = {}
 ): Harness {
   const { sink, recorded } = recordingSink();
@@ -236,7 +238,8 @@ function createHarness(
     reporter: new OpenApiValidationReporter(sink),
     settings: () => settings.current,
     random: options.random,
-    maxValidatedResponseLength: options.maxValidatedResponseLength
+    maxValidatedResponseLength: options.maxValidatedResponseLength,
+    reviewedLeniencies: options.reviewedLeniencies
   });
   const app = express();
   options.configure?.(app);
@@ -695,6 +698,60 @@ describe('OpenAPI validation runtime', () => {
       ]);
     });
 
+    describe('reviewed leniencies', () => {
+      const reviewedLeniencies = reviewedLeniencyKeys([
+        {
+          operationId: 'getThing',
+          location: 'query',
+          path: '/page',
+          keyword: 'minimum',
+          reason: 'the handler reads a page below 1 as page 1'
+        }
+      ]);
+
+      async function getWith(query: string): Promise<Recorded> {
+        const harness = createHarness({ reviewedLeniencies });
+        await withServer([harness.app], async ([url]) => {
+          expect((await call(`${url}/things/1?${query}`)).status).toBe(200);
+        });
+        await settle();
+        return harness.recorded;
+      }
+
+      it('counts a request whose only error is reviewed, without Sentry', async () => {
+        const recorded = await getWith('page=0');
+        expect(recorded.sentry).toEqual([]);
+        expect(recorded.emf.map((line) => JSON.parse(line))).toEqual([
+          expect.objectContaining({
+            Direction: 'request',
+            Outcome: 'request_invalid_accepted_reviewed',
+            OperationId: 'getThing',
+            Location: 'query',
+            Path: '/page',
+            Keyword: 'minimum'
+          })
+        ]);
+        expect(recorded.logs.map((log) => log.fields.outcome)).toEqual([
+          'request_invalid_accepted_reviewed'
+        ]);
+      });
+
+      it('reports the first error that is not reviewed', async () => {
+        const recorded = await getWith(`page=0&fresh=${SECRET}`);
+        expect(recorded.sentry.map((s) => s.fingerprint)).toEqual([
+          ['getThing', 'request', 'request_invalid_accepted', 'type', '/fresh']
+        ]);
+        expect(everythingReported(recorded)).not.toContain(SECRET);
+      });
+
+      it('keeps another keyword on the same parameter as drift', async () => {
+        const recorded = await getWith('page=abc');
+        expect(recorded.sentry.map((s) => s.fingerprint)).toEqual([
+          ['getThing', 'request', 'request_invalid_accepted', 'type', '/page']
+        ]);
+      });
+    });
+
     describe('valid requests rejected with 400', () => {
       const putBody = {
         method: 'PUT',
@@ -774,6 +831,49 @@ describe('OpenAPI validation runtime', () => {
               joiType: type
             })
           }
+        ]);
+        expect(everythingReported(recorded)).not.toContain(SECRET);
+      });
+
+      it('logs a refused unknown query key without Sentry when no body was sent', async () => {
+        const harness = createHarness();
+        harness.handler = (req) =>
+          getValidatedByJoiOrThrow(
+            req.query,
+            Joi.object({ page: Joi.number() })
+          ) as never;
+        await withServer([harness.app], async ([url]) => {
+          expect((await call(`${url}/things/1?${SECRET}=1`)).status).toBe(400);
+        });
+        await settle();
+        expect(harness.recorded.sentry).toEqual([]);
+        expect(harness.recorded.emf).toEqual([]);
+        expect(harness.recorded.logs.map((log) => log.fields)).toEqual([
+          expect.objectContaining({
+            outcome: 'request_valid_rejected_permanent',
+            joiType: 'object.unknown',
+            joiPath: '<key>'
+          })
+        ]);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+      });
+
+      it('still reports an unknown key as drift when a body was sent', async () => {
+        const recorded = await rejectWith(
+          () =>
+            getValidatedByJoiOrThrow(
+              { name: 'ok', [SECRET]: 1 },
+              Joi.object({ name: Joi.string() })
+            ) as never
+        );
+        expect(recorded.sentry.map((s) => s.fingerprint)).toEqual([
+          [
+            'putThing',
+            'request',
+            'request_valid_rejected',
+            'object.unknown',
+            '<key>'
+          ]
         ]);
         expect(everythingReported(recorded)).not.toContain(SECRET);
       });
