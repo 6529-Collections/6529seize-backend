@@ -32,29 +32,69 @@ export interface ReviewedJoiRule {
 }
 
 /**
- * Rejections reviewed in Sentry and found correct and permanent: `.when(...)`
+ * Rejections reviewed and found correct and permanent: `.when(...)`
  * conditionals and custom validators reporting through `helpers.error(...)`,
- * which Joi reports with ordinary types. Add an entry only after reviewing
- * its Sentry issue.
+ * which Joi reports with ordinary types or codes of their own. Add an entry
+ * only after reading the rule in the code (and its Sentry issue, if any).
  */
 export const REVIEWED_JOI_RULES: ReadonlyArray<ReviewedJoiRule> = [
-  {
-    operationId: 'getDistributions',
-    type: 'object.unknown',
-    path: '<key>',
-    reason:
-      'The query schema refuses keys it does not list; OpenAPI 3.0 cannot forbid extra query parameters.'
-  },
   {
     operationId: 'getLightDrops',
     type: 'string.guid',
     path: 'wave_id',
     reason:
       'wave_id is a Joi guid() or empty, checked after chainIdInputs() has turned a wave chain id into its UUID; format: uuid would refuse the empty value and the GUID forms Joi takes.'
+  },
+  {
+    operationId: 'getCommunityMetricsSeries',
+    type: 'metrics.series.too.large',
+    path: '',
+    reason:
+      'since and to may be at most 365 days apart: a rule across two parameters, which OpenAPI 3.0 cannot express. The 400 description names it.'
+  },
+  {
+    operationId: 'getCommunityMetricsSeries',
+    type: 'metrics.series.future',
+    path: '',
+    reason:
+      'to may not be after the server clock: a rule on the time of the request, which OpenAPI 3.0 cannot express. The 400 description names it.'
+  },
+  {
+    operationId: 'getCommunityMetricsSeries',
+    type: 'metrics.series.to.not.after.since',
+    path: '',
+    reason:
+      'to must be after since: a rule across two parameters, which OpenAPI 3.0 cannot express. The 400 description names it.'
+  },
+  {
+    operationId: 'getCommunityMetricsSeries',
+    type: 'metrics.series.to.too.close',
+    path: '',
+    reason:
+      'to must be at least a day after since: a rule across two parameters, which OpenAPI 3.0 cannot express. The 400 description names it.'
   }
 ];
 
 const reviewedKeys = reviewedJoiRuleKeys(REVIEWED_JOI_RULES);
+
+/**
+ * `object.unknown` at the top level of a request that carried no body: the
+ * query schema refused a key it does not list. OpenAPI 3.0 cannot forbid
+ * extra query parameters, so this is the code's rule for good. Two cases stay
+ * drift because the spec can forbid them: an unknown key inside an object
+ * parameter (`filter.<key>`), and any unknown key when a body was sent.
+ */
+export function isRefusedUnknownQueryKey(rejection: {
+  readonly type: string;
+  readonly path: string;
+  readonly bodyless?: boolean;
+}): boolean {
+  return (
+    rejection.type === 'object.unknown' &&
+    rejection.path === '<key>' &&
+    rejection.bodyless === true
+  );
+}
 
 function reviewedKey(rule: {
   operationId: string;
