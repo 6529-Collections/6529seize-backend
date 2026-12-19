@@ -67,7 +67,7 @@ export interface OpenApiMismatch {
 export interface OpenApiJoiRejection {
   readonly type: string;
   readonly path: string;
-  /** The operation takes no request body, so Joi checked query or path. */
+  /** The request carried no body, so Joi checked query or path. */
   readonly bodyless?: boolean;
 }
 
