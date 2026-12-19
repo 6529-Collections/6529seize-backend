@@ -21,9 +21,13 @@ export function computeOnFirstUse<T>(compute: () => T): () => T {
  *
  * `SwaggerUI.setup` also stores the page's init script in swagger-ui-express,
  * where `SwaggerUI.serve` answers `swagger-ui-init.js` from. Other routers'
- * `setup` calls (the oracle docs at import) overwrite that same script, so
- * setup runs first on every request under the mount path, whichever file a
- * new process is asked for first.
+ * `setup` calls (the oracle docs at import) overwrite that same script. So the
+ * first handler makes sure the setup has run, once per process, before any
+ * file under the mount path is served, whichever file a new process is asked
+ * for first.
+ *
+ * A document that cannot be parsed fails only the requests that need it,
+ * through the app's error handlers, and the next such request parses again.
  */
 export function swaggerUiOnFirstUse(
   getDocument: () => SwaggerUI.JsonObject,
