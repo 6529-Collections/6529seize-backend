@@ -2,15 +2,62 @@ import {
   COMPETITION_VOTES_TABLE,
   COMPETITION_WINNER_VOTES_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
+  WAVES_CHAIN_MIRROR_EVENTS_TABLE,
   COMPETITION_LEADERBOARD_ENTRIES_TABLE,
   COMPETITION_ENTRIES_TABLE,
   COMPETITION_ENTRY_RUNTIME_TABLE,
   COMPETITION_DECISION_WINNERS_TABLE
 } from '@/constants';
+import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { CompetitionEntry } from './competition.types';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import { RequestContext } from '@/request.context';
 import { chainEntryTotalsSql } from './competition-chain-entry-totals';
+
+type DisplayChanges = {
+  network: string;
+  from: number;
+  changes: {
+    height: number;
+    seq: number;
+    voter_profile_id: string;
+    created_at: number;
+    old_vote: number;
+    new_vote: number;
+  }[];
+};
+
+// The mirror commits the (network, height, seq) marker and durable vote
+// together. Exclude marked indexed events in the SAME snapshot as history.
+// Above the index, seq is local to the filtered feed; the caller rechecks
+// the index cursor after this query and discards the page if it moved.
+function combinedLogs(order: 'asc' | 'desc') {
+  return `with changes as (
+    select proposed.* from json_table(:edits, '$[*]' columns (
+      height bigint path '$.height',
+      seq int path '$.seq',
+      voter_profile_id varchar(100) character set utf8mb4 collate ${DB_TEXT_COLLATION} path '$.voter_profile_id',
+      created_at bigint path '$.created_at',
+      old_vote bigint path '$.old_vote',
+      new_vote bigint path '$.new_vote'
+    )) proposed
+    where proposed.height >= :firstUnindexed or not exists (
+      select 1 from ${WAVES_CHAIN_MIRROR_EVENTS_TABLE} marker
+       where marker.network=:network and marker.height=proposed.height and marker.seq=proposed.seq
+    )
+  ), combined as (
+    (select cast(sequence as char) as id, voter_profile_id, previous_value as old_vote,
+            value as new_vote, occurred_at as created_at, 0 as provisional, sequence as position_key, 0 as seq
+       from ${COMPETITION_VOTE_HISTORY_TABLE}
+      where competition_id=:competitionId and entry_id=:entryId
+      order by sequence ${order} limit :prefix)
+    union all
+    select concat('vote-',height,'-',seq), voter_profile_id, old_vote, new_vote,
+           created_at, 1, height, seq from changes
+  )
+  select id, voter_profile_id, old_vote, new_vote, created_at from combined
+   order by provisional ${order}, position_key ${order}, seq ${order} limit :offset,:limit`;
+}
 
 export class CompetitionDropVotesDb extends LazyDbAccessCompatibleService {
   private source(entry: CompetitionEntry) {
@@ -108,8 +155,18 @@ export class CompetitionDropVotesDb extends LazyDbAccessCompatibleService {
     offset: number,
     limit: number,
     direction: string,
-    ctx: RequestContext
+    ctx: RequestContext,
+    overlay?: DisplayChanges
   ) {
+    const order = direction === 'ASC' ? 'asc' : 'desc';
+    const extra = overlay?.changes.length
+      ? {
+          edits: JSON.stringify(overlay.changes),
+          network: overlay.network,
+          firstUnindexed: overlay.from,
+          prefix: offset + limit
+        }
+      : undefined;
     return this.db.execute<{
       id: string;
       voter_profile_id: string;
@@ -117,10 +174,12 @@ export class CompetitionDropVotesDb extends LazyDbAccessCompatibleService {
       new_vote: number;
       created_at: number;
     }>(
-      `select cast(sequence as char) as id, voter_profile_id, previous_value as old_vote, value as new_vote, occurred_at as created_at
+      extra
+        ? combinedLogs(order)
+        : `select cast(sequence as char) as id, voter_profile_id, previous_value as old_vote, value as new_vote, occurred_at as created_at
        from ${COMPETITION_VOTE_HISTORY_TABLE} where competition_id=:competitionId and entry_id=:entryId
-       order by sequence ${direction === 'ASC' ? 'asc' : 'desc'} limit :offset,:limit`,
-      { ...this.params(entry), offset, limit },
+       order by sequence ${order} limit :offset,:limit`,
+      { ...this.params(entry), offset, limit, ...extra },
       { wrappedConnection: ctx.connection }
     );
   }
