@@ -518,7 +518,7 @@ function parameterKey(
  * them to every operation of the path. An operation's own parameter with the
  * same `in` and `name` takes the place of the path item's.
  */
-function withPathItemParameters(
+export function withPathItemParameters(
   operation: OpenApiOperation,
   pathItemParameters: OpenApiParameterOrRef[] | undefined,
   componentParameters: Record<string, OpenApiParameterOrRef>
