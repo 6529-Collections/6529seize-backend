@@ -15,7 +15,7 @@ import { expectedChainNetwork } from '@/waves-chain-index/waves-chain-mapping';
 import { wavesChainMirrorDb } from '@/waves-chain-mirror/waves-chain-mirror.db';
 import { isWavesSwitchedOn } from '@/waves-freeze/waves-freeze';
 import { assertWaveVisible } from '@/api/waves/wave-rep.handlers';
-import { integer, word } from '@/api/waves/wave-completed-display';
+import { integer, validStamp, word } from '@/api/waves/wave-completed-display';
 import {
   PendingCompetition,
   sameHead,
@@ -39,6 +39,7 @@ export type VoteScope = {
   entry: string;
   read: ChainReadStamp;
   deadline: number;
+  remainingMs: () => number;
 };
 
 export type DisplayVote = { voter_id: string; vote: number };
@@ -57,7 +58,8 @@ async function eligible(
   c: VoteCompetition,
   entry: CompetitionEntry,
   ctx: RequestContext,
-  deadline: number
+  deadline: number,
+  remainingMs: () => number
 ) {
   const network = expectedChainNetwork();
   const decision = c.chain_id;
@@ -83,6 +85,7 @@ async function eligible(
     site.visibility_group_id !== null
   )
     return null;
+  remainingMs();
   const [waves, entries, hidden, rows] = await Promise.all([
     chainIdResolver.toChainIds('wave', [entry.wave_id], ctx),
     chainIdResolver.toChainIds('entry', [entry.drop_id], ctx),
@@ -116,9 +119,8 @@ async function eligible(
   if (
     !live ||
     live.next ||
-    live.read.network !== network ||
-    !word(live.read.root) ||
-    !sameHead(live.read, live.read) ||
+    !validStamp(live.read, network) ||
+    ('stale' in live.read && live.read.stale !== false) ||
     live.data.origin !== 'native' ||
     live.data.entryId !== id ||
     live.data.decisionId !== decision ||
@@ -126,8 +128,11 @@ async function eligible(
     !word(live.data.author)
   )
     return null;
+  remainingMs();
   const author = await mapVoters([live.data.author]);
   if (author.get(live.data.author) !== entry.submitter_id) return null;
+  // The wave and decision must both independently match the entry stamp.
+  remainingMs();
   const allowed = await verifiedRankings(
     new Map([[decision, rows[0]]]),
     wave,
@@ -138,7 +143,7 @@ async function eligible(
   const rating = integer(live.data.score);
   if (!allowed.has(decision) || total === null || rating === null) return null;
   return {
-    scope: { entry: id, decision, read: live.read, deadline },
+    scope: { entry: id, decision, read: live.read, deadline, remainingMs },
     rating,
     total
   };
@@ -148,6 +153,7 @@ async function current(scope: VoteScope) {
   const values = new Map<string, number>();
   let after: string | undefined;
   for (let i = 0; i < 4 && Date.now() < scope.deadline; i++) {
+    scope.remainingMs();
     const page = await gateway.read<RecordValue[]>(
       '/v1/entries/' + scope.entry + '/votes',
       { after, limit: PAGE },
@@ -200,12 +206,15 @@ async function snapshot(
   c: VoteCompetition,
   entry: CompetitionEntry,
   ctx: RequestContext,
-  deadline: number
+  deadline: number,
+  remainingMs: () => number
 ): Promise<VoteSnapshot | null> {
-  const info = await eligible(c, entry, ctx, deadline);
+  const info = await eligible(c, entry, ctx, deadline, remainingMs);
   if (!info || Date.now() >= deadline) return null;
+  remainingMs();
   const values = await current(info.scope);
   if (!values || Date.now() >= deadline) return null;
+  remainingMs();
   const [profiles, head] = await Promise.all([
     mapVoters(Array.from(values.keys())),
     gateway.getHead()
@@ -233,12 +242,30 @@ export async function completedVotes<T>(
   ctx: RequestContext,
   project: (value: VoteSnapshot) => Promise<T>
 ): Promise<T | null> {
-  if (!word(c.chain_id) || entry.status !== 'ACTIVE') return null;
+  if (
+    !word(c.chain_id) ||
+    entry.status !== 'ACTIVE' ||
+    !isWavesSwitchedOn() ||
+    ctx.connection
+  )
+    return null;
   const deadline = Date.now() + DEADLINE_MS;
+  // An in-flight read may settle late. Close the request budget on every exit
+  // so no continuation starts another I/O operation after fallback.
+  let closed = false;
+  const remainingMs = () => {
+    const ms = deadline - Date.now();
+    if (closed || ms <= 0 || ms > DEADLINE_MS)
+      throw new Error('Vote display deadline');
+    return ms;
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
-      identityChainMirrorDb.getState().then(async (base) => {
+      gateway.getHead().then(async (head) => {
+        if (!head.ready || head.network !== expectedChainNetwork()) return null;
+        remainingMs();
+        const base = await identityChainMirrorDb.getState();
         if (
           !base?.chain_id ||
           base.chain_id !== expectedChainNetwork() ||
@@ -248,9 +275,12 @@ export async function completedVotes<T>(
           Date.now() >= deadline
         )
           return null;
-        const value = await snapshot(c, entry, ctx, deadline);
+        remainingMs();
+        const value = await snapshot(c, entry, ctx, deadline, remainingMs);
         if (!value || Date.now() >= deadline) return null;
+        remainingMs();
         const result = await project(value);
+        remainingMs();
         const end = await identityChainMirrorDb.getState();
         return Date.now() < deadline &&
           end?.chain_id === base.chain_id &&
@@ -267,6 +297,7 @@ export async function completedVotes<T>(
   } catch {
     return null;
   } finally {
+    closed = true;
     clearTimeout(timer);
   }
 }

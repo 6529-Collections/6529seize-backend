@@ -15,6 +15,7 @@ import { RequestContext } from '@/request.context';
 import { chainEntryTotalsSql } from './competition-chain-entry-totals';
 
 type DisplayChanges = {
+  timeoutMs: number;
   network: string;
   from: number;
   changes: {
@@ -31,9 +32,16 @@ type DisplayChanges = {
 // together. Exclude marked indexed events in the SAME snapshot as history.
 // Above the index, seq is local to the filtered feed; the caller rechecks
 // the index cursor after this query and discards the page if it moved.
-function combinedLogs(order: 'asc' | 'desc') {
-  return `with changes as (
-    select proposed.* from json_table(:edits, '$[*]' columns (
+function combinedLogs(order: 'asc' | 'desc', hint: string) {
+  return `select ${hint}id, voter_profile_id, old_vote, new_vote, created_at from (
+    (select cast(sequence as char) as id, voter_profile_id, previous_value as old_vote,
+            value as new_vote, occurred_at as created_at, 0 as provisional, sequence as position_key, 0 as seq
+       from ${COMPETITION_VOTE_HISTORY_TABLE}
+      where competition_id=:competitionId and entry_id=:entryId
+      order by sequence ${order} limit :prefix)
+    union all
+    select concat('vote-',height,'-',seq), voter_profile_id, old_vote, new_vote,
+           created_at, 1, height, seq from json_table(:edits, '$[*]' columns (
       height bigint path '$.height',
       seq int path '$.seq',
       voter_profile_id varchar(100) character set utf8mb4 collate ${DB_TEXT_COLLATION} path '$.voter_profile_id',
@@ -45,17 +53,7 @@ function combinedLogs(order: 'asc' | 'desc') {
       select 1 from ${WAVES_CHAIN_MIRROR_EVENTS_TABLE} marker
        where marker.network=:network and marker.height=proposed.height and marker.seq=proposed.seq
     )
-  ), combined as (
-    (select cast(sequence as char) as id, voter_profile_id, previous_value as old_vote,
-            value as new_vote, occurred_at as created_at, 0 as provisional, sequence as position_key, 0 as seq
-       from ${COMPETITION_VOTE_HISTORY_TABLE}
-      where competition_id=:competitionId and entry_id=:entryId
-      order by sequence ${order} limit :prefix)
-    union all
-    select concat('vote-',height,'-',seq), voter_profile_id, old_vote, new_vote,
-           created_at, 1, height, seq from changes
-  )
-  select id, voter_profile_id, old_vote, new_vote, created_at from combined
+  ) combined
    order by provisional ${order}, position_key ${order}, seq ${order} limit :offset,:limit`;
 }
 
@@ -159,6 +157,16 @@ export class CompetitionDropVotesDb extends LazyDbAccessCompatibleService {
     overlay?: DisplayChanges
   ) {
     const order = direction === 'ASC' ? 'asc' : 'desc';
+    // MySQL uses milliseconds. A zero MAX_EXECUTION_TIME disables the limit.
+    if (
+      overlay &&
+      (!Number.isSafeInteger(overlay.timeoutMs) || overlay.timeoutMs <= 0)
+    ) {
+      throw new Error('Invalid vote display budget');
+    }
+    const hint = overlay
+      ? `/*+ MAX_EXECUTION_TIME(${overlay.timeoutMs}) */ `
+      : '';
     const extra = overlay?.changes.length
       ? {
           edits: JSON.stringify(overlay.changes),
@@ -175,8 +183,8 @@ export class CompetitionDropVotesDb extends LazyDbAccessCompatibleService {
       created_at: number;
     }>(
       extra
-        ? combinedLogs(order)
-        : `select cast(sequence as char) as id, voter_profile_id, previous_value as old_vote, value as new_vote, occurred_at as created_at
+        ? combinedLogs(order, hint)
+        : `select ${hint}cast(sequence as char) as id, voter_profile_id, previous_value as old_vote, value as new_vote, occurred_at as created_at
        from ${COMPETITION_VOTE_HISTORY_TABLE} where competition_id=:competitionId and entry_id=:entryId
        order by sequence ${order} limit :offset,:limit`,
       { ...this.params(entry), offset, limit, ...extra },

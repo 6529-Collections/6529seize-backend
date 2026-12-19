@@ -233,6 +233,15 @@ export function identitySourceHeaderMiddleware() {
             this.setHeader('X-6529-Display', context.waveDisplay);
           }
           this.append('Access-Control-Expose-Headers', 'X-6529-Display');
+          if (
+            context.voteStamp &&
+            context.waveDisplay === 'completed' &&
+            this.getHeader('X-6529-Display') === 'completed' &&
+            this.statusCode === 200
+          ) {
+            this.setHeader('X-6529-Vote-Stamp', context.voteStamp);
+            this.append('Access-Control-Expose-Headers', 'X-6529-Vote-Stamp');
+          }
           if (this.hasHeader('X-6529-Leaderboard-Order')) {
             this.append(
               'Access-Control-Expose-Headers',
