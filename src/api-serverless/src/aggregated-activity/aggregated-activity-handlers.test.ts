@@ -3,7 +3,8 @@ import express, { NextFunction, Request, Response } from 'express';
 import fc from 'fast-check';
 
 // The validator files are build output that the CI test job does not
-// generate; build this operation's validators from openapi.yaml instead.
+// generate; build each operation's validators from openapi.yaml instead, the
+// first time a request reaches it.
 jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
   ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
   loadOpenApiValidators: () =>
@@ -445,7 +446,7 @@ describe('GET /aggregated-activity on the generated router', () => {
         'attachment; filename="consolidated_metrics.csv"'
       );
       expect(answer.text.split(/\r?\n/)[0]).toBe(
-        Object.keys(pageRow).join(',')
+        'consolidation_key,primary_purchases_count,primary_purchases_value,secondary_purchases_count,secondary_purchases_value,sales_count,sales_value,transfers_in,transfers_out,airdrops,burns,handle,pfp_url,rep_score,cic_score,primary_wallet,consolidation_display,boosted_tdh,level'
       );
       expect(fetchAggregatedActivity).toHaveBeenCalledWith(
         'primary_purchases_count',
@@ -580,6 +581,14 @@ describe('GET /aggregated-activity on the generated router', () => {
     expect(JSON.parse(answer.text)).toMatchObject({ count: 'many' });
     expect(responseMismatches()).toEqual([
       expect.objectContaining({ status: 200, instancePath: '/count' })
+    ]);
+    expect(responseContract.seen()).toEqual([
+      {
+        operationId: 'getAggregatedActivity',
+        path: '/count',
+        keyword: 'type',
+        status: 200
+      }
     ]);
   });
 });

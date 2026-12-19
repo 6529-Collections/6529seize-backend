@@ -41,7 +41,7 @@ import type { PushNotificationSettingsData } from '@/entities/IPushNotificationS
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
 
-const responseContract = failOnResponseMismatches();
+failOnResponseMismatches();
 
 jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
   ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),

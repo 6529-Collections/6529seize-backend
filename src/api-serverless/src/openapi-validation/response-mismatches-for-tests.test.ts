@@ -31,6 +31,14 @@ describe('failOnResponseMismatches', () => {
     expect(watch.seen()).toEqual([]);
   });
 
+  it('skips a line that names the EMF type but does not parse', () => {
+    const line = emf({ Outcome: 'response_mismatch' });
+    expect(() =>
+      process.stdout.write(`prefix ${line.slice(0, 40)}\n`)
+    ).not.toThrow();
+    expect(watch.seen()).toEqual([]);
+  });
+
   it('starts each test with nothing seen', () => {
     expect(watch.seen()).toEqual([]);
   });

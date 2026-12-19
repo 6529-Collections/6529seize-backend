@@ -177,4 +177,13 @@ it('checks JSON rows against the contract and leaves CSV unchecked', async () =>
   expect(responseMismatches()).toEqual([
     expect.objectContaining({ status: 200, instancePath: '/*/gas' })
   ]);
+  // The guard sees the reporter's own EMF line, end to end.
+  expect(responseContract.seen()).toEqual([
+    {
+      operationId: 'getCollectionGas',
+      path: '/*/gas',
+      keyword: 'type',
+      status: 200
+    }
+  ]);
 });

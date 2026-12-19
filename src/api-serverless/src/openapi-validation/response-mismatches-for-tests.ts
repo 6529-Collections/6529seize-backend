@@ -16,14 +16,30 @@ export interface ResponseMismatch {
   readonly status: number;
 }
 
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function parsed(line: string): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(line);
+    return typeof value === 'object' && value !== null
+      ? (value as Record<string, unknown>)
+      : undefined;
+  } catch {
+    // Not a whole EMF line (a prefix, or split across writes): not ours.
+    return undefined;
+  }
+}
+
 function responseMismatchOf(line: string): ResponseMismatch | undefined {
   if (!line.includes(EMF_TYPE)) return undefined;
-  const fields = JSON.parse(line) as Record<string, unknown>;
-  if (fields.Outcome !== 'response_mismatch') return undefined;
+  const fields = parsed(line);
+  if (fields?.Outcome !== 'response_mismatch') return undefined;
   return {
-    operationId: String(fields.OperationId),
-    path: String(fields.Path),
-    keyword: String(fields.Keyword),
+    operationId: text(fields.OperationId),
+    path: text(fields.Path),
+    keyword: text(fields.Keyword),
     status: Number(fields.Status)
   };
 }

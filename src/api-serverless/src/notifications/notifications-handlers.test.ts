@@ -31,7 +31,7 @@ import {
 import express from 'express';
 import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
 
-const responseContract = failOnResponseMismatches();
+failOnResponseMismatches();
 
 jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
   ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
