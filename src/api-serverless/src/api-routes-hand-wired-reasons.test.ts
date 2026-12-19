@@ -7,7 +7,8 @@ import * as yaml from 'js-yaml';
  * comes from the reviewed set below. `legacy, migrate` marks a route still to
  * move to `x-6529-router`, and its count only goes down. The other reasons
  * are deliberate exceptions the owner decided: a new one is added here, in
- * review, never only in the JSON file.
+ * review, never only in the JSON file, and one no route gives any more is
+ * removed.
  *
  * `api-routes.test.ts` checks that the list matches the registered routes.
  */
@@ -40,6 +41,7 @@ const REVIEWED_REASONS: readonly ReviewedReason[] = [
     spec: 'undocumented'
   },
   {
+    // Six of these writes are in the spec; POST /profiles/pfp/ipfs is not.
     reason: 'never succeeds: 423 since identities moved to the 6529 Network',
     spec: 'either'
   },
@@ -48,13 +50,7 @@ const REVIEWED_REASONS: readonly ReviewedReason[] = [
       'never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx',
     spec: 'documented'
   },
-  { reason: 'xTDH is being retired', spec: 'documented', pathPrefix: '/xtdh/' },
-  {
-    reason:
-      'sets session cookies; a generated route would pass the raw response through and check no cookie',
-    spec: 'documented',
-    pathPrefix: '/auth/session-'
-  }
+  { reason: 'xTDH is being retired', spec: 'documented', pathPrefix: '/xtdh/' }
 ];
 
 const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'patch'];
@@ -103,6 +99,16 @@ describe('hand-wired route reasons', () => {
       routes
         .filter(({ reason }) => !reviewed.has(reason))
         .map((route) => `${keyOf(route)}: ${route.reason}`)
+    ).toEqual([]);
+  });
+
+  it('uses every reviewed reason', () => {
+    const used = new Set(routes.map(({ reason }) => reason));
+    // A reason no route gives any more: remove it from REVIEWED_REASONS.
+    expect(
+      REVIEWED_REASONS.map(({ reason }) => reason).filter(
+        (reason) => !used.has(reason)
+      )
     ).toEqual([]);
   });
 
