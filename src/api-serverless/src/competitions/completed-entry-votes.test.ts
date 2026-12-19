@@ -1,0 +1,772 @@
+import { wavesChainIndexDb as index } from '@/waves-chain-index/waves-chain-index.db';
+import {
+  UNKNOWN_SCAN,
+  voteKey
+} from '@/waves-chain-index/waves-chain-index.events';
+import { chainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { identityReadsGatewayClient as gateway } from '@/chain-gateway/chain-gateway.client';
+import { competitionAnonymityService } from '@/competitions/competition-anonymity';
+import { competitionDropVotesDb as db } from '@/competitions/competition-drop-votes.db';
+import { AuthenticationContext } from '@/auth-context';
+import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
+import { identitiesDb } from '@/identities/identities.db';
+import { profileProxyApiService } from '@/api/proxies/proxy.api.service';
+import {
+  CompetitionCapability,
+  CompetitionLifecycle,
+  CompetitionEntryStatus
+} from '@/entities/ICompetition';
+import type {
+  Competition,
+  CompetitionEntry
+} from '@/competitions/competition.types';
+import { identityChainMirrorDb } from '@/identity-chain-mirror/identity-chain-mirror.db';
+import type { RequestContext } from '@/request.context';
+import { dbSupplier } from '@/sql-executor';
+import { wavesChainMirrorDb as mirror } from '@/waves-chain-mirror/waves-chain-mirror.db';
+import { assertWaveVisible } from '@/api/waves/wave-rep.handlers';
+import { aDecisionConfig } from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
+import { identityFetcher } from '@/api/identities/identity.fetcher';
+import { loggerContext } from '@/logger-context';
+import type { ApiCompetitionDropVoteSummary } from '@/api/generated/models/ApiCompetitionDropVoteSummary';
+import type { DropEntity } from '@/entities/IDrop';
+import { competitionEntryService } from './competition-entry.service';
+import {
+  completedSummary,
+  competitionDropVoters,
+  competitionDropVoteDistribution,
+  competitionDropVoteLogs
+} from './competition-drop-votes.service';
+import { completedVotes } from './completed-entry-votes';
+
+jest.mock('@/identity-chain-mirror/chain-identity-reads', () => ({
+  ...jest.requireActual('@/identity-chain-mirror/chain-identity-reads'),
+  identityReadsFromChain: () => false
+}));
+jest.mock('@/waves-chain-index/waves-chain-mapping', () => ({
+  ...jest.requireActual('@/waves-chain-index/waves-chain-mapping'),
+  expectedChainNetwork: () => '0x' + 'ab'.repeat(32)
+}));
+jest.mock('@/waves-freeze/waves-freeze', () => ({
+  ...jest.requireActual('@/waves-freeze/waves-freeze'),
+  isWavesSwitchedOn: () => true
+}));
+jest.mock('@/api/waves/wave-rep.handlers', () => ({
+  assertWaveVisible: jest.fn()
+}));
+
+jest.mock('@/sql-executor', () => ({
+  ...jest.requireActual('@/sql-executor'),
+  dbSupplier: jest.fn()
+}));
+
+const id = (x: number) => '0x' + x.toString(16).padStart(64, '0');
+const network = '0x' + 'ab'.repeat(32);
+const decision = id(99);
+const target = id(98);
+const wave = id(97);
+const author = id(96);
+const stamp = {
+  network,
+  height: 101,
+  headHeight: 101,
+  root: id(95),
+  finalizedHeight: 100,
+  at: 'head',
+  time: 1800000000000
+};
+const c = {
+  id: 'contest',
+  wave_id: 'wave',
+  chain_id: decision,
+  lifecycle: 'PUBLISHED',
+  config_version: 3,
+  capabilities: [],
+  type: 'RANK'
+} as unknown as Competition;
+const entry = {
+  competition_id: c.id,
+  wave_id: 'wave',
+  drop_id: 'drop',
+  status: CompetitionEntryStatus.ACTIVE,
+  won_at: null,
+  config_version: 3,
+  submitter_id: 'submitter'
+} as CompetitionEntry;
+const drop = { wave_id: 'wave', id: 'drop' } as DropEntity;
+const anon = {} as RequestContext;
+function context(proxy: boolean, allowed = true) {
+  return {
+    authenticationContext: new AuthenticationContext({
+      authenticatedWallet: '0x' + '17'.repeat(20),
+      authenticatedProfileId: 'profile-2',
+      roleProfileId: proxy ? 'profile-1' : null,
+      activeProxyActions:
+        proxy && allowed
+          ? [
+              {
+                id: 'read',
+                type: ProfileProxyActionType.READ_WAVE,
+                credit_amount: null,
+                credit_spent: null
+              }
+            ]
+          : []
+    })
+  } as RequestContext;
+}
+const ctx = context(true);
+const base = { user_vote: 2, rank: 7 } as ApiCompetitionDropVoteSummary;
+const site = {
+  id: 'wave',
+  is_direct_message: false,
+  parent_wave_id: null,
+  visibility_group_id: null
+};
+const voters = (page: number) =>
+  competitionDropVoters(
+    drop,
+    { page, page_size: 2, sort_direction: 'DESC' },
+    ctx
+  );
+const read = () => completedVotes(c, entry, ctx, async (snapshot) => snapshot);
+let votes: number[];
+let branch = stamp.root;
+let mismatch = false;
+let locked = false;
+let grouped = false;
+let incomplete = false;
+let announced = 0;
+function update(next: number[]) {
+  votes = next;
+  announced = next.reduce((n, v) => n + v, 0);
+}
+function profiles(ids: readonly string[]) {
+  return Object.fromEntries(ids.map((profile) => [profile, { profile }]));
+}
+beforeEach(() => {
+  branch = stamp.root;
+  mismatch = false;
+  incomplete = false;
+  update([9]);
+  jest
+    .spyOn(loggerContext, 'setWaveDisplay')
+    .mockImplementation(() => undefined);
+  jest.mocked(assertWaveVisible).mockResolvedValue(site as never);
+  locked = false;
+  grouped = false;
+  jest.mocked(dbSupplier).mockReturnValue({
+    execute: async () => [
+      {
+        ...c,
+        execution_mode: 'DISABLED',
+        legacy_wave_id: null,
+        participation_config: {
+          anonymous_submissions: false,
+          group_id: null
+        },
+        voting_config: { group_id: null },
+        decision_config: { time_lock_ms: null },
+        presentation_config: []
+      }
+    ]
+  } as never);
+  jest.spyOn(chainIdResolver, 'toChainIds').mockResolvedValue(
+    new Map([
+      ['drop', target],
+      ['wave', wave],
+      ['profile-1', id(1)],
+      ['profile-2', id(2)]
+    ]) as never
+  );
+  jest
+    .spyOn(identitiesDb, 'getProfileIdByWallet')
+    .mockResolvedValue('profile-2');
+  jest
+    .spyOn(profileProxyApiService, 'hasActiveProxyAction')
+    .mockResolvedValue(true);
+  jest
+    .spyOn(competitionAnonymityService, 'hiddenDropIds')
+    .mockResolvedValue(new Set<string>());
+  jest.spyOn(identityChainMirrorDb, 'getState').mockResolvedValue({
+    chain_id: network,
+    next_height: 101,
+    sync_phase: null,
+    events_rebuild_height: null
+  } as never);
+  jest
+    .spyOn(mirror, 'profilesOfPrincipals')
+    .mockImplementation(
+      async (ids) =>
+        new Map(
+          ids.map(
+            (p) =>
+              [
+                p,
+                p === author
+                  ? 'submitter'
+                  : 'profile-' + parseInt(p.slice(-2), 16)
+              ] as const
+          )
+        )
+    );
+  jest.spyOn(gateway, 'getHead').mockResolvedValue({
+    ready: true,
+    network,
+    headHeight: 101,
+    finalizedHeight: 100
+  } as never);
+  jest.spyOn(gateway, 'read').mockImplementation(async (path) => {
+    const group = { groupId: id(0), version: 0 };
+    const current = { ...stamp, root: branch };
+    if (path === '/v1/waves/' + wave)
+      return {
+        read: current,
+        data: {
+          waveId: wave,
+          status: 'open',
+          membersOnly: grouped,
+          readGroup: group
+        }
+      } as never;
+    if (path === '/v1/decisions/' + decision)
+      return {
+        read: current,
+        data: {
+          decisionId: decision,
+          waveId: wave,
+          origin: 'native',
+          status: 'published',
+          configVersion: 3,
+          kind: 'rank',
+          frozen: true,
+          livePauses: 0,
+          submitGroup: group,
+          voteGroup: group,
+          config: aDecisionConfig({ timeLock: locked ? '500' : '0' })
+        }
+      } as never;
+    const rows = path.endsWith('/votes');
+    const root = rows && mismatch ? id(44) : branch;
+    return {
+      read: { ...stamp, root },
+      next: rows && incomplete ? 'repeat' : null,
+      data: rows
+        ? votes.map((vote, i) => ({
+            voter: id(i + 1),
+            entryId: target,
+            decisionId: decision,
+            value: String(vote),
+            updatedHeight: 101
+          }))
+        : {
+            origin: 'native',
+            entryId: target,
+            decisionId: decision,
+            author,
+            status: 'active',
+            score: String(announced),
+            total: String(announced)
+          }
+    } as never;
+  });
+  jest
+    .spyOn(competitionEntryService, 'getDropContext')
+    .mockResolvedValue({ entry, competition: c } as never);
+  jest
+    .spyOn(identityFetcher, 'getOverviewsByIds')
+    .mockImplementation(async (ids) => profiles(ids) as never);
+  jest
+    .spyOn(identityFetcher, 'getApiIdentityOverviewsByIds')
+    .mockImplementation(async (ids) => profiles(ids) as never);
+});
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.clearAllMocks();
+});
+
+it('follows the acting profile and replaces a completed branch at the same height without modifying signing state', async () => {
+  update([9, -3]);
+  expect(await completedSummary(c, entry, ctx, base)).toMatchObject({
+    rating: 6,
+    realtime_rating: 6,
+    rating_prediction: 6,
+    raters_count: 2,
+    rank: 7,
+    user_vote: 2,
+    completed_user_vote: 9
+  });
+  expect(await completedSummary(c, entry, anon, base)).not.toHaveProperty(
+    'completed_user_vote'
+  );
+  branch = id(45);
+  update([0, 3]);
+  expect(await completedSummary(c, entry, ctx, base)).toMatchObject({
+    rating: 3,
+    raters_count: 1,
+    user_vote: 2,
+    completed_user_vote: 0
+  });
+  expect(base).toEqual({ user_vote: 2, rank: 7 });
+  branch = id(46);
+  update([]);
+  expect(await voters(1)).toEqual({ count: 0, data: [], next: false, page: 1 });
+  expect(await competitionDropVoteDistribution(drop, ctx)).toEqual([]);
+  expect(loggerContext.setWaveDisplay).toHaveBeenCalledWith('completed');
+});
+it('requires a verified account and current proxy grant for a personal field', async () => {
+  update([9, -3]);
+  const viewer = context(false);
+  expect(await completedSummary(c, entry, viewer, base)).toMatchObject({
+    completed_user_vote: -3,
+    user_vote: 2
+  });
+  expect(profileProxyApiService.hasActiveProxyAction).not.toHaveBeenCalled();
+  expect(
+    await completedSummary(c, entry, context(true, false), base)
+  ).not.toHaveProperty('completed_user_vote');
+  jest
+    .mocked(profileProxyApiService.hasActiveProxyAction)
+    .mockResolvedValueOnce(false);
+  expect(await completedSummary(c, entry, ctx, base)).not.toHaveProperty(
+    'completed_user_vote'
+  );
+  expect(profileProxyApiService.hasActiveProxyAction).toHaveBeenCalledWith({
+    granted_by_profile_id: 'profile-1',
+    granted_to_profile_id: 'profile-2',
+    action: ProfileProxyActionType.READ_WAVE
+  });
+  jest
+    .mocked(profileProxyApiService.hasActiveProxyAction)
+    .mockRejectedValueOnce(new Error('unavailable'));
+  expect(await completedSummary(c, entry, ctx, base)).not.toHaveProperty(
+    'completed_user_vote'
+  );
+  jest
+    .mocked(identitiesDb.getProfileIdByWallet)
+    .mockResolvedValueOnce('changed');
+  expect(await completedSummary(c, entry, viewer, base)).not.toHaveProperty(
+    'completed_user_vote'
+  );
+  jest.mocked(chainIdResolver.toChainIds).mockResolvedValue(
+    new Map([
+      ['drop', target],
+      ['wave', wave],
+      ['profile-2', id(1)]
+    ]) as never
+  );
+  expect(await completedSummary(c, entry, viewer, base)).not.toHaveProperty(
+    'completed_user_vote'
+  );
+});
+it('keeps tie order, top five, both sign totals and terminal pages coherent', async () => {
+  update([10, -10, -8, 8, -7, 7, -5, 4]);
+  const pages = await Promise.all([1, 2, 3, 4, 5].map(voters));
+  expect(pages.map((p) => p.next)).toEqual([true, true, true, false, false]);
+  expect(pages.flatMap((p) => p.data).map((r) => r.vote)).toEqual(votes);
+  const summary = await completedSummary(c, entry, ctx, base);
+  expect(summary?.top_raters?.map((r) => r.rating)).toEqual([
+    10, -10, -8, 8, -7
+  ]);
+  const distribution = await competitionDropVoteDistribution(drop, ctx);
+  expect(distribution.map((v) => v.vote)).toEqual(votes.slice(0, 6));
+  expect(
+    distribution.every(
+      (v) => v.positive_total === 29 && v.negative_total === -30
+    )
+  ).toBe(true);
+});
+it('rejects inconsistent roots, incomplete lists, totals and ambiguous identities', async () => {
+  mismatch = true;
+  expect(await read()).toBeNull();
+  mismatch = false;
+  incomplete = true;
+  expect(await read()).toBeNull();
+  incomplete = false;
+  announced++;
+  expect(await read()).toBeNull();
+  update([1, 2]);
+  jest
+    .mocked(mirror.profilesOfPrincipals)
+    .mockResolvedValueOnce(new Map([[author, 'submitter']]))
+    .mockResolvedValueOnce(
+      new Map([
+        [id(1), 'a'],
+        [id(2), 'a']
+      ])
+    );
+  expect(await read()).toBeNull();
+});
+it('defers hidden, direct, grouped, locked or already decided entries to the existing authorized result', async () => {
+  for (const change of [
+    { is_direct_message: true },
+    { visibility_group_id: 'group' },
+    { parent_wave_id: 'parent' }
+  ]) {
+    jest
+      .mocked(assertWaveVisible)
+      .mockResolvedValueOnce({ ...site, ...change } as never);
+    expect(await read()).toBeNull();
+  }
+  expect(
+    await completedVotes(
+      c,
+      { ...entry, status: CompetitionEntryStatus.WINNER },
+      ctx,
+      async () => 1
+    )
+  ).toBeNull();
+  jest
+    .mocked(competitionAnonymityService.hiddenDropIds)
+    .mockResolvedValueOnce(new Set(['drop']));
+  expect(await read()).toBeNull();
+  expect(gateway.read).not.toHaveBeenCalled();
+  locked = true;
+  expect(await read()).toBeNull();
+  locked = false;
+  grouped = true;
+  expect(await read()).toBeNull();
+  expect(
+    jest
+      .mocked(gateway.read)
+      .mock.calls.every(([path]) => !path.endsWith('/votes'))
+  ).toBe(true);
+});
+it('retains access denial ahead of all reads and never manufactures an event for an unknown entry', async () => {
+  jest
+    .mocked(competitionEntryService.getDropContext)
+    .mockRejectedValue(new Error('not visible'));
+  const durable = jest.spyOn(db, 'logs');
+  await expect(voters(1)).rejects.toThrow('not visible');
+  await expect(
+    competitionDropVoteLogs(
+      drop,
+      { offset: 0, limit: 50, sort_direction: 'DESC' },
+      anon
+    )
+  ).rejects.toThrow('not visible');
+  expect(durable).not.toHaveBeenCalled();
+  expect(gateway.read).not.toHaveBeenCalled();
+});
+it('rejects ineligible entries before any readiness, gateway or database read', async () => {
+  const project = jest.fn(async () => 1);
+  const cases: [Competition, CompetitionEntry][] = [
+    [{ ...c, capabilities: [CompetitionCapability.MAIN_STAGE] }, entry],
+    [{ ...c, lifecycle: CompetitionLifecycle.ENDED }, entry],
+    [{ ...c, config_version: 4 }, entry],
+    [{ ...c, wave_id: 'other' }, entry],
+    [{ ...c, id: 'other' }, entry],
+    [c, { ...entry, won_at: 1 }],
+    [c, { ...entry, status: CompetitionEntryStatus.WITHDRAWN }]
+  ];
+  for (const [competition, candidate] of cases) {
+    expect(
+      await completedVotes(competition, candidate, ctx, project)
+    ).toBeNull();
+  }
+  expect(gateway.getHead).not.toHaveBeenCalled();
+  expect(gateway.read).not.toHaveBeenCalled();
+  expect(identityChainMirrorDb.getState).not.toHaveBeenCalled();
+  expect(assertWaveVisible).not.toHaveBeenCalled();
+  expect(chainIdResolver.toChainIds).not.toHaveBeenCalled();
+  expect(dbSupplier).not.toHaveBeenCalled();
+  expect(project).not.toHaveBeenCalled();
+});
+
+it('does not contact the gateway when the accessible Wave is restricted', async () => {
+  for (const change of [
+    { is_direct_message: true },
+    { visibility_group_id: 'group' },
+    { parent_wave_id: 'parent' }
+  ]) {
+    jest
+      .mocked(assertWaveVisible)
+      .mockResolvedValueOnce({ ...site, ...change } as never);
+    expect(await read()).toBeNull();
+  }
+  expect(gateway.getHead).not.toHaveBeenCalled();
+  expect(gateway.read).not.toHaveBeenCalled();
+  expect(identityChainMirrorDb.getState).not.toHaveBeenCalled();
+});
+
+it('drops a completed page when the head root changes during projection despite unchanged readiness', async () => {
+  historyState();
+  const mark = jest.spyOn(loggerContext, 'setVoteStamp');
+  jest.spyOn(gateway, 'getCompletedChanges').mockResolvedValue({
+    read: stamp,
+    blocks: [],
+    head: []
+  } as never);
+  jest.mocked(db.logs).mockImplementationOnce(async () => {
+    branch = id(66);
+    return [];
+  });
+  await history();
+  expect(db.logs).toHaveBeenCalledTimes(2);
+  expect(db.logs).toHaveBeenLastCalledWith(entry, 0, 50, 'DESC', ctx);
+  expect(mark).not.toHaveBeenCalled();
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('finalized');
+  jest.mocked(gateway.getCompletedChanges).mockResolvedValue({
+    read: { ...stamp, root: branch },
+    blocks: [],
+    head: []
+  } as never);
+  await history();
+  expect(mark).toHaveBeenCalledWith(network + ':101:' + branch);
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('completed');
+});
+
+it('skips an unready gateway and accepts the next complete head without caching a failure', async () => {
+  jest.mocked(gateway.getHead).mockResolvedValueOnce({ ready: false } as never);
+  expect(await read()).toBeNull();
+  expect(identityChainMirrorDb.getState).not.toHaveBeenCalled();
+  expect(gateway.read).not.toHaveBeenCalled();
+  update([3]);
+  const next = { ...stamp, height: 102, headHeight: 102, root: id(55) };
+  jest
+    .mocked(gateway.getHead)
+    .mockResolvedValue({ ...next, ready: true } as never);
+  const original = jest.mocked(gateway.read).getMockImplementation()!;
+  jest
+    .mocked(gateway.read)
+    .mockImplementation(async (path, params, options) => {
+      const result = await original(path, params, options);
+      return { ...result, read: next } as never;
+    });
+  expect((await read())?.scope.read).toEqual(next);
+});
+
+it('rejects a different same-height wave or decision before reading any votes', async () => {
+  const original = jest.mocked(gateway.read).getMockImplementation()!;
+  for (const mismatchPath of [
+    '/v1/waves/' + wave,
+    '/v1/decisions/' + decision
+  ]) {
+    jest
+      .mocked(gateway.read)
+      .mockImplementation(async (path, params, options) => {
+        const result = await original(path, params, options);
+        return (
+          path === mismatchPath
+            ? { ...result, read: { ...stamp, root: id(55) } }
+            : result
+        ) as never;
+      });
+    expect(await read()).toBeNull();
+  }
+  expect(
+    jest
+      .mocked(gateway.read)
+      .mock.calls.some(([path]) => path.endsWith('/votes'))
+  ).toBe(false);
+});
+
+it('never issues follow-up reads after a timed-out visibility check settles', async () => {
+  jest.useFakeTimers();
+  try {
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    jest.mocked(assertWaveVisible).mockImplementationOnce(async () => {
+      await wait;
+      return site as never;
+    });
+    const result = read();
+    await jest.advanceTimersByTimeAsync(1800);
+    expect(await result).toBeNull();
+    expect(assertWaveVisible).toHaveBeenCalledTimes(1);
+    finish();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(chainIdResolver.toChainIds).not.toHaveBeenCalled();
+    expect(gateway.read).not.toHaveBeenCalled();
+    expect(identityChainMirrorDb.getState).not.toHaveBeenCalled();
+    expect(gateway.getHead).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+it('binds each completed page to its own network, height and root', async () => {
+  historyState();
+  const mark = jest.spyOn(loggerContext, 'setVoteStamp');
+  await voters(1);
+  expect(mark).toHaveBeenLastCalledWith(network + ':101:' + stamp.root);
+  branch = id(44);
+  jest.spyOn(gateway, 'getCompletedChanges').mockResolvedValue({
+    read: { ...stamp, root: branch },
+    blocks: [],
+    head: []
+  } as never);
+  await history();
+  expect(mark).toHaveBeenLastCalledWith(network + ':101:' + branch);
+  incomplete = true;
+  await history();
+  expect(mark).toHaveBeenCalledTimes(2);
+});
+function historyState() {
+  const state = {
+    network,
+    lastFullAt: 1000,
+    lastError: null,
+    fullPhase: null,
+    generation: 2,
+    trustFrom: 1,
+    feedPart: 0,
+    feedNext: 101,
+    eventsNext: 101,
+    scanState: UNKNOWN_SCAN,
+    voteRereads: { entries: [], votes: [] }
+  };
+  const applied = {
+    network,
+    fullRunning: false,
+    lastError: null,
+    indexGeneration: 2,
+    retryIds: [],
+    replayFrom: {},
+    voteTimeWaits: {},
+    eventsCursor: '100:0@' + network
+  };
+  jest.spyOn(index, 'loadState').mockResolvedValue(state as never);
+  jest.spyOn(mirror, 'loadState').mockResolvedValue(applied as never);
+  jest.spyOn(mirror, 'decisionVoteEvents').mockResolvedValue([]);
+  jest.spyOn(index, 'eventObjects').mockResolvedValue({
+    entries: new Map([[target, { decisionId: decision }]]),
+    decisions: new Map()
+  } as never);
+  jest.spyOn(index, 'eventVotes').mockResolvedValue(new Map());
+  jest.spyOn(db, 'logs').mockResolvedValue([]);
+  return state;
+}
+function history() {
+  return competitionDropVoteLogs(
+    drop,
+    { offset: 0, limit: 50, sort_direction: 'DESC' },
+    ctx
+  );
+}
+it('passes the remaining milliseconds to SQL and discards a late query without more index work', async () => {
+  jest.useFakeTimers();
+  try {
+    historyState();
+    jest.spyOn(gateway, 'getCompletedChanges').mockImplementation(async () => {
+      jest.setSystemTime(Date.now() + 375);
+      return { read: stamp, blocks: [], head: [] } as never;
+    });
+    jest.mocked(db.logs).mockImplementationOnce(async () => {
+      jest.setSystemTime(Date.now() + 1425);
+      return [];
+    });
+    await history();
+    expect(db.logs).toHaveBeenNthCalledWith(
+      1,
+      entry,
+      0,
+      50,
+      'DESC',
+      ctx,
+      expect.objectContaining({ timeoutMs: 1425 })
+    );
+    expect(db.logs).toHaveBeenNthCalledWith(2, entry, 0, 50, 'DESC', ctx);
+    expect(index.loadState).toHaveBeenCalledTimes(1);
+    expect(identityChainMirrorDb.getState).toHaveBeenCalledTimes(1);
+    expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('finalized');
+  } finally {
+    jest.useRealTimers();
+  }
+});
+it('falls back to committed history on a same-height replacement or an index move during the read', async () => {
+  const state = historyState();
+  jest.spyOn(gateway, 'getCompletedChanges').mockResolvedValue({
+    read: { ...stamp, root: id(70) },
+    blocks: [],
+    head: []
+  } as never);
+  await history();
+  expect(db.logs).toHaveBeenLastCalledWith(entry, 0, 50, 'DESC', ctx);
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('finalized');
+  jest.mocked(gateway.getCompletedChanges).mockResolvedValue({
+    read: stamp,
+    blocks: [],
+    head: []
+  } as never);
+  jest
+    .mocked(index.loadState)
+    .mockResolvedValueOnce(state as never)
+    .mockResolvedValueOnce({
+      ...state,
+      eventsNext: 102,
+      feedNext: 102
+    } as never);
+  await history();
+  expect(db.logs).toHaveBeenLastCalledWith(entry, 0, 50, 'DESC', ctx);
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('finalized');
+});
+
+it.each([
+  [0, 9],
+  [9, -3],
+  [9, 0]
+])(
+  'projects a real event from %i to %i without modifying durable rows',
+  async (prior, next) => {
+    historyState();
+    update([next]);
+    if (prior !== 0)
+      jest
+        .mocked(index.eventVotes)
+        .mockResolvedValue(
+          new Map([
+            [
+              voteKey(decision, target, id(1)),
+              { value: String(prior), updatedHeight: 100, generation: 2 }
+            ]
+          ]) as never
+        );
+    const time = 1800000000000;
+    const records = [
+      {
+        family: '0x0603',
+        key: '0x0603',
+        keyFields: { entryId: target },
+        value: '0x01',
+        valueFields: {
+          status: 1,
+          total: String(next),
+          decisionId: decision,
+          author
+        }
+      },
+      {
+        family: '0x0607',
+        key: '0x0607',
+        keyFields: { entryId: target, decisionId: decision, voter: id(1) },
+        value: next ? '0x01' : null,
+        valueFields: next ? { value: String(next), updatedHeight: 101 } : null
+      }
+    ];
+    jest.spyOn(gateway, 'getCompletedChanges').mockResolvedValue({
+      read: stamp,
+      blocks: [],
+      head: [{ height: 101, time, root: stamp.root, slot: 101, records }]
+    } as never);
+    await history();
+    expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('completed');
+    expect(db.logs).toHaveBeenCalledTimes(1);
+    expect(db.logs).toHaveBeenCalledWith(entry, 0, 50, 'DESC', ctx, {
+      network,
+      from: 101,
+      timeoutMs: expect.any(Number),
+      changes: [
+        {
+          height: 101,
+          seq: expect.any(Number),
+          voter_profile_id: 'profile-1',
+          created_at: time,
+          old_vote: prior,
+          new_vote: next
+        }
+      ]
+    });
+  }
+);

@@ -1,6 +1,10 @@
 import { displayDropContext } from '@/api/waves/wave-completed-display';
 import { WaveHubPictureSchema } from '@/api/waves/wave-hub.schemas';
-import { competitionDropVoteSummary } from './competition-drop-votes.service';
+import { loggerContext } from '@/logger-context';
+import {
+  competitionDropVoteSummary,
+  completedSummary
+} from './competition-drop-votes.service';
 import * as Joi from 'joi';
 import { ApiDropCompetitionContext } from '@/api/generated/models/ApiDropCompetitionContext';
 import { getAuthenticationContext } from '@/api/auth/auth';
@@ -479,7 +483,7 @@ export async function handleGetDropCompetitionContextV3(
     drop_id,
     ctx
   );
-  return displayDropContext({
+  const response: ApiDropCompetitionContext = {
     competition: result.competition
       ? await toApiCompetitionInScope(result.competition, ctx)
       : null,
@@ -492,5 +496,26 @@ export async function handleGetDropCompetitionContextV3(
             ctx
           )
         : null
-  });
+  };
+  if (
+    result.entry &&
+    result.competition &&
+    response.vote_summary &&
+    response.competition &&
+    !response.competition.stays_on_site &&
+    response.entry?.chain_id &&
+    !response.entry.submitter?.is_anonymous
+  ) {
+    const live = await completedSummary(
+      result.competition,
+      result.entry,
+      ctx,
+      response.vote_summary
+    );
+    if (live) {
+      loggerContext.setWaveDisplay('completed');
+      return { ...response, vote_summary: live };
+    }
+  }
+  return displayDropContext(response);
 }
