@@ -90,15 +90,6 @@ async function eligible(
   const candidate = displayCandidate(c, entry, ctx);
   if (!candidate) return null;
   const { network, decision } = candidate;
-  const site = await assertWaveVisible(entry.wave_id, ctx);
-  if (
-    site.id !== entry.wave_id ||
-    site.is_direct_message !== false ||
-    site.parent_wave_id !== null ||
-    site.visibility_group_id !== null
-  )
-    return null;
-  remainingMs();
   const [waves, entries, hidden, rows] = await Promise.all([
     chainIdResolver.toChainIds('wave', [entry.wave_id], ctx),
     chainIdResolver.toChainIds('entry', [entry.drop_id], ctx),
@@ -270,7 +261,16 @@ export async function completedVotes<T>(
     const candidate = displayCandidate(c, entry, ctx);
     if (!candidate) return null;
     return await Promise.race([
-      gateway.getHead().then(async (head) => {
+      assertWaveVisible(entry.wave_id, ctx).then(async (site) => {
+        if (
+          site.id !== entry.wave_id ||
+          site.is_direct_message !== false ||
+          site.parent_wave_id !== null ||
+          site.visibility_group_id !== null
+        )
+          return null;
+        remainingMs();
+        const head = await gateway.getHead();
         if (!head.ready || head.network !== candidate.network) return null;
         remainingMs();
         const base = await identityChainMirrorDb.getState();
@@ -290,11 +290,29 @@ export async function completedVotes<T>(
         const result = await project(value);
         remainingMs();
         const end = await identityChainMirrorDb.getState();
+        if (
+          result === null ||
+          end?.chain_id !== base.chain_id ||
+          end.events_rebuild_height !== null ||
+          end.next_height !== base.next_height ||
+          end.sync_phase !== null
+        )
+          return null;
+        // Status can be cached and has no root. Confirm the branch again
+        // after the last history, identity and cursor reads, inside the budget.
+        remainingMs();
+        const finalEntry = await gateway.read<RecordValue>(
+          '/v1/entries/' + value.scope.entry,
+          {},
+          { at: 'head', network: value.scope.read.network }
+        );
         return Date.now() < deadline &&
-          end?.chain_id === base.chain_id &&
-          end.events_rebuild_height === null &&
-          end.next_height === base.next_height &&
-          end.sync_phase === null
+          finalEntry &&
+          !finalEntry.next &&
+          finalEntry.data.entryId === value.scope.entry &&
+          finalEntry.data.decisionId === value.scope.decision &&
+          finalEntry.data.status === 'active' &&
+          sameHead(value.scope.read, finalEntry.read)
           ? result
           : null;
       }),
