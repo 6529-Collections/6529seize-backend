@@ -4,6 +4,7 @@ import {
   isLogOnlyJoiRejection,
   isRefusedUnknownQueryKey
 } from '@/api/openapi-validation/openapi-joi-rules';
+import { MAX_UNLISTED_KEY_PATHS } from '@/api/openapi-validation/openapi-unlisted-keys';
 import type { OpenApiValidationError } from '@/api/openapi-validation/openapi-validation.types';
 
 // Reports what the contract checks found. Everything here is synchronous
@@ -95,6 +96,8 @@ export interface OpenApiReportSink {
 
 export const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const MAX_DEDUPE_KEYS = 10_000;
+/** A path from a response module's `k`: identifiers, `*` and `<key>` only. */
+const UNLISTED_KEY_PATH = /^(?:\/(?:[A-Za-z_]\w{0,63}|\*|<key>))+$/;
 const METRIC_NAMESPACE = '6529/Api';
 const METRIC_NAME = 'OpenApiContractDrift';
 
@@ -233,6 +236,21 @@ export function toMismatches(
     if (mismatches.length >= limit) break;
   }
   return mismatches;
+}
+
+function compareStrings(a: string, b: string): number {
+  return a.localeCompare(b);
+}
+
+/** Distinct well-formed key paths, sorted; anything else is dropped. */
+function unlistedKeyPaths(paths: ReadonlyArray<unknown>): string[] {
+  const valid = paths.filter(
+    (path): path is string =>
+      typeof path === 'string' && UNLISTED_KEY_PATH.test(path)
+  );
+  return Array.from(new Set(valid))
+    .sort(compareStrings)
+    .slice(0, MAX_UNLISTED_KEY_PATHS);
 }
 
 /** An error's class name only; messages can carry values. */
@@ -416,6 +434,33 @@ export class OpenApiValidationReporter {
     for (const mismatch of mismatches) {
       this.report(context, 'response', 'response_mismatch', { mismatch });
     }
+  }
+
+  /**
+   * Keys of a validated response that the spec does not list. Log-only: no
+   * EMF, no Sentry. Once per container per window per operation, status and
+   * set of paths.
+   */
+  reportUnlistedResponseKeys(
+    context: OpenApiReportContext,
+    paths: ReadonlyArray<unknown>
+  ): void {
+    const listed = unlistedKeyPaths(paths);
+    if (!listed.length) return;
+    const key = [
+      'unlisted_keys',
+      context.operationId,
+      context.statusCode,
+      ...listed
+    ].join('\u0000');
+    if (!this.shouldLog(key)) return;
+    this.sink.log('openapi_unlisted_response_keys', {
+      operationId: context.operationId,
+      method: context.method,
+      route: context.route,
+      status: context.statusCode,
+      paths: listed
+    });
   }
 
   reportSkippedSize(context: OpenApiReportContext): void {

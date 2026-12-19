@@ -371,6 +371,106 @@ describe('OpenApiValidationReporter', () => {
     ]);
   });
 
+  describe('unlisted response keys', () => {
+    it('logs the operation and paths, without EMF or Sentry', () => {
+      const { value, calls } = sink();
+      new OpenApiValidationReporter(value).reportUnlistedResponseKeys(context, [
+        '/data/*/new_field',
+        '/extra'
+      ]);
+      expect(calls.log).toEqual([
+        [
+          'openapi_unlisted_response_keys',
+          {
+            operationId: 'getThing',
+            method: 'GET',
+            route: '/things/{id}',
+            status: 200,
+            paths: ['/data/*/new_field', '/extra']
+          }
+        ]
+      ]);
+      expect(calls.emf).toEqual([]);
+      expect(calls.sentry).toEqual([]);
+      expect(calls.info).toEqual([]);
+    });
+
+    it('logs nothing without paths', () => {
+      const { value, calls } = sink();
+      new OpenApiValidationReporter(value).reportUnlistedResponseKeys(
+        context,
+        []
+      );
+      expect(calls).toEqual({ log: [], info: [], emf: [], sentry: [] });
+    });
+
+    it('logs once per window per operation, status and set of paths', () => {
+      const { value, calls, clock } = sink();
+      const reporter = new OpenApiValidationReporter(value);
+      reporter.reportUnlistedResponseKeys(context, ['/a', '/b']);
+      reporter.reportUnlistedResponseKeys(context, ['/b', '/a', '/a']);
+      expect(calls.log).toHaveLength(1);
+      reporter.reportUnlistedResponseKeys(context, ['/a']);
+      reporter.reportUnlistedResponseKeys({ ...context, statusCode: 201 }, [
+        '/a',
+        '/b'
+      ]);
+      reporter.reportUnlistedResponseKeys(
+        { ...context, operationId: 'listThings' },
+        ['/a', '/b']
+      );
+      expect(calls.log).toHaveLength(4);
+      clock.now += DEDUPE_WINDOW_MS - 1;
+      reporter.reportUnlistedResponseKeys(context, ['/a', '/b']);
+      expect(calls.log).toHaveLength(4);
+      clock.now += 1;
+      reporter.reportUnlistedResponseKeys(context, ['/a', '/b']);
+      expect(calls.log).toHaveLength(5);
+      expect(calls.emf).toEqual([]);
+      expect(calls.sentry).toEqual([]);
+    });
+
+    it('logs only well-formed key paths, sorted, at most ten', () => {
+      const { value, calls } = sink();
+      const many = Array.from({ length: 15 }, (_, index) => `/k${index + 10}`);
+      new OpenApiValidationReporter(value).reportUnlistedResponseKeys(context, [
+        '/value-not-for-logs',
+        '/a/value not for logs',
+        'no-leading-slash',
+        '/a//b',
+        '/',
+        '',
+        42,
+        null,
+        '/b/*/<key>',
+        ...many
+      ]);
+      const paths = (calls.log[0][1] as { paths: string[] }).paths;
+      expect(paths).toHaveLength(10);
+      expect(paths[0]).toBe('/b/*/<key>');
+      expect(JSON.stringify(calls.log)).not.toContain('value');
+    });
+
+    it('never logs a path that is not identifiers, * or <key>', () => {
+      fc.assert(
+        fc.property(fc.array(fc.string()), (paths) => {
+          const { value, calls } = sink();
+          new OpenApiValidationReporter(value).reportUnlistedResponseKeys(
+            context,
+            paths
+          );
+          for (const [, fields] of calls.log) {
+            for (const path of (fields as { paths: string[] }).paths) {
+              expect(path).toMatch(
+                /^(\/([A-Za-z_][A-Za-z0-9_]{0,63}|\*|<key>))+$/
+              );
+            }
+          }
+        })
+      );
+    });
+  });
+
   it('reports loaded validators at info level', () => {
     const { value, calls } = sink();
     new OpenApiValidationReporter(value).reportValidatorsLoaded({

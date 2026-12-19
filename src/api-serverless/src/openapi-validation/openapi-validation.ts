@@ -21,6 +21,7 @@ import {
 import type {
   OpenApiOperationContract,
   OpenApiOperationValidators,
+  OpenApiUnlistedKeysFunction,
   OpenApiValidateFunction,
   OpenApiValidationError,
   OpenApiValidatorKind,
@@ -41,7 +42,8 @@ import type {
 // with the headers `res.json` would set. A raw route (the handler sends the
 // response) is checked the same way when its operation documents a JSON body:
 // the wrapper reads the body the handler's `res.end` is given, without
-// changing it. The `finish` listener classifies and
+// changing it. The same parsed copy is walked for keys the spec does not list
+// (log-only). The `finish` listener classifies and
 // reports. Validation never throws into the request path, never changes
 // `req`, and never changes a status code, a header or a body byte.
 //
@@ -65,7 +67,12 @@ interface OperationState {
   request?: RequestVerdict;
   joiRejection?: OpenApiJoiRejection;
   response?:
-    | { kind: 'validated'; mismatches: OpenApiMismatch[] }
+    | {
+        kind: 'validated';
+        mismatches: OpenApiMismatch[];
+        /** Paths of keys the spec does not list; log-only. */
+        unlistedKeys: string[];
+      }
     | { kind: 'skipped_size' };
 }
 
@@ -218,11 +225,10 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     return validators;
   }
 
-  function validatorOf(
+  function moduleOf(
     kind: OpenApiValidatorKind,
-    operationId: string,
-    name: OpenApiValidatorName
-  ): OpenApiValidateFunction | undefined {
+    operationId: string
+  ): OpenApiOperationValidators | undefined {
     const set = getValidators();
     if (!set) return undefined;
     let operation = loaded[kind].get(operationId);
@@ -235,7 +241,15 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       }
       loaded[kind].set(operationId, operation);
     }
-    return operation?.[name];
+    return operation ?? undefined;
+  }
+
+  function validatorOf(
+    kind: OpenApiValidatorKind,
+    operationId: string,
+    name: OpenApiValidatorName
+  ): OpenApiValidateFunction | undefined {
+    return moduleOf(kind, operationId)?.[name];
   }
 
   function onFinish(state: OperationState, res: Response): void {
@@ -246,6 +260,10 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       }
       if (state.response?.kind === 'validated') {
         reporter.reportResponseMismatches(context, state.response.mismatches);
+        reporter.reportUnlistedResponseKeys(
+          context,
+          state.response.unlistedKeys
+        );
       } else if (state.response?.kind === 'skipped_size') {
         reporter.reportSkippedSize(context);
       }
@@ -405,9 +423,11 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
         state.response = { kind: 'skipped_size' };
         return;
       }
-      const validate = validatorOf('response', state.operationId, 'r');
+      const operation = moduleOf('response', state.operationId);
+      const validate = operation?.r;
       if (!validate) return;
-      const valid = validate(JSON.parse(body));
+      const parsed: unknown = JSON.parse(body);
+      const valid = validate(parsed);
       validatedOperations.add(state.operationId);
       state.response = {
         kind: 'validated',
@@ -418,11 +438,30 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
               'response',
               deps.propertyNames,
               MAX_RESPONSE_MISMATCHES
-            )
+            ),
+        unlistedKeys: listUnlistedKeys(operation.k, parsed)
       };
     } catch (error) {
       state.response = undefined;
       reporter.reportInternalError('response', error);
+    }
+  }
+
+  /**
+   * The module's `k` on the parsed copy, after the Ajv check, valid or not.
+   * Its own failure is reported apart and keeps the Ajv result.
+   */
+  function listUnlistedKeys(
+    list: OpenApiUnlistedKeysFunction | undefined,
+    parsed: unknown
+  ): string[] {
+    if (typeof list !== 'function') return [];
+    try {
+      const paths: unknown = list(parsed);
+      return Array.isArray(paths) ? paths : [];
+    } catch (error) {
+      reporter.reportInternalError('unlisted_keys', error);
+      return [];
     }
   }
 
