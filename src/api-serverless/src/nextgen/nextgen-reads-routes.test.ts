@@ -99,6 +99,19 @@ describe('NextGen reads on the generated router', () => {
     );
   });
 
+  it('refuses a repeated collection tokens sort_direction with 400 before the query', async () => {
+    // It used to fail with a TypeError, a 500; rule 5 makes it a 400.
+    const tokens = jest.spyOn(db, 'fetchNextGenCollectionTokens');
+
+    await expect(
+      get('/collections/5/tokens?sort_direction=asc&sort_direction=desc')
+    ).resolves.toEqual({
+      status: 400,
+      body: { error: 'sort_direction must be a single value' }
+    });
+    expect(tokens).not.toHaveBeenCalled();
+  });
+
   it('answers 404 with an empty body for allowlist phases of a non-numeric collection', async () => {
     const phases = jest.spyOn(db, 'fetchAllowlistPhasesForCollection');
     await expect(get('/allowlist_phases/abc')).resolves.toEqual({
