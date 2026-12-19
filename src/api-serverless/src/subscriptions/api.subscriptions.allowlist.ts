@@ -168,6 +168,7 @@ async function fetchEmma<T>(
 ): Promise<T> {
   const background = mode === 'background';
   const response = await fetch(`${process.env.ALLOWLIST_API_ENDPOINT}${path}`, {
+    redirect: 'error',
     ...(background && { timeout: 20000, size: 32 * 1024 * 1024 }),
     headers: {
       accept: 'application/json',
