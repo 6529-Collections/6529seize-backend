@@ -11,6 +11,11 @@
 // OPENAPI_DRIFT_SENTRY decides whether drift also goes to Sentry: only `on`
 // sends anything; `off`, a missing key or any other value sends nothing, even
 // with a Sentry DSN configured. Logs and EMF lines do not depend on it.
+//
+// OPENAPI_UNLISTED_RESPONSE_KEYS=off stops only the walk for keys the spec
+// does not list; the response check and its drift records go on. A missing
+// key or any other value leaves the walk on. It is not set by the deploy
+// workflow, and a deploy keeps a value set on the function.
 
 export type OpenApiValidationMode = 'off' | 'log';
 
@@ -56,4 +61,18 @@ export function getOpenApiValidationSettings(): OpenApiValidationSettings {
 /** Read on every call, so changing the Lambda variable takes effect at once. */
 export function isOpenApiDriftSentryEnabled(): boolean {
   return process.env.OPENAPI_DRIFT_SENTRY?.trim() === 'on';
+}
+
+/** Only `off` (any case, spaces ignored) stops the walk. */
+export function parseUnlistedResponseKeysSwitch(
+  raw: string | undefined
+): boolean {
+  return raw?.trim().toLowerCase() !== 'off';
+}
+
+/** Read on every call, so changing the Lambda variable takes effect at once. */
+export function isOpenApiUnlistedResponseKeysEnabled(): boolean {
+  return parseUnlistedResponseKeysSwitch(
+    process.env.OPENAPI_UNLISTED_RESPONSE_KEYS
+  );
 }

@@ -289,16 +289,21 @@ export function defaultReportSink(): OpenApiReportSink {
 
 export class OpenApiValidationReporter {
   private readonly lastLogged = new Map<string, number>();
+  /**
+   * Unlisted-key reports, by operation and status only. Kept apart so other
+   * reports filling `lastLogged` never reopen them early.
+   */
+  private readonly lastUnlistedLogged = new Map<string, number>();
 
   constructor(private readonly sink: OpenApiReportSink = defaultReportSink()) {}
 
   /** The detailed event at most once per key per window, per container. */
-  private shouldLog(key: string): boolean {
+  private shouldLog(key: string, seen = this.lastLogged): boolean {
     const now = this.sink.now();
-    const last = this.lastLogged.get(key);
+    const last = seen.get(key);
     if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return false;
-    if (this.lastLogged.size >= MAX_DEDUPE_KEYS) this.lastLogged.clear();
-    this.lastLogged.set(key, now);
+    if (seen.size >= MAX_DEDUPE_KEYS) seen.clear();
+    seen.set(key, now);
     return true;
   }
 
@@ -439,8 +444,9 @@ export class OpenApiValidationReporter {
 
   /**
    * Keys of a validated response that the spec does not list. Log-only: no
-   * EMF, no Sentry. Once per container per window per operation, status and
-   * set of paths.
+   * EMF, no Sentry. Once per container per window per operation and status,
+   * with the paths of the first such response in the window, so one
+   * container writes at most one per operation and status every window.
    */
   reportUnlistedResponseKeys(
     context: OpenApiReportContext,
@@ -448,13 +454,8 @@ export class OpenApiValidationReporter {
   ): void {
     const listed = unlistedKeyPaths(paths);
     if (!listed.length) return;
-    const key = [
-      'unlisted_keys',
-      context.operationId,
-      context.statusCode,
-      ...listed
-    ].join('\u0000');
-    if (!this.shouldLog(key)) return;
+    const key = `${context.operationId}\u0000${context.statusCode}`;
+    if (!this.shouldLog(key, this.lastUnlistedLogged)) return;
     this.sink.log('openapi_unlisted_response_keys', {
       operationId: context.operationId,
       method: context.method,

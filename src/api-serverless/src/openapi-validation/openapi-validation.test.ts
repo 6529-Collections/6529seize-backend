@@ -239,6 +239,7 @@ function createHarness(
   options: {
     mode?: 'off' | 'log';
     sampleRate?: number;
+    unlistedKeysEnabled?: () => boolean;
     random?: () => number;
     maxValidatedResponseLength?: number;
     loadValidators?: () => OpenApiValidatorSet;
@@ -263,6 +264,7 @@ function createHarness(
     loadValidators,
     reporter: new OpenApiValidationReporter(sink),
     settings: () => settings.current,
+    unlistedKeysEnabled: options.unlistedKeysEnabled,
     random: options.random,
     maxValidatedResponseLength: options.maxValidatedResponseLength,
     reviewedLeniencies: options.reviewedLeniencies
@@ -1489,6 +1491,95 @@ describe('OpenAPI validation runtime', () => {
           );
           expect(everythingReported(harness.recorded)).not.toContain(SECRET);
         }
+      });
+
+      it('answers unchanged and logs one error record while the walker keeps throwing', async () => {
+        const walks = jest.fn(() => {
+          throw new TypeError(SECRET);
+        });
+        const harness = createHarness({
+          loadValidators: () =>
+            inMemoryValidators({
+              'response:getThing': () => ({
+                ...evaluateModule(build.modules.getThing.response!, runtime),
+                k: walks
+              })
+            })
+        });
+        const plain = createHarness({ validated: false });
+        harness.handler = withUnlistedKeys;
+        plain.handler = withUnlistedKeys;
+        await withServer([harness.app, plain.app], async ([url, baseline]) => {
+          for (let i = 0; i < 5; i++) {
+            expect(await call(`${url}/things/1`)).toEqual(
+              await call(`${baseline}/things/1`)
+            );
+          }
+        });
+        await settle();
+        expect(walks).toHaveBeenCalledTimes(5);
+        expect(
+          harness.recorded.logs.filter(
+            (log) => log.event === 'openapi_validation_internal_error'
+          )
+        ).toEqual([
+          {
+            event: 'openapi_validation_internal_error',
+            fields: { stage: 'unlisted_keys', error: 'TypeError' }
+          }
+        ]);
+        expect(unlistedLines(harness.recorded)).toEqual([]);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+      });
+
+      it('stops only the walk while its switch is off, read on every response', async () => {
+        let enabled = false;
+        const walks = jest.fn();
+        const harness = createHarness({
+          unlistedKeysEnabled: () => enabled,
+          loadValidators: () =>
+            inMemoryValidators({
+              'response:getThing': () => {
+                const real = evaluateModule(
+                  build.modules.getThing.response!,
+                  runtime
+                );
+                return {
+                  ...real,
+                  k: (body: unknown) => {
+                    walks();
+                    return real.k!(body);
+                  }
+                };
+              }
+            })
+        });
+        const plain = createHarness({ validated: false });
+        const value = () => ({ ...withUnlistedKeys(), id: SECRET });
+        harness.handler = value;
+        plain.handler = value;
+        await withServer([harness.app, plain.app], async ([url, baseline]) => {
+          expect(await call(`${url}/things/1`)).toEqual(
+            await call(`${baseline}/things/1`)
+          );
+          await settle();
+          expect(walks).not.toHaveBeenCalled();
+          expect(unlistedLines(harness.recorded)).toEqual([]);
+          expect(
+            harness.recorded.emf.map((line) => JSON.parse(line).Outcome)
+          ).toEqual(['response_mismatch']);
+          enabled = true;
+          expect(await call(`${url}/things/1`)).toEqual(
+            await call(`${baseline}/things/1`)
+          );
+        });
+        await settle();
+        expect(walks).toHaveBeenCalledTimes(1);
+        expect(unlistedLines(harness.recorded)).toHaveLength(1);
+        expect(
+          harness.recorded.emf.map((line) => JSON.parse(line).Outcome)
+        ).toEqual(['response_mismatch', 'response_mismatch']);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
       });
     });
 
