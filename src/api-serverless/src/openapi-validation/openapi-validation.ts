@@ -2,6 +2,7 @@ import type { Request, RequestHandler, Response } from 'express';
 import { RequestValidationException } from '@/api/validation';
 import {
   getOpenApiValidationSettings,
+  isOpenApiUnlistedResponseKeysEnabled,
   type OpenApiValidationSettings
 } from '@/api/openapi-validation/openapi-validation-config';
 import { coerceRequestParameters } from '@/api/openapi-validation/openapi-request-coercion';
@@ -91,6 +92,7 @@ export interface OpenApiValidationDependencies {
   readonly loadValidators: () => OpenApiValidatorSet;
   readonly reporter?: OpenApiValidationReporter;
   readonly settings?: () => OpenApiValidationSettings;
+  readonly unlistedKeysEnabled?: () => boolean;
   readonly random?: () => number;
   readonly maxValidatedResponseLength?: number;
   /** For tests: the reviewed leniencies' lookup set. */
@@ -195,6 +197,8 @@ function paramsLocation(error: OpenApiValidationError): {
 export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
   const reporter = deps.reporter ?? new OpenApiValidationReporter();
   const settings = deps.settings ?? getOpenApiValidationSettings;
+  const unlistedKeysEnabled =
+    deps.unlistedKeysEnabled ?? isOpenApiUnlistedResponseKeysEnabled;
   const random = deps.random ?? Math.random;
   const maxLength =
     deps.maxValidatedResponseLength ?? MAX_VALIDATED_RESPONSE_LENGTH;
@@ -449,7 +453,8 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
 
   /**
    * The module's `k` on the parsed copy, after the Ajv check, valid or not.
-   * Its own failure is reported apart and keeps the Ajv result.
+   * Its own failure is reported apart and keeps the Ajv result. Skipped
+   * while OPENAPI_UNLISTED_RESPONSE_KEYS is `off`, read on every response.
    */
   function listUnlistedKeys(
     list: OpenApiUnlistedKeysFunction | undefined,
@@ -457,6 +462,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
   ): string[] {
     if (typeof list !== 'function') return [];
     try {
+      if (!unlistedKeysEnabled()) return [];
       const paths: unknown = list(parsed);
       return Array.isArray(paths) ? paths : [];
     } catch (error) {

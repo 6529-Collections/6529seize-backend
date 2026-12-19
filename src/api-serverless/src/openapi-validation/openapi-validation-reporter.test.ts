@@ -404,13 +404,14 @@ describe('OpenApiValidationReporter', () => {
       expect(calls).toEqual({ log: [], info: [], emf: [], sentry: [] });
     });
 
-    it('logs once per window per operation, status and set of paths', () => {
+    it('logs once per window per operation and status, whatever the paths', () => {
       const { value, calls, clock } = sink();
       const reporter = new OpenApiValidationReporter(value);
       reporter.reportUnlistedResponseKeys(context, ['/a', '/b']);
       reporter.reportUnlistedResponseKeys(context, ['/b', '/a', '/a']);
+      reporter.reportUnlistedResponseKeys(context, ['/c']);
       expect(calls.log).toHaveLength(1);
-      reporter.reportUnlistedResponseKeys(context, ['/a']);
+      expect(calls.log[0][1]).toMatchObject({ paths: ['/a', '/b'] });
       reporter.reportUnlistedResponseKeys({ ...context, statusCode: 201 }, [
         '/a',
         '/b'
@@ -419,15 +420,87 @@ describe('OpenApiValidationReporter', () => {
         { ...context, operationId: 'listThings' },
         ['/a', '/b']
       );
-      expect(calls.log).toHaveLength(4);
+      expect(calls.log).toHaveLength(3);
       clock.now += DEDUPE_WINDOW_MS - 1;
-      reporter.reportUnlistedResponseKeys(context, ['/a', '/b']);
-      expect(calls.log).toHaveLength(4);
+      reporter.reportUnlistedResponseKeys(context, ['/c']);
+      expect(calls.log).toHaveLength(3);
       clock.now += 1;
-      reporter.reportUnlistedResponseKeys(context, ['/a', '/b']);
-      expect(calls.log).toHaveLength(5);
+      reporter.reportUnlistedResponseKeys(context, ['/c']);
+      expect(calls.log).toHaveLength(4);
+      expect(calls.log[3][1]).toMatchObject({ paths: ['/c'] });
       expect(calls.emf).toEqual([]);
       expect(calls.sentry).toEqual([]);
+    });
+
+    it('writes at most one record per operation and status in a window', () => {
+      fc.assert(
+        fc.property(
+          fc.array(
+            fc.record({
+              operationId: fc.constantFrom('getThing', 'listThings', 'other'),
+              statusCode: fc.constantFrom(200, 201, 404),
+              paths: fc.array(
+                fc.oneof(
+                  fc.constantFrom('/a', '/b/*/c', '/<key>'),
+                  fc.string()
+                ),
+                { maxLength: 20 }
+              ),
+              elapsed: fc.nat({ max: DEDUPE_WINDOW_MS / 4 })
+            }),
+            { maxLength: 60 }
+          ),
+          (reports) => {
+            const { value, calls, clock } = sink();
+            const reporter = new OpenApiValidationReporter(value);
+            const written: { at: number; key: string }[] = [];
+            for (const report of reports) {
+              clock.now += report.elapsed;
+              const before = calls.log.length;
+              reporter.reportUnlistedResponseKeys(
+                { ...context, ...report },
+                report.paths
+              );
+              if (calls.log.length > before) {
+                written.push({
+                  at: clock.now,
+                  key: `${report.operationId} ${report.statusCode}`
+                });
+              }
+            }
+            written.forEach((one, index) => {
+              const again = written
+                .slice(index + 1)
+                .find((other) => other.key === one.key);
+              if (again) {
+                expect(again.at - one.at).toBeGreaterThanOrEqual(
+                  DEDUPE_WINDOW_MS
+                );
+              }
+            });
+            for (const [, fields] of calls.log) {
+              expect(
+                (fields as { paths: string[] }).paths.length
+              ).toBeLessThanOrEqual(10);
+            }
+          }
+        )
+      );
+    });
+
+    it('is not reopened when other reports fill the shared dedupe map', () => {
+      const { value, calls } = sink();
+      const reporter = new OpenApiValidationReporter(value);
+      reporter.reportUnlistedResponseKeys(context, ['/a']);
+      for (let index = 0; index <= 10_000; index++) {
+        reporter.reportInternalError(`stage_${index}`, new Error('x'));
+      }
+      reporter.reportUnlistedResponseKeys(context, ['/a']);
+      expect(
+        calls.log.filter(
+          ([event]) => event === 'openapi_unlisted_response_keys'
+        )
+      ).toHaveLength(1);
     });
 
     it('logs only well-formed key paths, sorted, at most ten', () => {
