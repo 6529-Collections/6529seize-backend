@@ -23,6 +23,7 @@ import {
   markBodyParserErrors
 } from '@/api/api-error-middleware';
 import * as sentryContext from '../../sentry.context';
+import { sentryExpressErrorHandler } from '@/api/sentry-express-error-handler';
 import { Time } from '@/time';
 import { DropType } from '@/entities/IDrop';
 import { dropsDb } from '@/drops/drops.db';
@@ -846,7 +847,7 @@ function wireApp() {
   app.use(marketErrorMiddleware);
   app.use(cmsAgentErrorMiddleware);
   if (sentryContext.isConfigured()) {
-    app.use(Sentry.Handlers.errorHandler());
+    app.use(sentryExpressErrorHandler());
     app.use(sentryFlusherMiddleware());
   }
   app.use(customErrorMiddleware());

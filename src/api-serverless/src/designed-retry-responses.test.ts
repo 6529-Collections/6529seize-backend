@@ -21,6 +21,7 @@ import {
   sentryBeforeSend
 } from '@/sentry.context';
 import { customErrorMiddleware } from './api-error-middleware';
+import { sentryExpressErrorHandler } from './sentry-express-error-handler';
 import { listingsRefreshing } from './collect/collect-tdh-listings.service';
 import { membershipEligibilityUnavailable } from './community-members/eligibility-unavailable';
 import { WaveLogsUnavailableException } from './drops/wave-logs-timeout';
@@ -105,7 +106,7 @@ function testApp() {
   });
   // The order app.ts registers them in.
   app.use(marketErrorMiddleware);
-  app.use(Sentry.Handlers.errorHandler());
+  app.use(sentryExpressErrorHandler());
   app.use(customErrorMiddleware());
   app.use((_err: unknown, _req: Request, _res: Response, next: NextFunction) =>
     next()
