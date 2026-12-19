@@ -93,7 +93,7 @@ async function profilesFor(
   rows: ReturnType<typeof ranked>,
   ctx: RequestContext
 ) {
-  const ids = [...new Set(rows.map((row) => row.id))];
+  const ids = Array.from(new Set(rows.map((row) => row.id)));
   const mapped: Record<string, ApiProfileMin> = ids.length
     ? await identityFetcher.getOverviewsByIds(ids, ctx)
     : {};
