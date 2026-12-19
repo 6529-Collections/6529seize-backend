@@ -24,6 +24,7 @@ import type {
 } from '@/api/generated/routes/operations';
 import * as db from '@/api/nextgen/nextgen.db-api';
 import { PageSortDirection } from '@/api/page-request';
+import { optionalQueryString } from '@/api/query-values';
 import { BadRequestException, ExactErrorResponseException } from '@/exceptions';
 import { Logger } from '@/logging';
 import { numbers } from '@/numbers';
@@ -105,9 +106,13 @@ export async function handleGetNextgenCollectionTokens(
   const pageSize = getPageSize(req);
   const page = getPage(req);
   const traits = query.traits ? query.traits.split(',') : [];
+  // A repeated sort_direction is a 400; it used to fail with a TypeError.
   const sortDir: PageSortDirection =
     PageSortDirection[
-      query.sort_direction?.toUpperCase() as keyof typeof PageSortDirection
+      optionalQueryString(
+        query,
+        'sort_direction'
+      )?.toUpperCase() as keyof typeof PageSortDirection
     ] || PageSortDirection.ASC;
 
   const sort: db.TokensSort =

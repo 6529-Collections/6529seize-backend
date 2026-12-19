@@ -19,6 +19,7 @@ import {
   assertSearchTermLimit,
   MAX_TDH_JSON_PAGE_SIZE
 } from '@/api/tdh/api.tdh.limits';
+import { optionalQueryString } from '@/api/query-values';
 import { NotFoundException } from '@/exceptions';
 import { parseTdhDataFromDB } from '@/sql_helpers';
 import { Timer } from '@/time';
@@ -29,13 +30,13 @@ import { Timer } from '@/time';
  * sort_direction throw as they did on the hand-wired route. normalizePage and
  * normalizePageSize do the coercion.
  */
-interface NftTdhRawQuery {
+type NftTdhRawQuery = {
   sort?: string;
   sort_direction?: string;
   page?: string;
   page_size?: string;
   search?: string;
-}
+};
 
 export async function handleGetNftTdh(
   req: GetNftTdhRequest
@@ -54,9 +55,9 @@ export async function handleGetNftTdh(
   // their order are the same as when the caller's casing went through.
   const sortKey = query.sort ? query.sort.toLowerCase() : undefined;
   const sort = NFT_TDH_SORT.find((name) => name === sortKey) ?? NFT_TDH_SORT[0];
-  const directionKey = query.sort_direction
-    ? query.sort_direction.toUpperCase()
-    : undefined;
+  // A repeated sort_direction is a 400; it used to fail with a TypeError.
+  const sortDirection = optionalQueryString(query, 'sort_direction');
+  const directionKey = sortDirection ? sortDirection.toUpperCase() : undefined;
   const sortDir =
     SORT_DIRECTIONS.find((direction) => direction === directionKey) ??
     PageSortDirection.DESC;
