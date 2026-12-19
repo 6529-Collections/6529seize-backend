@@ -139,6 +139,7 @@ export class GitHubIssueDropService {
       }
     );
     const nonceResp = await fetch(sessionNonceUrl, {
+      redirect: 'error',
       headers: { accept: 'application/json' },
       method: 'GET'
     });
@@ -160,6 +161,7 @@ export class GitHubIssueDropService {
       signer_address: clientAddress
     });
     const loginResp = await fetch(loginUrl, {
+      redirect: 'error',
       headers: {
         accept: 'application/json',
         'content-type': 'application/json'
@@ -375,6 +377,7 @@ export class GitHubIssueDropService {
     const createDropUrl = this.buildApiUrl(API_BASE_URL, '/api/drops', {});
     const post = (payload: object) =>
       fetch(createDropUrl, {
+        redirect: 'error',
         method: 'POST',
         headers: {
           accept: 'application/json',
@@ -455,6 +458,7 @@ export class GitHubIssueDropService {
       const resp = await fetch(
         this.buildApiUrl(apiBaseUrl, '/api/device-grants', {}),
         {
+          redirect: 'error',
           headers: {
             accept: 'application/json',
             authorization: `Bearer ${token}`
