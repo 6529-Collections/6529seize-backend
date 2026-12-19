@@ -42,6 +42,9 @@ import { NotFoundException } from '@/exceptions';
 import { HELP_BOT_CREDIT_CATEGORY } from '@/help-bot/help-bot.config';
 import { Logger } from '@/logging';
 import { ratingsService } from '@/rates/ratings.service';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
 
 // The six REP reads are raw generated routes: the generated route sets
 // `X-6529-Display: finalized` before the handler, and the handler turns it
@@ -276,6 +279,8 @@ describe('GET /profiles/:identity/rep/ratings/by-rater', () => {
   });
 
   it('checks the JSON body against the contract', async () => {
+    // Sends a wrong type on purpose to see the mismatch reported.
+    responseContract.allowResponseMismatches();
     const mismatches = responseMismatches('getProfileRepRatingsByRater');
     await fetch(`${baseUrl}/target/rep/ratings/by-rater`);
     expect(mismatches()).toEqual([]);
@@ -415,6 +420,8 @@ describe.each([
     });
 
     it('checks the JSON body against the contract', async () => {
+      // Sends a wrong type on purpose to see the mismatch reported.
+      responseContract.allowResponseMismatches();
       const mismatches = responseMismatches(operationId);
       await fetch(`${baseUrl}/target/rep/${route}`);
       expect(mismatches()).toEqual([]);
@@ -516,6 +523,8 @@ describe('GET /profiles/:identity/rep/ratings/received', () => {
   });
 
   it('checks the JSON body against the contract', async () => {
+    // Sends a wrong type on purpose to see the mismatch reported.
+    responseContract.allowResponseMismatches();
     const mismatches = responseMismatches('getProfileRepRatingsReceived');
     await fetch(`${baseUrl}/target/rep/ratings/received`);
     expect(mismatches()).toEqual([]);
@@ -573,6 +582,8 @@ describe('GET /profiles/:identity/rep/rating', () => {
   });
 
   it('checks the JSON body against the contract', async () => {
+    // Sends a wrong type on purpose to see the mismatch reported.
+    responseContract.allowResponseMismatches();
     const mismatches = responseMismatches('getProfileRepRating');
     await fetch(`${baseUrl}/target/rep/rating`);
     expect(mismatches()).toEqual([]);

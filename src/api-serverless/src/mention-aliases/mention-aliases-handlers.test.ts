@@ -26,9 +26,21 @@ jest.mock('@/api/auth/auth', () => ({
       next();
     }
 }));
+import type { MentionAlias } from '@/mention-aliases/mention-aliases.db';
 import { mentionAliasesService } from '@/mention-aliases/mention-aliases.service';
 
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 async function get(path: string): Promise<{ status: number; body: unknown }> {
   const app = express();
@@ -123,18 +135,20 @@ describe('GET /mention-aliases on the generated router', () => {
   });
 
   it('lists the caller shortcuts in the API shape', async () => {
-    const list = jest.spyOn(mentionAliasesService, 'list').mockResolvedValue([
-      {
-        id: 'a1',
-        alias: 'crew',
-        members: [{ id: 'p1' }],
-        owner_profile_id: 'member'
-      }
-    ] as unknown as Awaited<ReturnType<typeof mentionAliasesService.list>>);
+    const alias: MentionAlias = {
+      id: '00000000-0000-4000-8000-0000000000a1',
+      alias: 'crew',
+      members: [{ profile_id: 'p1', handle: 'example_member', pfp: null }]
+    };
+    const list = jest
+      .spyOn(mentionAliasesService, 'list')
+      .mockResolvedValue([
+        { ...alias, owner_profile_id: 'member' } as MentionAlias
+      ]);
 
     await expect(get('/mention-aliases')).resolves.toEqual({
       status: 200,
-      body: [{ id: 'a1', alias: 'crew', members: [{ id: 'p1' }] }]
+      body: [alias]
     });
     expect(list).toHaveBeenCalledWith('member');
   });

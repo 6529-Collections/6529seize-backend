@@ -9,7 +9,7 @@ jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
   loadOpenApiValidators: () =>
     jest
       .requireActual('@/api/openapi-validation/spec-validators-for-tests')
-      .specValidatorSet(['getAggregatedActivity'])
+      .lazySpecValidatorSet()
 }));
 
 jest.mock('@/api/auth/auth', () => ({
@@ -46,6 +46,10 @@ import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.rou
 import { DEFAULT_PAGE_SIZE } from '@/api/page-request';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
 import { Logger } from '@/logging';
+import type { ApiAggregatedActivityRow } from '@/api/generated/models/ApiAggregatedActivityRow';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
 
 function createTestApp() {
   const app = express();
@@ -78,11 +82,76 @@ async function get(path: string): Promise<{ status: number; body: unknown }> {
   }
 }
 
+const COUNTER_FIELDS = [
+  'primary_purchases_value',
+  'primary_purchases_count',
+  'secondary_purchases_value',
+  'secondary_purchases_count',
+  'burns',
+  'sales_value',
+  'sales_count',
+  'airdrops',
+  'transfers_in',
+  'transfers_out'
+];
+/** Every activity counter at 0, for each collection suffix given. */
+function counters(...suffixes: string[]): Record<string, number> {
+  return Object.fromEntries(
+    suffixes.flatMap((suffix) =>
+      COUNTER_FIELDS.map((field) => [`${field}${suffix}`, 0])
+    )
+  );
+}
+const ALL_COLLECTIONS = ['', '_memes', '_memelab', '_gradients', '_nextgen'];
+const timestamps = {
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-02T00:00:00.000Z'
+};
 const consolidated = {
   consolidation_key: '0xa-0xb',
+  ...timestamps,
+  ...counters(...ALL_COLLECTIONS),
   primary_purchases_count: 3
 };
-const memesRows = [{ season: 1, primary_purchases_count: 2 }];
+const memesRows = [
+  {
+    consolidation_key: '0xa-0xb',
+    ...timestamps,
+    season: 1,
+    ...counters(''),
+    primary_purchases_count: 2
+  }
+];
+const walletMemesRows = [
+  {
+    wallet: '0xabc',
+    ...timestamps,
+    season: 1,
+    ...counters(''),
+    primary_purchases_count: 2
+  }
+];
+const pageRow: ApiAggregatedActivityRow = {
+  consolidation_key: '0xa-0xb',
+  primary_purchases_count: 3,
+  primary_purchases_value: 0.3,
+  secondary_purchases_count: 0,
+  secondary_purchases_value: 0,
+  sales_count: 0,
+  sales_value: 0,
+  transfers_in: 0,
+  transfers_out: 0,
+  airdrops: 0,
+  burns: 0,
+  handle: null,
+  pfp_url: null,
+  rep_score: null,
+  cic_score: null,
+  primary_wallet: null,
+  consolidation_display: null,
+  boosted_tdh: null,
+  level: 0
+};
 
 describe('aggregated activity reads on the generated router', () => {
   const validationEnv = process.env.OPENAPI_REQUEST_VALIDATION;
@@ -184,7 +253,13 @@ describe('aggregated activity reads on the generated router', () => {
 
   describe('GET /aggregated-activity/wallet/:wallet', () => {
     it('returns the row for the wallet in the case it was sent', async () => {
-      const row = { wallet: '0xabc', airdrops: 1 };
+      const row = {
+        wallet: '0xabc',
+        ...timestamps,
+        block_reference: 1,
+        ...counters(...ALL_COLLECTIONS),
+        airdrops: 1
+      };
       jest
         .mocked(fetchAggregatedActivityForWallet)
         .mockResolvedValue(row as any);
@@ -212,11 +287,11 @@ describe('aggregated activity reads on the generated router', () => {
     it('returns the season rows', async () => {
       jest
         .mocked(fetchMemesAggregatedActivityForWallet)
-        .mockResolvedValue(memesRows as any);
+        .mockResolvedValue(walletMemesRows as any);
 
       await expect(
         get('/aggregated-activity/wallet/0xabc/memes')
-      ).resolves.toEqual({ status: 200, body: memesRows });
+      ).resolves.toEqual({ status: 200, body: walletMemesRows });
       expect(fetchMemesAggregatedActivityForWallet).toHaveBeenCalledWith(
         '0xabc'
       );
@@ -286,7 +361,7 @@ describe('GET /aggregated-activity on the generated router', () => {
           count: 2,
           page: 1,
           next: 'true',
-          data: [consolidated]
+          data: [pageRow]
         }) as any
     );
   });
@@ -306,7 +381,7 @@ describe('GET /aggregated-activity on the generated router', () => {
       count: 2,
       page: 1,
       next: `${answer.origin}/aggregated-activity?search=0xabc&page=2`,
-      data: [consolidated]
+      data: [pageRow]
     });
     expect(fetchAggregatedActivity).toHaveBeenCalledWith(
       'primary_purchases_count',
@@ -370,7 +445,7 @@ describe('GET /aggregated-activity on the generated router', () => {
         'attachment; filename="consolidated_metrics.csv"'
       );
       expect(answer.text.split(/\r?\n/)[0]).toBe(
-        'consolidation_key,primary_purchases_count'
+        Object.keys(pageRow).join(',')
       );
       expect(fetchAggregatedActivity).toHaveBeenCalledWith(
         'primary_purchases_count',
@@ -471,6 +546,8 @@ describe('GET /aggregated-activity on the generated router', () => {
   });
 
   it('checks a JSON page against the contract and leaves CSV unchecked', async () => {
+    // Sends `count: 'many'` on purpose to see the mismatch reported.
+    responseContract.allowResponseMismatches();
     const warn = jest.spyOn(Logger.prototype, 'warn');
     const responseMismatches = () =>
       warn.mock.calls
