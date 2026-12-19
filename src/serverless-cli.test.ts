@@ -21,3 +21,9 @@ it('loads the Serverless download and archive interfaces', () => {
     timeout: 15_000
   });
 });
+
+it('parses and cancels the offline plugin schedules', () => {
+  execFileSync(process.execPath, ['scripts/verify-serverless-schedules.cjs'], {
+    timeout: 15_000
+  });
+});

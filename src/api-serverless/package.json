@@ -61,6 +61,8 @@
     "@types/multer": "^2.0.0",
     "@types/node": "^18.19.130",
     "@types/ws": "^8.18.1",
+    "cron-parser": "file:vendor/serverless-cron-parser",
+    "cron-parser-v5": "npm:cron-parser@5.10.7",
     "esbuild": "^0.28.1",
     "eslint": "^9.27.0",
     "eslint-config-prettier": "^10.1.5",
@@ -94,6 +96,9 @@
     },
     "swagger-autogen": {
       "glob": "$glob"
+    },
+    "node-schedule": {
+      "cron-parser": "$cron-parser"
     }
   },
   "packageManager": "npm@10.9.8"

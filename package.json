@@ -78,6 +78,8 @@
     "@typescript-eslint/eslint-plugin": "^8.32.1",
     "@typescript-eslint/parser": "^8.32.1",
     "@xhmikosr/decompress": "11.1.4",
+    "cron-parser": "file:src/api-serverless/vendor/serverless-cron-parser",
+    "cron-parser-v5": "npm:cron-parser@5.10.7",
     "decompress": "file:vendor/serverless-decompress",
     "esbuild": "^0.28.1",
     "eslint": "^9.27.0",
@@ -219,6 +221,9 @@
     },
     "archiver-utils@<4": {
       "glob": "15.0.9"
+    },
+    "node-schedule": {
+      "cron-parser": "$cron-parser"
     }
   },
   "packageManager": "npm@10.9.8"
