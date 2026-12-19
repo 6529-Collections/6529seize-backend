@@ -16,6 +16,8 @@ import { membershipEligibilityUnavailable } from '@/api/community-members/eligib
 import { dropsService } from '@/api/drops/drops.api.service';
 import { ApiDropSearchStrategy } from '@/api/generated/models/ApiDropSearchStrategy';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
+import { ApiWaveCreditScope } from '@/api/generated/models/ApiWaveCreditScope';
+import { ApiWaveCreditType } from '@/api/generated/models/ApiWaveCreditType';
 import { ApiWaveDropsFeed } from '@/api/generated/models/ApiWaveDropsFeed';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { handleGetDropsOfWave } from '@/api/waves/wave-drops-feed.handler';
@@ -26,6 +28,17 @@ import {
   NotFoundException
 } from '@/exceptions';
 import express from 'express';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 const anonymous = AuthenticationContext.notAuthenticated();
 
@@ -59,10 +72,37 @@ async function get(path: string): Promise<{ status: number; body: unknown }> {
   }
 }
 
-const feed = {
-  wave: { id: 'wave-1' },
+const feed: ApiWaveDropsFeed = {
+  wave: {
+    id: 'wave-1',
+    chain_id: null,
+    name: 'Example wave',
+    picture: null,
+    description_drop_id: 'description-drop-1',
+    last_drop_time: 1_700_000_000_000,
+    submission_type: null,
+    authenticated_user_eligible_to_vote: false,
+    authenticated_user_eligible_to_participate: false,
+    authenticated_user_eligible_to_chat: false,
+    authenticated_user_admin: false,
+    visibility_group_id: null,
+    participation_group_id: null,
+    chat_group_id: null,
+    voting_group_id: null,
+    admin_group_id: null,
+    voting_period_start: null,
+    voting_period_end: null,
+    voting_credit_type: ApiWaveCreditType.Tdh,
+    voting_credit_scope: ApiWaveCreditScope.Wave,
+    voting_credit_nfts: null,
+    admin_drop_deletion_enabled: false,
+    forbid_negative_votes: false,
+    pinned: false,
+    identity_wave: false,
+    stays_on_site: false
+  },
   drops: []
-} as unknown as ApiWaveDropsFeed;
+};
 
 const defaults = {
   wave_id: 'wave-1',

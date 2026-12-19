@@ -30,6 +30,9 @@ import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.rou
 import { MEMES_CONTRACT } from '@/constants';
 import { Logger } from '@/logging';
 import { fetchGas } from './gas.db';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
 
 // GET /gas/collection/:collection_type is a raw generated route: the
 // handler sends JSON, CSV or the text 404 itself.
@@ -144,6 +147,8 @@ it('answers the text 404 byte for byte, headers too', async () => {
 });
 
 it('checks JSON rows against the contract and leaves CSV unchecked', async () => {
+  // Sends `gas: 'a lot'` on purpose to see the mismatch reported.
+  responseContract.allowResponseMismatches();
   const warn = jest.spyOn(Logger.prototype, 'warn');
   const responseMismatches = () =>
     warn.mock.calls
@@ -171,5 +176,14 @@ it('checks JSON rows against the contract and leaves CSV unchecked', async () =>
   expect(await response.json()).toEqual([{ ...row, gas: 'a lot' }]);
   expect(responseMismatches()).toEqual([
     expect.objectContaining({ status: 200, instancePath: '/*/gas' })
+  ]);
+  // The guard sees the reporter's own EMF line, end to end.
+  expect(responseContract.seen()).toEqual([
+    {
+      operationId: 'getCollectionGas',
+      path: '/*/gas',
+      keyword: 'type',
+      status: 200
+    }
   ]);
 });
