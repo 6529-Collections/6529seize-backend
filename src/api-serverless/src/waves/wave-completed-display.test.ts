@@ -74,7 +74,7 @@ const stamp = {
   slot: 80,
   time: 1000
 };
-const answer = <T,>(data: T, changes: Partial<typeof stamp> = {}) => ({
+const answer = <T>(data: T, changes: Partial<typeof stamp> = {}) => ({
   data,
   read: { ...stamp, ...changes },
   next: null
