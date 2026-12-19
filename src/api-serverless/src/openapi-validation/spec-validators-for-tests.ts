@@ -1,6 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
+  type OpenApiDocument,
+  withPathItemParameters
+} from '../../generate-openapi-routes';
+import {
   generateOpenApiValidationFiles,
   VALIDATORS_DIRECTORY,
   type ValidatedOperationSource
@@ -42,16 +46,9 @@ import { newSpecValidatorsDirectory } from '@/api/openapi-validation/spec-valida
 
 const yaml = require('js-yaml') as { load(value: string): unknown };
 
-type SpecOperation = ValidatedOperationSource['operation'] & {
-  readonly operationId?: string;
-  readonly 'x-6529-router'?: { readonly responseMode?: string };
-};
+type Spec = OpenApiDocument;
 
-type Spec = {
-  readonly paths: Record<string, Record<string, SpecOperation | undefined>>;
-};
-
-const METHODS = new Set(['get', 'put', 'post', 'delete', 'patch']);
+const METHODS = ['get', 'put', 'post', 'delete', 'patch'] as const;
 const KINDS: ReadonlyArray<OpenApiValidatorKind> = ['request', 'response'];
 
 function operationSources(
@@ -59,11 +56,19 @@ function operationSources(
   operationIds: ReadonlyArray<string>
 ): ValidatedOperationSource[] {
   const sources: ValidatedOperationSource[] = [];
-  for (const [openApiPath, item] of Object.entries(spec.paths)) {
-    for (const [method, operation] of Object.entries(item)) {
-      const operationId = operation?.operationId;
-      if (!METHODS.has(method) || !operationId) continue;
-      if (!operationIds.includes(operationId)) continue;
+  const componentParameters = spec.components?.parameters ?? {};
+  for (const [openApiPath, item] of Object.entries(spec.paths ?? {})) {
+    for (const method of METHODS) {
+      const own = item[method];
+      const operationId = own?.operationId;
+      if (!own || !operationId || !operationIds.includes(operationId)) continue;
+      // As the route generator does: a path item's parameters apply to
+      // each of its operations.
+      const operation = withPathItemParameters(
+        own,
+        item.parameters,
+        componentParameters
+      );
       const raw = operation['x-6529-router']?.responseMode === 'raw';
       sources.push({
         operationId,

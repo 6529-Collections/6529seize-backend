@@ -50,6 +50,17 @@ describe('specValidatorSet', () => {
     ]);
   });
 
+  // Their paths declare the parameters once, for every operation on them.
+  it.each(['blockProfile', 'unblockProfile', 'hideDrop', 'updateMentionAlias'])(
+    'builds %s with the parameters its path item declares',
+    (operationId) => {
+      const set = specValidatorSet([operationId]);
+      const request = set.load('request', operationId);
+      expect(typeof request.p).toBe('function');
+      expect(typeof set.load('response', operationId).r).toBe('function');
+    }
+  );
+
   it('reports an unlisted response key through validation, as a route test runs it', async () => {
     const logs: { event: string; fields: Record<string, unknown> }[] = [];
     const sink: OpenApiReportSink = {
