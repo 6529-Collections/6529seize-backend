@@ -1,0 +1,283 @@
+import type { AddressInfo } from 'node:net';
+import type { Server } from 'node:http';
+import express, { NextFunction, Request, Response } from 'express';
+import * as Sentry from '@sentry/serverless';
+import fc from 'fast-check';
+import {
+  BadRequestException,
+  CustomApiCompliantException,
+  ExactErrorResponseException,
+  ForbiddenException,
+  NotFoundException,
+  UnauthorisedException
+} from '@/exceptions';
+import { sentryBeforeSend } from '@/sentry.context';
+import { customErrorMiddleware } from './api-error-middleware';
+import {
+  sentryExpressErrorHandler,
+  sentryExpressErrorStatus,
+  shouldSentryHandleExpressError
+} from './sentry-express-error-handler';
+import { RequestValidationException } from './validation';
+import { WriteBusyException } from './write-transaction-budget';
+
+type StatusFields = {
+  status?: unknown;
+  statusCode?: unknown;
+  status_code?: unknown;
+  output?: { statusCode?: unknown };
+};
+
+/** @sentry/node 7's `getStatusCodeFromResponse`, as written there. */
+function sentryReferenceStatus(error: StatusFields): number {
+  const statusCode =
+    error.status ||
+    error.statusCode ||
+    error.status_code ||
+    (error.output && error.output.statusCode);
+  return statusCode ? parseInt(statusCode as string, 10) : 500;
+}
+
+const statusValue = fc.oneof(
+  fc.constant(undefined),
+  fc.constant(0),
+  fc.constant(''),
+  fc.integer({ min: 100, max: 599 }),
+  fc.integer({ min: 100, max: 599 }).map(String),
+  fc.string()
+);
+
+const errorWithStatusFields = fc
+  .record(
+    {
+      status: statusValue,
+      statusCode: statusValue,
+      status_code: statusValue,
+      output: fc.option(fc.record({ statusCode: statusValue }), {
+        nil: undefined
+      })
+    },
+    { requiredKeys: [] }
+  )
+  .map((fields) => Object.assign(new Error('thrown'), fields));
+
+describe('sentryExpressErrorStatus', () => {
+  it('reads the status as Sentry 7 does', () => {
+    fc.assert(
+      fc.property(errorWithStatusFields, (error) => {
+        expect(sentryExpressErrorStatus(error)).toEqual(
+          sentryReferenceStatus(error)
+        );
+      })
+    );
+  });
+
+  it('gives 500 to an error with no status and to a non-object', () => {
+    expect(sentryExpressErrorStatus(new TypeError('x'))).toBe(500);
+    expect(sentryExpressErrorStatus('x')).toBe(500);
+  });
+});
+
+describe('shouldSentryHandleExpressError', () => {
+  it.each([
+    ['BadRequestException', new BadRequestException('bad')],
+    [
+      'RequestValidationException',
+      new RequestValidationException('bad', 'any.required', 'x')
+    ],
+    ['UnauthorisedException', new UnauthorisedException('no')],
+    ['ForbiddenException', new ForbiddenException('no')],
+    ['NotFoundException', new NotFoundException('none')],
+    [
+      'CustomApiCompliantException 423',
+      new CustomApiCompliantException(423, 'x')
+    ],
+    [
+      'ExactErrorResponseException 404',
+      new ExactErrorResponseException(404, {})
+    ],
+    ['designed 503 (WriteBusyException)', new WriteBusyException()],
+    ['an error with status 404', Object.assign(new Error('x'), { status: 404 })]
+  ])('skips %s', (_name, error) => {
+    expect(shouldSentryHandleExpressError(error)).toBe(false);
+  });
+
+  it.each([
+    ['TypeError', new TypeError('x.toUpperCase is not a function')],
+    [
+      'CustomApiCompliantException 500',
+      new CustomApiCompliantException(500, 'x')
+    ],
+    ['undesigned 503', new CustomApiCompliantException(503, 'x')],
+    [
+      'an error with statusCode 502',
+      Object.assign(new Error('x'), { statusCode: 502 })
+    ]
+  ])('captures %s', (_name, error) => {
+    expect(shouldSentryHandleExpressError(error)).toBe(true);
+  });
+
+  it("keeps Sentry's rule for any error that is not the API's", () => {
+    fc.assert(
+      fc.property(errorWithStatusFields, (error) => {
+        expect(shouldSentryHandleExpressError(error)).toBe(
+          sentryReferenceStatus(error) >= 500
+        );
+      })
+    );
+  });
+
+  it('captures when the worthiness check throws', () => {
+    const error = new BadRequestException('bad');
+    jest.spyOn(error, 'getStatusCode').mockImplementation(() => {
+      throw new Error('broken subclass');
+    });
+    expect(shouldSentryHandleExpressError(error)).toBe(true);
+  });
+});
+
+/** Errors by name, thrown from a route as handlers throw them. */
+const THROWN: Record<string, () => unknown> = {
+  badRequest: () => new BadRequestException('Invalid wave id'),
+  validation: () =>
+    new RequestValidationException(
+      '"log_types" is not allowed to be empty',
+      'string.empty',
+      'log_types'
+    ),
+  notFound: () => new NotFoundException('Wave not found'),
+  forbidden: () => new ForbiddenException('Not allowed'),
+  locked: () =>
+    new CustomApiCompliantException(423, 'Profile creation is frozen'),
+  writeBusy: () => new WriteBusyException(),
+  unexpected: () => new TypeError('direction.toUpperCase is not a function'),
+  server500: () => new CustomApiCompliantException(500, 'Broken')
+};
+
+function thrownCase(name: string): () => unknown {
+  const make = new Map(Object.entries(THROWN)).get(name);
+  if (typeof make !== 'function') throw new Error(`Unknown case ${name}`);
+  return make;
+}
+
+/** The API's error chain, with or without Sentry's handler, as app.ts orders it. */
+function errorChainApp(withSentry: boolean) {
+  const app = express();
+  app.get('/api/thrown/:name', (req: Request, _res: Response, next) => {
+    next(thrownCase(req.params.name)());
+  });
+  if (withSentry) app.use(sentryExpressErrorHandler());
+  app.use(customErrorMiddleware());
+  app.use((_err: unknown, _req: Request, _res: Response, next: NextFunction) =>
+    next()
+  );
+  app.use((_req: Request, _res: Response) => undefined);
+  return app;
+}
+
+async function listen(app: express.Express): Promise<[Server, string]> {
+  const server = app.listen(0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  return [server, `http://127.0.0.1:${(server.address() as AddressInfo).port}`];
+}
+
+describe('the API error chain with Sentry configured', () => {
+  const processed: string[] = [];
+  const sent: string[] = [];
+  let servers: Server[] = [];
+  let withSentry: string;
+  let without: string;
+  const originalDsn = process.env.SENTRY_DSN;
+
+  beforeAll(async () => {
+    process.env.SENTRY_DSN = 'https://public@sentry.example.invalid/1';
+    Sentry.init({
+      dsn: process.env.SENTRY_DSN,
+      defaultIntegrations: false,
+      // Event processing (ContextLines among others) starts here.
+      integrations: [
+        {
+          name: 'CountProcessed',
+          setupOnce: () => undefined,
+          processEvent: (event) => {
+            processed.push(event.exception?.values?.[0]?.type ?? '?');
+            return event;
+          }
+        }
+      ],
+      beforeSend: sentryBeforeSend(),
+      transport: () => ({
+        send: async (envelope) => {
+          for (const [header, payload] of envelope[1] as unknown as [
+            { type: string },
+            { exception?: { values?: { type?: string }[] } }
+          ][])
+            if (header.type === 'event')
+              sent.push(payload.exception?.values?.[0]?.type ?? '?');
+          return {};
+        },
+        flush: async () => true
+      })
+    });
+    const [a, aBase] = await listen(errorChainApp(true));
+    const [b, bBase] = await listen(errorChainApp(false));
+    servers = [a, b];
+    withSentry = aBase;
+    without = bBase;
+  });
+
+  afterAll(async () => {
+    await Promise.all(
+      servers.map((s) => new Promise((resolve) => s.close(resolve)))
+    );
+    await Sentry.close(1000);
+    if (originalDsn === undefined) delete process.env.SENTRY_DSN;
+    else process.env.SENTRY_DSN = originalDsn;
+  });
+
+  beforeEach(() => {
+    processed.length = 0;
+    sent.length = 0;
+  });
+
+  async function answer(base: string, name: string) {
+    const response = await fetch(`${base}/api/thrown/${name}`);
+    const headers: Record<string, string> = {};
+    response.headers.forEach((value, key) => {
+      if (key !== 'date') headers[key] = value;
+    });
+    return { status: response.status, headers, body: await response.text() };
+  }
+
+  it.each([
+    'badRequest',
+    'validation',
+    'notFound',
+    'forbidden',
+    'locked',
+    'writeBusy'
+  ])(
+    'answers %s as without Sentry and never starts a Sentry event',
+    async (name) => {
+      const answered = await answer(withSentry, name);
+      await Sentry.flush(2000);
+      expect(answered).toEqual(await answer(without, name));
+      expect(processed).toEqual([]);
+      expect(sent).toEqual([]);
+    }
+  );
+
+  it.each([
+    ['unexpected', 'TypeError'],
+    ['server500', 'CustomApiCompliantException']
+  ])(
+    'answers %s as without Sentry and still sends it to Sentry',
+    async (name, type) => {
+      const answered = await answer(withSentry, name);
+      await Sentry.flush(2000);
+      expect(answered).toEqual(await answer(without, name));
+      expect(processed).toEqual([type]);
+      expect(sent).toEqual([type]);
+    }
+  );
+});
