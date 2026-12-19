@@ -26,19 +26,36 @@ export function rethrown(): number {
   try { fails(); } catch (error) { throw error; }
 }
 export const viaArrow = (): never => fails();
+function wrap<T extends (...args: never[]) => unknown>(inner: T): T { return inner; }
+export const wrapped = wrap(() => fails());
 export class Service {
   run(): never { return fails(); }
+  readonly guarded = wrap(() => fails());
+  set value(_next: number) { fails(); }
 }
 export const service = new Service();
+export const table = { op: wrap(() => fails()) };
+export const wrappedSite = wrap(() => {
+  throw new Designed();
+});
 `,
-  [`${ROOT}/handlers.ts`]: `import { plain, rethrown, service, swallowed, viaArrow } from './service';
+  [`${ROOT}/handlers.ts`]: `import { plain, rethrown, service, swallowed, table, viaArrow, wrapped, wrappedSite } from './service';
 export async function handleA() { return service.run(); }
 export async function handleB() { return swallowed(); }
 export async function handleC() { return plain(); }
 export async function handleD() { return rethrown(); }
 export async function handleE() { return viaArrow(); }
+export async function handleF() { return wrapped(); }
+export async function handleG() { return service.guarded(); }
+export async function handleH() { service.value = 1; }
+export async function handleI() { return table.op(); }
+export async function handleJ() { return wrappedSite(); }
+export async function handleK() {
+  const unused = [1].map(() => service.run());
+  return 1;
+}
 `,
-  [`${ROOT}/generated.routes.ts`]: `import { handleA, handleB, handleC, handleD, handleE } from './handlers';
+  [`${ROOT}/generated.routes.ts`]: `import { handleA, handleB, handleC, handleD, handleE, handleF, handleG, handleH, handleI, handleJ, handleK } from './handlers';
 declare const router: { get(...args: unknown[]): void };
 declare function openApiOperation(operationId: string): unknown;
 router.get('/a', openApiOperation('opA'), async () => handleA());
@@ -46,6 +63,12 @@ router.get('/b', openApiOperation('opB'), async () => handleB());
 router.get('/c', openApiOperation('opC'), async () => handleC());
 router.get('/d', openApiOperation('opD'), async () => handleD());
 router.get('/e', openApiOperation('opE'), async () => handleE());
+router.get('/f', openApiOperation('opF'), async () => handleF());
+router.get('/g', openApiOperation('opG'), async () => handleG());
+router.get('/h', openApiOperation('opH'), async () => handleH());
+router.get('/i', openApiOperation('opI'), async () => handleI());
+router.get('/j', openApiOperation('opJ'), async () => handleJ());
+router.get('/k', openApiOperation('opK'), async () => handleK());
 `
 };
 
@@ -83,14 +106,20 @@ describe('walkDesigned503s', () => {
   });
 
   it('finds the errors that carry a designedRetryLabel, and only those', () => {
-    expect(walk.sites).toEqual(['service.ts:2']);
+    expect(walk.sites).toEqual(['service.ts:2', 'service.ts:22']);
   });
 
-  it('follows calls through functions, arrows and methods to the routes', () => {
+  it('follows calls through functions, arrows, methods, accessors and wrappers to the routes', () => {
     expect(Object.fromEntries(walk.operations)).toEqual({
       opA: 'service.ts:2',
       opD: 'service.ts:2',
-      opE: 'service.ts:2'
+      opE: 'service.ts:2',
+      opF: 'service.ts:2',
+      opG: 'service.ts:2',
+      opH: 'service.ts:2',
+      opI: 'service.ts:2',
+      opJ: 'service.ts:22',
+      opK: 'service.ts:2'
     });
   });
 });

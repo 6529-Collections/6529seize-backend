@@ -61,20 +61,40 @@ export interface Designed503WalkInput {
   isGeneratedRoutesFile(fileName: string): boolean;
 }
 
-function isFunctionInitializer(node: ts.Node | undefined): boolean {
+function isFunctionExpressionLike(node: ts.Node | undefined): boolean {
   return (
     node !== undefined &&
     (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
   );
 }
 
-/** The nearest enclosing declaration a caller can reference by name. */
+/** True when no function encloses the node: module or class level. */
+function isOutsideFunctions(node: ts.Node): boolean {
+  for (let current = node.parent; current; current = current.parent) {
+    if (ts.isFunctionLike(current)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The nearest enclosing declaration a caller can reference by name. A
+ * variable or property counts when its initializer is a function, or, at
+ * module or class level, when the node sits in a function inside its
+ * initializer: `const run = withAuth(async () => …)`. Inside a function a
+ * local such as `const rows = items.map(() => …)` does not count; the
+ * enclosing function does. Not followed: unnamed default exports and class
+ * static blocks, which callers cannot name.
+ */
 function namedContainer(node: ts.Node): Container | null {
+  let inFunction = false;
   for (let current = node.parent; current; current = current.parent) {
     if (
       (ts.isFunctionDeclaration(current) ||
         ts.isMethodDeclaration(current) ||
-        ts.isGetAccessorDeclaration(current)) &&
+        ts.isGetAccessorDeclaration(current) ||
+        ts.isSetAccessorDeclaration(current)) &&
       current.name
     ) {
       return current;
@@ -82,11 +102,17 @@ function namedContainer(node: ts.Node): Container | null {
     if (ts.isConstructorDeclaration(current)) {
       return current;
     }
+    if (isFunctionExpressionLike(current)) {
+      inFunction = true;
+    }
     if (
       (ts.isVariableDeclaration(current) ||
         ts.isPropertyDeclaration(current) ||
         ts.isPropertyAssignment(current)) &&
-      isFunctionInitializer(current.initializer)
+      (isFunctionExpressionLike(current.initializer) ||
+        (inFunction &&
+          current.initializer !== undefined &&
+          isOutsideFunctions(current)))
     ) {
       return current;
     }
@@ -374,7 +400,7 @@ export function operationsListing503(specText: string): Set<string> {
       const operation = item[method];
       if (
         operation?.operationId &&
-        operation['x-6529-router']?.enabled === true &&
+        operation['x-6529-router']?.enabled &&
         operation.responses?.['503'] !== undefined
       ) {
         listing.add(operation.operationId);
