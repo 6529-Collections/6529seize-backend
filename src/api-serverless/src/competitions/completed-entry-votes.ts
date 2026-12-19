@@ -54,12 +54,12 @@ export type VoteSnapshot = {
 const PAGE = 500;
 const DEADLINE_MS = 1800;
 
-async function eligible(
+// Reject unsupported entries before even the cached head/readiness probe.
+// Check the same inputs again after readiness before reading vote data.
+function displayCandidate(
   c: VoteCompetition,
   entry: CompetitionEntry,
-  ctx: RequestContext,
-  deadline: number,
-  remainingMs: () => number
+  ctx: RequestContext
 ) {
   const network = expectedChainNetwork();
   const decision = c.chain_id;
@@ -77,6 +77,19 @@ async function eligible(
     c.capabilities.includes(CompetitionCapability.MAIN_STAGE)
   )
     return null;
+  return { network, decision };
+}
+
+async function eligible(
+  c: VoteCompetition,
+  entry: CompetitionEntry,
+  ctx: RequestContext,
+  deadline: number,
+  remainingMs: () => number
+) {
+  const candidate = displayCandidate(c, entry, ctx);
+  if (!candidate) return null;
+  const { network, decision } = candidate;
   const site = await assertWaveVisible(entry.wave_id, ctx);
   if (
     site.id !== entry.wave_id ||
@@ -242,13 +255,6 @@ export async function completedVotes<T>(
   ctx: RequestContext,
   project: (value: VoteSnapshot) => Promise<T>
 ): Promise<T | null> {
-  if (
-    !word(c.chain_id) ||
-    entry.status !== 'ACTIVE' ||
-    !isWavesSwitchedOn() ||
-    ctx.connection
-  )
-    return null;
   const deadline = Date.now() + DEADLINE_MS;
   // An in-flight read may settle late. Close the request budget on every exit
   // so no continuation starts another I/O operation after fallback.
@@ -261,14 +267,16 @@ export async function completedVotes<T>(
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    const candidate = displayCandidate(c, entry, ctx);
+    if (!candidate) return null;
     return await Promise.race([
       gateway.getHead().then(async (head) => {
-        if (!head.ready || head.network !== expectedChainNetwork()) return null;
+        if (!head.ready || head.network !== candidate.network) return null;
         remainingMs();
         const base = await identityChainMirrorDb.getState();
         if (
           !base?.chain_id ||
-          base.chain_id !== expectedChainNetwork() ||
+          base.chain_id !== candidate.network ||
           base.events_rebuild_height !== null ||
           base.next_height === null ||
           base.sync_phase !== null ||

@@ -11,7 +11,11 @@ import { AuthenticationContext } from '@/auth-context';
 import { ProfileProxyActionType } from '@/entities/IProfileProxyAction';
 import { identitiesDb } from '@/identities/identities.db';
 import { profileProxyApiService } from '@/api/proxies/proxy.api.service';
-import { CompetitionEntryStatus } from '@/entities/ICompetition';
+import {
+  CompetitionCapability,
+  CompetitionLifecycle,
+  CompetitionEntryStatus
+} from '@/entities/ICompetition';
 import type {
   Competition,
   CompetitionEntry
@@ -444,6 +448,31 @@ it('retains access denial ahead of all reads and never manufactures an event for
   expect(durable).not.toHaveBeenCalled();
   expect(gateway.read).not.toHaveBeenCalled();
 });
+it('rejects ineligible entries before any readiness, gateway or database read', async () => {
+  const project = jest.fn(async () => 1);
+  const cases: [Competition, CompetitionEntry][] = [
+    [{ ...c, capabilities: [CompetitionCapability.MAIN_STAGE] }, entry],
+    [{ ...c, lifecycle: CompetitionLifecycle.ENDED }, entry],
+    [{ ...c, config_version: 4 }, entry],
+    [{ ...c, wave_id: 'other' }, entry],
+    [{ ...c, id: 'other' }, entry],
+    [c, { ...entry, won_at: 1 }],
+    [c, { ...entry, status: CompetitionEntryStatus.WITHDRAWN }]
+  ];
+  for (const [competition, candidate] of cases) {
+    expect(
+      await completedVotes(competition, candidate, ctx, project)
+    ).toBeNull();
+  }
+  expect(gateway.getHead).not.toHaveBeenCalled();
+  expect(gateway.read).not.toHaveBeenCalled();
+  expect(identityChainMirrorDb.getState).not.toHaveBeenCalled();
+  expect(assertWaveVisible).not.toHaveBeenCalled();
+  expect(chainIdResolver.toChainIds).not.toHaveBeenCalled();
+  expect(dbSupplier).not.toHaveBeenCalled();
+  expect(project).not.toHaveBeenCalled();
+});
+
 it('skips an unready gateway and accepts the next complete head without caching a failure', async () => {
   jest.mocked(gateway.getHead).mockResolvedValueOnce({ ready: false } as never);
   expect(await read()).toBeNull();
