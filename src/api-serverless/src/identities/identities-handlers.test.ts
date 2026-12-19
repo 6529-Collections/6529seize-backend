@@ -14,6 +14,8 @@ jest.mock('@/api/auth/auth', () => ({
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { membershipEligibilityUnavailable } from '@/api/community-members/eligibility-unavailable';
 import type { ApiIdentity } from '@/api/generated/models/ApiIdentity';
+import type { ApiIdentityActivity } from '@/api/generated/models/ApiIdentityActivity';
+import { ApiProfileClassification } from '@/api/generated/models/ApiProfileClassification';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { identitiesActivityApiService } from '@/api/identities/identities.activity.api.service';
 import { handleSearchIdentities } from '@/api/identities/identities.handlers';
@@ -32,6 +34,17 @@ import {
   NotFoundException
 } from '@/exceptions';
 import express from 'express';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 const anonymous = AuthenticationContext.notAuthenticated();
 const member = AuthenticationContext.fromProfileId('member');
@@ -94,8 +107,32 @@ const proxy = new AuthenticationContext({
   ]
 });
 
-const identity = (id: string | null) =>
-  ({ id, handle: id, primary_wallet: '0xabc' }) as unknown as ApiIdentity;
+const identity = (id: string | null): ApiIdentity => ({
+  id,
+  chain_id: null,
+  handle: id,
+  normalised_handle: id,
+  pfp: null,
+  cic: 0,
+  rep: 0,
+  level: 0,
+  tdh: 0,
+  tdh_rate: 0,
+  xtdh: 0,
+  xtdh_rate: 0,
+  consolidation_key: '0xabc',
+  display: '0xabc',
+  primary_wallet: '0xabc',
+  banner1: null,
+  banner2: null,
+  classification: ApiProfileClassification.Pseudonym,
+  sub_classification: null,
+  active_main_stage_submission_ids: [],
+  winner_main_stage_drop_ids: [],
+  artist_of_prevote_cards: [],
+  profile_wave_id: null,
+  is_wave_creator: false
+});
 
 describe('identity routes on the generated router', () => {
   const validationEnv = {
@@ -359,7 +396,10 @@ describe('identity routes on the generated router', () => {
 
   describe('GET /identities/{id}/activity', () => {
     it('passes the key as given and returns the counts', async () => {
-      const activity = { days: [] } as never;
+      const activity: ApiIdentityActivity = {
+        last_date: '19.12.2026',
+        date_samples: new Array<number>(365).fill(0)
+      };
       const read = jest
         .spyOn(identitiesActivityApiService, 'getIdentityActivity')
         .mockResolvedValue(activity);

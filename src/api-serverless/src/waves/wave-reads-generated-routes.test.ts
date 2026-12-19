@@ -30,6 +30,17 @@ import { AuthenticationContext } from '@/auth-context';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
 import { ratingsDb } from '@/rates/ratings.db';
 import express from 'express';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 const anonymous = AuthenticationContext.notAuthenticated();
 

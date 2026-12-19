@@ -17,6 +17,9 @@ import { dropsService } from '@/api/drops/drops.api.service';
 import { handleGetLatestDrops } from '@/api/drops/latest-drops.handlers';
 import { ApiDrop } from '@/api/generated/models/ApiDrop';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
+import { ApiProfileClassification } from '@/api/generated/models/ApiProfileClassification';
+import { ApiWaveCreditScope } from '@/api/generated/models/ApiWaveCreditScope';
+import { ApiWaveCreditType } from '@/api/generated/models/ApiWaveCreditType';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { AuthenticationContext } from '@/auth-context';
@@ -26,6 +29,17 @@ import {
   NotFoundException
 } from '@/exceptions';
 import express from 'express';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 const anonymous = AuthenticationContext.notAuthenticated();
 
@@ -59,7 +73,96 @@ async function get(path: string): Promise<{ status: number; body: unknown }> {
   }
 }
 
-const drop = { id: 'drop-1', serial_no: 41 } as unknown as ApiDrop;
+const drop: ApiDrop = {
+  id: 'drop-1',
+  chain_id: null,
+  serial_no: 41,
+  drop_type: ApiDropType.Chat,
+  rank: null,
+  wave: {
+    id: 'wave-1',
+    chain_id: null,
+    name: 'Example wave',
+    picture: null,
+    description_drop_id: 'description-drop-1',
+    last_drop_time: 1_700_000_000_000,
+    submission_type: null,
+    authenticated_user_eligible_to_vote: false,
+    authenticated_user_eligible_to_participate: false,
+    authenticated_user_eligible_to_chat: false,
+    authenticated_user_admin: false,
+    visibility_group_id: null,
+    participation_group_id: null,
+    chat_group_id: null,
+    voting_group_id: null,
+    admin_group_id: null,
+    voting_period_start: null,
+    voting_period_end: null,
+    voting_credit_type: ApiWaveCreditType.Tdh,
+    voting_credit_scope: ApiWaveCreditScope.Wave,
+    voting_credit_nfts: null,
+    admin_drop_deletion_enabled: false,
+    forbid_negative_votes: false,
+    pinned: false,
+    identity_wave: false,
+    stays_on_site: false
+  },
+  author: {
+    id: '00000000-0000-4000-8000-000000000001',
+    chain_id: null,
+    handle: 'example_author',
+    pfp: null,
+    banner1_color: null,
+    banner2_color: null,
+    cic: 0,
+    rep: 0,
+    tdh: 0,
+    tdh_rate: 0,
+    xtdh: 0,
+    xtdh_rate: 0,
+    level: 0,
+    classification: ApiProfileClassification.Pseudonym,
+    sub_classification: null,
+    primary_address: '0x0000000000000000000000000000000000000001',
+    subscribed_actions: [],
+    archived: false,
+    active_main_stage_submission_ids: [],
+    winner_main_stage_drop_ids: [],
+    artist_of_prevote_cards: [],
+    profile_wave_id: null,
+    is_wave_creator: false
+  },
+  created_at: 1_700_000_000_000,
+  updated_at: null,
+  title: null,
+  parts: [
+    {
+      part_id: 1,
+      content: 'Hello',
+      media: [],
+      attachments: [],
+      quoted_drop: null
+    }
+  ],
+  parts_count: 1,
+  referenced_nfts: [],
+  mentioned_users: [],
+  mentioned_groups: [],
+  mentioned_waves: [],
+  metadata: [],
+  rating: 0,
+  realtime_rating: 0,
+  rating_prediction: 0,
+  top_raters: [],
+  raters_count: 0,
+  context_profile_context: null,
+  subscribed_actions: [],
+  is_signed: false,
+  reactions: [],
+  boosts: 0,
+  is_additional_action_promised: null,
+  hide_link_preview: false
+};
 
 const noFilters = {
   group_id: null,

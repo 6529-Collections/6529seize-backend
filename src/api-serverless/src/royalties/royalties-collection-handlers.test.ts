@@ -32,6 +32,9 @@ import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.rou
 import { MEMES_CONTRACT } from '@/constants';
 import { Logger } from '@/logging';
 import { fetchRoyalties } from './royalties.db';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
 
 // GET /royalties/collection/:collection_type is a raw generated route: the
 // handler sends JSON, CSV or the text 404 itself.
@@ -181,6 +184,8 @@ describe('royalties collection report', () => {
   );
 
   it('checks JSON rows against the contract and leaves CSV unchecked', async () => {
+    // Sends a wrong `volume` type on purpose to see the mismatch reported.
+    responseContract.allowResponseMismatches();
     const warn = jest.spyOn(Logger.prototype, 'warn');
     const responseMismatches = () =>
       warn.mock.calls
