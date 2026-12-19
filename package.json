@@ -92,7 +92,7 @@
     "nodemon": "^3.0.1",
     "prettier": "^3.5.3",
     "reflect-metadata": "^0.1.13",
-    "rimraf": "^3.0.2",
+    "rimraf": "6.1.4",
     "serverless": "^3.40.0",
     "serverless-esbuild": "^1.60.2",
     "serverless-offline": "^13.9.0",
@@ -202,11 +202,23 @@
     "tar-fs@2": "2.1.6",
     "undici": "8.14.1",
     "glob@>=9": "14.0.9",
-    "minimatch@>=7": "11.0.18",
+    "minimatch@>=7": "11.0.19",
     "simple-git": "$simple-git",
     "decompress": "$decompress",
     "@serverless/utils": {
       "file-type": "$file-type"
+    },
+    "babel-plugin-istanbul": {
+      "test-exclude": "7.0.2"
+    },
+    "ts-jest-mocker": {
+      "jest": "$jest"
+    },
+    "yamljs": {
+      "glob": "15.0.9"
+    },
+    "archiver-utils@<4": {
+      "glob": "15.0.9"
     }
   },
   "packageManager": "npm@10.9.8"
