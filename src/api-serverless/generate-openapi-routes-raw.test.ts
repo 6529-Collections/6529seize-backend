@@ -172,11 +172,12 @@ describe('x-6529-router.responseMode: raw', () => {
   });
 
   it('validates the JSON body of a declared raw route, and of no other raw route', () => {
+    // `r` checks the body; `k` lists keys the spec does not list (log-only).
     expect(
       responseValidators(
         documentWith({ '200': { content: { ...JSON_THINGS, ...CSV } } })
       )
-    ).toEqual(['r']);
+    ).toEqual(['k', 'r']);
     expect(
       responseValidators(
         documentWith(
@@ -185,7 +186,7 @@ describe('x-6529-router.responseMode: raw', () => {
           'post'
         )
       )
-    ).toEqual(['r']);
+    ).toEqual(['k', 'r']);
     expect(
       responseValidators(documentWith({ '204': {} }, undefined, 'post'))
     ).toEqual([]);
