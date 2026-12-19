@@ -32,9 +32,10 @@ unsupported parameter `$ref`) fails the PR checks, which run the same
 
 The directory holds one minified CommonJS module per operation and kind
 (`<operationId>.request.js` exporting `p` and `b`, `<operationId>.response.js`
-exporting `r`), each with only the code its schemas reach, plus `runtime.js`
-(Ajv's formats and helpers) and `manifest.json` (which validators each module
-exports). They stay out of `index.js`, so they add nothing to a cold start.
+exporting `r` and `k`), each with only the code its schemas reach, plus
+`runtime.js` (Ajv's formats and helpers, and the unlisted-key walker) and
+`manifest.json` (what each module exports). They stay out of `index.js`, so
+they add nothing to a cold start.
 
 In `log` mode a container reads the manifest on its first request to a
 generated route and checks it against the bundle's contracts. It loads an
@@ -72,6 +73,7 @@ fields @timestamp, @message
 | `OPENAPI_REQUEST_VALIDATION`              | `off`, `log`          | `off`   |
 | `OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` | `0` to `1` (6 digits) | `0`     |
 | `OPENAPI_DRIFT_SENTRY`                    | `off`, `on`           | `off`   |
+| `OPENAPI_UNLISTED_RESPONSE_KEYS`          | `on`, `off`           | `on`    |
 
 `OPENAPI_REQUEST_VALIDATION=off` (or missing) is the master switch: nothing is
 validated and the request path is exactly as before. In `log` mode each
@@ -83,7 +85,12 @@ share of the rest.
 and EMF lines are the same either way. It is read on every report, so changing
 it on the function takes effect at once.
 
-The deploy workflow sets these from the repository variables
+`OPENAPI_UNLISTED_RESPONSE_KEYS=off` (any case) stops only the walk for
+[unlisted response keys](#unlisted-response-keys-log-only); the response check
+and its drift records go on. Anything else, or a missing key, leaves the walk
+on. It is read on every response.
+
+The deploy workflow sets the first three from the repository variables
 `OPENAPI_REQUEST_VALIDATION_{PROD,STAGING}`,
 `OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_{PROD,STAGING}` and
 `OPENAPI_DRIFT_SENTRY_{PROD,STAGING}`. An empty or unset
@@ -140,15 +147,57 @@ aside and the rest validated again: a request is
 `request_invalid_accepted_reviewed` only when every error in it is reviewed.
 The spec keeps the stricter rule, which is what clients should send.
 
+## Unlisted response keys (log-only)
+
+Every response that is validated (the same sampling and 1 MB cap) is also
+walked for keys the spec does not list. A key is unlisted when it sits on an
+object whose schema lists `properties` and is not free, and the key is not one
+of them. These are not errors and not drift:
+
+- allOf, oneOf and anyOf count as a union: a key is listed if any branch lists
+  it. A oneOf or anyOf branch with no constraints (`{}` or only annotations)
+  admits anything, so it frees the object;
+- an object with `additionalProperties` true or a schema, or with no
+  `properties`, is free, so its keys are not checked;
+- the walk does not go into an unlisted key.
+- `produced_xtdh` and `granted_xtdh` are never reported (`KNOWN_UNLISTED_KEYS`):
+  they are sent and deliberately kept out of the spec while xTDH is retired.
+  Remove them from the list when the code stops sending them.
+
+Each finding is a warning log line, `openapi_unlisted_response_keys`, with
+`operationId`, `method`, `route`, `status` and `paths`: up to 10 sorted key
+paths such as `/data/*/new_field` (`*` for array items, `<key>` for a key that
+is not an identifier). It holds no values. It is written once per container
+per 10 minutes per operation and status, with the paths of the first such
+response in that window, so a container writes at most one line per operation
+and status every 10 minutes, each with at most 10 paths. That dedupe has its
+own map, so other reports cannot reopen it early. It has no EMF metric,
+no Sentry event and no effect on the outcome counters; the response is sent
+byte for byte as without it. A failure in the walk is logged as
+`openapi_validation_internal_error` with stage `unlisted_keys` (once per
+container per 10 minutes per error name), and the response's other checks
+still report. `OPENAPI_UNLISTED_RESPONSE_KEYS=off` stops the walk alone.
+
+The keys come from each response module's `k` export, built from the response
+schema at generate time (`generate-openapi-key-shapes.ts`).
+
+```text
+fields @timestamp, @message
+| filter @message like /openapi_unlisted_response_keys/
+| sort @timestamp desc
+| limit 50
+```
+
 ## Turning it off (kill switch)
 
 Change one key on the live function, conditional on the revision you read:
-`OPENAPI_DRIFT_SENTRY` to stop only the Sentry events, or
+`OPENAPI_DRIFT_SENTRY` to stop only the Sentry events,
+`OPENAPI_UNLISTED_RESPONSE_KEYS` to stop only the unlisted-key walk, or
 `OPENAPI_REQUEST_VALIDATION` to stop the checks altogether. The environment
 holds secrets: keep it in a private temporary file and never print it.
 
 ```bash
-key=OPENAPI_DRIFT_SENTRY # or OPENAPI_REQUEST_VALIDATION
+key=OPENAPI_DRIFT_SENTRY # or OPENAPI_UNLISTED_RESPONSE_KEYS, OPENAPI_REQUEST_VALIDATION
 value=off
 profile=6529-prod-sso    # staging: 6529-staging-sso
 region=us-east-1         # staging: eu-west-1
@@ -180,5 +229,9 @@ gh variable set "${key:?set key first}_PROD" --body "${value:?set value first}" 
   --repo 6529-Collections/6529seize-backend
 ```
 
-(`_STAGING` for staging.) To lower response sampling only, use the same steps
-with `key=OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` and `value=0`.
+(`_STAGING` for staging.) `OPENAPI_UNLISTED_RESPONSE_KEYS` has no repository
+variable: a deploy keeps the live environment, so the value stays until
+someone sets it back to `on` the same way.
+
+To lower response sampling only, use the same steps with
+`key=OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE` and `value=0`.

@@ -81,7 +81,7 @@ describe('buildOpenApiValidation: documented success status', () => {
   it('uses the 200 when no success status is given and one is documented', () => {
     expect(build.manifest.operations.getThing).toEqual({
       request: [],
-      response: ['r']
+      response: ['k', 'r']
     });
     expect(responseValidator('getThing')({ id: 'x' })).toBe(false);
   });

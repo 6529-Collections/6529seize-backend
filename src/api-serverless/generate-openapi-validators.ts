@@ -2,23 +2,28 @@ import Ajv, { _ } from 'ajv';
 import { fullFormats } from 'ajv-formats/dist/formats';
 import standaloneCode from 'ajv/dist/standalone';
 import { buildSync, transformSync } from 'esbuild';
+import { OpenApiKeyShapeBuilder } from './generate-openapi-key-shapes';
 import {
   OPENAPI_VALIDATORS_MANIFEST,
   type OpenApiValidatorsManifest
 } from './src/openapi-validation/openapi-validator-files';
+import type { OpenApiKeyShapes } from './src/openapi-validation/openapi-unlisted-keys';
 
 // Generates the runtime contract validators for the x-6529-router operations:
 // Ajv standalone code for request parameters and JSON bodies (first error
 // only, since the input is untrusted) and for the JSON response of the
-// documented success status (all errors), plus a TypeScript file with each
-// operation's documented status codes and parameter coercion plan. OpenAPI
+// documented success status (all errors), the list of response keys the spec
+// does not list (log-only), plus a TypeScript file with each operation's
+// documented status codes and parameter coercion plan. OpenAPI
 // 3.0 schemas are converted to JSON Schema draft-07 first. Keywords the
 // converter does not know fail generation, and so do formats Ajv does not
 // know, anywhere in the spec.
 //
 // The validators go to a directory the API bundle does not include, one
 // minified module per operation and kind with only the code that operation
-// reaches, plus `runtime.js` (Ajv's formats and helpers) and `manifest.json`.
+// reaches, plus `runtime.js` (Ajv's formats and helpers, and the unlisted-key
+// walker) and `manifest.json`. A response module exports `r` (the Ajv
+// validator) and `k` (the unlisted key paths of a body, from its key shape).
 
 type JsonObject = Record<string, unknown>;
 
@@ -66,6 +71,7 @@ const SPEC_REF_PREFIX = `${SPEC_SCHEMA_ID}#/definitions/`;
 export const VALIDATORS_DIRECTORY = 'openapi-validators';
 const RUNTIME_MODULE = './runtime';
 const RUNTIME_REQUIRE = `require(${JSON.stringify(RUNTIME_MODULE)})`;
+const UNLISTED_KEYS_MODULE = './src/openapi-validation/openapi-unlisted-keys';
 const AJV_RUNTIME_REQUIRE = /require\("ajv\/dist\/runtime\/(\w+)"\)\.default/g;
 const ANY_REQUIRE = /\brequire\([^)]*\)/g;
 const GENERATED_HEADER =
@@ -430,6 +436,9 @@ function jsonContentSchema(content: unknown): unknown {
 
 type ValidatorName = 'p' | 'b' | 'r';
 type ValidatorKind = 'request' | 'response';
+/** The response module's export that lists unlisted keys. */
+const UNLISTED_KEYS_EXPORT = 'k';
+type ManifestName = ValidatorName | typeof UNLISTED_KEYS_EXPORT;
 
 function schemaKey(name: ValidatorName, operationId: string): string {
   return `${name}_${operationId}`;
@@ -507,23 +516,56 @@ function minify(code: string): string {
   }).code;
 }
 
+const CODE_STRING_ESCAPES: Readonly<Record<string, string>> = {
+  '<': String.raw`\u003C`,
+  '>': String.raw`\u003E`,
+  '/': String.raw`\u002F`,
+  '\u2028': String.raw`\u2028`,
+  '\u2029': String.raw`\u2029`
+};
+
+/**
+ * A JS string literal for `value` that is safe to place in generated code:
+ * JSON escaping, plus `<`, `>`, `/` and the two line separators.
+ */
+export function codeStringLiteral(value: string): string {
+  return JSON.stringify(value).replace(
+    /[<>/\u2028\u2029]/g,
+    (character) => CODE_STRING_ESCAPES[character]
+  );
+}
+
+/**
+ * `exports.k`: the runtime's walker bound to the response's key shape. The
+ * shape is parsed from a string, so a property named `__proto__` stays a
+ * plain key.
+ */
+function unlistedKeysExport(keyShapes: OpenApiKeyShapes): string {
+  const shapes = codeStringLiteral(JSON.stringify(keyShapes));
+  return `\nexports.${UNLISTED_KEYS_EXPORT}=(function(shapes){return function(value){return ${RUNTIME_REQUIRE}.unlistedKeys(shapes,value)}})(JSON.parse(${shapes}));\n`;
+}
+
 /**
  * One operation's module of one kind: only the code its schemas reach, with
  * Ajv's runtime requires pointed at `runtime.js`. `runtimeNames` collects the
- * helpers used.
+ * helpers used. A response module also exports `k` when given key shapes.
  */
 function operationModule(
   ajv: Ajv,
   exports: Partial<Record<ValidatorName, string>>,
-  runtimeNames: Set<string>
+  runtimeNames: Set<string>,
+  keyShapes?: OpenApiKeyShapes
 ): string {
-  const code = standaloneCode(ajv, exports).replace(
+  const validators = standaloneCode(ajv, exports).replace(
     AJV_RUNTIME_REQUIRE,
     (_match, name: string) => {
       runtimeNames.add(name);
       return `${RUNTIME_REQUIRE}.${name}`;
     }
   );
+  const code = keyShapes
+    ? `${validators}${unlistedKeysExport(keyShapes)}`
+    : validators;
   const unexpected = (code.match(ANY_REQUIRE) ?? []).filter(
     (call) => call !== RUNTIME_REQUIRE
   );
@@ -535,13 +577,17 @@ function operationModule(
   return `${GENERATED_HEADER}\n/* eslint-disable */\n${minify(code)}`;
 }
 
-/** Ajv's formats and the runtime helpers the modules use, bundled. */
+/**
+ * Ajv's formats, the runtime helpers the modules use and the unlisted-key
+ * walker, bundled.
+ */
 function runtimeModule(runtimeNames: Set<string>): string {
   const entries = [
     `formats: require('ajv-formats/dist/formats').fullFormats`,
     ...Array.from(runtimeNames)
       .sort(compareStrings)
-      .map((name) => `${name}: require('ajv/dist/runtime/${name}').default`)
+      .map((name) => `${name}: require('ajv/dist/runtime/${name}').default`),
+    `unlistedKeys: require('${UNLISTED_KEYS_MODULE}').unlistedKeys`
   ];
   const result = buildSync({
     stdin: {
@@ -582,6 +628,9 @@ type ValidationBuilder = {
   readonly propertyNames: Set<string>;
   readonly requestAjv: Ajv;
   readonly responseAjv: Ajv;
+  readonly keyShapeBuilder: OpenApiKeyShapeBuilder;
+  /** Each operation's response key shapes, when it has a response validator. */
+  readonly keyShapes: Record<string, OpenApiKeyShapes>;
   readonly contracts: Record<string, OperationContract>;
   /** Each operation's validators: export name to schema key, by kind. */
   readonly exports: Record<
@@ -712,16 +761,13 @@ function addOperation(
         )
       : undefined;
   if (responseSchema !== undefined) {
-    addValidator(
-      builder,
-      operationId,
-      'r',
-      convertOpenApiSchema(
-        responseSchema,
-        `${pointer}/responses/${successStatus}`,
-        builder.propertyNames
-      ) as JsonObject
-    );
+    const converted = convertOpenApiSchema(
+      responseSchema,
+      `${pointer}/responses/${successStatus}`,
+      builder.propertyNames
+    ) as JsonObject;
+    addValidator(builder, operationId, 'r', converted);
+    builder.keyShapes[operationId] = builder.keyShapeBuilder.build(converted);
   }
 
   builder.contracts[operationId] = {
@@ -758,6 +804,34 @@ function convertComponentSchemas(
   return definitions;
 }
 
+/** One operation's request and response modules and its manifest entry. */
+function emitOperationModules(
+  builder: ValidationBuilder,
+  operationId: string,
+  runtimeNames: Set<string>
+): {
+  modules: OpenApiValidationBuild['modules'][string];
+  manifest: Record<ValidatorKind, ManifestName[]>;
+} {
+  const byKind = builder.exports[operationId];
+  const modules: OpenApiValidationBuild['modules'][string] = {};
+  const manifest: Record<ValidatorKind, ManifestName[]> = {
+    request: [],
+    response: []
+  };
+  for (const kind of ['request', 'response'] as const) {
+    const names = Object.keys(byKind[kind]) as ManifestName[];
+    if (!names.length) continue;
+    const ajv = kind === 'request' ? builder.requestAjv : builder.responseAjv;
+    const keyShapes =
+      kind === 'response' ? builder.keyShapes[operationId] : undefined;
+    if (keyShapes) names.push(UNLISTED_KEYS_EXPORT);
+    modules[kind] = operationModule(ajv, byKind[kind], runtimeNames, keyShapes);
+    manifest[kind] = names.sort(compareStrings);
+  }
+  return { modules, manifest };
+}
+
 /** Converts the spec and compiles the validators for the given operations. */
 export function buildOpenApiValidation(
   document: OpenApiValidationDocument,
@@ -773,6 +847,8 @@ export function buildOpenApiValidation(
     propertyNames,
     requestAjv: createAjv(false),
     responseAjv: createAjv(true),
+    keyShapeBuilder: new OpenApiKeyShapeBuilder(definitions),
+    keyShapes: {},
     contracts: {},
     exports: {}
   };
@@ -786,23 +862,12 @@ export function buildOpenApiValidation(
   const modules: OpenApiValidationBuild['modules'] = {};
   const operationsManifest: Record<
     string,
-    Record<ValidatorKind, ValidatorName[]>
+    Record<ValidatorKind, ManifestName[]>
   > = {};
   for (const operationId of Object.keys(builder.exports).sort(compareStrings)) {
-    const byKind = builder.exports[operationId];
-    modules[operationId] = {};
-    operationsManifest[operationId] = { request: [], response: [] };
-    for (const kind of ['request', 'response'] as const) {
-      const names = Object.keys(byKind[kind]) as ValidatorName[];
-      if (!names.length) continue;
-      const ajv = kind === 'request' ? builder.requestAjv : builder.responseAjv;
-      modules[operationId][kind] = operationModule(
-        ajv,
-        byKind[kind],
-        runtimeNames
-      );
-      operationsManifest[operationId][kind] = names.sort(compareStrings);
-    }
+    const emitted = emitOperationModules(builder, operationId, runtimeNames);
+    modules[operationId] = emitted.modules;
+    operationsManifest[operationId] = emitted.manifest;
   }
   return {
     contracts: builder.contracts,

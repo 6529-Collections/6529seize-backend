@@ -46,6 +46,10 @@ const document = {
           labels: {
             type: 'object',
             additionalProperties: { type: 'integer' }
+          },
+          owner: {
+            type: 'object',
+            properties: { handle: { type: 'string' } }
           }
         }
       },
@@ -158,9 +162,11 @@ function evaluateModule(code: string, runtime?: unknown): any {
 
 const runtime = evaluateModule(build.runtimeCode);
 
+/** Validators as the loader counts them: `k` lists keys and is not one. */
 function countValidators(kind: OpenApiValidatorKind): number {
   return Object.values(build.manifest.operations).reduce(
-    (sum, operation) => sum + operation[kind].length,
+    (sum, operation) =>
+      sum + operation[kind].filter((name) => name !== 'k').length,
     0
   );
 }
@@ -233,6 +239,7 @@ function createHarness(
   options: {
     mode?: 'off' | 'log';
     sampleRate?: number;
+    unlistedKeysEnabled?: () => boolean;
     random?: () => number;
     maxValidatedResponseLength?: number;
     loadValidators?: () => OpenApiValidatorSet;
@@ -257,6 +264,7 @@ function createHarness(
     loadValidators,
     reporter: new OpenApiValidationReporter(sink),
     settings: () => settings.current,
+    unlistedKeysEnabled: options.unlistedKeysEnabled,
     random: options.random,
     maxValidatedResponseLength: options.maxValidatedResponseLength,
     reviewedLeniencies: options.reviewedLeniencies
@@ -350,7 +358,12 @@ async function withServer<T>(
   apps: Express[],
   run: (urls: string[]) => Promise<T>
 ): Promise<T> {
-  const servers = apps.map((app) => http.createServer(app).listen(0));
+  // On 127.0.0.1, the address the tests call: a server on the IPv6 wildcard
+  // can share its port with another process bound to 127.0.0.1, which then
+  // takes the requests.
+  const servers = apps.map((app) =>
+    http.createServer(app).listen(0, '127.0.0.1')
+  );
   try {
     await Promise.all(servers.map((server) => once(server, 'listening')));
     return await run(
@@ -1320,6 +1333,259 @@ describe('OpenAPI validation runtime', () => {
         )
       ).toEqual([{ stage: 'load_request', error: 'Error' }, 'getThingCsv']);
       expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+    });
+
+    describe('unlisted response keys', () => {
+      const withUnlistedKeys = () => ({
+        id: 1,
+        created_at: new Date(0),
+        extra: SECRET,
+        [SECRET]: SECRET,
+        owner: { handle: SECRET, level: SECRET, nested: { deep: SECRET } },
+        labels: { [SECRET]: 1, other: 2 },
+        tags: [SECRET]
+      });
+      const unlistedLines = (recorded: Recorded) =>
+        recorded.logs.filter(
+          (log) => log.event === 'openapi_unlisted_response_keys'
+        );
+      const sorted = (paths: string[]) =>
+        [...paths].sort((a, b) => a.localeCompare(b));
+
+      it('logs keys the spec does not list, with paths only, and no EMF or Sentry', async () => {
+        const harness = createHarness();
+        harness.handler = withUnlistedKeys;
+        await withServer([harness.app], async ([url]) => {
+          expect((await call(`${url}/things/1`)).status).toBe(200);
+        });
+        await settle();
+        expect(harness.recorded.logs).toEqual([
+          {
+            event: 'openapi_unlisted_response_keys',
+            fields: {
+              operationId: 'getThing',
+              method: 'GET',
+              route: '/things/{id}',
+              status: 200,
+              paths: sorted([
+                '/extra',
+                '/<key>',
+                '/owner/level',
+                '/owner/nested'
+              ])
+            }
+          }
+        ]);
+        expect(harness.recorded.emf).toEqual([]);
+        expect(harness.recorded.sentry).toEqual([]);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+      });
+
+      it('sends the same bytes and headers as without the check', async () => {
+        const plain = createHarness({ validated: false });
+        const checked = createHarness();
+        plain.handler = withUnlistedKeys;
+        checked.handler = withUnlistedKeys;
+        await withServer([plain.app, checked.app], async ([a, b]) => {
+          for (const path of ['/things/1', '/things/1?page=0']) {
+            const expected = await call(`${a}${path}`);
+            expect(await call(`${b}${path}`)).toEqual(expected);
+            expect(expected.body.toString()).toContain(SECRET);
+          }
+        });
+        await settle();
+        expect(unlistedLines(checked.recorded)).toHaveLength(1);
+      });
+
+      it('walks a response that fails the spec too', async () => {
+        const harness = createHarness();
+        harness.handler = () => ({ ...withUnlistedKeys(), id: SECRET });
+        await withServer([harness.app], async ([url]) => {
+          await call(`${url}/things/1`);
+        });
+        await settle();
+        expect(
+          harness.recorded.sentry.map((s) => s.fingerprint.slice(2))
+        ).toEqual([['response_mismatch', 'type', '/id']]);
+        expect(
+          unlistedLines(harness.recorded).map((log) => log.fields.paths)
+        ).toEqual([
+          sorted(['/extra', '/<key>', '/owner/level', '/owner/nested'])
+        ]);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+      });
+
+      it('logs the same keys once per window', async () => {
+        const harness = createHarness();
+        harness.handler = withUnlistedKeys;
+        await withServer([harness.app], async ([url]) => {
+          for (let i = 0; i < 3; i++) await call(`${url}/things/1`);
+        });
+        await settle();
+        expect(unlistedLines(harness.recorded)).toHaveLength(1);
+      });
+
+      it('does not walk a response that is not sampled', async () => {
+        const harness = createHarness({ sampleRate: 0 });
+        let body: () => unknown = () => ({ id: 1, created_at: new Date(0) });
+        harness.handler = () => body();
+        await withServer([harness.app], async ([url]) => {
+          await call(`${url}/things/1`);
+          body = withUnlistedKeys;
+          await call(`${url}/things/1`);
+        });
+        await settle();
+        expect(harness.recorded.logs).toEqual([]);
+      });
+
+      it('does not walk a response over the size cap', async () => {
+        const harness = createHarness({ maxValidatedResponseLength: 50 });
+        harness.handler = withUnlistedKeys;
+        await withServer([harness.app], async ([url]) => {
+          await call(`${url}/things/1`);
+        });
+        await settle();
+        expect(harness.recorded.logs.map((log) => log.event)).toEqual([
+          'openapi_contract_skipped'
+        ]);
+      });
+
+      it('contains a walker that throws or returns junk, and keeps the spec check', async () => {
+        const realModule = () =>
+          evaluateModule(build.modules.getThing.response!, runtime);
+        const throwing = () => {
+          throw new TypeError(SECRET);
+        };
+        for (const k of [throwing, () => SECRET, () => [SECRET, 1]]) {
+          const harness = createHarness({
+            loadValidators: () =>
+              inMemoryValidators({
+                'response:getThing': () => ({ ...realModule(), k })
+              })
+          });
+          const plain = createHarness({ validated: false });
+          const value = () => ({ ...withUnlistedKeys(), id: SECRET });
+          harness.handler = value;
+          plain.handler = value;
+          await withServer(
+            [harness.app, plain.app],
+            async ([url, baseline]) => {
+              expect(await call(`${url}/things/1`)).toEqual(
+                await call(`${baseline}/things/1`)
+              );
+            }
+          );
+          await settle();
+          expect(
+            harness.recorded.sentry.map((s) => s.fingerprint.slice(2))
+          ).toEqual([['response_mismatch', 'type', '/id']]);
+          expect(unlistedLines(harness.recorded)).toEqual([]);
+          expect(
+            harness.recorded.logs.filter(
+              (log) => log.event === 'openapi_validation_internal_error'
+            )
+          ).toEqual(
+            k === throwing
+              ? [
+                  {
+                    event: 'openapi_validation_internal_error',
+                    fields: { stage: 'unlisted_keys', error: 'TypeError' }
+                  }
+                ]
+              : []
+          );
+          expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+        }
+      });
+
+      it('answers unchanged and logs one error record while the walker keeps throwing', async () => {
+        const walks = jest.fn(() => {
+          throw new TypeError(SECRET);
+        });
+        const harness = createHarness({
+          loadValidators: () =>
+            inMemoryValidators({
+              'response:getThing': () => ({
+                ...evaluateModule(build.modules.getThing.response!, runtime),
+                k: walks
+              })
+            })
+        });
+        const plain = createHarness({ validated: false });
+        harness.handler = withUnlistedKeys;
+        plain.handler = withUnlistedKeys;
+        await withServer([harness.app, plain.app], async ([url, baseline]) => {
+          for (let i = 0; i < 5; i++) {
+            expect(await call(`${url}/things/1`)).toEqual(
+              await call(`${baseline}/things/1`)
+            );
+          }
+        });
+        await settle();
+        expect(walks).toHaveBeenCalledTimes(5);
+        expect(
+          harness.recorded.logs.filter(
+            (log) => log.event === 'openapi_validation_internal_error'
+          )
+        ).toEqual([
+          {
+            event: 'openapi_validation_internal_error',
+            fields: { stage: 'unlisted_keys', error: 'TypeError' }
+          }
+        ]);
+        expect(unlistedLines(harness.recorded)).toEqual([]);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+      });
+
+      it('stops only the walk while its switch is off, read on every response', async () => {
+        let enabled = false;
+        const walks = jest.fn();
+        const harness = createHarness({
+          unlistedKeysEnabled: () => enabled,
+          loadValidators: () =>
+            inMemoryValidators({
+              'response:getThing': () => {
+                const real = evaluateModule(
+                  build.modules.getThing.response!,
+                  runtime
+                );
+                return {
+                  ...real,
+                  k: (body: unknown) => {
+                    walks();
+                    return real.k!(body);
+                  }
+                };
+              }
+            })
+        });
+        const plain = createHarness({ validated: false });
+        const value = () => ({ ...withUnlistedKeys(), id: SECRET });
+        harness.handler = value;
+        plain.handler = value;
+        await withServer([harness.app, plain.app], async ([url, baseline]) => {
+          expect(await call(`${url}/things/1`)).toEqual(
+            await call(`${baseline}/things/1`)
+          );
+          await settle();
+          expect(walks).not.toHaveBeenCalled();
+          expect(unlistedLines(harness.recorded)).toEqual([]);
+          expect(
+            harness.recorded.emf.map((line) => JSON.parse(line).Outcome)
+          ).toEqual(['response_mismatch']);
+          enabled = true;
+          expect(await call(`${url}/things/1`)).toEqual(
+            await call(`${baseline}/things/1`)
+          );
+        });
+        await settle();
+        expect(walks).toHaveBeenCalledTimes(1);
+        expect(unlistedLines(harness.recorded)).toHaveLength(1);
+        expect(
+          harness.recorded.emf.map((line) => JSON.parse(line).Outcome)
+        ).toEqual(['response_mismatch', 'response_mismatch']);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+      });
     });
 
     it('never fails a request when a validator throws', async () => {
