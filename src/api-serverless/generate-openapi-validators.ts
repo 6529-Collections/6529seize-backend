@@ -516,13 +516,32 @@ function minify(code: string): string {
   }).code;
 }
 
+const CODE_STRING_ESCAPES: Readonly<Record<string, string>> = {
+  '<': String.raw`\u003C`,
+  '>': String.raw`\u003E`,
+  '/': String.raw`\u002F`,
+  '\u2028': String.raw`\u2028`,
+  '\u2029': String.raw`\u2029`
+};
+
+/**
+ * A JS string literal for `value` that is safe to place in generated code:
+ * JSON escaping, plus `<`, `>`, `/` and the two line separators.
+ */
+export function codeStringLiteral(value: string): string {
+  return JSON.stringify(value).replace(
+    /[<>/\u2028\u2029]/g,
+    (character) => CODE_STRING_ESCAPES[character]
+  );
+}
+
 /**
  * `exports.k`: the runtime's walker bound to the response's key shape. The
  * shape is parsed from a string, so a property named `__proto__` stays a
  * plain key.
  */
 function unlistedKeysExport(keyShapes: OpenApiKeyShapes): string {
-  const shapes = JSON.stringify(JSON.stringify(keyShapes));
+  const shapes = codeStringLiteral(JSON.stringify(keyShapes));
   return `\nexports.${UNLISTED_KEYS_EXPORT}=(function(shapes){return function(value){return ${RUNTIME_REQUIRE}.unlistedKeys(shapes,value)}})(JSON.parse(${shapes}));\n`;
 }
 
@@ -785,6 +804,34 @@ function convertComponentSchemas(
   return definitions;
 }
 
+/** One operation's request and response modules and its manifest entry. */
+function emitOperationModules(
+  builder: ValidationBuilder,
+  operationId: string,
+  runtimeNames: Set<string>
+): {
+  modules: OpenApiValidationBuild['modules'][string];
+  manifest: Record<ValidatorKind, ManifestName[]>;
+} {
+  const byKind = builder.exports[operationId];
+  const modules: OpenApiValidationBuild['modules'][string] = {};
+  const manifest: Record<ValidatorKind, ManifestName[]> = {
+    request: [],
+    response: []
+  };
+  for (const kind of ['request', 'response'] as const) {
+    const names = Object.keys(byKind[kind]) as ManifestName[];
+    if (!names.length) continue;
+    const ajv = kind === 'request' ? builder.requestAjv : builder.responseAjv;
+    const keyShapes =
+      kind === 'response' ? builder.keyShapes[operationId] : undefined;
+    if (keyShapes) names.push(UNLISTED_KEYS_EXPORT);
+    modules[kind] = operationModule(ajv, byKind[kind], runtimeNames, keyShapes);
+    manifest[kind] = names.sort(compareStrings);
+  }
+  return { modules, manifest };
+}
+
 /** Converts the spec and compiles the validators for the given operations. */
 export function buildOpenApiValidation(
   document: OpenApiValidationDocument,
@@ -818,24 +865,9 @@ export function buildOpenApiValidation(
     Record<ValidatorKind, ManifestName[]>
   > = {};
   for (const operationId of Object.keys(builder.exports).sort(compareStrings)) {
-    const byKind = builder.exports[operationId];
-    modules[operationId] = {};
-    operationsManifest[operationId] = { request: [], response: [] };
-    for (const kind of ['request', 'response'] as const) {
-      const names = Object.keys(byKind[kind]) as ManifestName[];
-      if (!names.length) continue;
-      const ajv = kind === 'request' ? builder.requestAjv : builder.responseAjv;
-      const keyShapes =
-        kind === 'response' ? builder.keyShapes[operationId] : undefined;
-      if (keyShapes) names.push(UNLISTED_KEYS_EXPORT);
-      modules[operationId][kind] = operationModule(
-        ajv,
-        byKind[kind],
-        runtimeNames,
-        keyShapes
-      );
-      operationsManifest[operationId][kind] = names.sort(compareStrings);
-    }
+    const emitted = emitOperationModules(builder, operationId, runtimeNames);
+    modules[operationId] = emitted.modules;
+    operationsManifest[operationId] = emitted.manifest;
   }
   return {
     contracts: builder.contracts,

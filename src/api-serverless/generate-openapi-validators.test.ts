@@ -3,8 +3,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
 import { renderOpenApiValidatorFiles } from './generate-openapi-routes';
+import fc from 'fast-check';
 import {
   assertKnownFormats,
+  codeStringLiteral,
   convertOpenApiSchema,
   generateOpenApiValidationFiles,
   type ValidatedOperationSource
@@ -564,5 +566,34 @@ describe('committed generated routes', () => {
       const operationId = /openApiOperation\('(\w+)'\)/.exec(lines[2])![1];
       expect(openApiOperationContracts[operationId]).toBeDefined();
     }
+  });
+});
+
+describe('codeStringLiteral', () => {
+  const tricky = fc
+    .array(
+      fc.constantFrom(
+        '<',
+        '>',
+        '/',
+        '\u2028',
+        '\u2029',
+        '"',
+        '\\',
+        '\n',
+        'a',
+        'é'
+      )
+    )
+    .map((parts) => parts.join(''));
+
+  it('reads back as the same string and holds no character unsafe in code', () => {
+    fc.assert(
+      fc.property(fc.oneof(fc.string(), tricky), (value) => {
+        const literal = codeStringLiteral(value);
+        expect(JSON.parse(literal)).toBe(value);
+        expect(literal).not.toMatch(/[<>/\u2028\u2029]/);
+      })
+    );
   });
 });

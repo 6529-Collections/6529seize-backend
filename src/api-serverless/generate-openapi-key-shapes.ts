@@ -53,6 +53,23 @@ interface Aspects {
 }
 
 const UNSPECIFIED: Aspects = { object: 'unspecified', items: 'unspecified' };
+/** What a schema with no constraints admits: any object, any array. */
+const ANYTHING: Aspects = {
+  object: { properties: new Map(), free: true },
+  items: 'free'
+};
+/** Keywords that describe a value without constraining it. */
+const ANNOTATIONS: ReadonlySet<string> = new Set([
+  '$comment',
+  'default',
+  'deprecated',
+  'description',
+  'example',
+  'examples',
+  'readOnly',
+  'title',
+  'writeOnly'
+]);
 
 function isObject(value: unknown): value is JsonObject {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -71,6 +88,13 @@ function typesOf(schema: JsonObject): ReadonlyArray<unknown> | undefined {
 
 function hasCombinator(schema: JsonObject): boolean {
   return COMBINATORS.some((keyword) => Array.isArray(schema[keyword]));
+}
+
+/** `{}`, or only annotations: the schema admits any value. */
+function admitsAnything(schema: unknown): boolean {
+  return (
+    isObject(schema) && Object.keys(schema).every((key) => ANNOTATIONS.has(key))
+  );
 }
 
 function isNullOnly(schema: unknown): boolean {
@@ -155,7 +179,10 @@ class KeyShapeEmitter {
     const shape = this.shapeOf(
       unique
         .map((node) => this.resolver.aspectsOf(node))
-        .reduce<Aspects>(union, { object: 'none', items: 'none' })
+        .reduce<Aspects>((all, one) => union(all, one), {
+          object: 'none',
+          items: 'none'
+        })
     );
     this.pending.delete(key);
     const component = unique.length === 1 && unique[0].component !== undefined;
@@ -201,6 +228,29 @@ class KeyShapeEmitter {
   }
 }
 
+function namesIn(shape: OpenApiKeyShape, names: string[]): string[] {
+  if (typeof shape === 'string') {
+    names.push(shape);
+  } else if (shape !== 0) {
+    Object.values(shape.p ?? {}).forEach((child) => namesIn(child, names));
+    if (shape.i !== undefined) namesIn(shape.i, names);
+  }
+  return names;
+}
+
+/**
+ * Fails generation when a shape names one the table does not hold: the
+ * walker would read it as unchecked and quietly skip that subtree.
+ */
+export function assertNamesResolve(shapes: OpenApiKeyShapes): void {
+  const all = [shapes.s, ...Object.values(shapes.t)];
+  for (const name of all.flatMap((shape) => namesIn(shape, []))) {
+    if (!Object.prototype.hasOwnProperty.call(shapes.t, name)) {
+      throw new Error(`OpenAPI key shape: unresolved name ${name}`);
+    }
+  }
+}
+
 /** Shapes of one spec, shared by every response. */
 export class OpenApiKeyShapeBuilder {
   private readonly inlineNodes = new WeakMap<object, KeyNode>();
@@ -216,7 +266,9 @@ export class OpenApiKeyShapeBuilder {
   build(schema: unknown): OpenApiKeyShapes {
     const emitter = new KeyShapeEmitter(this);
     const root = emitter.emit([this.node(schema)]);
-    return { s: root, t: emitter.table };
+    const shapes = { s: root, t: emitter.table };
+    assertNamesResolve(shapes);
+    return shapes;
   }
 
   /**
@@ -293,10 +345,24 @@ export class OpenApiKeyShapeBuilder {
       const branches = schema[keyword];
       if (!Array.isArray(branches)) continue;
       for (const branch of branches) {
-        aspects = union(aspects, this.aspectsOf(this.node(branch)));
+        aspects = union(aspects, this.branchAspects(keyword, branch));
       }
     }
     return aspects;
+  }
+
+  /**
+   * An anyOf or oneOf branch with no constraints (`{}`, or annotations only)
+   * admits any value, so it frees the object and its items. Under allOf such
+   * a branch adds nothing. A branch with constraints but no type (such as
+   * `{ required: [...] }`) adds nothing either way.
+   */
+  private branchAspects(
+    keyword: (typeof COMBINATORS)[number],
+    branch: unknown
+  ): Aspects {
+    if (keyword !== 'allOf' && admitsAnything(branch)) return ANYTHING;
+    return this.aspectsOf(this.node(branch));
   }
 
   private ownObject(schema: JsonObject, combined: boolean): ObjectAspect {

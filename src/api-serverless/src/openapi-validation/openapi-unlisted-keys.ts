@@ -29,6 +29,19 @@ export interface OpenApiKeyShapes {
 
 /** At most this many paths are returned per response. */
 export const MAX_UNLISTED_KEY_PATHS = 10;
+/**
+ * Keys that are sent, deliberately not documented, and never reported, on
+ * any object. `produced_xtdh` and `granted_xtdh` (on `ApiProfileMin` and
+ * `ApiIdentity`): a maintainer asked on 10 December 2026 to keep xTDH out of
+ * the spec while it is retired. Remove them here when the code stops sending
+ * them.
+ */
+export const KNOWN_UNLISTED_KEYS: ReadonlySet<string> = new Set([
+  'produced_xtdh',
+  'granted_xtdh'
+]);
+/** A path `unlistedKeys` returns: identifiers, `*` and `<key>` only. */
+export const UNLISTED_KEY_PATH = /^(?:\/(?:[A-Za-z_]\w{0,63}|\*|<key>))+$/;
 /** Keys that do not look like this are data, and are written as `<key>`. */
 const IDENTIFIER = /^[A-Za-z_]\w{0,63}$/;
 const ARRAY_ITEM = '*';
@@ -87,7 +100,7 @@ function walkObject(
 ): void {
   for (const key of Object.keys(value)) {
     if (!hasOwn(properties, key)) {
-      if (!free) report(walk, key);
+      if (!free && !KNOWN_UNLISTED_KEYS.has(key)) report(walk, key);
     } else if (properties[key] !== 0) {
       walk.path.push(keySegment(key));
       walkValue(walk, properties[key], value[key]);
