@@ -2,7 +2,7 @@
   {
     "method": "GET",
     "path": "/",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
@@ -107,37 +107,37 @@
   {
     "method": "POST",
     "path": "/distributions/:contract/:id/github-upload",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/distributions/:contract/:id/normalize",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/nextgen/create_allowlist",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/nextgen/register_burn_collection",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "DELETE",
     "path": "/policies/cookies-consent",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/policies/cookies-consent",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "GET",
     "path": "/policies/country-check",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
@@ -147,12 +147,12 @@
   {
     "method": "GET",
     "path": "/profiles/:handle/availability",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "GET",
     "path": "/profiles/:identity",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
@@ -172,7 +172,7 @@
   {
     "method": "GET",
     "path": "/profiles/:identity/primary-address/tdh-address",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
@@ -207,12 +207,12 @@
   {
     "method": "GET",
     "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/:phase_id",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/reset",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "GET",
