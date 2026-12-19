@@ -1,11 +1,4 @@
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import {
   generateOpenApiValidationFiles,
@@ -23,6 +16,7 @@ import {
   expectedValidators,
   openOpenApiValidators
 } from '@/api/openapi-validation/openapi-validator-files';
+import { newSpecValidatorsDirectory } from '@/api/openapi-validation/spec-validators-directory-for-tests';
 
 // For tests only. The API loads its validators from
 // `generated/routes/openapi-validators`, which is build output: gitignored,
@@ -41,6 +35,10 @@ import {
 //
 // `lazySpecValidatorSet()` does the same for every operation, building each
 // one's validators the first time a request reaches it.
+//
+// The modules stay on disk until the test run ends
+// (`spec-validators-directory-for-tests.ts`): the walk for unlisted response
+// keys requires `./runtime` the first time it runs, after loading.
 
 const yaml = require('js-yaml') as { load(value: string): unknown };
 
@@ -89,8 +87,8 @@ function readSpec(): Spec {
 /**
  * The named operations' validators, built as `generate` builds them and
  * loaded through `openOpenApiValidators`, which checks them against the
- * generated contracts. Every module is loaded before the temporary
- * directory is removed.
+ * generated contracts. Every module is loaded here; the folder is kept for
+ * what the modules require later.
  */
 export function specValidatorSet(
   operationIds: ReadonlyArray<string>,
@@ -108,37 +106,33 @@ export function specValidatorSet(
   const contracts: Record<string, OpenApiOperationContract> = {};
   for (const id of operationIds) contracts[id] = openApiOperationContracts[id];
 
-  const directory = mkdtempSync(join(tmpdir(), 'openapi-validators-test-'));
-  try {
-    const prefix = `${VALIDATORS_DIRECTORY}/`;
-    for (const file of generateOpenApiValidationFiles(spec as never, sources)) {
-      if (!file.relativePath.startsWith(prefix)) continue;
-      const target = join(directory, file.relativePath.slice(prefix.length));
-      mkdirSync(dirname(target), { recursive: true });
-      writeFileSync(target, file.content, 'utf8');
-    }
-    const set = openOpenApiValidators(directory, contracts);
-    const loaded = new Map<string, OpenApiOperationValidators>();
-    for (const id of operationIds) {
-      const names = expectedValidators(contracts[id]);
-      for (const kind of KINDS) {
-        if (names[kind].length) loaded.set(`${kind}:${id}`, set.load(kind, id));
-      }
-    }
-    return {
-      requestValidators: set.requestValidators,
-      responseValidators: set.responseValidators,
-      load(kind, operationId) {
-        const validators = loaded.get(`${kind}:${operationId}`);
-        if (!validators) {
-          throw new Error(`OpenAPI validators: no ${kind} module`);
-        }
-        return validators;
-      }
-    };
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
+  const directory = newSpecValidatorsDirectory();
+  const prefix = `${VALIDATORS_DIRECTORY}/`;
+  for (const file of generateOpenApiValidationFiles(spec as never, sources)) {
+    if (!file.relativePath.startsWith(prefix)) continue;
+    const target = join(directory, file.relativePath.slice(prefix.length));
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, file.content, 'utf8');
   }
+  const set = openOpenApiValidators(directory, contracts);
+  const loaded = new Map<string, OpenApiOperationValidators>();
+  for (const id of operationIds) {
+    const names = expectedValidators(contracts[id]);
+    for (const kind of KINDS) {
+      if (names[kind].length) loaded.set(`${kind}:${id}`, set.load(kind, id));
+    }
+  }
+  return {
+    requestValidators: set.requestValidators,
+    responseValidators: set.responseValidators,
+    load(kind, operationId) {
+      const validators = loaded.get(`${kind}:${operationId}`);
+      if (!validators) {
+        throw new Error(`OpenAPI validators: no ${kind} module`);
+      }
+      return validators;
+    }
+  };
 }
 
 /**
