@@ -473,6 +473,49 @@ it('rejects ineligible entries before any readiness, gateway or database read', 
   expect(project).not.toHaveBeenCalled();
 });
 
+it('does not contact the gateway when the accessible Wave is restricted', async () => {
+  for (const change of [
+    { is_direct_message: true },
+    { visibility_group_id: 'group' },
+    { parent_wave_id: 'parent' }
+  ]) {
+    jest
+      .mocked(assertWaveVisible)
+      .mockResolvedValueOnce({ ...site, ...change } as never);
+    expect(await read()).toBeNull();
+  }
+  expect(gateway.getHead).not.toHaveBeenCalled();
+  expect(gateway.read).not.toHaveBeenCalled();
+  expect(identityChainMirrorDb.getState).not.toHaveBeenCalled();
+});
+
+it('drops a completed page when the head root changes during projection despite unchanged readiness', async () => {
+  historyState();
+  const mark = jest.spyOn(loggerContext, 'setVoteStamp');
+  jest.spyOn(gateway, 'getCompletedChanges').mockResolvedValue({
+    read: stamp,
+    blocks: [],
+    head: []
+  } as never);
+  jest.mocked(db.logs).mockImplementationOnce(async () => {
+    branch = id(66);
+    return [];
+  });
+  await history();
+  expect(db.logs).toHaveBeenCalledTimes(2);
+  expect(db.logs).toHaveBeenLastCalledWith(entry, 0, 50, 'DESC', ctx);
+  expect(mark).not.toHaveBeenCalled();
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('finalized');
+  jest.mocked(gateway.getCompletedChanges).mockResolvedValue({
+    read: { ...stamp, root: branch },
+    blocks: [],
+    head: []
+  } as never);
+  await history();
+  expect(mark).toHaveBeenCalledWith(network + ':101:' + branch);
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('completed');
+});
+
 it('skips an unready gateway and accepts the next complete head without caching a failure', async () => {
   jest.mocked(gateway.getHead).mockResolvedValueOnce({ ready: false } as never);
   expect(await read()).toBeNull();
@@ -537,7 +580,8 @@ it('never issues follow-up reads after a timed-out visibility check settles', as
     await jest.advanceTimersByTimeAsync(1);
     expect(chainIdResolver.toChainIds).not.toHaveBeenCalled();
     expect(gateway.read).not.toHaveBeenCalled();
-    expect(identityChainMirrorDb.getState).toHaveBeenCalledTimes(1);
+    expect(identityChainMirrorDb.getState).not.toHaveBeenCalled();
+    expect(gateway.getHead).not.toHaveBeenCalled();
   } finally {
     jest.useRealTimers();
   }
