@@ -214,6 +214,8 @@ interface Call {
   readonly query?: Record<string, string>;
   readonly body?: unknown;
   readonly headers?: Record<string, string>;
+  /** The caller's address as API Gateway reports it. */
+  readonly sourceIp?: string;
 }
 
 interface ParsedCookie {
@@ -288,7 +290,7 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
   async function call(
     method: string,
     path: string,
-    { query, body, headers = {} }: Call = {}
+    { query, body, headers = {}, sourceIp = '203.0.113.7' }: Call = {}
   ): Promise<Reply> {
     const requestHeaders: Record<string, string> = {
       host: API_HOST,
@@ -328,7 +330,7 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
           isBase64Encoded: false,
           requestContext: {
             requestId: 'gateway-request',
-            identity: { sourceIp: '203.0.113.7' }
+            identity: { sourceIp }
           }
         },
         { awsRequestId: 'lambda-request' } as Context,
@@ -648,7 +650,6 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
     it('refuses a missing signer address with 400', async () => {
       const reply = await call('GET', '/api/auth/nonce');
       expectError(reply, 400, '"signer_address" is required');
-      expectJsonHeaders(reply);
     });
 
     it('refuses an unknown query parameter with 400', async () => {
@@ -664,7 +665,6 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         query: { signer_address: 'not-an-address' }
       });
       expectError(reply, 401, 'Invalid signer address not-an-address');
-      expectJsonHeaders(reply);
     });
 
     it('answers 410 while plain-text sign-in is switched off', async () => {
@@ -864,7 +864,6 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         401,
         'Authentication failed: Invalid or consumed wallet auth challenge'
       );
-      expectJsonHeaders(reply);
       expect(reply.legacyMetrics).toEqual([
         expect.objectContaining({
           Route: 'login',
@@ -902,8 +901,7 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
           client_address: address
         }
       });
-      expect(reply.status).toBe(401);
-      expect(json(reply).error).toMatch(/^Authentication failed: /);
+      expectError(reply, 401, 'Authentication failed: invalid signature');
       expect(reply.legacyMetrics).toEqual([
         expect.objectContaining({ Route: 'login', Outcome: 'refused' })
       ]);
@@ -1158,6 +1156,28 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       expectError(reply, 401, 'Invalid or consumed wallet auth challenge');
     });
 
+    it('refuses a native challenge signed in as a web session with 400', async () => {
+      const { wallet, address } = newWallet();
+      const challenge = await sessionNonce(address, 'native');
+      const reply = await call('POST', '/api/auth/session-login', {
+        body: {
+          client_type: 'web',
+          server_signature: challenge.server_signature,
+          client_signature: await wallet.signMessage(
+            challenge.signable_message
+          ),
+          client_address: address
+        },
+        headers: { origin: WEB_ORIGIN }
+      });
+      expectError(
+        reply,
+        400,
+        'Wallet auth web sessions require a first_party_web structured signature'
+      );
+      expect(reply.cookies).toEqual([]);
+    });
+
     it('refuses a forged server signature with 401', async () => {
       const { wallet, address } = newWallet();
       const challenge = await sessionNonce(address, 'native');
@@ -1197,7 +1217,6 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         headers: { origin: WEB_ORIGIN }
       });
       expectError(reply, 400, '"client_type" is required');
-      expectJsonHeaders(reply);
     });
   });
 
@@ -1238,6 +1257,46 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       expect(body.native_refresh_token).not.toBe(session.refreshToken);
     });
 
+    it('gives a web retry with the old cookie the same new cookie, then refuses it once the session rotates again', async () => {
+      const session = await webSession();
+      const refresh = (cookie: string) =>
+        call('POST', '/api/auth/session-refresh', {
+          body: { client_type: 'web', client_address: session.address },
+          headers: { origin: WEB_ORIGIN, cookie }
+        });
+      const first = await refresh(session.cookie);
+      expect(first.status).toBe(201);
+      const retry = await refresh(session.cookie);
+      expect(retry.status).toBe(201);
+      expect(cookieHeaderOf(retry)).toBe(cookieHeaderOf(first));
+
+      expect((await refresh(cookieHeaderOf(first))).status).toBe(201);
+      const stale = await refresh(session.cookie);
+      expectError(stale, 401, 'Invalid session');
+      expect(stale.cookies).toEqual([]);
+    });
+
+    it('gives a native retry with the old token the same new token, then refuses it once the session rotates again', async () => {
+      const session = await nativeSession();
+      const refresh = (token: string) =>
+        call('POST', '/api/auth/session-refresh', {
+          body: {
+            client_type: 'native',
+            client_address: session.address,
+            native_refresh_token: token
+          }
+        });
+      const first = await refresh(session.refreshToken);
+      expect(first.status).toBe(201);
+      const next = json(first).native_refresh_token as string;
+      const retry = await refresh(session.refreshToken);
+      expect(retry.status).toBe(201);
+      expect(json(retry).native_refresh_token).toBe(next);
+
+      expect((await refresh(next)).status).toBe(201);
+      expectError(await refresh(session.refreshToken), 401, 'Invalid session');
+    });
+
     it('refuses a web client without a session cookie with 401', async () => {
       const { address } = newWallet();
       const reply = await call('POST', '/api/auth/session-refresh', {
@@ -1255,7 +1314,6 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         headers: { origin: OTHER_ORIGIN, cookie: session.cookie }
       });
       expectError(reply, 400, 'Wallet auth web session Origin is not allowed');
-      expectJsonHeaders(reply);
     });
 
     it('refuses an unknown client type with 400', async () => {
@@ -1333,6 +1391,14 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       });
       expect(reply.status).toBe(204);
       expect(reply.cookies).toEqual([]);
+      const refresh = await call('POST', '/api/auth/session-refresh', {
+        body: {
+          client_type: 'native',
+          client_address: session.address,
+          native_refresh_token: session.refreshToken
+        }
+      });
+      expectError(refresh, 401, 'Invalid session');
     });
 
     it('refuses a web client on another Origin with 400', async () => {
@@ -1419,6 +1485,24 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         headers: {
           origin: WEB_ORIGIN,
           authorization: `Bearer ${session.accessToken}`
+        }
+      });
+      expectError(
+        reply,
+        401,
+        'Connection sharing requires an active session-v2 web session'
+      );
+    });
+
+    it("refuses one wallet's session cookie with another wallet's token with 401", async () => {
+      const cookieOwner = await webSession();
+      const tokenOwner = await webSession();
+      const reply = await call('POST', '/api/auth/connection-share', {
+        body: { target_client_type: 'native' },
+        headers: {
+          origin: WEB_ORIGIN,
+          cookie: cookieOwner.cookie,
+          authorization: `Bearer ${tokenOwner.accessToken}`
         }
       });
       expectError(
@@ -1516,6 +1600,28 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         body: { address: session.address, token: body.refresh_token }
       });
       expect(redeemed.status).toBe(201);
+    });
+
+    it("refuses one wallet's session cookie with another wallet's token with 401", async () => {
+      const cookieOwner = await webSession();
+      const tokenOwner = await webSession();
+      const reply = await call(
+        'POST',
+        '/api/auth/connection-share/legacy-desktop',
+        {
+          body: {},
+          headers: {
+            origin: WEB_ORIGIN,
+            cookie: cookieOwner.cookie,
+            authorization: `Bearer ${tokenOwner.accessToken}`
+          }
+        }
+      );
+      expectError(
+        reply,
+        401,
+        'Connection sharing requires an active session-v2 web session'
+      );
     });
 
     it('answers 201 to a request without a body', async () => {
@@ -1721,6 +1827,12 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         'Too many invalid connection share codes; try again later'
       );
       expect(reply.headers['retry-after']).toBeUndefined();
+      const otherSource = await call(
+        'POST',
+        '/api/auth/connection-share/redeem',
+        { body, sourceIp: '203.0.113.8' }
+      );
+      expectError(otherSource, 401, 'Invalid connection share code');
     });
 
     it('sends no CORS grant to another Origin', async () => {
@@ -1732,7 +1844,6 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         headers: { origin: OTHER_ORIGIN }
       });
       expectError(reply, 401, 'Invalid connection share code');
-      expectJsonHeaders(reply);
     });
 
     it('answers 400 while connection sharing is switched off', async () => {
@@ -1765,6 +1876,8 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       expect(reply.status).toBe(204);
       expect(reply.headers['access-control-allow-origin']).toBe(WEB_ORIGIN);
       expect(reply.headers['access-control-allow-credentials']).toBe('true');
+      expectPreflightGrant(reply);
+      expect(reply.headers['vary']).toBe('Origin');
     });
 
     it.each([
@@ -1782,17 +1895,39 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       expect(reply.status).toBe(204);
       expect(reply.headers['access-control-allow-origin']).toBe('*');
       expect(reply.headers['access-control-allow-credentials']).toBeUndefined();
+      expectPreflightGrant(reply);
+      expect(reply.headers['vary']).toBeUndefined();
     });
 
-    it('grants nothing to another Origin on a credentialed route', async () => {
+    it("grants nothing to another Origin on a credentialed route: Express's own OPTIONS answer", async () => {
       const reply = await call('OPTIONS', '/api/auth/connection-share', {
         headers: {
           origin: OTHER_ORIGIN,
           'access-control-request-method': 'POST'
         }
       });
-      expect(reply.headers['access-control-allow-origin']).toBeUndefined();
-      expect(reply.headers['access-control-allow-credentials']).toBeUndefined();
+      expect(reply.status).toBe(200);
+      expect(reply.body).toBe('POST');
+      expect(headerNames(reply)).toEqual(
+        headerSet(
+          ['allow', 'content-length', 'content-type', 'etag', 'vary'],
+          ['x-request-id'],
+          HELMET_HEADERS
+        )
+      );
+      expect(reply.headers['allow']).toBe('POST');
+      expect(reply.headers['content-type']).toBe('text/html; charset=utf-8');
+      expect(reply.headers['vary']).toBe('Accept-Encoding');
     });
   });
 });
+
+function expectPreflightGrant(reply: Reply): void {
+  expect(reply.headers['access-control-allow-methods']).toBe(
+    'GET,POST,PUT,PATCH,OPTIONS,HEAD,DELETE'
+  );
+  expect(reply.headers['access-control-allow-headers']).toBe(
+    'Content-Type,x-6529-auth,Origin,Accept,X-Requested-With,Authorization,x-6529-signed-records'
+  );
+  expect(reply.headers['access-control-max-age']).toBe('7200');
+}
