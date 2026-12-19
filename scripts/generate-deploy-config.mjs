@@ -388,15 +388,13 @@ jobs:
           version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
           [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
           [[ "$JAR_CHECK_HASH" =~ ^[0-9a-f]{64}$ ]]
-          jar_dir="$(node -p 'const path = require("path"); path.relative(process.env.GITHUB_WORKSPACE, path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions"))')"
-          echo "path=$jar_dir" >> "$GITHUB_OUTPUT"
-          echo "jar=$jar_dir/$version.jar" >> "$GITHUB_OUTPUT"
+          echo "jar=src/api-serverless/node_modules/.openapi-generator/$version.jar" >> "$GITHUB_OUTPUT"
           echo "key=$RUNNER_OS-openapi-generator-cli-$version-$JAR_CHECK_HASH" >> "$GITHUB_OUTPUT"
       - name: Cache the OpenAPI generator jar
         if: github.event.inputs.service == 'api'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: \${{ steps.openapi_generator_jar.outputs.path }}
+          path: \${{ steps.openapi_generator_jar.outputs.jar }}
           key: \${{ steps.openapi_generator_jar.outputs.key }}
       - name: Verify or fetch the OpenAPI generator jar
         if: github.event.inputs.service == 'api'
