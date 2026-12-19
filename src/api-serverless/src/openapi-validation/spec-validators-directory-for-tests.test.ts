@@ -57,6 +57,15 @@ describe('spec validators directory', () => {
     expect(existsSync(other)).toBe(true);
   });
 
+  it('leaves a folder alone that has the name but is not in the system temp folder', () => {
+    const outer = mkdtempSync(join(tmpdir(), 'not-validators-'));
+    made.push(outer);
+    const lookalike = mkdtempSync(join(outer, 'openapi-validators-test-run-'));
+    process.env[SPEC_VALIDATORS_ROOT_ENV] = lookalike;
+    removeSpecValidatorsRoot();
+    expect(existsSync(lookalike)).toBe(true);
+  });
+
   it('uses the system temp folder without a run folder', () => {
     delete process.env[SPEC_VALIDATORS_ROOT_ENV];
     const directory = newSpecValidatorsDirectory();

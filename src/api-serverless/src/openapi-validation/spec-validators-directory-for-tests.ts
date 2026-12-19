@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 // For tests only. `specValidatorSet` writes each set of generated validator
 // modules to its own folder and loads them from there. The folders must last
@@ -25,13 +25,21 @@ export function createSpecValidatorsRoot(): string {
 
 /**
  * Global teardown: removes the run's folder and everything in it. Only a
- * folder `createSpecValidatorsRoot` named, never another path in the variable.
+ * folder like the ones `createSpecValidatorsRoot` makes (its name, directly
+ * in the system temp folder), never another path in the variable.
  */
 export function removeSpecValidatorsRoot(): void {
   const root = process.env[SPEC_VALIDATORS_ROOT_ENV];
-  if (!root || !basename(root).startsWith(ROOT_PREFIX)) return;
+  if (!root || !isSpecValidatorsRoot(resolve(root))) return;
   rmSync(root, { recursive: true, force: true });
   delete process.env[SPEC_VALIDATORS_ROOT_ENV];
+}
+
+function isSpecValidatorsRoot(path: string): boolean {
+  return (
+    basename(path).startsWith(ROOT_PREFIX) &&
+    dirname(path) === resolve(tmpdir())
+  );
 }
 
 /** A new folder for one set of generated modules, kept until the run ends. */
