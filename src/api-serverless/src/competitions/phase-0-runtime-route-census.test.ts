@@ -395,7 +395,10 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   [
     '/api/subscriptions/consolidation/:consolidation_key/airdrop-address',
     GENERATED_ROUTE_SOURCE
-  ]
+  ],
+  // The auth move: the two auth GETs left auth.routes.ts.
+  ['/api/auth/nonce', GENERATED_ROUTE_SOURCE],
+  ['/api/auth/session-nonce', GENERATED_ROUTE_SOURCE]
 ]);
 
 // The manifest still names app.ts for the /api routes it used to declare.
