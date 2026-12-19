@@ -234,6 +234,29 @@ describe('TDH reads on the generated router', () => {
       });
       expect(fetchNftTdh).not.toHaveBeenCalled();
     });
+
+    it('refuses any repeated sort_direction with 400 before the query', async () => {
+      // It used to fail with a TypeError, a 500; rule 5 makes it a 400.
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(fc.string({ maxLength: 8 }), { minLength: 2, maxLength: 3 }),
+          async (values) => {
+            jest.mocked(fetchNftTdh).mockClear();
+            const query = values
+              .map((value) => `sort_direction=${encodeURIComponent(value)}`)
+              .join('&');
+            await expect(get(`/tdh/nft/${MEMES}/42?${query}`)).resolves.toEqual(
+              {
+                status: 400,
+                body: { error: 'sort_direction must be a single value' }
+              }
+            );
+            expect(fetchNftTdh).not.toHaveBeenCalled();
+          }
+        ),
+        { numRuns: 15 }
+      );
+    });
   });
 
   describe('GET /tdh/consolidation/:identity', () => {

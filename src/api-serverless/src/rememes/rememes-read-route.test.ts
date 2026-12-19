@@ -114,6 +114,18 @@ describe('GET /rememes on the generated router', () => {
     );
   });
 
+  it('refuses a repeated sort_direction with 400 before the query', async () => {
+    // It used to fail with a TypeError, a 500; rule 5 makes it a 400.
+    const rememes = jest.spyOn(db, 'fetchRememes');
+    await expect(
+      get('/rememes?sort_direction=asc&sort_direction=desc')
+    ).resolves.toEqual({
+      status: 400,
+      body: { error: 'sort_direction must be a single value' }
+    });
+    expect(rememes).not.toHaveBeenCalled();
+  });
+
   it('answers 400 for a meme id list it cannot read', async () => {
     const rememes = jest.spyOn(db, 'fetchRememes');
     await expect(get('/rememes?meme_id=abc')).resolves.toMatchObject({
