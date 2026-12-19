@@ -19,7 +19,7 @@ const LEGACY_MIGRATE = 'legacy, migrate';
  * The number of `legacy, migrate` entries. Lower it when such a route moves
  * to `x-6529-router` or gets a reviewed reason; never raise it.
  */
-const LEGACY_MIGRATE_CEILING = 21;
+const LEGACY_MIGRATE_CEILING = 11;
 
 interface ReviewedReason {
   readonly reason: string;
@@ -50,7 +50,15 @@ const REVIEWED_REASONS: readonly ReviewedReason[] = [
       'never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx',
     spec: 'documented'
   },
-  { reason: 'xTDH is being retired', spec: 'documented', pathPrefix: '/xtdh/' }
+  { reason: 'xTDH is being retired', spec: 'documented', pathPrefix: '/xtdh/' },
+  {
+    // session-login, session-refresh and session-logout (owner decision,
+    // 19 December 2026): the other seven auth routes are generated.
+    reason:
+      'sets session cookies; a generated route would pass the raw response through and check no cookie',
+    spec: 'documented',
+    pathPrefix: '/auth/'
+  }
 ];
 
 const HTTP_METHODS = ['get', 'put', 'post', 'delete', 'patch'];

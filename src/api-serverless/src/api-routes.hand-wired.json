@@ -6,53 +6,18 @@
   },
   {
     "method": "POST",
-    "path": "/auth/connection-share",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/connection-share/legacy-desktop",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/connection-share/redeem",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/login",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/auth/nonce",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/redeem-refresh-token",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
     "path": "/auth/session-login",
-    "reason": "legacy, migrate"
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
   },
   {
     "method": "POST",
     "path": "/auth/session-logout",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/auth/session-nonce",
-    "reason": "legacy, migrate"
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
   },
   {
     "method": "POST",
     "path": "/auth/session-refresh",
-    "reason": "legacy, migrate"
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
   },
   {
     "method": "POST",
