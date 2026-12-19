@@ -32,10 +32,11 @@ describe('failOnResponseMismatches', () => {
   });
 
   it('skips a line that names the EMF type but does not parse', () => {
+    // Cut mid-line, after the whole type marker, so the parser sees it.
     const line = emf({ Outcome: 'response_mismatch' });
-    expect(() =>
-      process.stdout.write(`prefix ${line.slice(0, 40)}\n`)
-    ).not.toThrow();
+    const cut = line.slice(0, line.indexOf('"Outcome"') + 15);
+    expect(cut).toContain('"_type":"6529.openapi_contract_drift.v1"');
+    expect(() => process.stdout.write(`prefix ${cut}\n`)).not.toThrow();
     expect(watch.seen()).toEqual([]);
   });
 
