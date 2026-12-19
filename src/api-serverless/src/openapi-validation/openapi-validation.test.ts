@@ -106,6 +106,26 @@ const build = buildOpenApiValidation(document, [
     }
   },
   {
+    operationId: 'patchThing',
+    method: 'patch',
+    openApiPath: '/things/{id}',
+    responseMode: 'json',
+    operation: {
+      parameters: [
+        { name: 'id', in: 'path', required: true, schema: { type: 'integer' } }
+      ],
+      requestBody: {
+        required: false,
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/ApiThingBody' }
+          }
+        }
+      },
+      responses: thingResponse
+    }
+  },
+  {
     operationId: 'getThingCsv',
     method: 'get',
     openApiPath: '/things/{id}/csv',
@@ -306,6 +326,13 @@ function createHarness(
     observe,
     (req, res, next) => harness.gate(req, res, next),
     wrap('putThing')
+  );
+  app.patch(
+    '/things/:id',
+    first('patchThing'),
+    observe,
+    (req, res, next) => harness.gate(req, res, next),
+    wrap('patchThing')
   );
   app.use(customErrorMiddleware());
   return harness;
@@ -709,8 +736,11 @@ describe('OpenAPI validation runtime', () => {
         }
       ]);
 
-      async function getWith(query: string): Promise<Recorded> {
-        const harness = createHarness({ reviewedLeniencies });
+      async function getWith(
+        query: string,
+        reviewed: ReadonlySet<string> = reviewedLeniencies
+      ): Promise<Recorded> {
+        const harness = createHarness({ reviewedLeniencies: reviewed });
         await withServer([harness.app], async ([url]) => {
           expect((await call(`${url}/things/1?${query}`)).status).toBe(200);
         });
@@ -734,6 +764,35 @@ describe('OpenAPI validation runtime', () => {
         expect(recorded.logs.map((log) => log.fields.outcome)).toEqual([
           'request_invalid_accepted_reviewed'
         ]);
+      });
+
+      it('counts a request with two reviewed errors once, by its first', async () => {
+        const bothReviewed = reviewedLeniencyKeys([
+          {
+            operationId: 'getThing',
+            location: 'query',
+            path: '/page',
+            keyword: 'minimum',
+            reason: 'the handler reads a page below 1 as page 1'
+          },
+          {
+            operationId: 'getThing',
+            location: 'query',
+            path: '/fresh',
+            keyword: 'type',
+            reason: 'the handler reads anything but true as false'
+          }
+        ]);
+        const recorded = await getWith(`page=0&fresh=${SECRET}`, bothReviewed);
+        expect(recorded.sentry).toEqual([]);
+        expect(recorded.emf.map((line) => JSON.parse(line))).toEqual([
+          expect.objectContaining({
+            Outcome: 'request_invalid_accepted_reviewed',
+            Path: '/page',
+            Keyword: 'minimum'
+          })
+        ]);
+        expect(everythingReported(recorded)).not.toContain(SECRET);
       });
 
       it('reports the first error that is not reviewed', async () => {
@@ -876,6 +935,64 @@ describe('OpenAPI validation runtime', () => {
           ]
         ]);
         expect(everythingReported(recorded)).not.toContain(SECRET);
+      });
+
+      it('reports an unknown body key as drift on an operation whose spec has no body', async () => {
+        const harness = createHarness();
+        harness.handler = (req) =>
+          getValidatedByJoiOrThrow(
+            req.body,
+            Joi.object({ name: Joi.string() })
+          ) as never;
+        const body = JSON.stringify({ name: 'ok', [SECRET]: 1 });
+        await withServer([harness.app], async ([url]) => {
+          const answer = await call(`${url}/things/1`, {
+            headers: {
+              'Content-Type': 'application/json',
+              'Content-Length': String(Buffer.byteLength(body))
+            },
+            body
+          });
+          expect(answer.status).toBe(400);
+        });
+        await settle();
+        expect(harness.recorded.sentry.map((s) => s.fingerprint)).toEqual([
+          [
+            'getThing',
+            'request',
+            'request_valid_rejected',
+            'object.unknown',
+            '<key>'
+          ]
+        ]);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
+      });
+
+      it('logs a refused unknown query key without Sentry on an operation whose spec has an optional body', async () => {
+        const harness = createHarness();
+        harness.handler = (req) =>
+          getValidatedByJoiOrThrow(
+            req.query,
+            Joi.object({ page: Joi.number() })
+          ) as never;
+        await withServer([harness.app], async ([url]) => {
+          const answer = await call(`${url}/things/1?${SECRET}=1`, {
+            method: 'PATCH'
+          });
+          expect(answer.status).toBe(400);
+        });
+        await settle();
+        expect(harness.recorded.sentry).toEqual([]);
+        expect(harness.recorded.emf).toEqual([]);
+        expect(harness.recorded.logs.map((log) => log.fields)).toEqual([
+          expect.objectContaining({
+            operationId: 'patchThing',
+            outcome: 'request_valid_rejected_permanent',
+            joiType: 'object.unknown',
+            joiPath: '<key>'
+          })
+        ]);
+        expect(everythingReported(harness.recorded)).not.toContain(SECRET);
       });
 
       it('logs a business-rule 400 without Sentry', async () => {
@@ -1153,8 +1270,8 @@ describe('OpenAPI validation runtime', () => {
           event: 'openapi_validators_loaded',
           fields: {
             operations: Object.keys(build.contracts).length,
-            requestValidators: 4,
-            responseValidators: 2
+            requestValidators: 6,
+            responseValidators: 3
           }
         }
       ]);

@@ -4,6 +4,7 @@ import fc from 'fast-check';
 import * as yaml from 'js-yaml';
 import {
   isReviewedLeniency,
+  MAX_REVIEWED_LENIENCIES,
   REVIEWED_LENIENCIES,
   reviewedLeniencyKeys
 } from '@/api/openapi-validation/openapi-reviewed-leniencies';
@@ -77,6 +78,19 @@ describe('REVIEWED_LENIENCIES', () => {
     expect(reviewedLeniencyKeys(REVIEWED_LENIENCIES).size).toBe(
       REVIEWED_LENIENCIES.length
     );
+  });
+
+  it('lists no more parameters per operation than one request sets aside', () => {
+    const parameters = new Map<string, Set<string>>();
+    for (const entry of REVIEWED_LENIENCIES) {
+      const names = parameters.get(entry.operationId) ?? new Set<string>();
+      names.add(entry.path);
+      parameters.set(entry.operationId, names);
+    }
+    const over = Array.from(parameters)
+      .filter(([, names]) => names.size > MAX_REVIEWED_LENIENCIES)
+      .map(([operationId]) => operationId);
+    expect(over).toEqual([]);
   });
 });
 
