@@ -289,6 +289,41 @@ describe('wave drops feed read', () => {
     );
   });
 
+  it('refuses a repeated search_strategy with 400 instead of failing', async () => {
+    const find = jest
+      .spyOn(dropsService, 'findWaveDropsFeed')
+      .mockResolvedValue(feed);
+
+    await expect(
+      get(
+        '/waves/wave-1/drops?search_strategy=FIND_OLDER&search_strategy=FIND_NEWER'
+      )
+    ).resolves.toEqual({
+      status: 400,
+      body: { error: 'search_strategy must be a single value' }
+    });
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('still ignores a repeated search_strategy when serial_no_less_than is set', async () => {
+    const find = jest
+      .spyOn(dropsService, 'findWaveDropsFeed')
+      .mockResolvedValue(feed);
+
+    await expect(
+      get(
+        '/waves/wave-1/drops?serial_no_less_than=9&search_strategy=FIND_OLDER&search_strategy=FIND_NEWER'
+      )
+    ).resolves.toEqual({ status: 200, body: feed });
+    expect(find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        serial_no_limit: 9,
+        search_strategy: ApiDropSearchStrategy.Older
+      }),
+      expect.anything()
+    );
+  });
+
   it('answers 404 with the old message for a wave that is not visible', async () => {
     jest
       .spyOn(dropsService, 'findWaveDropsFeed')

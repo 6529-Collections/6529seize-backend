@@ -92,16 +92,17 @@ invalid value fails the deploy before anything is uploaded.
 
 ## Outcomes
 
-| Outcome                            | Meaning                                          | Reported as        |
-| ---------------------------------- | ------------------------------------------------ | ------------------ |
-| `request_invalid_accepted`         | spec rejects, API answered < 400                 | EMF, log, Sentry\* |
-| `request_invalid_server_error`     | spec rejects, API answered 5xx                   | EMF, log, Sentry\* |
-| `request_valid_rejected`           | spec accepts, Joi rejected with 400              | EMF, log, Sentry\* |
-| `response_mismatch`                | 200 body does not match the spec                 | EMF, log, Sentry\* |
-| `request_invalid_rejected`         | junk the API also rejected                       | log                |
-| `request_valid_rejected_permanent` | Joi `custom`/`xor`-style rules OpenAPI can't say | log                |
-| `request_valid_rejected_business`  | 400 without a Joi rejection (business rule)      | log                |
-| `skipped_size`                     | response over the size cap                       | EMF, log           |
+| Outcome                             | Meaning                                          | Reported as        |
+| ----------------------------------- | ------------------------------------------------ | ------------------ |
+| `request_invalid_accepted`          | spec rejects, API answered < 400                 | EMF, log, Sentry\* |
+| `request_invalid_accepted_reviewed` | as above, every error a reviewed leniency        | EMF, log           |
+| `request_invalid_server_error`      | spec rejects, API answered 5xx                   | EMF, log, Sentry\* |
+| `request_valid_rejected`            | spec accepts, Joi rejected with 400              | EMF, log, Sentry\* |
+| `response_mismatch`                 | 200 body does not match the spec                 | EMF, log, Sentry\* |
+| `request_invalid_rejected`          | junk the API also rejected                       | log                |
+| `request_valid_rejected_permanent`  | Joi `custom`/`xor`-style rules OpenAPI can't say | log                |
+| `request_valid_rejected_business`   | 400 without a Joi rejection (business rule)      | log                |
+| `skipped_size`                      | response over the size cap                       | EMF, log           |
 
 EMF lines use namespace `6529/Api`, metric `OpenApiContractDrift`, dimensions
 `Direction` and `Outcome`; the operation, route and path are extra fields for
@@ -123,7 +124,21 @@ built only from the spec.
 
 Joi rules that OpenAPI cannot express can be marked log-only per operation,
 type and path in `REVIEWED_JOI_RULES`
-(`src/api-serverless/src/openapi-validation/openapi-joi-rules.ts`).
+(`src/api-serverless/src/openapi-validation/openapi-joi-rules.ts`). On a
+request that carried no body, Joi's `object.unknown` at the top level (a query
+key the schema does not list) is always log-only: OpenAPI 3.0 cannot forbid
+extra query parameters. An unknown key inside an object parameter
+(`filter.<key>`) stays drift, because the spec can forbid it.
+
+Query values the spec forbids but the handler bounds or replaces itself (a
+page size clamped to its maximum, an unlisted sort that falls back to the
+default) are listed per operation, parameter and keyword in
+`REVIEWED_LENIENCIES`
+(`src/api-serverless/src/openapi-validation/openapi-reviewed-leniencies.ts`).
+The request validators stop at the first error, so such a parameter is set
+aside and the rest validated again: a request is
+`request_invalid_accepted_reviewed` only when every error in it is reviewed.
+The spec keeps the stricter rule, which is what clients should send.
 
 ## Turning it off (kill switch)
 
