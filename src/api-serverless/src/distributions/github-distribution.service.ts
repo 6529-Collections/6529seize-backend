@@ -248,6 +248,7 @@ export class GitHubDistributionService {
         : {};
     const init: NodeFetchRequestInit = {
       ...options,
+      redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${token}`,
@@ -300,7 +301,7 @@ export class GitHubDistributionService {
     }
 
     const committer = this.getCommitterInfo();
-    const refResp = await this.api(`/git/refs/heads/${this.branch}`);
+    const refResp = await this.api(`/git/ref/heads/${this.branch}`);
     if (!refResp.ok) {
       throw new Error(
         `Failed to get ref: ${refResp.status} - ${await refResp.text()}`
