@@ -12,7 +12,13 @@ import {
   displayEntryContexts,
   displayDropContext
 } from './wave-completed-display';
-import { displayRepOverview, displayRepRating } from './wave-completed-rep';
+import {
+  displayRepCategories,
+  displayRepCategoryContributors,
+  displayRepOverview,
+  displayRepRating
+} from './wave-completed-rep';
+import { AuthenticationContext } from '@/auth-context';
 import type { ApiDropV2 } from '@/api/generated/models/ApiDropV2';
 import type { ApiWaveRepOverview } from '@/api/generated/models/ApiWaveRepOverview';
 import type { ApiCompetitionLeaderboardPage } from '@/api/generated/models/ApiCompetitionLeaderboardPage';
@@ -68,7 +74,7 @@ const stamp = {
   slot: 80,
   time: 1000
 };
-const answer = <T>(data: T, changes: Partial<typeof stamp> = {}) => ({
+const answer = <T,>(data: T, changes: Partial<typeof stamp> = {}) => ({
   data,
   read: { ...stamp, ...changes },
   next: null
@@ -1056,5 +1062,198 @@ it('reads an active entry outside the bulk board without changing its identity',
   expect(out.cards?.[0].vote_summary).toMatchObject({
     rating: 4,
     realtime_rating: 6
+  });
+});
+
+describe('Wave REP category display', () => {
+  const artist = id('2');
+  const art = { id: id('3'), name: 'Art' };
+  const good = { id: id('4'), name: 'Good' };
+  const votes = [
+    { rater, waveId, value: -3, category: art },
+    { rater: artist, waveId, value: 7, category: art },
+    { rater, waveId, value: 4, category: good },
+    { rater: artist, waveId, value: 0, category: good }
+  ];
+  const page = { page: 1, data: [], next: false };
+  const options = { page_size: 1, top_contributors_limit: 1 };
+  const params = { id: 'w', category: 'Art', page_size: 1 };
+  beforeEach(() => {
+    jest
+      .mocked(toChainIdsForOutput)
+      .mockImplementation(
+        async (kind, ids) =>
+          new Map([[ids[0], kind === 'wave' ? waveId : rater]])
+      );
+    jest.mocked(chainIdResolver.toSiteIds).mockResolvedValue(
+      new Map([
+        [rater, 'p'],
+        [artist, 'q']
+      ])
+    );
+    jest.mocked(identityFetcher.getOverviewsByIds).mockResolvedValue({
+      p: { id: 'p', chain_id: rater } as ApiProfileMin,
+      q: { id: 'q', chain_id: artist } as ApiProfileMin
+    });
+  });
+
+  it('repaginates signed ties, caps previews and keeps signed-out contributions null', async () => {
+    read.mockResolvedValue(answer(votes));
+    expect(await displayRepCategories(page, 'w', {}, options)).toMatchObject({
+      next: true,
+      data: [
+        {
+          category: 'Art',
+          total_rep: 4,
+          contributor_count: 2,
+          authenticated_user_contribution: null,
+          top_contributors: [{ profile: { id: 'q' }, contribution: 7 }]
+        }
+      ]
+    });
+    expect(
+      await displayRepCategories(
+        { ...page, page: 2 },
+        'w',
+        { authenticationContext: AuthenticationContext.fromProfileId('p') },
+        options
+      )
+    ).toMatchObject({
+      next: false,
+      data: [
+        {
+          category: 'Good',
+          authenticated_user_contribution: 4,
+          contributor_count: 1
+        }
+      ]
+    });
+    expect(
+      await displayRepCategoryContributors({ ...page, page: 2 }, {}, params)
+    ).toMatchObject({
+      next: false,
+      data: [{ profile: { id: 'p' }, contribution: -3 }]
+    });
+    expect(page.data).toEqual([]);
+  });
+
+  it('uses the full list across pages and replaces it on same-height rollback', async () => {
+    read
+      .mockResolvedValueOnce({ ...answer(votes.slice(0, 1)), next: 'cursor' })
+      .mockResolvedValueOnce(answer(votes.slice(1)))
+      .mockResolvedValueOnce(answer([], { root: id('8') }));
+    const current = await displayRepCategoryContributors(page, {}, params);
+    expect(current).toMatchObject({ next: true, data: [{ contribution: 7 }] });
+    expect(await displayRepCategoryContributors(current, {}, params)).toEqual(
+      page
+    );
+  });
+
+  it('preserves uncategorized and empty groups consistently', async () => {
+    read.mockResolvedValue(
+      answer([
+        { rater, waveId, value: -8, category: { id: id('0'), name: null } },
+        { rater, waveId, value: 0, category: good }
+      ])
+    );
+    expect(await displayRepCategories(page, 'w', {}, options)).toMatchObject({
+      data: [{ category: '', total_rep: -8 }],
+      next: false
+    });
+  });
+
+  it('retains the entire authorized response on incomplete or inconsistent data', async () => {
+    for (const rows of [
+      [...votes, votes[0]],
+      [...votes, { ...votes[0], waveId: id('8') }],
+      [{ ...votes[0], category: { ...art, name: null } }],
+      [{ ...votes[0], category: { ...art, name: '<invalid>' } }],
+      [votes[0], { ...votes[1], category: { ...art, name: 'Other' } }],
+      [votes[0], { ...votes[1], category: { ...good, name: 'art' } }],
+      [{ ...votes[0], value: Number.MAX_SAFE_INTEGER }, votes[1]]
+    ]) {
+      read.mockResolvedValue(answer(rows));
+      expect(await displayRepCategories(page, 'w', {}, options)).toBe(page);
+      expect(await displayRepCategoryContributors(page, {}, params)).toBe(page);
+    }
+    read
+      .mockResolvedValueOnce({ ...answer(votes.slice(0, 1)), next: 'cursor' })
+      .mockResolvedValueOnce(answer(votes.slice(1), { root: id('8') }));
+    expect(await displayRepCategories(page, 'w', {}, options)).toBe(page);
+    read.mockRejectedValue(new Error('unavailable'));
+    expect(await displayRepCategoryContributors(page, {}, params)).toBe(page);
+  });
+
+  it('never substitutes unknown, anonymous or mismatched contributors', async () => {
+    read.mockResolvedValue(answer(votes));
+    for (const profile of [
+      { id: 'q', chain_id: artist, is_anonymous: true },
+      { id: 'q', chain_id: rater }
+    ]) {
+      jest
+        .mocked(identityFetcher.getOverviewsByIds)
+        .mockResolvedValue({ q: profile as ApiProfileMin });
+      expect(await displayRepCategories(page, 'w', {}, options)).toBe(page);
+      expect(await displayRepCategoryContributors(page, {}, params)).toBe(page);
+    }
+    jest.mocked(chainIdResolver.toSiteIds).mockResolvedValue(new Map());
+    expect(await displayRepCategories(page, 'w', {}, options)).toBe(page);
+  });
+
+  it('keeps tied contributors in site-id order, preserves zero-net categories and drops removed groups', async () => {
+    const signed = {
+      authenticationContext: AuthenticationContext.fromProfileId('p')
+    };
+    const changed = [
+      { rater: artist, waveId, value: 3, category: art },
+      { rater, waveId, value: 3, category: art },
+      { rater, waveId, value: -4, category: good },
+      { rater: artist, waveId, value: 4, category: good }
+    ];
+    read
+      .mockResolvedValueOnce(answer(changed))
+      .mockResolvedValueOnce(answer(changed.slice(2), { root: id('8') }));
+    const current = await displayRepCategories(page, 'w', signed, options);
+    expect(current).toMatchObject({
+      next: true,
+      data: [
+        {
+          category: 'Art',
+          total_rep: 6,
+          authenticated_user_contribution: 3,
+          top_contributors: [{ profile: { id: 'p' }, contribution: 3 }]
+        }
+      ]
+    });
+    expect(
+      await displayRepCategories(current, 'w', signed, options)
+    ).toMatchObject({
+      next: false,
+      data: [
+        {
+          category: 'Good',
+          total_rep: 0,
+          contributor_count: 2,
+          authenticated_user_contribution: -4
+        }
+      ]
+    });
+  });
+
+  it('rejects foreign networks and unresolved signed-in identities', async () => {
+    const signed = {
+      authenticationContext: AuthenticationContext.fromProfileId('p')
+    };
+    read.mockResolvedValue(answer(votes, { network: id('7') }));
+    expect(await displayRepCategories(page, 'w', signed, options)).toBe(page);
+    expect(await displayRepCategoryContributors(page, {}, params)).toBe(page);
+    read.mockClear();
+    jest
+      .mocked(toChainIdsForOutput)
+      .mockImplementation(async (kind, ids) =>
+        kind === 'wave' ? new Map([[ids[0], waveId]]) : new Map()
+      );
+    expect(await displayRepCategories(page, 'w', signed, options)).toBe(page);
+    expect(read).not.toHaveBeenCalled();
   });
 });
