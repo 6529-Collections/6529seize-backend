@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import * as Joi from 'joi';
 import {
   isLogOnlyJoiRejection,
+  isRefusedUnknownQueryKey,
   LOG_ONLY_JOI_TYPES,
   normalizeJoiPath,
   reviewedJoiRuleKeys
@@ -100,5 +101,21 @@ describe('isLogOnlyJoiRejection', () => {
         reviewed
       )
     ).toBe(false);
+  });
+});
+
+describe('isRefusedUnknownQueryKey', () => {
+  it('is object.unknown on an operation without a body, and nothing else', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom('object.unknown', 'object.missing', 'string.max'),
+        fc.constantFrom(true, false, undefined),
+        (type, bodyless) => {
+          expect(isRefusedUnknownQueryKey({ type, bodyless })).toBe(
+            type === 'object.unknown' && bodyless === true
+          );
+        }
+      )
+    );
   });
 });

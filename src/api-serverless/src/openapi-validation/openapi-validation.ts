@@ -5,6 +5,7 @@ import {
   type OpenApiValidationSettings
 } from '@/api/openapi-validation/openapi-validation-config';
 import { coerceRequestParameters } from '@/api/openapi-validation/openapi-request-coercion';
+import { isReviewedLeniency } from '@/api/openapi-validation/openapi-reviewed-leniencies';
 import {
   isDocumentedStatus,
   type OpenApiJoiRejection,
@@ -49,6 +50,8 @@ import type {
 export const MAX_VALIDATED_RESPONSE_LENGTH = 1_000_000;
 /** At most this many distinct mismatches are reported per response. */
 const MAX_RESPONSE_MISMATCHES = 10;
+/** At most this many reviewed leniencies are set aside in one request. */
+const MAX_REVIEWED_LENIENCIES = 5;
 const STATE = Symbol('openapiValidation');
 const NOT_MODIFIED = 304;
 const JSON_CONTENT_TYPE = /^application\/json\s*(;|$)/i;
@@ -58,11 +61,18 @@ const SUCCESS_STATUS = /^2\d\d$/;
 interface OperationState {
   readonly operationId: string;
   readonly contract: OpenApiOperationContract;
-  request?: { valid: boolean; mismatch?: OpenApiMismatch };
+  request?: RequestVerdict;
   joiRejection?: OpenApiJoiRejection;
   response?:
     | { kind: 'validated'; mismatches: OpenApiMismatch[] }
     | { kind: 'skipped_size' };
+}
+
+interface RequestVerdict {
+  valid: boolean;
+  mismatch?: OpenApiMismatch;
+  /** Every mismatch is a reviewed leniency; `mismatch` is the first. */
+  reviewedLeniency?: boolean;
 }
 
 type Locals = Record<string | symbol, unknown>;
@@ -75,6 +85,8 @@ export interface OpenApiValidationDependencies {
   readonly settings?: () => OpenApiValidationSettings;
   readonly random?: () => number;
   readonly maxValidatedResponseLength?: number;
+  /** For tests: the reviewed leniencies' lookup set. */
+  readonly reviewedLeniencies?: ReadonlySet<string>;
 }
 
 function isPlainJsonValue(value: unknown): value is object {
@@ -286,6 +298,50 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     )[0];
   }
 
+  /**
+   * The verdict on parameters that failed validation. The request validators
+   * stop at the first error, so while that error is a reviewed leniency the
+   * parameter is set aside and the rest validated again: a request counts as
+   * reviewed only when every error in it is. Otherwise the first error that is
+   * not reviewed is the one reported. Reviewed parameters are never required
+   * (the leniencies' test checks), so setting one aside cannot make it missing.
+   */
+  function invalidParamsVerdict(
+    operationId: string,
+    validate: OpenApiValidateFunction,
+    params: { path: Record<string, unknown>; query: Record<string, unknown> }
+  ): RequestVerdict {
+    const first = firstMismatch(validate, paramsLocation);
+    let mismatch = first;
+    const query = { ...params.query };
+    for (let round = 0; mismatch && round < MAX_REVIEWED_LENIENCIES; round++) {
+      const name = reviewedQueryParameter(operationId, mismatch);
+      if (name === undefined) break;
+      delete query[name];
+      if (validate({ path: params.path, query })) {
+        return { valid: false, mismatch: first, reviewedLeniency: true };
+      }
+      mismatch = firstMismatch(validate, paramsLocation);
+    }
+    return { valid: false, mismatch };
+  }
+
+  /** The query parameter a reviewed leniency is about, if it is one. */
+  function reviewedQueryParameter(
+    operationId: string,
+    mismatch: OpenApiMismatch
+  ): string | undefined {
+    const match = /^\/([^/]+)$/.exec(mismatch.path);
+    if (
+      mismatch.location !== 'query' ||
+      !match ||
+      !isReviewedLeniency(operationId, mismatch, deps.reviewedLeniencies)
+    ) {
+      return undefined;
+    }
+    return match[1];
+  }
+
   function validateRequest(state: OperationState, req: Request): void {
     try {
       const { contract, operationId } = state;
@@ -298,10 +354,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
           contract.params
         );
         if (!validate(params)) {
-          state.request = {
-            valid: false,
-            mismatch: firstMismatch(validate, paramsLocation)
-          };
+          state.request = invalidParamsVerdict(operationId, validate, params);
           return;
         }
       }
@@ -375,7 +428,11 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
   function recordRejection(state: OperationState, error: unknown): void {
     try {
       if (error instanceof RequestValidationException) {
-        state.joiRejection = { type: error.joiType, path: error.joiPath };
+        state.joiRejection = {
+          type: error.joiType,
+          path: error.joiPath,
+          ...(state.contract.body ? {} : { bodyless: true })
+        };
       }
     } catch (error_) {
       reporter.reportInternalError('rejection', error_);
