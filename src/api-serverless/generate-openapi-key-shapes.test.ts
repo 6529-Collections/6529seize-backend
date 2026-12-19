@@ -1,4 +1,7 @@
-import { OpenApiKeyShapeBuilder } from './generate-openapi-key-shapes';
+import {
+  assertNamesResolve,
+  OpenApiKeyShapeBuilder
+} from './generate-openapi-key-shapes';
 import { convertOpenApiSchema } from './generate-openapi-validators';
 import {
   type OpenApiKeyShapes,
@@ -171,6 +174,33 @@ describe('OpenApiKeyShapeBuilder', () => {
     ).toEqual([]);
   });
 
+  it('frees a union with an unconstrained anyOf or oneOf branch, but not allOf or required-only branches', () => {
+    const components = { A: object({ a: string }) };
+    for (const keyword of ['oneOf', 'anyOf']) {
+      for (const open of [{}, { description: 'Anything' }]) {
+        expect(
+          unlisted({ [keyword]: [ref('A'), open] }, { a: 1, b: 2 }, components)
+        ).toEqual([]);
+      }
+    }
+    expect(
+      unlisted(
+        { allOf: [ref('A'), { description: 'Annotated' }] },
+        { a: 1, b: 2 },
+        components
+      )
+    ).toEqual(['/b']);
+    expect(
+      unlisted(
+        {
+          ...object({ a: string, c: string }),
+          oneOf: [{ required: ['a'] }, { required: ['c'] }]
+        },
+        { a: 'x', b: 2 }
+      )
+    ).toEqual(['/b']);
+  });
+
   it('lists no keys for scalars and untyped values', () => {
     for (const schema of [string, { type: 'integer' }, {}, { enum: ['a'] }]) {
       expect(keyShapes(schema)).toEqual({ s: 0, t: {} });
@@ -254,5 +284,28 @@ describe('OpenApiKeyShapeBuilder', () => {
     expect(() =>
       new OpenApiKeyShapeBuilder({}).build({ $ref: 'other.json#/X' })
     ).toThrow('unsupported $ref other.json#/X');
+  });
+});
+
+describe('assertNamesResolve', () => {
+  it('accepts shapes whose names are all in the table', () => {
+    expect(() =>
+      assertNamesResolve({
+        s: { p: { a: 'A', list: { i: 'A' } } },
+        t: { A: { p: { self: 'A', x: 0 } } }
+      })
+    ).not.toThrow();
+  });
+
+  it('fails on a name the table does not hold, at the root, in a property, in items or in the table', () => {
+    for (const shapes of [
+      { s: 'Missing', t: {} },
+      { s: { p: { a: 'Missing' } }, t: {} },
+      { s: { i: 'Missing' }, t: {} },
+      { s: 'A', t: { A: { p: { b: 'Missing' } } } },
+      { s: 'toString', t: {} }
+    ] as OpenApiKeyShapes[]) {
+      expect(() => assertNamesResolve(shapes)).toThrow(/unresolved name/);
+    }
   });
 });

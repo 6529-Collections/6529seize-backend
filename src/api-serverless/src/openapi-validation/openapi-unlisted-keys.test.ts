@@ -1,7 +1,9 @@
 import fc from 'fast-check';
 import {
+  KNOWN_UNLISTED_KEYS,
   MAX_UNLISTED_KEY_PATHS,
   type OpenApiKeyShape,
+  UNLISTED_KEY_PATH,
   type OpenApiKeyShapes,
   unlistedKeys
 } from '@/api/openapi-validation/openapi-unlisted-keys';
@@ -35,6 +37,24 @@ describe('unlistedKeys', () => {
       })
     ).toEqual(['/extra']);
     expect(unlistedKeys(shapes(listed('id')), { id: 1 })).toEqual([]);
+  });
+
+  it('never reports the known, deliberately undocumented xTDH keys', () => {
+    expect(Array.from(KNOWN_UNLISTED_KEYS)).toEqual([
+      'produced_xtdh',
+      'granted_xtdh'
+    ]);
+    expect(
+      unlistedKeys(shapes({ p: { author: listed('id', 'handle') }, i: 0 }), {
+        author: {
+          id: 1,
+          handle: SECRET,
+          produced_xtdh: 5,
+          granted_xtdh: 2,
+          new_field: SECRET
+        }
+      })
+    ).toEqual(['/author/new_field']);
   });
 
   it('walks nested objects and array items, with * for items', () => {
@@ -229,7 +249,11 @@ describe('unlistedKeys properties', () => {
         );
         const actual = unlistedKeys({ s: shape, t: table }, value);
         expect(actual.length).toBeLessThanOrEqual(MAX_UNLISTED_KEY_PATHS);
-        for (const path of actual) expect(expected).toContain(path);
+        for (const path of actual) {
+          expect(expected).toContain(path);
+          // The reporter drops anything else; the walker must never need it.
+          expect(path).toMatch(UNLISTED_KEY_PATH);
+        }
         // The first distinct paths in walk order: all of them up to the cap.
         expect(actual).toEqual(expected.slice(0, MAX_UNLISTED_KEY_PATHS));
       }),

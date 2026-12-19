@@ -4,7 +4,10 @@ import {
   isLogOnlyJoiRejection,
   isRefusedUnknownQueryKey
 } from '@/api/openapi-validation/openapi-joi-rules';
-import { MAX_UNLISTED_KEY_PATHS } from '@/api/openapi-validation/openapi-unlisted-keys';
+import {
+  MAX_UNLISTED_KEY_PATHS,
+  UNLISTED_KEY_PATH
+} from '@/api/openapi-validation/openapi-unlisted-keys';
 import type { OpenApiValidationError } from '@/api/openapi-validation/openapi-validation.types';
 
 // Reports what the contract checks found. Everything here is synchronous
@@ -96,8 +99,6 @@ export interface OpenApiReportSink {
 
 export const DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const MAX_DEDUPE_KEYS = 10_000;
-/** A path from a response module's `k`: identifiers, `*` and `<key>` only. */
-const UNLISTED_KEY_PATH = /^(?:\/(?:[A-Za-z_]\w{0,63}|\*|<key>))+$/;
 const METRIC_NAMESPACE = '6529/Api';
 const METRIC_NAME = 'OpenApiContractDrift';
 

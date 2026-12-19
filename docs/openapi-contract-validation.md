@@ -149,10 +149,14 @@ object whose schema lists `properties` and is not free, and the key is not one
 of them. These are not errors and not drift:
 
 - allOf, oneOf and anyOf count as a union: a key is listed if any branch lists
-  it;
+  it. A oneOf or anyOf branch with no constraints (`{}` or only annotations)
+  admits anything, so it frees the object;
 - an object with `additionalProperties` true or a schema, or with no
   `properties`, is free, so its keys are not checked;
 - the walk does not go into an unlisted key.
+- `produced_xtdh` and `granted_xtdh` are never reported (`KNOWN_UNLISTED_KEYS`):
+  they are sent and deliberately kept out of the spec while xTDH is retired.
+  Remove them from the list when the code stops sending them.
 
 Each finding is a warning log line, `openapi_unlisted_response_keys`, with
 `operationId`, `method`, `route`, `status` and `paths`: up to 10 sorted key
