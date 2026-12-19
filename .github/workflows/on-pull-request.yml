@@ -114,6 +114,9 @@ jobs:
             git diff --stat -- src/api-serverless/src/generated
             exit 1
           fi
+      - name: Check designed 503s are documented
+        working-directory: src/api-serverless
+        run: ../../bin/6529 run check:designed-503s
       - name: Lint
         run: |
           ./bin/6529 run lint:check
