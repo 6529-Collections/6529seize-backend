@@ -40,6 +40,9 @@ import { RateMatter } from '@/entities/IRating';
 import { NotFoundException } from '@/exceptions';
 import { Logger } from '@/logging';
 import { ratingsService } from '@/rates/ratings.service';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
 
 // The four CIC reads are raw generated routes: the generated route sets
 // `X-6529-Display: finalized` before the handler, and the handler turns it
@@ -235,6 +238,8 @@ describe('GET /profiles/:identity/cic/rating/:raterIdentity', () => {
   });
 
   it('checks the JSON body against the contract', async () => {
+    // Sends a wrong type on purpose to see the mismatch reported.
+    responseContract.allowResponseMismatches();
     const mismatches = responseMismatches('getProfileCicRatingByRater');
     await fetch(`${baseUrl}/target/cic/rating/rater`);
     expect(mismatches()).toEqual([]);
@@ -327,6 +332,8 @@ describe('GET /profiles/:identity/cic/ratings/by-rater', () => {
   });
 
   it('checks the JSON body against the contract', async () => {
+    // Sends a wrong type on purpose to see the mismatch reported.
+    responseContract.allowResponseMismatches();
     const mismatches = responseMismatches('getProfileCicRatingsByRater');
     await fetch(`${baseUrl}/target/cic/ratings/by-rater`);
     expect(mismatches()).toEqual([]);
@@ -430,6 +437,8 @@ describe.each([
     });
 
     it('checks the JSON body against the contract', async () => {
+      // Sends a wrong type on purpose to see the mismatch reported.
+      responseContract.allowResponseMismatches();
       const mismatches = responseMismatches(operationId);
       await fetch(`${baseUrl}/target/cic/${route}`);
       expect(mismatches()).toEqual([]);

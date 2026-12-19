@@ -33,6 +33,17 @@ import {
   MAX_TDH_SEARCH_TERMS
 } from '@/api/tdh/api.tdh.limits';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 function createTestApp() {
   const app = express();

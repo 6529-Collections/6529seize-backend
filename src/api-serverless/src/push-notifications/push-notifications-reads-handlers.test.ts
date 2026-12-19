@@ -36,8 +36,20 @@ jest.mock('@/api/push-notifications/push-notification-settings.db', () => ({
 
 import { getDevicesForProfile } from '@/api/push-notifications/push-notifications.db';
 import { pushNotificationSettingsDb } from '@/api/push-notifications/push-notification-settings.db';
+import type { PushNotificationSettingsData } from '@/entities/IPushNotificationSettings';
 
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 async function get(path: string): Promise<{ status: number; body: unknown }> {
   const app = express();
@@ -161,9 +173,19 @@ describe('push notification reads on the generated router', () => {
   });
 
   it('reads the settings of one device', async () => {
-    const settings = { drop_quoted: true } as Awaited<
-      ReturnType<typeof pushNotificationSettingsDb.getPushNotificationSettings>
-    >;
+    const settings: PushNotificationSettingsData = {
+      identity_subscribed: true,
+      identity_mentioned: true,
+      identity_rep: false,
+      identity_nic: false,
+      drop_quoted: true,
+      drop_replied: true,
+      drop_voted: false,
+      drop_reacted: false,
+      drop_boosted: true,
+      wave_created: false,
+      subscription_coverage: true
+    };
     jest
       .mocked(pushNotificationSettingsDb.getPushNotificationSettings)
       .mockResolvedValue(settings);

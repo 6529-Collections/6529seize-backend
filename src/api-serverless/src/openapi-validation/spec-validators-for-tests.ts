@@ -38,6 +38,9 @@ import {
 //         .requireActual('@/api/openapi-validation/spec-validators-for-tests')
 //         .specValidatorSet(['getSomething'])
 //   }));
+//
+// `lazySpecValidatorSet()` does the same for every operation, building each
+// one's validators the first time a request reaches it.
 
 const yaml = require('js-yaml') as { load(value: string): unknown };
 
@@ -77,6 +80,12 @@ function operationSources(
   return sources;
 }
 
+function readSpec(): Spec {
+  return yaml.load(
+    readFileSync(resolve(__dirname, '../../openapi.yaml'), 'utf8')
+  ) as Spec;
+}
+
 /**
  * The named operations' validators, built as `generate` builds them and
  * loaded through `openOpenApiValidators`, which checks them against the
@@ -84,11 +93,9 @@ function operationSources(
  * directory is removed.
  */
 export function specValidatorSet(
-  operationIds: ReadonlyArray<string>
+  operationIds: ReadonlyArray<string>,
+  spec: Spec = readSpec()
 ): OpenApiValidatorSet {
-  const spec = yaml.load(
-    readFileSync(resolve(__dirname, '../../openapi.yaml'), 'utf8')
-  ) as Spec;
   const sources = operationSources(spec, operationIds);
   const known = new Set(Object.keys(openApiOperationContracts));
   const missing = operationIds.filter(
@@ -132,4 +139,33 @@ export function specValidatorSet(
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+/**
+ * Every operation's validators, each built from openapi.yaml the first time
+ * it is loaded, so a route test needs no list of the operations it calls.
+ */
+export function lazySpecValidatorSet(): OpenApiValidatorSet {
+  let spec: Spec | undefined;
+  const built = new Map<string, OpenApiValidatorSet>();
+  let requestValidators = 0;
+  let responseValidators = 0;
+  for (const contract of Object.values(openApiOperationContracts)) {
+    const names = expectedValidators(contract);
+    requestValidators += names.request.length;
+    responseValidators += names.response.length;
+  }
+  return {
+    requestValidators,
+    responseValidators,
+    load(kind, operationId) {
+      let set = built.get(operationId);
+      if (!set) {
+        spec ??= readSpec();
+        set = specValidatorSet([operationId], spec);
+        built.set(operationId, set);
+      }
+      return set.load(kind, operationId);
+    }
+  };
 }

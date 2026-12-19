@@ -69,6 +69,19 @@ import {
   fetchUpcomingMemeSubscriptionStatusForConsolidationKey
 } from '@/api/subscriptions/api.subscriptions.db';
 import { BadRequestException } from '@/exceptions';
+import type { NFTSubscription } from '@/api/generated/models/NFTSubscription';
+import type { SubscriptionDetails } from '@/api/generated/models/SubscriptionDetails';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 type Answer = {
   status: number;
@@ -445,12 +458,16 @@ describe('subscription reads on the generated router', () => {
     ])(
       'reads upcoming memes for a lowercased key%s, cached',
       async (query, cardCount) => {
-        const upcoming = [
-          { contract: '0x33', token_id: 401, subscribed: true }
+        const upcoming: NFTSubscription[] = [
+          {
+            consolidation_key: KEY,
+            contract: '0x33',
+            token_id: 401,
+            subscribed: true,
+            subscribed_count: 1
+          }
         ];
-        jest
-          .mocked(fetchUpcomingMemeSubscriptions)
-          .mockResolvedValue(upcoming as never);
+        jest.mocked(fetchUpcomingMemeSubscriptions).mockResolvedValue(upcoming);
 
         const answer = await get(
           `/subscriptions/consolidation/upcoming-memes/0xABC-0xDEF${query}`
@@ -522,9 +539,15 @@ describe('subscription reads on the generated router', () => {
       });
 
       it('gives details/airdrop-address to the details read', async () => {
-        jest
-          .mocked(fetchDetailsForConsolidationKey)
-          .mockResolvedValue({ consolidation_key: 'airdrop-address' } as never);
+        const details: SubscriptionDetails = {
+          consolidation_key: 'airdrop-address',
+          last_update: 0,
+          balance: 0,
+          automatic: false,
+          subscribe_all_editions: false,
+          subscription_eligibility_count: 1
+        };
+        jest.mocked(fetchDetailsForConsolidationKey).mockResolvedValue(details);
 
         const answer = await get(
           '/subscriptions/consolidation/details/airdrop-address'
