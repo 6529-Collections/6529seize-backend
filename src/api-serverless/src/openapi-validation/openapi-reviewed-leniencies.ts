@@ -23,107 +23,80 @@ export interface ReviewedLeniency {
   readonly reason: string;
 }
 
+/** `page_size` above the spec's maximum, clamped by `getPageSize`. */
+function clampedPageSize(
+  operationId: string,
+  ceiling: number,
+  handlerFile: string
+): ReviewedLeniency {
+  return {
+    operationId,
+    location: 'query',
+    path: '/page_size',
+    keyword: 'maximum',
+    reason: `Clamped to ${ceiling} by getPageSize (page-request.ts normalizePageSize) in ${handlerFile}.`
+  };
+}
+
+/** A query value outside the spec's enum, replaced by a fallback. */
+function enumFallback(
+  operationId: string,
+  parameter: string,
+  reason: string
+): ReviewedLeniency {
+  return {
+    operationId,
+    location: 'query',
+    path: `/${parameter}`,
+    keyword: 'enum',
+    reason
+  };
+}
+
+const SORT_DIRECTION_FALLBACK =
+  'resolveSortDirection (api-helpers.ts) takes asc or desc in any case and reads anything else as DESC, the default.';
+
 /**
  * Add an entry only after reading the handler: the code must bound or replace
  * the value itself, so the request behaves like one the spec allows.
  */
 export const REVIEWED_LENIENCIES: ReadonlyArray<ReviewedLeniency> = [
-  {
-    operationId: 'getTransactions',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 50 by getPageSize (page-request.ts normalizePageSize) in chain-data.handlers.ts.'
-  },
-  {
-    operationId: 'getTransactions',
-    location: 'query',
-    path: '/filter',
-    keyword: 'enum',
-    reason:
-      'An unlisted filter is ignored (no type filter), as the spec says: chain-data.handlers.ts matches TRANSACTION_FILTERS exactly, else null.'
-  },
-  {
-    operationId: 'getNfts',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 101 by getPageSize (page-request.ts normalizePageSize) in nfts.handlers.ts.'
-  },
-  {
-    operationId: 'getNfts',
-    location: 'query',
-    path: '/sort_direction',
-    keyword: 'enum',
-    reason:
-      'resolveSortDirection (api-helpers.ts) takes asc or desc in any case and reads anything else as DESC, the default.'
-  },
-  {
-    operationId: 'getMemesExtendedData',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 101 by getPageSize (page-request.ts normalizePageSize) in memes-extended-data.handlers.ts.'
-  },
-  {
-    operationId: 'getMemesExtendedData',
-    location: 'query',
-    path: '/sort',
-    keyword: 'enum',
-    reason:
-      'An unlisted sort falls back to age, as the spec says (memes-extended-data.handlers.ts).'
-  },
-  {
-    operationId: 'getMemesExtendedData',
-    location: 'query',
-    path: '/sort_direction',
-    keyword: 'enum',
-    reason:
-      'resolveSortDirection (api-helpers.ts) takes asc or desc in any case and reads anything else as DESC, the default.'
-  },
-  {
-    operationId: 'getWalletDelegations',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 50 by getPageSize (page-request.ts normalizePageSize) in delegations.handlers.ts.'
-  },
-  {
-    operationId: 'getDelegations',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 50 by getPageSize (page-request.ts normalizePageSize) in delegations.handlers.ts.'
-  },
-  {
-    operationId: 'getGradients',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 101 by getPageSize (page-request.ts normalizePageSize) in nft-lists.handlers.ts.'
-  },
-  {
-    operationId: 'getGradients',
-    location: 'query',
-    path: '/sort',
-    keyword: 'enum',
-    reason:
-      'An unlisted sort falls back to id, as the spec says (nft-lists.handlers.ts).'
-  },
-  {
-    operationId: 'getDropsOfWave',
-    location: 'query',
-    path: '/search_strategy',
-    keyword: 'enum',
-    reason:
-      'enums.resolve takes the listed values in any case and anything else falls back to FIND_OLDER, the default (wave-drops-feed.handler.ts).'
-  },
+  clampedPageSize('getTransactions', 50, 'chain-data.handlers.ts'),
+  enumFallback(
+    'getTransactions',
+    'filter',
+    'An unlisted filter is ignored (no type filter), as the spec says: chain-data.handlers.ts matches TRANSACTION_FILTERS exactly, else null.'
+  ),
+  clampedPageSize('getNfts', 101, 'nfts.handlers.ts'),
+  enumFallback('getNfts', 'sort_direction', SORT_DIRECTION_FALLBACK),
+  clampedPageSize(
+    'getMemesExtendedData',
+    101,
+    'memes-extended-data.handlers.ts'
+  ),
+  enumFallback(
+    'getMemesExtendedData',
+    'sort',
+    'An unlisted sort falls back to age, as the spec says (memes-extended-data.handlers.ts).'
+  ),
+  enumFallback(
+    'getMemesExtendedData',
+    'sort_direction',
+    SORT_DIRECTION_FALLBACK
+  ),
+  clampedPageSize('getWalletDelegations', 50, 'delegations.handlers.ts'),
+  clampedPageSize('getDelegations', 50, 'delegations.handlers.ts'),
+  clampedPageSize('getGradients', 101, 'nft-lists.handlers.ts'),
+  enumFallback(
+    'getGradients',
+    'sort',
+    'An unlisted sort falls back to id, as the spec says (nft-lists.handlers.ts).'
+  ),
+  enumFallback(
+    'getDropsOfWave',
+    'search_strategy',
+    'enums.resolve takes the listed values in any case and anything else falls back to FIND_OLDER, the default (wave-drops-feed.handler.ts).'
+  ),
   {
     operationId: 'getDropsOfWave',
     location: 'query',
@@ -139,38 +112,14 @@ export const REVIEWED_LENIENCIES: ReadonlyArray<ReviewedLeniency> = [
     keyword: 'minimum',
     reason: 'A limit below 1 is served as 50 (wave-drops-feed.handler.ts).'
   },
-  {
-    operationId: 'getGlobalTdhHistory',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 250 by getPageSize (page-request.ts normalizePageSize) in chain-data.handlers.ts.'
-  },
-  {
-    operationId: 'getNextgenAllowlist',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 250 by getPageSize (page-request.ts normalizePageSize) in nextgen-merkle-reads.handlers.ts.'
-  },
-  {
-    operationId: 'getNextgenCollections',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 50 by getPageSize (page-request.ts normalizePageSize) in nextgen-reads.handlers.ts.'
-  },
-  {
-    operationId: 'getRoyaltiesUploads',
-    location: 'query',
-    path: '/page_size',
-    keyword: 'maximum',
-    reason:
-      'Clamped to 50 by getPageSize (page-request.ts normalizePageSize) in royalties.handlers.ts.'
-  }
+  clampedPageSize('getGlobalTdhHistory', 250, 'chain-data.handlers.ts'),
+  clampedPageSize(
+    'getNextgenAllowlist',
+    250,
+    'nextgen-merkle-reads.handlers.ts'
+  ),
+  clampedPageSize('getNextgenCollections', 50, 'nextgen-reads.handlers.ts'),
+  clampedPageSize('getRoyaltiesUploads', 50, 'royalties.handlers.ts')
 ];
 
 function leniencyKey(entry: {
