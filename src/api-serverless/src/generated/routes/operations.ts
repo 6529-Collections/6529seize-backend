@@ -147,9 +147,13 @@ import { ApiCreateAttachmentMultipartUploadRequest } from '@/api/generated/model
 import { ApiCreateAttachmentMultipartUploadResponse } from '@/api/generated/models/ApiCreateAttachmentMultipartUploadResponse';
 import { ApiCreateCompetitionEntryRequest } from '@/api/generated/models/ApiCreateCompetitionEntryRequest';
 import { ApiCreateCompetitionRequest } from '@/api/generated/models/ApiCreateCompetitionRequest';
+import { ApiCreateConnectionShareRequest } from '@/api/generated/models/ApiCreateConnectionShareRequest';
+import { ApiCreateConnectionShareResponse } from '@/api/generated/models/ApiCreateConnectionShareResponse';
 import { ApiCreatedProfileCmsAgentGrant } from '@/api/generated/models/ApiCreatedProfileCmsAgentGrant';
 import { ApiCreateDropRequest } from '@/api/generated/models/ApiCreateDropRequest';
 import { ApiCreateGroup } from '@/api/generated/models/ApiCreateGroup';
+import { ApiCreateLegacyDesktopConnectionShareRequest } from '@/api/generated/models/ApiCreateLegacyDesktopConnectionShareRequest';
+import { ApiCreateLegacyDesktopConnectionShareResponse } from '@/api/generated/models/ApiCreateLegacyDesktopConnectionShareResponse';
 import { ApiCreateMediaUploadUrlRequest } from '@/api/generated/models/ApiCreateMediaUploadUrlRequest';
 import { ApiCreateMediaUrlResponse } from '@/api/generated/models/ApiCreateMediaUrlResponse';
 import { ApiCreateNewProfileProxy } from '@/api/generated/models/ApiCreateNewProfileProxy';
@@ -288,6 +292,8 @@ import { ApiIdentitySubscriptionActions } from '@/api/generated/models/ApiIdenti
 import { ApiIncomingIdentitySubscriptionsPage } from '@/api/generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiJoinedWavesPage } from '@/api/generated/models/ApiJoinedWavesPage';
 import { ApiLightDrop } from '@/api/generated/models/ApiLightDrop';
+import { ApiLoginRequest } from '@/api/generated/models/ApiLoginRequest';
+import { ApiLoginResponse } from '@/api/generated/models/ApiLoginResponse';
 import { ApiMainStageTraitValidation } from '@/api/generated/models/ApiMainStageTraitValidation';
 import { ApiMarkDropUnreadResponse } from '@/api/generated/models/ApiMarkDropUnreadResponse';
 import { ApiMarketBatchCapabilities } from '@/api/generated/models/ApiMarketBatchCapabilities';
@@ -358,6 +364,7 @@ import { ApiNftOwnerPage } from '@/api/generated/models/ApiNftOwnerPage';
 import { ApiNftSearchResult } from '@/api/generated/models/ApiNftSearchResult';
 import { ApiNftsPage } from '@/api/generated/models/ApiNftsPage';
 import { ApiNftTdhPage } from '@/api/generated/models/ApiNftTdhPage';
+import { ApiNonceResponse } from '@/api/generated/models/ApiNonceResponse';
 import { ApiNotificationsResponse } from '@/api/generated/models/ApiNotificationsResponse';
 import { ApiNotificationsResponseV2 } from '@/api/generated/models/ApiNotificationsResponseV2';
 import { ApiNotificationsUnreadCountV2 } from '@/api/generated/models/ApiNotificationsUnreadCountV2';
@@ -398,6 +405,10 @@ import { ApiPushNotificationSettings } from '@/api/generated/models/ApiPushNotif
 import { ApiPushNotificationSettingsUpdate } from '@/api/generated/models/ApiPushNotificationSettingsUpdate';
 import { ApiRatingWithProfileInfoAndLevelPage } from '@/api/generated/models/ApiRatingWithProfileInfoAndLevelPage';
 import { ApiRecentTdhHistoryItem } from '@/api/generated/models/ApiRecentTdhHistoryItem';
+import { ApiRedeemConnectionShareRequest } from '@/api/generated/models/ApiRedeemConnectionShareRequest';
+import { ApiRedeemConnectionShareResponse } from '@/api/generated/models/ApiRedeemConnectionShareResponse';
+import { ApiRedeemRefreshTokenRequest } from '@/api/generated/models/ApiRedeemRefreshTokenRequest';
+import { ApiRedeemRefreshTokenResponse } from '@/api/generated/models/ApiRedeemRefreshTokenResponse';
 import { ApiRefreshPushInstallationBadgeRequest } from '@/api/generated/models/ApiRefreshPushInstallationBadgeRequest';
 import { ApiRefreshPushInstallationBadgeResponse } from '@/api/generated/models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '@/api/generated/models/ApiRegisterDeviceGrantRequest';
@@ -421,6 +432,7 @@ import { ApiSaveEulaConsentRequest } from '@/api/generated/models/ApiSaveEulaCon
 import { ApiSaveEulaConsentResponse } from '@/api/generated/models/ApiSaveEulaConsentResponse';
 import { ApiSaveProfileCmsPackageDraftRequest } from '@/api/generated/models/ApiSaveProfileCmsPackageDraftRequest';
 import { ApiSeizeSettings } from '@/api/generated/models/ApiSeizeSettings';
+import { ApiSessionNonceResponse } from '@/api/generated/models/ApiSessionNonceResponse';
 import { ApiSetCompetitionVoteRequest } from '@/api/generated/models/ApiSetCompetitionVoteRequest';
 import { ApiSetDropReplyCollapseRequest } from '@/api/generated/models/ApiSetDropReplyCollapseRequest';
 import { ApiSetPinnedDropRequest } from '@/api/generated/models/ApiSetPinnedDropRequest';
@@ -1358,6 +1370,119 @@ export type UploadPartOfAttachmentMultipartUploadRequest = Request<
   ApiResponse<UploadPartOfAttachmentMultipartUploadResponse>,
   ApiUploadPartOfMultipartUploadRequest,
   UploadPartOfAttachmentMultipartUploadQuery,
+  Record<string, never>
+>;
+
+export type CreateWalletConnectionSharePathParams = Record<string, never>;
+
+export type CreateWalletConnectionShareQuery = Record<string, never>;
+
+export type CreateWalletConnectionShareResponse = ApiCreateConnectionShareResponse;
+
+export type CreateWalletConnectionShareRequest = Request<
+  CreateWalletConnectionSharePathParams,
+  ApiResponse<CreateWalletConnectionShareResponse>,
+  ApiCreateConnectionShareRequest,
+  CreateWalletConnectionShareQuery,
+  Record<string, never>
+>;
+
+export type CreateLegacyDesktopConnectionSharePathParams = Record<string, never>;
+
+export type CreateLegacyDesktopConnectionShareQuery = Record<string, never>;
+
+export type CreateLegacyDesktopConnectionShareResponse = ApiCreateLegacyDesktopConnectionShareResponse;
+
+export type CreateLegacyDesktopConnectionShareRequest = Request<
+  CreateLegacyDesktopConnectionSharePathParams,
+  ApiResponse<CreateLegacyDesktopConnectionShareResponse>,
+  ApiCreateLegacyDesktopConnectionShareRequest,
+  CreateLegacyDesktopConnectionShareQuery,
+  Record<string, never>
+>;
+
+export type RedeemWalletConnectionSharePathParams = Record<string, never>;
+
+export type RedeemWalletConnectionShareQuery = Record<string, never>;
+
+export type RedeemWalletConnectionShareResponse = ApiRedeemConnectionShareResponse;
+
+export type RedeemWalletConnectionShareRequest = Request<
+  RedeemWalletConnectionSharePathParams,
+  ApiResponse<RedeemWalletConnectionShareResponse>,
+  ApiRedeemConnectionShareRequest,
+  RedeemWalletConnectionShareQuery,
+  Record<string, never>
+>;
+
+export type GetAuthTokenPathParams = Record<string, never>;
+
+export interface GetAuthTokenQuery {
+  "signer_address": string;
+}
+
+export type GetAuthTokenResponse = ApiLoginResponse;
+
+export type GetAuthTokenRequest = Request<
+  GetAuthTokenPathParams,
+  ApiResponse<GetAuthTokenResponse>,
+  ApiLoginRequest,
+  GetAuthTokenQuery,
+  Record<string, never>
+>;
+
+export type GetNoncePathParams = Record<string, never>;
+
+export interface GetNonceQuery {
+  "signer_address": string;
+  "short_nonce"?: boolean;
+}
+
+export type GetNonceResponse = ApiNonceResponse;
+
+export type GetNonceRequest = Request<
+  GetNoncePathParams,
+  ApiResponse<GetNonceResponse>,
+  never,
+  GetNonceQuery,
+  Record<string, never>
+>;
+
+export type RedeemRefreshTokenPathParams = Record<string, never>;
+
+export type RedeemRefreshTokenQuery = Record<string, never>;
+
+export type RedeemRefreshTokenResponse = ApiRedeemRefreshTokenResponse;
+
+export type RedeemRefreshTokenRequest = Request<
+  RedeemRefreshTokenPathParams,
+  ApiResponse<RedeemRefreshTokenResponse>,
+  ApiRedeemRefreshTokenRequest,
+  RedeemRefreshTokenQuery,
+  Record<string, never>
+>;
+
+export type GetWalletAuthSessionNoncePathParams = Record<string, never>;
+
+export interface GetWalletAuthSessionNonceQuery {
+  "signer_address": string;
+  "client_type"?: "web" | "native" | "desktop";
+  "chain_id"?: number;
+  "device_key"?: string;
+  "device_key_type"?: "ed25519";
+  "device_scopes"?: string;
+  "mls_device_key"?: string;
+  "mls_ciphersuites"?: string;
+  "mls_ciphersuite"?: number;
+}
+
+export type GetWalletAuthSessionNonceResponse = ApiSessionNonceResponse;
+
+export type GetWalletAuthSessionNonceRequest = Request<
+  GetWalletAuthSessionNoncePathParams,
+  ApiResponse<GetWalletAuthSessionNonceResponse>,
+  never,
+  GetWalletAuthSessionNonceQuery,
   Record<string, never>
 >;
 

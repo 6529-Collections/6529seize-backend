@@ -71,6 +71,9 @@ import { BadRequestException } from '@/exceptions';
 import { clearSiweWalletAuthReplayCacheForTests } from '../wallet-signatures/siwe-wallet-auth';
 import { clearStructuredWalletSignatureReplayCacheForTests } from '../wallet-signatures/structured-wallet-signatures';
 import './auth.routes';
+import { handleGetAuthToken, handleGetNonce } from './legacy-auth.handlers';
+import { handleGetWalletAuthSessionNonce } from './session-nonce.handler';
+import { generatedAuthRoute } from './generated-auth-route-for-tests';
 
 const DEVICE_KEY =
   '0xd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
@@ -81,9 +84,13 @@ const wallet = new ethers.Wallet(
   '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80'
 );
 
-const nonceHandler = getRouteHandler(mockRouterGet, '/nonce');
-const loginHandler = getRouteHandler(mockRouterPost, '/login');
-const sessionNonceHandler = getRouteHandler(mockRouterGet, '/session-nonce');
+const nonceHandler = generatedAuthRoute(handleGetNonce).at(-1)!;
+const loginHandler = generatedAuthRoute(handleGetAuthToken, {
+  successStatus: 201
+}).at(-1)!;
+const sessionNonceHandler = generatedAuthRoute(
+  handleGetWalletAuthSessionNonce
+).at(-1)!;
 const sessionLoginHandler = getRouteHandler(mockRouterPost, '/session-login');
 
 describe('wallet auth session records', () => {
