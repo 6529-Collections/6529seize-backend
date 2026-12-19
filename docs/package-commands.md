@@ -126,14 +126,18 @@ Linux IO-wait counters are approximate and can regress; derived CPU percentages
 are `null` when counters regress. Interpret IO wait together with pressure and
 device counters, following the [kernel counter documentation](https://docs.kernel.org/filesystems/proc.html).
 
-The root Serverless 3 CLI still loads three CommonJS interfaces. The private
-packages under `vendor/serverless-*` expose its callable Git factory, archive
-extractor and file-type lookup. The implementation packages are ordinary
-registry dependencies pinned by the root lockfile. Keep these adapters in
-the development toolchain only. When upgrading Serverless, check the
-dashboard plugin and downloader imports and remove adapters as their callers
-adopt the current exports. Run `6529 run test -- src/serverless-cli.test.ts`
-to check startup after a clean install.
+The root Serverless 3 CLI uses the private packages under
+`vendor/serverless-*` for its callable Git factory, archive extractor and
+file-type lookup. The root and API offline plugins both use `node-schedule`,
+which expects `parseExpression` and `cron-parser/lib/date`. The shared adapter
+in `src/api-serverless/vendor/serverless-cron-parser` exports those two names
+from the upstream parser installed as `cron-parser-v5`. Its location lets it
+resolve the pinned implementation in a standalone API or root install.
+
+Keep these adapters in development tooling. When upgrading Serverless or
+its plugins, remove each adapter once the caller supports the current
+exports. Run `6529 run test -- src/serverless-cli.test.ts` after a clean
+install to check CLI startup, archives and offline scheduling.
 
 The API has its own package and lockfile, so run API commands from its package
 directory:
