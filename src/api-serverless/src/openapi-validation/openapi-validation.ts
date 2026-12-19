@@ -5,7 +5,10 @@ import {
   type OpenApiValidationSettings
 } from '@/api/openapi-validation/openapi-validation-config';
 import { coerceRequestParameters } from '@/api/openapi-validation/openapi-request-coercion';
-import { isReviewedLeniency } from '@/api/openapi-validation/openapi-reviewed-leniencies';
+import {
+  isReviewedLeniency,
+  MAX_REVIEWED_LENIENCIES
+} from '@/api/openapi-validation/openapi-reviewed-leniencies';
 import {
   isDocumentedStatus,
   type OpenApiJoiRejection,
@@ -50,8 +53,6 @@ import type {
 export const MAX_VALIDATED_RESPONSE_LENGTH = 1_000_000;
 /** At most this many distinct mismatches are reported per response. */
 const MAX_RESPONSE_MISMATCHES = 10;
-/** At most this many reviewed leniencies are set aside in one request. */
-const MAX_REVIEWED_LENIENCIES = 5;
 const STATE = Symbol('openapiValidation');
 const NOT_MODIFIED = 304;
 const JSON_CONTENT_TYPE = /^application\/json\s*(;|$)/i;

@@ -105,14 +105,15 @@ describe('isLogOnlyJoiRejection', () => {
 });
 
 describe('isRefusedUnknownQueryKey', () => {
-  it('is object.unknown on an operation without a body, and nothing else', () => {
+  it('is a top-level object.unknown on a request without a body, and nothing else', () => {
     fc.assert(
       fc.property(
         fc.constantFrom('object.unknown', 'object.missing', 'string.max'),
+        fc.constantFrom('<key>', 'filter.<key>', 'items.*.<key>', ''),
         fc.constantFrom(true, false, undefined),
-        (type, bodyless) => {
-          expect(isRefusedUnknownQueryKey({ type, bodyless })).toBe(
-            type === 'object.unknown' && bodyless === true
+        (type, path, bodyless) => {
+          expect(isRefusedUnknownQueryKey({ type, path, bodyless })).toBe(
+            type === 'object.unknown' && path === '<key>' && bodyless === true
           );
         }
       )

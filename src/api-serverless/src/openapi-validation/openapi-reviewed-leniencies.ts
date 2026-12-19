@@ -4,6 +4,13 @@
 // `request_invalid_accepted_reviewed` instead of drift, so they never reach
 // Sentry. The spec keeps the stricter rule, which is what clients should send.
 
+/**
+ * The validator stops at a request's first error, so each reviewed parameter
+ * in a request costs one more validation: at most this many per request. No
+ * operation may list more parameters than this (a test checks it).
+ */
+export const MAX_REVIEWED_LENIENCIES = 5;
+
 export interface ReviewedLeniency {
   readonly operationId: string;
   /** Only query parameters: a path parameter has no fallback to fall back to. */
