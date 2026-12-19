@@ -149,6 +149,16 @@ cd src/api-serverless
 6529 run build
 ```
 
+API generation requires Java 11 or newer on `PATH`. The build runs the
+generator JAR pinned in `openapi-jar.cjs` and `openapitools.json`. The first
+run after `6529 ci` downloads the JAR from Maven Central and checks its size
+and SHA-256. To prepare for offline work, run `node openapi-jar.cjs` from the
+API directory while connected. With `npm_config_offline=true`, generation
+requires the verified file at `node_modules/.openapi-generator/7.10.0.jar`.
+If the integrity check fails, invalidate that cached file and fetch it again.
+Use `JAVA_OPTS` for JVM flags such as `-Xmx2g`. Quote values containing spaces.
+The launcher passes arguments directly to Java without shell expansion.
+
 Independently packaged Lambdas work the same way:
 
 ```bash
