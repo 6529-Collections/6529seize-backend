@@ -68,8 +68,7 @@ describe('REVIEWED_LENIENCIES', () => {
       // Setting a parameter aside must not make the request invalid again.
       expect(parameter?.required).not.toBe(true);
       const schema = resolve<Record<string, unknown>>(parameter?.schema);
-      const keywordInSchema = entry.keyword === 'type' ? 'type' : entry.keyword;
-      expect(schema?.[keywordInSchema]).toBeDefined();
+      expect(schema?.[entry.keyword]).toBeDefined();
       expect(entry.reason.trim().length).toBeGreaterThan(20);
     }
   );

@@ -78,10 +78,10 @@ export const REVIEWED_JOI_RULES: ReadonlyArray<ReviewedJoiRule> = [
 const reviewedKeys = reviewedJoiRuleKeys(REVIEWED_JOI_RULES);
 
 /**
- * `object.unknown` on an operation that takes no request body: the query
- * schema refused a key it does not list. OpenAPI 3.0 cannot forbid extra query
- * parameters, so on every such operation this is the code's rule for good.
- * With a body the unknown key may be in the body, which the spec can forbid.
+ * `object.unknown` on a request that carried no body: the query schema
+ * refused a key it does not list. OpenAPI 3.0 cannot forbid extra query
+ * parameters, so this is the code's rule for good. When a body was sent the
+ * unknown key may be in it, which the spec can forbid, so that stays drift.
  */
 export function isRefusedUnknownQueryKey(rejection: {
   readonly type: string;

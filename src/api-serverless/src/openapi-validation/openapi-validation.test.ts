@@ -835,7 +835,7 @@ describe('OpenAPI validation runtime', () => {
         expect(everythingReported(recorded)).not.toContain(SECRET);
       });
 
-      it('logs a refused unknown query key without Sentry when there is no body', async () => {
+      it('logs a refused unknown query key without Sentry when no body was sent', async () => {
         const harness = createHarness();
         harness.handler = (req) =>
           getValidatedByJoiOrThrow(
@@ -858,7 +858,7 @@ describe('OpenAPI validation runtime', () => {
         expect(everythingReported(harness.recorded)).not.toContain(SECRET);
       });
 
-      it('still reports an unknown key as drift where the operation takes a body', async () => {
+      it('still reports an unknown key as drift when a body was sent', async () => {
         const recorded = await rejectWith(
           () =>
             getValidatedByJoiOrThrow(
