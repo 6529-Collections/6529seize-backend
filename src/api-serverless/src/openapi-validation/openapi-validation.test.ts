@@ -358,7 +358,12 @@ async function withServer<T>(
   apps: Express[],
   run: (urls: string[]) => Promise<T>
 ): Promise<T> {
-  const servers = apps.map((app) => http.createServer(app).listen(0));
+  // On 127.0.0.1, the address the tests call: a server on the IPv6 wildcard
+  // can share its port with another process bound to 127.0.0.1, which then
+  // takes the requests.
+  const servers = apps.map((app) =>
+    http.createServer(app).listen(0, '127.0.0.1')
+  );
   try {
     await Promise.all(servers.map((server) => once(server, 'listening')));
     return await run(
