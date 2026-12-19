@@ -1,5 +1,5 @@
 import type { AddressInfo } from 'node:net';
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import express, { NextFunction, Request, Response } from 'express';
 import * as Sentry from '@sentry/serverless';
 import fc from 'fast-check';
@@ -11,7 +11,7 @@ import {
   NotFoundException,
   UnauthorisedException
 } from '@/exceptions';
-import { sentryBeforeSend } from '@/sentry.context';
+import * as sentryContext from '@/sentry.context';
 import { customErrorMiddleware } from './api-error-middleware';
 import {
   sentryExpressErrorHandler,
@@ -21,21 +21,25 @@ import {
 import { RequestValidationException } from './validation';
 import { WriteBusyException } from './write-transaction-budget';
 
-type StatusFields = {
-  status?: unknown;
-  statusCode?: unknown;
-  status_code?: unknown;
-  output?: { statusCode?: unknown };
-};
-
-/** @sentry/node 7's `getStatusCodeFromResponse`, as written there. */
-function sentryReferenceStatus(error: StatusFields): number {
-  const statusCode =
-    error.status ||
-    error.statusCode ||
-    error.status_code ||
-    (error.output && error.output.statusCode);
-  return statusCode ? parseInt(statusCode as string, 10) : 500;
+/**
+ * Whether Sentry 7's own Express error handler, with its default filter,
+ * captures the error: it stores the event id on `res.sentry` when it does.
+ * These run before any Sentry client is set up, so nothing is processed or
+ * sent.
+ */
+function capturedBySentrysOwnHandler(error: Error): boolean {
+  const res: { sentry?: unknown } = {};
+  let passedOn: unknown;
+  Sentry.Handlers.errorHandler()(
+    error,
+    {} as unknown as IncomingMessage,
+    res as unknown as ServerResponse,
+    (next) => {
+      passedOn = next;
+    }
+  );
+  expect(passedOn).toBe(error);
+  return res.sentry !== undefined;
 }
 
 const statusValue = fc.oneof(
@@ -44,6 +48,7 @@ const statusValue = fc.oneof(
   fc.constant(''),
   fc.integer({ min: 100, max: 599 }),
   fc.integer({ min: 100, max: 599 }).map(String),
+  fc.integer({ min: 100, max: 599 }).map((n) => `${n}abc`),
   fc.string()
 );
 
@@ -62,23 +67,42 @@ const errorWithStatusFields = fc
   .map((fields) => Object.assign(new Error('thrown'), fields));
 
 describe('sentryExpressErrorStatus', () => {
-  it('reads the status as Sentry 7 does', () => {
-    fc.assert(
-      fc.property(errorWithStatusFields, (error) => {
-        expect(sentryExpressErrorStatus(error)).toEqual(
-          sentryReferenceStatus(error)
-        );
-      })
-    );
+  it.each([
+    ['no status field', {}, 500],
+    ['status 404', { status: 404 }, 404],
+    ['statusCode "502"', { statusCode: '502' }, 502],
+    ['status 0, then statusCode 503', { status: 0, statusCode: 503 }, 503],
+    ['status_code 418', { status_code: 418 }, 418],
+    ['output.statusCode 404', { output: { statusCode: 404 } }, 404],
+    ['status "404abc"', { status: '404abc' }, 404],
+    ['status "fail"', { status: 'fail' }, Number.NaN]
+  ])('reads %s', (_name, fields, expected) => {
+    expect(
+      sentryExpressErrorStatus(Object.assign(new Error('x'), fields))
+    ).toEqual(expected);
   });
 
   it('gives 500 to an error with no status and to a non-object', () => {
     expect(sentryExpressErrorStatus(new TypeError('x'))).toBe(500);
     expect(sentryExpressErrorStatus('x')).toBe(500);
   });
+
+  it("is 500 or more exactly when Sentry's own handler captures", () => {
+    fc.assert(
+      fc.property(errorWithStatusFields, (error) => {
+        expect(sentryExpressErrorStatus(error) >= 500).toBe(
+          capturedBySentrysOwnHandler(error)
+        );
+      })
+    );
+  });
 });
 
 describe('shouldSentryHandleExpressError', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   it.each([
     ['BadRequestException', new BadRequestException('bad')],
     [
@@ -97,7 +121,14 @@ describe('shouldSentryHandleExpressError', () => {
       new ExactErrorResponseException(404, {})
     ],
     ['designed 503 (WriteBusyException)', new WriteBusyException()],
-    ['an error with status 404', Object.assign(new Error('x'), { status: 404 })]
+    [
+      'an error with status 404',
+      Object.assign(new Error('x'), { status: 404 })
+    ],
+    [
+      'an error whose status does not parse',
+      Object.assign(new Error('x'), { status: 'fail' })
+    ]
   ])('skips %s', (_name, error) => {
     expect(shouldSentryHandleExpressError(error)).toBe(false);
   });
@@ -117,22 +148,23 @@ describe('shouldSentryHandleExpressError', () => {
     expect(shouldSentryHandleExpressError(error)).toBe(true);
   });
 
-  it("keeps Sentry's rule for any error that is not the API's", () => {
+  it("decides as Sentry's own handler for any error that is not the API's", () => {
     fc.assert(
       fc.property(errorWithStatusFields, (error) => {
         expect(shouldSentryHandleExpressError(error)).toBe(
-          sentryReferenceStatus(error) >= 500
+          capturedBySentrysOwnHandler(error)
         );
       })
     );
   });
 
   it('captures when the worthiness check throws', () => {
-    const error = new BadRequestException('bad');
-    jest.spyOn(error, 'getStatusCode').mockImplementation(() => {
-      throw new Error('broken subclass');
+    jest.spyOn(sentryContext, 'isSentryWorthy').mockImplementation(() => {
+      throw new Error('broken check');
     });
-    expect(shouldSentryHandleExpressError(error)).toBe(true);
+    expect(
+      shouldSentryHandleExpressError(new CustomApiCompliantException(500, 'x'))
+    ).toBe(true);
   });
 });
 
@@ -205,7 +237,7 @@ describe('the API error chain with Sentry configured', () => {
           }
         }
       ],
-      beforeSend: sentryBeforeSend(),
+      beforeSend: sentryContext.sentryBeforeSend(),
       transport: () => ({
         send: async (envelope) => {
           for (const [header, payload] of envelope[1] as unknown as [

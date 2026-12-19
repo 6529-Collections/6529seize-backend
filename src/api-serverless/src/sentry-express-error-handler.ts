@@ -13,7 +13,8 @@ type StatusCarrier = {
  * The status Sentry's Express error handler gives an error, as its default
  * filter reads it (`getStatusCodeFromResponse` in @sentry/node 7): the first
  * set one of `status`, `statusCode`, `status_code` and `output.statusCode`,
- * else 500.
+ * else 500. The tests hold this to Sentry's own handler, so a Sentry upgrade
+ * that reads it differently fails them. Sentry 8 has no `Handlers` at all.
  */
 export function sentryExpressErrorStatus(error: unknown): number {
   const carrier: StatusCarrier =
