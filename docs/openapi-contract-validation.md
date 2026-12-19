@@ -32,9 +32,10 @@ unsupported parameter `$ref`) fails the PR checks, which run the same
 
 The directory holds one minified CommonJS module per operation and kind
 (`<operationId>.request.js` exporting `p` and `b`, `<operationId>.response.js`
-exporting `r`), each with only the code its schemas reach, plus `runtime.js`
-(Ajv's formats and helpers) and `manifest.json` (which validators each module
-exports). They stay out of `index.js`, so they add nothing to a cold start.
+exporting `r` and `k`), each with only the code its schemas reach, plus
+`runtime.js` (Ajv's formats and helpers, and the unlisted-key walker) and
+`manifest.json` (what each module exports). They stay out of `index.js`, so
+they add nothing to a cold start.
 
 In `log` mode a container reads the manifest on its first request to a
 generated route and checks it against the bundle's contracts. It loads an
@@ -139,6 +140,39 @@ The request validators stop at the first error, so such a parameter is set
 aside and the rest validated again: a request is
 `request_invalid_accepted_reviewed` only when every error in it is reviewed.
 The spec keeps the stricter rule, which is what clients should send.
+
+## Unlisted response keys (log-only)
+
+Every response that is validated (the same sampling and 1 MB cap) is also
+walked for keys the spec does not list. A key is unlisted when it sits on an
+object whose schema lists `properties` and is not free, and the key is not one
+of them. These are not errors and not drift:
+
+- allOf, oneOf and anyOf count as a union: a key is listed if any branch lists
+  it;
+- an object with `additionalProperties` true or a schema, or with no
+  `properties`, is free, so its keys are not checked;
+- the walk does not go into an unlisted key.
+
+Each finding is a warning log line, `openapi_unlisted_response_keys`, with
+`operationId`, `method`, `route`, `status` and `paths`: up to 10 sorted key
+paths such as `/data/*/new_field` (`*` for array items, `<key>` for a key that
+is not an identifier). It holds no values. It is written once per container
+per 10 minutes per operation, status and set of paths. It has no EMF metric,
+no Sentry event and no effect on the outcome counters; the response is sent
+byte for byte as without it. A failure in the walk is logged as
+`openapi_validation_internal_error` with stage `unlisted_keys`, and the
+response's other checks still report.
+
+The keys come from each response module's `k` export, built from the response
+schema at generate time (`generate-openapi-key-shapes.ts`).
+
+```text
+fields @timestamp, @message
+| filter @message like /openapi_unlisted_response_keys/
+| sort @timestamp desc
+| limit 50
+```
 
 ## Turning it off (kill switch)
 
