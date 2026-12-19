@@ -1,3 +1,11 @@
+import { loggerContext } from '@/logger-context';
+import { voteViewer } from './completed-vote-viewer';
+import { completedLogs } from './completed-entry-vote-history';
+import {
+  completedVotes,
+  DisplayVote,
+  VoteCompetition
+} from './completed-entry-votes';
 import { competitionDropVotesDb } from '@/competitions/competition-drop-votes.db';
 import {
   Competition,
@@ -56,6 +64,57 @@ export async function competitionDropVoteSummary(
       }))
   };
 }
+function orderedVotes(votes: DisplayVote[], direction: string) {
+  const sign = direction === 'ASC' ? 1 : -1;
+  return [...votes].sort(
+    (a, b) =>
+      sign * (Math.abs(a.vote) - Math.abs(b.vote)) ||
+      a.voter_id.localeCompare(b.voter_id, 'en')
+  );
+}
+
+export async function completedSummary(
+  competition: VoteCompetition,
+  entry: CompetitionEntry,
+  ctx: RequestContext,
+  base: ApiCompetitionDropVoteSummary
+) {
+  return completedVotes<ApiCompetitionDropVoteSummary | null>(
+    competition,
+    entry,
+    ctx,
+    async (snapshot) => {
+      const top = orderedVotes(snapshot.votes, 'DESC').slice(0, 5);
+      const [profiles, viewer] = await Promise.all([
+        identityFetcher.getOverviewsByIds(
+          top.map((v) => v.voter_id),
+          ctx
+        ),
+        voteViewer(ctx)
+      ]);
+      const ownVote = viewer
+        ? snapshot.votes.find((v) => v.voter_id === viewer.voter)
+        : undefined;
+      const matched =
+        viewer &&
+        (!ownVote || snapshot.profiles.get(viewer.principal) === viewer.voter);
+      if (top.some((v) => !profiles[v.voter_id])) return null;
+      return {
+        ...base,
+        rating: snapshot.rating,
+        realtime_rating: snapshot.total,
+        rating_prediction: snapshot.rating,
+        raters_count: snapshot.votes.length,
+        ...(matched ? { completed_user_vote: ownVote?.vote ?? 0 } : {}),
+        top_raters: top.map((v) => ({
+          profile: profiles[v.voter_id],
+          rating: v.vote
+        }))
+      };
+    }
+  );
+}
+
 async function visibleContext(drop: DropEntity, ctx: RequestContext) {
   const { entry, competition } = await withoutLegacyCompetitionGetFacade(() =>
     competitionEntryService.getDropContext(drop.wave_id, drop.id, ctx)
@@ -69,7 +128,32 @@ export async function competitionDropVoters(
   params: { page: number; page_size: number; sort_direction: string },
   ctx: RequestContext
 ): Promise<ApiDropVotersPage> {
-  const { entry } = await visibleContext(drop, ctx);
+  const { entry, competition } = await visibleContext(drop, ctx);
+  const live = await completedVotes<ApiDropVotersPage | null>(
+    competition,
+    entry,
+    ctx,
+    async ({ votes }) => {
+      const offset = (params.page - 1) * params.page_size;
+      const page = orderedVotes(votes, params.sort_direction).slice(
+        offset,
+        offset + params.page_size
+      );
+      const profiles = await identityFetcher.getApiIdentityOverviewsByIds(
+        page.map((v) => v.voter_id),
+        ctx
+      );
+      if (page.some((v) => !profiles[v.voter_id])) return null;
+      return {
+        page: params.page,
+        count: votes.length,
+        next: votes.length > offset + params.page_size,
+        data: page.map((v) => ({ voter: profiles[v.voter_id], vote: v.vote }))
+      };
+    }
+  );
+  loggerContext.setWaveDisplay(live ? 'completed' : 'finalized');
+  if (live) return live;
   const [rows, totals] = await Promise.all([
     competitionDropVotesDb.voters(
       entry,
@@ -99,7 +183,30 @@ export async function competitionDropVoteLogs(
   params: { offset: number; limit: number; sort_direction: string },
   ctx: RequestContext
 ): Promise<ApiDropVoteEditLog[]> {
-  const { entry } = await visibleContext(drop, ctx);
+  const { entry, competition } = await visibleContext(drop, ctx);
+  const live = await completedVotes<ApiDropVoteEditLog[] | null>(
+    competition,
+    entry,
+    ctx,
+    async (snapshot) => {
+      const changes = await completedLogs(entry, snapshot, params, ctx);
+      if (!changes) return null;
+      const people = await identityFetcher.getApiIdentityOverviewsByIds(
+        changes.map((row) => row.voter_profile_id),
+        ctx
+      );
+      if (changes.some((row) => !people[row.voter_profile_id])) return null;
+      return changes.map((row) => ({
+        id: row.id,
+        old_vote: Number(row.old_vote),
+        new_vote: Number(row.new_vote),
+        created_at: Number(row.created_at),
+        voter: people[row.voter_profile_id]
+      }));
+    }
+  );
+  loggerContext.setWaveDisplay(live ? 'completed' : 'finalized');
+  if (live) return live;
   const rows = await competitionDropVotesDb.logs(
     entry,
     params.offset,
@@ -126,7 +233,27 @@ export async function competitionDropVoteDistribution(
 ) {
   const { entry, competition } = await visibleContext(drop, ctx);
   if (competition.type !== 'RANK' || entry.status !== 'ACTIVE') return [];
-  return competitionDropVotesDb.distribution(entry, ctx);
+  const live = await completedVotes<Awaited<
+    ReturnType<typeof competitionDropVotesDb.distribution>
+  > | null>(competition, entry, ctx, async ({ votes }) => {
+    const ordered = orderedVotes(votes, 'DESC');
+    const positive = ordered.filter((v) => v.vote > 0);
+    const negative = ordered.filter((v) => v.vote < 0);
+    const positiveTotal = positive.reduce((n, v) => n + v.vote, 0);
+    const negativeTotal = -negative.reduce((n, v) => n + v.vote, 0);
+    if (!Number.isSafeInteger(positiveTotal + negativeTotal)) return null;
+    return orderedVotes(
+      [...positive.slice(0, 3), ...negative.slice(0, 3)],
+      'DESC'
+    ).map((v) => ({
+      ...v,
+      drop_id: entry.drop_id,
+      positive_total: positiveTotal,
+      negative_total: -negativeTotal
+    }));
+  });
+  loggerContext.setWaveDisplay(live ? 'completed' : 'finalized');
+  return live ?? competitionDropVotesDb.distribution(entry, ctx);
 }
 
 export async function competitionDropVotersCsv(

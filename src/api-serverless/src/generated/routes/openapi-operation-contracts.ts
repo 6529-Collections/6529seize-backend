@@ -1002,6 +1002,7 @@ export const openApiPropertyNames: ReadonlySet<string> = new Set([
   "complete",
   "completed",
   "completed_at",
+  "completed_user_vote",
   "completeness",
   "components",
   "compressed_animation",
