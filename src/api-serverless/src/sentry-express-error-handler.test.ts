@@ -159,12 +159,15 @@ describe('shouldSentryHandleExpressError', () => {
   });
 
   it('captures when the worthiness check throws', () => {
-    jest.spyOn(sentryContext, 'isSentryWorthy').mockImplementation(() => {
-      throw new Error('broken check');
-    });
-    expect(
-      shouldSentryHandleExpressError(new CustomApiCompliantException(500, 'x'))
-    ).toBe(true);
+    // Skipped when the check works (see above), so true here is the fallback.
+    const error = new BadRequestException('bad');
+    const check = jest
+      .spyOn(sentryContext, 'isSentryWorthy')
+      .mockImplementation(() => {
+        throw new Error('broken check');
+      });
+    expect(shouldSentryHandleExpressError(error)).toBe(true);
+    expect(check).toHaveBeenCalledWith(error);
   });
 });
 
