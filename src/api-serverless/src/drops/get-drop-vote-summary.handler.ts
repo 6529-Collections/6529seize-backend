@@ -15,6 +15,7 @@ const VoteSummaryPathSchema = Joi.object<
 export async function handleGetDropV2VoteSummaryById(
   req: GetDropV2VoteSummaryByIdRequest
 ): Promise<ApiDropVoteSummary> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(req.params, VoteSummaryPathSchema);
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
