@@ -27,3 +27,9 @@ it('parses and cancels the offline plugin schedules', () => {
     timeout: 15_000
   });
 });
+
+it('resolves Serverless file and remote references', () => {
+  execFileSync(process.execPath, ['scripts/verify-serverless-references.cjs'], {
+    timeout: 15_000
+  });
+});
