@@ -631,8 +631,9 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       expect(reply.legacyMetrics).toEqual([]);
     });
 
-    // The guard sees only what validation checks: a request it never saw
-    // would pass whatever the response.
+    // The guard sees only what validation checks: a request or response it
+    // never saw would pass whatever it holds. Responses are validated on the
+    // operation's success status only.
     it('validates the request and the response against openapi.yaml', async () => {
       const { address } = newWallet();
       await call('GET', '/api/auth/nonce', {
@@ -648,6 +649,9 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
           status: 400,
           outcome: 'request_invalid_rejected'
         })
+      ]);
+      expect(guard.responsesChecked()).toEqual([
+        { operationId: 'getNonce', status: 200 }
       ]);
     });
 

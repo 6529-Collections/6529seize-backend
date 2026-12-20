@@ -18,7 +18,8 @@
 // for a test that sends one on purpose.
 //
 // Request verdicts are recorded (`requestVerdicts()`), not failed on: many
-// tests send a request the spec refuses on purpose.
+// tests send a request the spec refuses on purpose. So is every response the
+// checks validated (`responsesChecked()`), so a test can show that they ran.
 
 import {
   classifyRequest,
@@ -46,6 +47,12 @@ export interface UnlistedResponseKeys {
   readonly operationId: string;
   readonly status: number;
   readonly paths: string[];
+}
+
+/** A response the checks validated against the spec. */
+export interface CheckedResponse {
+  readonly operationId: string;
+  readonly status: number;
 }
 
 /** A finished request as the reporter classifies it. */
@@ -113,6 +120,8 @@ export interface ResponseMismatchWatch {
   allowUnlistedKeys(): void;
   /** Every finished request's verdict in the current test so far. */
   requestVerdicts(): RequestVerdict[];
+  /** Every response validated against the spec in the current test so far. */
+  responsesChecked(): CheckedResponse[];
 }
 
 interface Recorder {
@@ -120,6 +129,7 @@ interface Recorder {
   internalError(error: InternalValidationError): void;
   unlistedKeys(keys: UnlistedResponseKeys): void;
   requestVerdict(verdict: RequestVerdict): void;
+  checkedResponse(response: CheckedResponse): void;
 }
 
 /** Spies that record what the reporter is handed and still let it report. */
@@ -137,6 +147,7 @@ function watchReporter(record: Recorder): jest.SpyInstance[] {
       request,
       joiRejection
     ) {
+      reportRequest.call(this, context, request, joiRejection);
       record.requestVerdict({
         operationId: context.operationId,
         status: context.statusCode,
@@ -149,7 +160,6 @@ function watchReporter(record: Recorder): jest.SpyInstance[] {
         }),
         ...(request.mismatch ? { mismatch: request.mismatch } : {})
       });
-      reportRequest.call(this, context, request, joiRejection);
     }),
     jest
       .spyOn(reporter, 'reportResponseMismatches')
@@ -158,6 +168,11 @@ function watchReporter(record: Recorder): jest.SpyInstance[] {
         context,
         mismatches
       ) {
+        // Called for every validated response, with no mismatches too.
+        record.checkedResponse({
+          operationId: context.operationId,
+          status: context.statusCode
+        });
         for (const mismatch of mismatches) {
           record.mismatch({
             operationId: context.operationId,
@@ -206,6 +221,7 @@ export function failOnResponseMismatches(): ResponseMismatchWatch {
   let internalErrors: InternalValidationError[] = [];
   let unlistedKeys: UnlistedResponseKeys[] = [];
   let requestVerdicts: RequestVerdict[] = [];
+  let responsesChecked: CheckedResponse[] = [];
   let allowed = false;
   let internalErrorsAllowed = false;
   let unlistedKeysAllowed = false;
@@ -216,6 +232,7 @@ export function failOnResponseMismatches(): ResponseMismatchWatch {
     internalErrors = [];
     unlistedKeys = [];
     requestVerdicts = [];
+    responsesChecked = [];
     allowed = false;
     internalErrorsAllowed = false;
     unlistedKeysAllowed = false;
@@ -223,7 +240,8 @@ export function failOnResponseMismatches(): ResponseMismatchWatch {
       mismatch: (mismatch) => seen.push(mismatch),
       internalError: (error) => internalErrors.push(error),
       unlistedKeys: (keys) => unlistedKeys.push(keys),
-      requestVerdict: (verdict) => requestVerdicts.push(verdict)
+      requestVerdict: (verdict) => requestVerdicts.push(verdict),
+      checkedResponse: (response) => responsesChecked.push(response)
     });
   });
 
@@ -257,6 +275,7 @@ export function failOnResponseMismatches(): ResponseMismatchWatch {
     allowUnlistedKeys: () => {
       unlistedKeysAllowed = true;
     },
-    requestVerdicts: () => [...requestVerdicts]
+    requestVerdicts: () => [...requestVerdicts],
+    responsesChecked: () => [...responsesChecked]
   };
 }

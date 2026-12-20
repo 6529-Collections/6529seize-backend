@@ -44,6 +44,10 @@ describe('failOnResponseMismatches', () => {
     ]);
     // As many as the EMF counter; the detailed line once per mismatch.
     expect(emf).toHaveLength(3);
+    expect(watch.responsesChecked()).toEqual([
+      { operationId: 'getThing', status: 200 },
+      { operationId: 'getThing', status: 200 }
+    ]);
     expect(logs).toEqual([
       'openapi_contract_mismatch',
       'openapi_contract_mismatch'
@@ -66,6 +70,14 @@ describe('failOnResponseMismatches', () => {
       { operationId: 'getThing', path: '/id', keyword: 'type', status: 200 }
     ]);
     watch.allowResponseMismatches();
+  });
+
+  it('records a validated response with no mismatches as checked', () => {
+    reporter().reportResponseMismatches(context, []);
+    expect(watch.responsesChecked()).toEqual([
+      { operationId: 'getThing', status: 200 }
+    ]);
+    expect(watch.seen()).toEqual([]);
   });
 
   it('records request verdicts without failing the test', () => {
@@ -152,6 +164,7 @@ describe('failOnResponseMismatches', () => {
     expect(watch.internalErrors()).toEqual([]);
     expect(watch.unlistedKeys()).toEqual([]);
     expect(watch.requestVerdicts()).toEqual([]);
+    expect(watch.responsesChecked()).toEqual([]);
   });
 });
 
