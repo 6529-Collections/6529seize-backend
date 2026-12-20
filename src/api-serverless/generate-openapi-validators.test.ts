@@ -3,13 +3,18 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as yaml from 'js-yaml';
 import { renderOpenApiValidatorFiles } from './generate-openapi-routes';
+import fc from 'fast-check';
 import {
   assertKnownFormats,
+  codeStringLiteral,
   convertOpenApiSchema,
   generateOpenApiValidationFiles,
   type ValidatedOperationSource
 } from './generate-openapi-validators';
-import type { OpenApiValidateFunction } from '@/api/openapi-validation/openapi-validation.types';
+import type {
+  OpenApiUnlistedKeysFunction,
+  OpenApiValidateFunction
+} from '@/api/openapi-validation/openapi-validation.types';
 import { openOpenApiValidators } from '@/api/openapi-validation/openapi-validator-files';
 import { openApiOperationContracts } from '@/api/generated/routes/openapi-operation-contracts';
 
@@ -298,7 +303,7 @@ describe('generateOpenApiValidationFiles', () => {
       {
         operations: {
           downloadThing: { request: ['p'], response: [] },
-          updateThing: { request: ['b', 'p'], response: ['r'] }
+          updateThing: { request: ['b', 'p'], response: ['k', 'r'] }
         }
       }
     );
@@ -325,7 +330,7 @@ describe('generateOpenApiValidationFiles', () => {
   });
 
   it('emits response validators that report every error, raw responses excluded', () => {
-    expect(sortedKeys(response)).toEqual(['r']);
+    expect(sortedKeys(response)).toEqual(['k', 'r']);
     const valid = {
       id: 1,
       created_at: '2026-12-08T10:00:00.000Z',
@@ -342,6 +347,27 @@ describe('generateOpenApiValidationFiles', () => {
         ?.map((error) => `${error.instancePath} ${error.keyword}`)
         .sort((a, b) => a.localeCompare(b))
     ).toEqual(['/created_at format', '/id format', '/id type', '/state enum']);
+  });
+
+  it('emits k, which lists the response keys the spec does not list', () => {
+    const listKeys = response.k as unknown as OpenApiUnlistedKeysFunction;
+    // ApiThing refers to itself through a nullable parent.
+    expect(
+      listKeys({
+        id: 1,
+        created_at: '2026-12-08T10:00:00.000Z',
+        parent: { id: 2, created_at: 'x', extra: { deep: 1 } },
+        other: 'value-not-for-logs',
+        'not-an-identifier': 1
+      })
+    ).toEqual(['/parent/extra', '/other', '/<key>']);
+    expect(listKeys({ id: 1, created_at: 'x' })).toEqual([]);
+    expect(listKeys('not an object')).toEqual([]);
+    const content = file(files, 'openapi-validators/updateThing.response.js');
+    expect(content.match(/\brequire\([^)]*\)/g)).toEqual(
+      expect.arrayContaining(['require("./runtime")'])
+    );
+    expect(content).toContain('"s":"ApiThing"');
   });
 
   it('records status codes and the parameter coercion plan', () => {
@@ -488,7 +514,7 @@ describe('committed generated routes', () => {
       expect([operationId, sortedKeys(request), sortedKeys(response)]).toEqual([
         operationId,
         [contract.body && 'b', contract.validatesParams && 'p'].filter(Boolean),
-        contract.validatesResponse ? ['r'] : []
+        contract.validatesResponse ? ['k', 'r'] : []
       ]);
     }
     // A route that returns its result checks it, except a 204 that has no
@@ -540,5 +566,34 @@ describe('committed generated routes', () => {
       const operationId = /openApiOperation\('(\w+)'\)/.exec(lines[2])![1];
       expect(openApiOperationContracts[operationId]).toBeDefined();
     }
+  });
+});
+
+describe('codeStringLiteral', () => {
+  const tricky = fc
+    .array(
+      fc.constantFrom(
+        '<',
+        '>',
+        '/',
+        '\u2028',
+        '\u2029',
+        '"',
+        '\\',
+        '\n',
+        'a',
+        'é'
+      )
+    )
+    .map((parts) => parts.join(''));
+
+  it('reads back as the same string and holds no character unsafe in code', () => {
+    fc.assert(
+      fc.property(fc.oneof(fc.string(), tricky), (value) => {
+        const literal = codeStringLiteral(value);
+        expect(JSON.parse(literal)).toBe(value);
+        expect(literal).not.toMatch(/[<>/\u2028\u2029]/);
+      })
+    );
   });
 });

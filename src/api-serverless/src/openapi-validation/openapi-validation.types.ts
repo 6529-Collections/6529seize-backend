@@ -35,14 +35,28 @@ export interface OpenApiOperationContract {
   readonly validatesResponse: boolean;
 }
 
-/** Request modules export `p` (path and query) and `b` (body), response modules `r`. */
+/**
+ * Request modules export `p` (path and query) and `b` (body), response modules
+ * `r` and `k`.
+ */
 export type OpenApiValidatorKind = 'request' | 'response';
 
 export type OpenApiValidatorName = 'p' | 'b' | 'r';
 
+/**
+ * A response module's `k`: the paths of keys in a parsed body that the spec
+ * does not list (`/data/*\/new_field`), never values. Log-only.
+ */
+export type OpenApiUnlistedKeysFunction = (data: unknown) => string[];
+
+/** What a module exports: its validators, and `k` for a response module. */
+export type OpenApiModuleExport = OpenApiValidatorName | 'k';
+
 /** One operation's module of one kind. */
 export type OpenApiOperationValidators = Readonly<
-  Partial<Record<OpenApiValidatorName, OpenApiValidateFunction>>
+  Partial<Record<OpenApiValidatorName, OpenApiValidateFunction>> & {
+    k?: OpenApiUnlistedKeysFunction;
+  }
 >;
 
 /** The generated validators, one module per operation and kind. */

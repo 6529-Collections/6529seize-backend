@@ -1,0 +1,285 @@
+import type { PeerChainInput } from './chain-proof';
+
+const mockId = (n: number) => '0x' + n.toString(16).padStart(64, '0');
+const address = (n: number) => '0x' + n.toString(16).padStart(40, '0');
+const mockUuid = (n: number) =>
+  '12345678-9876-4321-8123-' + n.toString(16).padStart(12, '0');
+const actor = (n: number) => ({
+  wallet: address(n),
+  profileId: mockUuid(n),
+  principalId: mockId(n)
+});
+const mockInput: PeerChainInput = {
+  waveUuid: mockUuid(710),
+  waveChainId: mockId(731),
+  creatorPrincipalId: mockId(901),
+  actors: [actor(1), actor(2)]
+};
+const base = Date.now() - 5000;
+
+function fresh() {
+  const stamp = (head: boolean) => ({
+    at: head ? 'head' : 'finalized',
+    network: mockId(999),
+    height: head ? 100 : 94,
+    headHeight: 100,
+    finalizedHeight: 94,
+    slot: head ? 201 : 192,
+    time: head ? base : base - 108000,
+    root: head ? mockId(500) : mockId(494)
+  });
+  return {
+    api: '1',
+    node: 'fixture',
+    ready: true,
+    ruleVersion: 18,
+    head: stamp(true),
+    finalized: stamp(false)
+  };
+}
+function policy() {
+  return {
+    waveId: mockInput.waveChainId,
+    controller: mockInput.creatorPrincipalId,
+    origin: 'legacy',
+    type: 'chat',
+    status: 'open',
+    legacyId: mockInput.waveUuid,
+    membersOnly: false,
+    readGroup: { groupId: mockId(0), version: 0 },
+    postGroup: { groupId: mockId(0), version: 0 },
+    adminGroup: { groupId: mockId(92), version: 0 },
+    policyHash: mockId(893),
+    policyVersion: 1,
+    metadataCid: '0x01551220'
+  };
+}
+
+type Mutation = (row: Record<string, unknown>) => void;
+let mockBefore = fresh();
+let mockAfter = fresh();
+let mockWave = policy();
+let mockCalls = 0;
+let mockBatches: number[] = [];
+let mockNetwork: string | null = mockId(999);
+let mockActor: Mutation | null = null;
+let mockFault = '';
+let mockHeadOnly = true;
+let mockVersion = 0;
+
+jest.mock('@/waves-chain-index/waves-chain-mapping', () => ({
+  expectedChainNetwork: () => mockNetwork
+}));
+jest.mock('@/chain-gateway/chain-gateway.client', () => ({
+  identityReadsGatewayConfigFromEnv: () => ({ timeoutMs: 3000 }),
+  ChainGatewayClient: class {
+    async getStatus() {
+      return ++mockCalls % 2 ? mockBefore : mockAfter;
+    }
+    async getHead(force: boolean) {
+      if (force !== true) throw Error('uncached head required');
+      const { network, height, time } = mockBefore.finalized;
+      return {
+        network,
+        ready: mockFault !== 'unready',
+        headHeight: 100,
+        finalizedHeight: height,
+        nodeFinalizedHeight: mockFault === 'floor' ? 93 : height,
+        finalizedTime: time
+      };
+    }
+    async read(
+      path: string,
+      query: { wallets?: string },
+      options: { at?: string; height?: number; network: string }
+    ) {
+      const head = options.at === 'head';
+      const read = { ...(head ? mockBefore.head : mockBefore.finalized) };
+      if (
+        options.network !== mockNetwork ||
+        (head ? options.height !== undefined : options.height !== 94)
+      ) {
+        throw Error('unbound read');
+      }
+      if (mockFault === 'exception') throw Error('gone');
+      if (mockFault === 'late')
+        await new Promise<void>((resolve) => setTimeout(resolve, 2200));
+      if (mockFault === 'root' && head) read.root = mockId(1000);
+      if (mockFault === 'network' && !head) read.network = mockId(1000);
+      if (mockFault === 'height' && !head) read.height--;
+      const next = mockFault === 'partial' ? 'more' : null;
+      if (path === '/v1/waves/' + mockInput.waveChainId) {
+        const data = { ...mockWave };
+        if (head && mockVersion) data.policyVersion = mockVersion;
+        return { read, next, data };
+      }
+      if (path !== '/v1/identities/by-wallets' || !query.wallets)
+        throw Error('route');
+      const rows: Record<string, unknown> = {};
+      const wallets = query.wallets.split(',');
+      mockBatches.push(wallets.length);
+      for (const w of wallets) {
+        const n = Number(w);
+        const row: Record<string, unknown> = {
+          kind: 'person',
+          status: 'active',
+          mergedInto: null,
+          wallets: [w],
+          legacyId: mockUuid(n),
+          principalId: mockId(n)
+        };
+        if (mockHeadOnly === head && n === 2) mockActor?.(row);
+        if (mockFault !== 'omitted' || n !== 2) rows[w] = row;
+      }
+      return { read, next, data: rows };
+    }
+  }
+}));
+
+async function verify(x = mockInput) {
+  const { verifyPeerChain } = await import('./chain-proof');
+  return verifyPeerChain(x);
+}
+
+beforeEach(() => {
+  mockBefore = fresh();
+  mockAfter = fresh();
+  mockWave = policy();
+  mockCalls = 0;
+  mockBatches = [];
+  mockNetwork = mockId(999);
+  mockActor = null;
+  mockFault = '';
+  mockHeadOnly = true;
+  mockVersion = 0;
+});
+
+test('one commitment covers the public Wave, independent of audience size', async () => {
+  const binding = await verify({ ...mockInput, actors: [] });
+  expect(binding).toMatch(/^0x[0-9a-f]{64}$/);
+  const actors = Array.from({ length: 129 }, (_, i) => actor(i + 1));
+  expect(await verify({ ...mockInput, actors })).toBe(binding);
+  expect(mockBatches).toEqual([36, 36, 36, 21, 36, 36, 36, 21]);
+  expect(
+    await verify({ ...mockInput, actors: actors.concat(actor(130)) })
+  ).toBeNull();
+  expect(await verify({ ...mockInput, actors: [actor(1), actor(1)] })).toBe(
+    binding
+  );
+  expect(
+    await verify({
+      ...mockInput,
+      actors: [actor(1), { ...actor(2), wallet: address(1) }]
+    })
+  ).toBeNull();
+  mockWave.metadataCid = '0x0102';
+  const changed = await verify();
+  expect(changed).toMatch(/^0x[0-9a-f]{64}$/);
+  expect(changed).not.toBe(binding);
+});
+
+test('production rule and governance are bound to the same view', async () => {
+  const old = await verify();
+  mockBefore.ruleVersion = mockAfter.ruleVersion = 19;
+  const next = await verify();
+  expect(next).toMatch(/^0x[0-9a-f]{64}$/);
+  expect(next).not.toBe(old);
+  mockAfter.ruleVersion = 18;
+  expect(await verify()).toBeNull();
+  mockBefore.ruleVersion = mockAfter.ruleVersion = 20;
+  expect(await verify()).toBeNull();
+});
+
+for (const [key, value] of Object.entries({
+  principalId: mockId(8),
+  legacyId: mockUuid(9),
+  wallets: [address(1)],
+  kind: 'shared',
+  status: 'held',
+  mergedInto: mockId(7)
+})) {
+  test('reject identity change on either side: ' + key, async () => {
+    mockActor = (row) => {
+      row[key] = value;
+    };
+    expect(await verify()).toBeNull();
+    mockHeadOnly = false;
+    expect(await verify()).toBeNull();
+  });
+}
+
+for (const [key, value] of Object.entries({
+  waveId: mockId(66),
+  controller: mockId(67),
+  legacyId: mockUuid(54),
+  origin: 'native',
+  status: 'closed',
+  type: 'other',
+  membersOnly: true,
+  readGroup: { groupId: mockId(0), version: 1 },
+  postGroup: { groupId: mockId(9), version: 0 }
+})) {
+  test('reject changed Wave: ' + key, async () => {
+    Object.assign(mockWave, { [key]: value });
+    expect(await verify()).toBeNull();
+  });
+}
+for (const fault of [
+  'partial',
+  'floor',
+  'root',
+  'network',
+  'height',
+  'exception',
+  'unready',
+  'omitted'
+]) {
+  test('reject incomplete evidence: ' + fault, async () => {
+    mockFault = fault;
+    expect(await verify()).toBeNull();
+  });
+}
+test('reject movement, stale head, missing network and split policy', async () => {
+  mockAfter.head.root = mockId(223);
+  expect(await verify()).toBeNull();
+  mockAfter = fresh();
+  mockBefore.head.time = mockAfter.head.time = Date.now() - 60_000;
+  expect(await verify()).toBeNull();
+  mockBefore = fresh();
+  mockAfter = fresh();
+  mockVersion = 2;
+  expect(await verify()).toBeNull();
+  mockVersion = 0;
+  mockNetwork = null;
+  expect(await verify()).toBeNull();
+});
+
+it('rejects a recording or missing node even with a current timestamp', async () => {
+  Object.assign(mockBefore, { frozen: true });
+  expect(await verify()).toBeNull();
+  mockBefore = fresh();
+  Object.assign(mockBefore, { snapshot: {} });
+  expect(await verify()).toBeNull();
+  mockBefore = fresh();
+  mockBefore.node = '';
+  expect(await verify()).toBeNull();
+});
+
+it('releases at the overall deadline and ignores late reads', async () => {
+  jest.useFakeTimers();
+  try {
+    mockFault = 'late';
+    const proof = verify();
+    await jest.advanceTimersByTimeAsync(1749);
+    expect(mockCalls).toBe(1);
+    await jest.advanceTimersByTimeAsync(1);
+    await expect(proof).resolves.toBeNull();
+    await jest.advanceTimersByTimeAsync(500);
+    expect(mockCalls).toBe(1);
+    mockFault = '';
+    await expect(verify()).resolves.toMatch(/^0x[0-9a-f]{64}$/);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
+});

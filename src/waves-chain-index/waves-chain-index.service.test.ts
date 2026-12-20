@@ -333,6 +333,162 @@ describe('WavesChainIndex', () => {
     expect(rowsOf(db)).toEqual(await freshRows(chain, clock));
   });
 
+  async function sparseFeed() {
+    const { db, index } = indexOf(chain, clock);
+    const run = () => index.run({ budgetMs: BIG });
+    await run();
+    chain.vote(E(1), V(1), 7);
+    await run();
+    const start = chain.height + 1;
+    expect(db.state.eventsNext).toBe(start);
+    const upstream = chain.feed.bind(chain);
+    const feed = jest
+      .spyOn(chain, 'feed')
+      .mockImplementation(async (from, families) => {
+        const page = await upstream(from, families);
+        return {
+          ...page,
+          network: chain.network,
+          blocks: page.blocks
+            .filter((block) => block.records.length > 0)
+            .map((block) => ({ ...block, complete: true, recordsFrom: 0 }))
+        };
+      });
+    return { db, run, start, feed };
+  }
+
+  it('keeps quiet log progress and resumes actual voting without phantom events', async () => {
+    const { db, run, start } = await sparseFeed();
+    const events = [...db.events];
+    const claims = Array.from(db.claims);
+    const scan = db.state.scanState;
+    chain.tick(1000);
+    const report = await run();
+    expect(report.events).toBe(0);
+    expect(report.logProgress).toMatchObject({
+      eventsNext: start + 1,
+      entryRereads: 0,
+      voteRereads: 0
+    });
+    expect(db.state.scanState).toEqual(scan);
+    expect(db.events).toEqual(events);
+    expect(Array.from(db.claims)).toEqual(claims);
+    expect(rowsOf(db)).toEqual(await freshRows(chain, clock));
+    chain.vote(E(1), V(1), 8);
+    await run();
+    const votes = db.events
+      .slice(events.length)
+      .filter((e) => e.kind === 'VOTE');
+    expect(votes).toHaveLength(1);
+    expect(Number(votes[0].data.oldValue)).toBe(7);
+    expect(Number(votes[0].data.newValue)).toBe(8);
+    expect(rowsOf(db)).toEqual(await freshRows(chain, clock));
+  });
+
+  it('replays after the quiet log commits and the subsequent state save fails', async () => {
+    const { db, run, start } = await sparseFeed();
+    const events = [...db.events];
+    const save = db.saveState.bind(db);
+    let fail = true;
+    jest.spyOn(db, 'saveState').mockImplementation(async (state) => {
+      if (fail && state.feedNext === start + 1) {
+        fail = false;
+        throw new Error('state save interrupted');
+      }
+      await save(state);
+    });
+    chain.tick(1000);
+    await expect(run()).rejects.toThrow('state save interrupted');
+    expect(db.state).toMatchObject({ eventsNext: start + 1, feedNext: start });
+    await run();
+    expect(db.state).toMatchObject({
+      eventsNext: start + 1,
+      feedNext: start + 1,
+      lastError: null
+    });
+    expect(db.events).toEqual(events);
+    expect(rowsOf(db)).toEqual(await freshRows(chain, clock));
+  });
+
+  it('catches up a pre-existing quiet interval by at most 950 heights per proof', async () => {
+    const { db, run, start } = await sparseFeed();
+    const events = [...db.events];
+    chain.height += 950;
+    chain.tick(1000);
+    db.state = { ...db.state, feedNext: start + 951 };
+    await run();
+    expect(db.state).toMatchObject({
+      eventsNext: start + 950,
+      feedNext: start + 951
+    });
+    await run();
+    expect(db.state).toMatchObject({
+      eventsNext: start + 951,
+      feedNext: start + 951
+    });
+    expect(db.events).toEqual(events);
+  });
+
+  it('never resets the index when only the older quiet proof is unavailable', async () => {
+    const { db, run, start } = await sparseFeed();
+    chain.tick(1000);
+    db.state = { ...db.state, feedNext: start + 1 };
+    chain.goneBelow = start + 1;
+    const events = [...db.events];
+    const report = await run();
+    expect(report.restartedFull).toBeNull();
+    expect(db.state).toMatchObject({
+      eventsNext: start,
+      feedNext: start + 1,
+      lastError: null
+    });
+    expect(db.events).toEqual(events);
+  });
+
+  it.each([
+    'network',
+    'start',
+    'cut',
+    'next',
+    'nonempty',
+    'partial',
+    'unknown'
+  ])('does not certify a bad interval: %s', async (reason) => {
+    const { db, run, start, feed } = await sparseFeed();
+    chain.tick(1000);
+    db.state = {
+      ...db.state,
+      feedNext: start + 1,
+      eventsNext: reason === 'unknown' ? null : start
+    };
+    const page = await chain.feed(start);
+    const overrides = {
+      network: { network: 'other' },
+      start: { from: start - 1 },
+      cut: { through: start - 1 },
+      next: { next: start + 2 },
+      nonempty: {
+        blocks: [
+          { height: start, complete: true, recordsFrom: 0, records: [{}] }
+        ]
+      },
+      partial: {
+        blocks: [
+          { height: start, complete: false, recordsFrom: 0, records: [] }
+        ]
+      },
+      unknown: {}
+    };
+    feed.mockResolvedValueOnce({
+      ...page,
+      ...overrides[reason as keyof typeof overrides]
+    } as never);
+    const write = jest.spyOn(db, 'writeEvents');
+    await run();
+    expect(write).not.toHaveBeenCalled();
+    expect(db.state.eventsNext).toBe(reason === 'unknown' ? null : start);
+  });
+
   it('follows the feed: every change ends as a fresh read at the same height has it', async () => {
     const { db, index } = indexOf(chain, clock);
     await index.run({ budgetMs: BIG });

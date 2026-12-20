@@ -29,6 +29,17 @@ import {
   NotFoundException
 } from '@/exceptions';
 import express from 'express';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 const member = AuthenticationContext.fromProfileId('member');
 const noProfile = AuthenticationContext.notAuthenticated();

@@ -1,6 +1,13 @@
 import { Logger } from '@/logging';
 import { sendDriftToSentry } from '@/api/openapi-validation/openapi-drift-sentry';
-import { isLogOnlyJoiRejection } from '@/api/openapi-validation/openapi-joi-rules';
+import {
+  isLogOnlyJoiRejection,
+  isRefusedUnknownQueryKey
+} from '@/api/openapi-validation/openapi-joi-rules';
+import {
+  MAX_UNLISTED_KEY_PATHS,
+  UNLISTED_KEY_PATH
+} from '@/api/openapi-validation/openapi-unlisted-keys';
 import type { OpenApiValidationError } from '@/api/openapi-validation/openapi-validation.types';
 
 // Reports what the contract checks found. Everything here is synchronous
@@ -16,6 +23,11 @@ export type OpenApiDirection = 'request' | 'response';
 export type OpenApiOutcome =
   /** Invalid request, 2xx/3xx: the code accepts what the spec forbids. */
   | 'request_invalid_accepted'
+  /**
+   * Invalid request, 2xx/3xx, and every mismatch is a reviewed leniency (the
+   * code bounds or replaces the value itself). EMF and log, never Sentry.
+   */
+  | 'request_invalid_accepted_reviewed'
   /** Invalid request, 5xx: bad input crashes the handler. */
   | 'request_invalid_server_error'
   /** Valid request, 400 from Joi with a rule the spec could express. */
@@ -39,6 +51,12 @@ const DRIFT_OUTCOMES: ReadonlySet<OpenApiOutcome> = new Set<OpenApiOutcome>([
   'response_mismatch'
 ]);
 
+/** Outcomes counted in the EMF metric: drift plus the reviewed leniencies. */
+const COUNTED_OUTCOMES: ReadonlySet<OpenApiOutcome> = new Set<OpenApiOutcome>([
+  ...Array.from(DRIFT_OUTCOMES),
+  'request_invalid_accepted_reviewed'
+]);
+
 export type OpenApiLocation = 'path' | 'query' | 'body' | 'response';
 
 export interface OpenApiMismatch {
@@ -53,6 +71,8 @@ export interface OpenApiMismatch {
 export interface OpenApiJoiRejection {
   readonly type: string;
   readonly path: string;
+  /** The request carried no body, so Joi checked query or path. */
+  readonly bodyless?: boolean;
 }
 
 export interface OpenApiReportContext {
@@ -86,19 +106,26 @@ const METRIC_NAME = 'OpenApiContractDrift';
 export function classifyRequest(input: {
   readonly operationId: string;
   readonly requestValid: boolean;
+  /** Every mismatch in the invalid request is a reviewed leniency. */
+  readonly reviewedLeniency?: boolean;
   readonly statusCode: number;
   readonly joiRejection?: OpenApiJoiRejection;
 }): OpenApiOutcome | undefined {
   const { statusCode } = input;
   if (!input.requestValid) {
-    if (statusCode < 400) return 'request_invalid_accepted';
+    if (statusCode < 400) {
+      return input.reviewedLeniency
+        ? 'request_invalid_accepted_reviewed'
+        : 'request_invalid_accepted';
+    }
     if (statusCode >= 500) return 'request_invalid_server_error';
     return 'request_invalid_rejected';
   }
   if (statusCode !== 400) return undefined;
   const joi = input.joiRejection;
   if (!joi) return 'request_valid_rejected_business';
-  return isLogOnlyJoiRejection(input.operationId, joi.type, joi.path)
+  return isLogOnlyJoiRejection(input.operationId, joi.type, joi.path) ||
+    isRefusedUnknownQueryKey(joi)
     ? 'request_valid_rejected_permanent'
     : 'request_valid_rejected';
 }
@@ -212,6 +239,21 @@ export function toMismatches(
   return mismatches;
 }
 
+function compareStrings(a: string, b: string): number {
+  return a.localeCompare(b);
+}
+
+/** Distinct well-formed key paths, sorted; anything else is dropped. */
+function unlistedKeyPaths(paths: ReadonlyArray<unknown>): string[] {
+  const valid = paths.filter(
+    (path): path is string =>
+      typeof path === 'string' && UNLISTED_KEY_PATH.test(path)
+  );
+  return Array.from(new Set(valid))
+    .sort(compareStrings)
+    .slice(0, MAX_UNLISTED_KEY_PATHS);
+}
+
 /** An error's class name only; messages can carry values. */
 function errorName(error: unknown): string {
   // Duck-typed: errors from another realm (VM contexts) are not instanceof
@@ -247,16 +289,21 @@ export function defaultReportSink(): OpenApiReportSink {
 
 export class OpenApiValidationReporter {
   private readonly lastLogged = new Map<string, number>();
+  /**
+   * Unlisted-key reports, by operation and status only. Kept apart so other
+   * reports filling `lastLogged` never reopen them early.
+   */
+  private readonly lastUnlistedLogged = new Map<string, number>();
 
   constructor(private readonly sink: OpenApiReportSink = defaultReportSink()) {}
 
   /** The detailed event at most once per key per window, per container. */
-  private shouldLog(key: string): boolean {
+  private shouldLog(key: string, seen = this.lastLogged): boolean {
     const now = this.sink.now();
-    const last = this.lastLogged.get(key);
+    const last = seen.get(key);
     if (last !== undefined && now - last < DEDUPE_WINDOW_MS) return false;
-    if (this.lastLogged.size >= MAX_DEDUPE_KEYS) this.lastLogged.clear();
-    this.lastLogged.set(key, now);
+    if (seen.size >= MAX_DEDUPE_KEYS) seen.clear();
+    seen.set(key, now);
     return true;
   }
 
@@ -309,7 +356,7 @@ export class OpenApiValidationReporter {
     const path = mismatch?.path ?? joi?.path ?? '';
     const keyword = mismatch?.keyword ?? joi?.type ?? '';
     const drift = DRIFT_OUTCOMES.has(outcome);
-    if (drift) {
+    if (COUNTED_OUTCOMES.has(outcome)) {
       this.emf(context, direction, outcome, {
         location: mismatch?.location,
         path,
@@ -365,12 +412,17 @@ export class OpenApiValidationReporter {
   /** A finished request: classify it and report what is not fine. */
   reportRequest(
     context: OpenApiReportContext,
-    request: { valid: boolean; mismatch?: OpenApiMismatch },
+    request: {
+      valid: boolean;
+      mismatch?: OpenApiMismatch;
+      reviewedLeniency?: boolean;
+    },
     joiRejection: OpenApiJoiRejection | undefined
   ): void {
     const outcome = classifyRequest({
       operationId: context.operationId,
       requestValid: request.valid,
+      reviewedLeniency: request.reviewedLeniency,
       statusCode: context.statusCode,
       joiRejection
     });
@@ -388,6 +440,29 @@ export class OpenApiValidationReporter {
     for (const mismatch of mismatches) {
       this.report(context, 'response', 'response_mismatch', { mismatch });
     }
+  }
+
+  /**
+   * Keys of a validated response that the spec does not list. Log-only: no
+   * EMF, no Sentry. Once per container per window per operation and status,
+   * with the paths of the first such response in the window, so one
+   * container writes at most one per operation and status every window.
+   */
+  reportUnlistedResponseKeys(
+    context: OpenApiReportContext,
+    paths: ReadonlyArray<unknown>
+  ): void {
+    const listed = unlistedKeyPaths(paths);
+    if (!listed.length) return;
+    const key = `${context.operationId}\u0000${context.statusCode}`;
+    if (!this.shouldLog(key, this.lastUnlistedLogged)) return;
+    this.sink.log('openapi_unlisted_response_keys', {
+      operationId: context.operationId,
+      method: context.method,
+      route: context.route,
+      status: context.statusCode,
+      paths: listed
+    });
   }
 
   reportSkippedSize(context: OpenApiReportContext): void {

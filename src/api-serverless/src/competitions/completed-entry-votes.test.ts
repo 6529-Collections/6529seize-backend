@@ -23,6 +23,7 @@ import type {
 import { identityChainMirrorDb } from '@/identity-chain-mirror/identity-chain-mirror.db';
 import type { RequestContext } from '@/request.context';
 import { dbSupplier } from '@/sql-executor';
+import { CustomTypeCaster } from '@/db/my-sql.helpers';
 import { wavesChainMirrorDb as mirror } from '@/waves-chain-mirror/waves-chain-mirror.db';
 import { assertWaveVisible } from '@/api/waves/wave-rep.handlers';
 import { aDecisionConfig } from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
@@ -38,6 +39,9 @@ import {
   competitionDropVoteLogs
 } from './competition-drop-votes.service';
 import { completedVotes } from './completed-entry-votes';
+import { competitionRepository } from '@/competitions/competition.repository';
+import { publicDecisionPage } from './public-decision-ballots';
+import { ballotBoundary } from './completed-entry-vote-history';
 
 jest.mock('@/identity-chain-mirror/chain-identity-reads', () => ({
   ...jest.requireActual('@/identity-chain-mirror/chain-identity-reads'),
@@ -137,6 +141,7 @@ let locked = false;
 let grouped = false;
 let incomplete = false;
 let announced = 0;
+let presentation: unknown;
 function update(next: number[]) {
   votes = next;
   announced = next.reduce((n, v) => n + v, 0);
@@ -145,6 +150,7 @@ function profiles(ids: readonly string[]) {
   return Object.fromEntries(ids.map((profile) => [profile, { profile }]));
 }
 beforeEach(() => {
+  presentation = [];
   branch = stamp.root;
   mismatch = false;
   incomplete = false;
@@ -167,7 +173,7 @@ beforeEach(() => {
         },
         voting_config: { group_id: null },
         decision_config: { time_lock_ms: null },
-        presentation_config: []
+        presentation_config: presentation
       }
     ]
   } as never);
@@ -245,6 +251,21 @@ beforeEach(() => {
           voteGroup: group,
           config: aDecisionConfig({ timeLock: locked ? '500' : '0' })
         }
+      } as never;
+    if (path === '/v1/decisions/' + decision + '/entries')
+      return {
+        read: current,
+        next: null,
+        data: [
+          {
+            entryId: target,
+            author,
+            decisionId: decision,
+            total: String(announced),
+            status: 'active',
+            origin: 'native'
+          }
+        ]
       } as never;
     const rows = path.endsWith('/votes');
     const root = rows && mismatch ? id(44) : branch;
@@ -603,7 +624,7 @@ it('binds each completed page to its own network, height and root', async () => 
   await history();
   expect(mark).toHaveBeenCalledTimes(2);
 });
-function historyState() {
+function historyState(cursorHeight = 100) {
   const state = {
     network,
     lastFullAt: 1000,
@@ -625,7 +646,8 @@ function historyState() {
     retryIds: [],
     replayFrom: {},
     voteTimeWaits: {},
-    eventsCursor: '100:0@' + network
+    lastFullAt: 1000,
+    eventsCursor: cursorHeight + ':0@' + network
   };
   jest.spyOn(index, 'loadState').mockResolvedValue(state as never);
   jest.spyOn(mirror, 'loadState').mockResolvedValue(applied as never);
@@ -638,6 +660,464 @@ function historyState() {
   jest.spyOn(db, 'logs').mockResolvedValue([]);
   return state;
 }
+function decisionState(cursorHeight = 100) {
+  const state = historyState(cursorHeight);
+  jest
+    .spyOn(competitionRepository, 'listNativeEntries')
+    .mockResolvedValue({ data: [entry], has_more: false, next_cursor: null });
+  jest
+    .spyOn(index, 'readEvents')
+    .mockResolvedValue({ network, events: [], appliedHeight: 100, next: null });
+  const rows = jest.mocked(dbSupplier)().execute;
+  jest.mocked(dbSupplier).mockReturnValue({
+    execute: (sql: string) => {
+      if (sql.includes('generation')) return Promise.resolve([]);
+      if (sql.includes('WINNER')) return Promise.resolve([]);
+      return rows(sql, {});
+    }
+  } as never);
+  jest.spyOn(gateway, 'getCompletedChanges').mockImplementation(
+    async () =>
+      ({
+        read: { ...stamp, root: branch },
+        blocks: [],
+        head: [
+          {
+            height: 101,
+            time: stamp.time,
+            records: [
+              {
+                family: '0x0603',
+                key: 'entry',
+                keyFields: { entryId: target },
+                value: 'entry',
+                valueFields: {
+                  decisionId: decision,
+                  author,
+                  total: String(announced),
+                  status: 1
+                }
+              },
+              {
+                family: '0x0607',
+                key: 'ballot',
+                keyFields: {
+                  decisionId: decision,
+                  entryId: target,
+                  voter: id(1)
+                },
+                value: 'vote',
+                valueFields: { value: String(announced), updatedHeight: 101 }
+              }
+            ]
+          }
+        ]
+      }) as never
+  );
+  return state;
+}
+
+const customRules = {
+  data_key: 'wave_display.rules.custom',
+  data_value: 'Public entry guidelines'
+};
+const card = (recipe: unknown) => ({
+  data_key: 'wave_display.proposals.card_recipe',
+  data_value: JSON.stringify(recipe)
+});
+const summary = {
+  version: 1,
+  layout: 'summary',
+  excerpt_max_characters: 120,
+  show_media_thumbnail: false
+};
+
+it.each([
+  { version: 1, layout: 'full' },
+  summary,
+  { ...summary, excerpt_max_characters: 1000, show_media_thumbnail: true }
+])(
+  'accepts public rules with a known presentation %j while keeping the scope checks',
+  async (recipe) => {
+    decisionState();
+    presentation = JSON.stringify([customRules, card(recipe)]);
+    const page = () =>
+      publicDecisionPage(
+        async () => c,
+        anon,
+        async (view) => view
+      );
+    const result = await page();
+    expect(result?.voters).toEqual([
+      { profile_id: 'profile-1', votes: 9, credit_spent: 9 }
+    ]);
+    expect(result?.tail.changes).toHaveLength(1);
+    grouped = true;
+    expect(await page()).toBeNull();
+    grouped = false;
+    locked = true;
+    expect(await page()).toBeNull();
+  }
+);
+
+it('accepts presentation text at each size limit and rejects one character over', async () => {
+  decisionState();
+  const visible = (rulesLength: number, cardLength: number) => {
+    presentation = [
+      { ...customRules, data_value: 'x'.repeat(rulesLength) },
+      {
+        ...card(summary),
+        data_value: card(summary).data_value.padEnd(cardLength)
+      }
+    ];
+    return publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    );
+  };
+  expect(await visible(2000, 50000)).toBe(true);
+  expect(await visible(2001, 50000)).toBeNull();
+  expect(await visible(2000, 50001)).toBeNull();
+});
+
+it.each([
+  { items: [customRules, customRules] },
+  { items: [{ ...customRules, data_value: ' ' }] },
+  { items: [{ ...customRules, data_value: 3 }] },
+  { items: [{ ...customRules, mask: true }] },
+  { items: [{ ...customRules, data_key: 'hide_score' }] },
+  { items: [{ ...card(summary), data_value: 'invalid' }] },
+  { items: [card({ ...summary, version: 2 })] },
+  { items: [card({ ...summary, layout: 'hidden' })] },
+  { items: [card({ ...summary, layout: 'full' })] },
+  { items: [card({ ...summary, mask: true })] },
+  { items: [card({ ...summary, show_media_thumbnail: 1 })] },
+  { items: [card({ ...summary, excerpt_max_characters: 119 })] },
+  { items: [card({ ...summary, excerpt_max_characters: 200.5 })] },
+  { items: [card({ ...summary, excerpt_max_characters: 1001 })] }
+])(
+  'withholds completed votes and edits for unknown presentation %j',
+  async ({ items }) => {
+    decisionState();
+    presentation = items;
+    const project = jest.fn(async () => true);
+    expect(await publicDecisionPage(async () => c, anon, project)).toBeNull();
+    expect(project).not.toHaveBeenCalled();
+  }
+);
+
+it('keeps exact MySQL flag semantics, including null and absent direct-message evidence', async () => {
+  decisionState();
+  const cast = CustomTypeCaster as (
+    field: { type: string; string: () => string | null },
+    next: () => unknown
+  ) => unknown;
+  const page = (value: unknown) => {
+    jest.mocked(assertWaveVisible).mockResolvedValue({
+      ...site,
+      is_direct_message: value
+    } as never);
+    return publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    );
+  };
+  const flag = (raw: string | null) =>
+    cast({ type: 'TINY', string: () => raw }, () => raw);
+  expect(await page(flag('0'))).toBe(true);
+  expect(await page(flag('1'))).toBeNull();
+  expect(await page(flag(null))).toBeNull();
+  expect(await page(undefined)).toBeNull();
+  expect(await page(0)).toBeNull();
+});
+
+it('writes only one closed outcome per page, without errors or identities', async () => {
+  decisionState();
+  jest.replaceProperty(process, 'env', {
+    ...process.env,
+    AWS_LAMBDA_FUNCTION_NAME: 'test'
+  });
+  const writer = jest.spyOn(process.stdout, 'write').mockReturnValue(true);
+  expect(
+    await publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    )
+  ).toBe(true);
+  expect(
+    await publicDecisionPage(
+      async () => c,
+      anon,
+      async () => {
+        throw new Error('never log this value');
+      }
+    )
+  ).toBeNull();
+  grouped = true;
+  expect(
+    await publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    )
+  ).toBeNull();
+  const lines = writer.mock.calls.filter(
+    ([line]) => typeof line === 'string' && line.includes('DecisionVoteRead')
+  );
+  expect(lines).toEqual(
+    ['completed', 'page', 'wave_policy'].map((stage) => [
+      JSON.stringify({ DecisionVoteRead: stage }) + '\n'
+    ])
+  );
+  grouped = false;
+  writer.mockImplementationOnce(() => {
+    throw new Error('unavailable');
+  });
+  expect(
+    await publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    )
+  ).toBe(true);
+});
+
+it('projects signed-out decision ballots and actual edits, including a replacement at the same height', async () => {
+  decisionState();
+  const stamps = jest
+    .spyOn(loggerContext, 'setVoteStamp')
+    .mockImplementation(() => undefined);
+  const page = () =>
+    publicDecisionPage(
+      async () => c,
+      anon,
+      async (view) => view
+    );
+  const first = await page();
+  expect(first?.voters).toEqual([
+    { profile_id: 'profile-1', votes: 9, credit_spent: 9 }
+  ]);
+  expect(first?.tail.changes).toHaveLength(1);
+  expect(first?.tail.changes[0]).toMatchObject({
+    previous_value: 0,
+    value: 9,
+    occurred_at: stamp.time
+  });
+  expect(stamps.mock.calls[0][0].split(':')).toEqual([
+    network,
+    '101',
+    stamp.root,
+    expect.stringMatching(/^[0-9a-f]{64}$/)
+  ]);
+  // Materializing a formerly pending edit changes the boundary even at the same root.
+  const sameHead = await publicDecisionPage(
+    async () => c,
+    anon,
+    async (view) => {
+      view.tail.included.push(0);
+      return view;
+    }
+  );
+  expect(sameHead?.voters).toEqual(first?.voters);
+  expect(stamps.mock.calls[1][0].split(':').slice(0, 3)).toEqual([
+    network,
+    '101',
+    stamp.root
+  ]);
+  expect(stamps.mock.calls[1][0]).not.toBe(stamps.mock.calls[0][0]);
+  branch = id(89);
+  update([-4]);
+  expect((await page())?.voters).toEqual([
+    { profile_id: 'profile-1', votes: -4, credit_spent: 4 }
+  ]);
+  expect(stamps.mock.calls[2][0].split(':')[2]).toBe(branch);
+});
+
+function sparseState() {
+  const state = decisionState(98);
+  state.eventsNext = 99;
+  return state;
+}
+
+const decisionView = () =>
+  publicDecisionPage(
+    async () => c,
+    anon,
+    async (view) => view
+  );
+
+it('certifies sparse and explicit empty finalized heights without dropping the head ballot', async () => {
+  const state = sparseState();
+  const mark = jest
+    .spyOn(loggerContext, 'setVoteStamp')
+    .mockImplementation(() => undefined);
+  const sparse = await decisionView();
+  expect(sparse?.voters).toEqual([
+    { profile_id: 'profile-1', votes: 9, credit_spent: 9 }
+  ]);
+  expect(sparse?.tail.changes).toHaveLength(1);
+  expect(sparse?.tail.from).toBe(101);
+  expect(gateway.getCompletedChanges).toHaveBeenCalledWith(99, {
+    network,
+    families: expect.arrayContaining([
+      '0x0401',
+      '0x0506',
+      '0x0607',
+      '0x0612',
+      '0x0701'
+    ])
+  });
+  const read = jest.mocked(gateway.getCompletedChanges);
+  const normal = read.getMockImplementation()!;
+  read.mockImplementationOnce(
+    async (...args) =>
+      ({
+        ...(await normal(...args)),
+        blocks: [{ height: 99, complete: true, recordsFrom: 0, records: [] }]
+      }) as never
+  );
+  expect(await decisionView()).toEqual(sparse);
+  expect(mark.mock.calls[1][0]).toEqual(mark.mock.calls[0][0]);
+  state.eventsNext++;
+  expect(await decisionView()).toEqual(sparse);
+  expect(mark.mock.calls[2][0]).not.toEqual(mark.mock.calls[0][0]);
+});
+
+it('uses the same certified sparse prefix for selected-entry history', async () => {
+  sparseState();
+  await history();
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('completed');
+  expect(db.logs).toHaveBeenCalledWith(
+    entry,
+    0,
+    50,
+    'DESC',
+    ctx,
+    expect.objectContaining({
+      network,
+      from: 101,
+      changes: [expect.objectContaining({ old_vote: 0, new_vote: 9 })]
+    })
+  );
+});
+
+it.each([
+  {
+    blocks: [
+      {
+        height: 99,
+        complete: true,
+        recordsFrom: 0,
+        records: [{ family: '0x0401' }]
+      }
+    ]
+  },
+  { blocks: [{ height: 100, complete: false, records: [] }] },
+  {
+    blocks: [
+      { height: 100, complete: true, recordsFrom: 0, records: [] },
+      { height: 100, complete: true, recordsFrom: 0, records: [] }
+    ]
+  },
+  { blocks: [{ height: 98, complete: true, recordsFrom: 0, records: [] }] },
+  { head: null },
+  { read: { ...stamp, finalizedHeight: 99 } },
+  { read: { ...stamp, root: id(77) } }
+])('refuses unproven feed coverage %j on both views', async (bad) => {
+  sparseState();
+  jest.mocked(gateway.getCompletedChanges).mockResolvedValue({
+    read: stamp,
+    blocks: [],
+    head: [],
+    ...bad
+  } as never);
+  expect(await decisionView()).toBeNull();
+  await history();
+  expect(db.logs).toHaveBeenLastCalledWith(entry, 0, 50, 'DESC', ctx);
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('finalized');
+});
+
+it.each([
+  { feedPart: 1 },
+  { eventsNext: 98 },
+  { eventsNext: 102 },
+  { eventsNext: null },
+  { feedNext: 102 },
+  { feedNext: null },
+  { trustFrom: 3 },
+  { fullPhase: 'decisions' },
+  { lastError: 'retry' },
+  { voteRereads: { entries: [target], votes: [] } },
+  { voteRereads: { entries: [], votes: ['pending'] } }
+])('never repairs an unsafe cursor or reread %j', async (bad) => {
+  Object.assign(sparseState(), bad);
+  expect(await decisionView()).toBeNull();
+  expect(gateway.getCompletedChanges).not.toHaveBeenCalled();
+});
+
+it('rechecks both boundaries even if the source root and applied height stay stable', async () => {
+  const state = sparseState();
+  const project = jest.fn(async () => {
+    state.eventsNext++;
+    return true;
+  });
+  expect(await publicDecisionPage(async () => c, anon, project)).toBeNull();
+  expect(project).toHaveBeenCalledTimes(1);
+});
+
+it('never labels a partial, private, inconsistent or moved decision page completed', async () => {
+  const state = decisionState();
+  const project = jest.fn(async () => true);
+  const page = () => publicDecisionPage(async () => c, anon, project);
+  jest.mocked(competitionRepository.listNativeEntries).mockResolvedValueOnce({
+    data: [entry],
+    has_more: true,
+    next_cursor: 'next'
+  });
+  expect(await page()).toBeNull();
+  grouped = true;
+  expect(await page()).toBeNull();
+  grouped = false;
+  incomplete = true;
+  expect(await page()).toBeNull();
+  incomplete = false;
+  jest.mocked(index.readEvents).mockResolvedValueOnce({
+    network,
+    events: [],
+    appliedHeight: 99,
+    next: null
+  });
+  expect(await page()).toBeNull();
+  expect(project).not.toHaveBeenCalled();
+  project.mockImplementationOnce(async () => {
+    state.eventsNext++;
+    return true;
+  });
+  expect(await page()).toBeNull();
+  expect(project).toHaveBeenCalledTimes(1);
+});
+
+it('bounds the quiet interval independently of the event limit', async () => {
+  historyState();
+  const snapshot = await read();
+  if (!snapshot) throw new Error('No snapshot');
+  const scope = {
+    ...snapshot.scope,
+    read: {
+      ...snapshot.scope.read,
+      finalizedHeight: 1050,
+      height: 1051,
+      headHeight: 1051
+    }
+  };
+  const state = { ...(await index.loadState()), feedNext: 1051 };
+  expect(ballotBoundary(state, scope)).toEqual({ from: 1051, eventsNext: 101 });
+  expect(ballotBoundary({ ...state, eventsNext: 100 }, scope)).toBeNull();
+});
+
 function history() {
   return competitionDropVoteLogs(
     drop,

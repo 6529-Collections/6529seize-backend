@@ -54,6 +54,9 @@ import {
   resolveMetricsTdhView
 } from '@/api/tdh/consolidated-metrics.handlers';
 import { Logger } from '@/logging';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const responseContract = failOnResponseMismatches();
 
 function createTestApp() {
   const app = express();
@@ -542,6 +545,8 @@ describe('consolidated metrics on the generated router', () => {
     });
 
     it('checks a JSON page against the contract and leaves CSV unchecked', async () => {
+      // Sends a wrong `count` type on purpose to see the mismatch reported.
+      responseContract.allowResponseMismatches();
       const warn = jest.spyOn(Logger.prototype, 'warn');
       const responseMismatches = () =>
         warn.mock.calls

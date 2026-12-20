@@ -84,16 +84,54 @@ function instant(value: unknown) {
   );
 }
 
+// Only the presentation formats with known, purely visual effects qualify.
+// New recipe versions and fields require review before displaying weights.
+function knownCardRecipe(value: string) {
+  const recipe = decode(value);
+  if (
+    !knownOnly(recipe, [
+      'version',
+      'layout',
+      'excerpt_max_characters',
+      'show_media_thumbnail'
+    ]) ||
+    recipe.version !== 1
+  )
+    return false;
+  if (recipe.layout === 'full') return Object.keys(recipe).length === 2;
+  const length = recipe.excerpt_max_characters;
+  return (
+    recipe.layout === 'summary' &&
+    typeof length === 'number' &&
+    Number.isInteger(length) &&
+    length >= 120 &&
+    length <= 1000 &&
+    typeof recipe.show_media_thumbnail === 'boolean'
+  );
+}
+
+function knownPresentation(item: unknown) {
+  if (!knownOnly(item, ['data_key', 'data_value'])) return false;
+  const value = item.data_value;
+  if (typeof value !== 'string') return false;
+  switch (item.data_key) {
+    case 'wave_display.submission.button_label':
+      return true;
+    case 'wave_display.rules.custom':
+      return value.length <= 2000 && value.trim().length > 0;
+    case 'wave_display.proposals.card_recipe':
+      return value.length <= 50000 && knownCardRecipe(value);
+    default:
+      return false;
+  }
+}
+
 function unmasked(c: PendingCompetition) {
   const display = decode(c.presentation_config);
   return (
     Array.isArray(display) &&
-    display.every(
-      (item) =>
-        knownOnly(item, ['data_key', 'data_value']) &&
-        item.data_key === 'wave_display.submission.button_label' &&
-        typeof item.data_value === 'string'
-    ) &&
+    display.every(knownPresentation) &&
+    new Set(display.map((item) => item.data_key)).size === display.length &&
     openParticipation(decode(c.participation_config)) &&
     openVoting(decode(c.voting_config)) &&
     instant(decode(c.decision_config))
@@ -152,9 +190,11 @@ async function publicRanking(
   c: PendingCompetition,
   decision: string,
   wave: string,
-  stamp: ChainReadStamp
+  stamp: ChainReadStamp,
+  observe?: RankingObserver
 ) {
   try {
+    observe?.('configuration');
     if (
       c.type !== 'RANK' ||
       c.execution_mode !== 'DISABLED' ||
@@ -162,10 +202,12 @@ async function publicRanking(
       c.chain_id !== decision ||
       !word(decision) ||
       !Number.isSafeInteger(c.config_version) ||
-      c.config_version <= 0 ||
-      !unmasked(c)
+      c.config_version <= 0
     )
       return false;
+    observe?.('presentation');
+    if (!unmasked(c)) return false;
+    observe?.('decision_policy');
     const result = await gateway.read<Policy>(
       '/v1/decisions/' + decision,
       {},
@@ -203,13 +245,23 @@ async function publicWave(wave: string, stamp: ChainReadStamp) {
   }
 }
 
+type RankingObserver = (
+  stage:
+    | 'configuration'
+    | 'presentation'
+    | 'decision_policy'
+    | 'wave_policy'
+    | 'policy_deadline'
+) => void;
+
 // Charge at most one batch to optional policy reads. Never hold an
 // authorized preview past the endpoint budget or mutate it after return.
 export async function verifiedRankings(
   decisions: Map<string, PendingCompetition>,
   wave: string,
   stamp: ChainReadStamp,
-  deadline: number
+  deadline: number,
+  observe?: RankingObserver
 ) {
   const wait = Math.min(500, deadline - Date.now());
   if (!decisions.size || decisions.size > 3 || wait <= 0)
@@ -217,16 +269,18 @@ export async function verifiedRankings(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const checks = Array.from(decisions, async ([id, c]) =>
-      (await publicRanking(c, id, wave, stamp)) ? id : null
+      (await publicRanking(c, id, wave, stamp, observe)) ? id : null
     );
     const allowed = await Promise.race([
       Promise.all([publicWave(wave, stamp), Promise.all(checks)]).then(
         ([visible, ids]) => (visible ? ids : null)
       ),
-      new Promise<null>((resolve) => {
-        timer = setTimeout(() => resolve(null), wait);
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), wait);
       })
     ]);
+    if (allowed === undefined) observe?.('policy_deadline');
+    if (allowed === null) observe?.('wave_policy');
     return new Set(allowed?.filter((id): id is string => id !== null));
   } finally {
     clearTimeout(timer);
