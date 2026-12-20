@@ -1,4 +1,5 @@
 import { handleGetSignedRecordsAnchor } from '@/api/signed-records/signed-records.handlers';
+import { isSentryWorthy } from '@/sentry.context';
 import { MAX_ANCHOR_LAG, RecordAnchorService } from './record-anchor';
 
 describe('the record anchor', () => {
@@ -28,6 +29,8 @@ describe('the record anchor', () => {
     });
     const error = await service.getAnchor().catch((e: unknown) => e);
     expect((error as { getStatusCode(): number }).getStatusCode()).toBe(503);
+    // Planned while nothing is wired in, so not a Sentry error.
+    expect(isSentryWorthy(error)).toBe(false);
   });
 
   it('answers 503 when the gateway does not answer', async () => {
@@ -35,8 +38,9 @@ describe('the record anchor', () => {
     service.setSource({
       getHead: () => Promise.reject(new Error('gateway timed out'))
     });
-    await expect(service.getAnchor()).rejects.toMatchObject({
-      code: 'ANCHOR_UNAVAILABLE'
-    });
+    const error = await service.getAnchor().catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'ANCHOR_UNAVAILABLE' });
+    // A wired gateway that fails is still reported.
+    expect(isSentryWorthy(error)).toBe(true);
   });
 });
