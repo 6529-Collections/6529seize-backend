@@ -142,7 +142,8 @@ it('rejects consumed tickets, nonces, and stale operations even after rejoin', (
   expect(response.publisher).toEqual(hex('b'));
   const decoded = JSON.parse(response.head);
   expect(decoded.slice(-2)).toEqual([hex('a'), hex('b')]);
-  expect(decoded[8]).toBe(now + 35000);
+  expect(decoded[8]).toBe(now);
+  expect(decoded[9]).toBe(now + 35000);
   expect(response.head).not.toContain(web.address);
   expect(() => redeem(s, state, publish, now, now + 70000)).toThrow();
   const second = issue(s, state, desktop, hex('2'), 'publish', now);
@@ -363,4 +364,15 @@ it('links both direct devices in either order and preserves the first consent in
       }
     }
   );
+});
+
+it('shares a read quota across all sessions of one profile', () => {
+  const state = ledger(production);
+  for (let i = 0; i < 8; i++) {
+    const owner = { ...web, sessionId: id(String(i + 1)) };
+    issue(production, state, owner, hex('7'), 'read', now);
+  }
+  expect(() => issue(production, state, web, hex('8'), 'read', now)).toThrow();
+  clock(state, production, now + 10001);
+  expect(state.pending).toHaveLength(0);
 });

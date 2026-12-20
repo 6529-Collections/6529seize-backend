@@ -152,7 +152,8 @@ export function link(
         (m) =>
           m.device !== row.device_key &&
           m.reference !== reference &&
-          (!scope.pair || m.owner.profileId !== viewer.profileId)
+          (m.owner.profileId !== viewer.profileId ||
+            (!scope.pair && m.owner.client !== viewer.client))
       ),
     409
   );
@@ -195,9 +196,20 @@ export function issue(
   now: number
 ) {
   role(scope, owner);
+  if (purpose === 'publish') {
+    requireCheck(
+      state.members.some(
+        (m) =>
+          m.owner.sessionId === owner.sessionId &&
+          m.owner.profileId === owner.profileId &&
+          m.expires > now
+      ),
+      403
+    );
+  }
   requireCheck(
     state.pending.length < 1024 &&
-      state.pending.filter((x) => x.owner.sessionId === owner.sessionId)
+      state.pending.filter((x) => x.owner.profileId === owner.profileId)
         .length < 8,
     409
   );

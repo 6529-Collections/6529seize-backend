@@ -77,18 +77,23 @@ async function direct(req: PeerRequest): Promise<Direct> {
 type Snapshot = Awaited<ReturnType<Primary['locked']>>;
 async function run<T>(
   req: PeerRequest,
-  fn: (db: Primary, transaction: Snapshot) => Promise<T>
+  fn: (db: Primary, transaction: Snapshot) => Promise<T>,
+  beforeLock?: (scope: Snapshot['scope']) => void
 ) {
   try {
     const result = await dbSupplier().executeNativeQueriesInTransaction(
       async (tx) => {
         const db = new Primary(tx);
-        const transaction = await db.locked(req.get('host'), Date.now());
+        const transaction = await db.locked(
+          req.get('host'),
+          await db.now(),
+          beforeLock
+        );
         const { scope, state } = transaction;
-        clock(state, scope, Date.now());
+        clock(state, scope, await db.now());
         const reply = await fn(db, transaction);
         requireCheck(!req.aborted && req.res && !req.res.destroyed, 503);
-        clock(state, scope, Date.now());
+        clock(state, scope, await db.now());
         await db.save(state);
         return reply;
       }
@@ -133,7 +138,7 @@ async function association(
     }
     await db.validWave(scope);
     await db.refresh(scope, state);
-    const now = Date.now();
+    const now = await db.now();
     clock(state, scope, now);
     requireCheck(now < sessionEnd, 401);
     if (action === 'link') {
@@ -211,28 +216,43 @@ export async function readWavePeerCheckpoint(
       !req.headers.authorization && !req.get('origin') && !req.get('cookie'),
       403
     );
-  return run(req, async (db, { scope, state }) => {
-    const service = owner ? null : authenticate(scope, b, Date.now());
-    await db.validWave(scope);
-    await db.refresh(scope, state);
-    if (service?.purpose === 'veto') {
-      const now = Date.now();
+  return run(
+    req,
+    async (db, { scope, state }) => {
+      const service = owner ? null : authenticate(scope, b, await db.now());
+      await db.validWave(scope);
+      await db.refresh(scope, state);
+      if (service?.purpose === 'veto') {
+        const now = await db.now();
+        clock(state, scope, now);
+        requireCheck(
+          state.spent.length < 2048 &&
+            !state.spent.some((s) => s.nonce === service.nonce),
+          409
+        );
+        state.spent.push({ nonce: service.nonce, until: now + 12000 });
+        return { generation: state.generation };
+      }
+      const viewer = owner ?? ticketOwner(state, service!.ticket);
+      const sessionEnd = await db.session(scope, viewer);
+      const now = await db.now();
       clock(state, scope, now);
-      requireCheck(
-        state.spent.length < 2048 &&
-          !state.spent.some((s) => s.nonce === service.nonce),
-        409
+      requireCheck(now < sessionEnd, 401);
+      if (service) return redeem(scope, state, service, now, sessionEnd);
+      const request = readChallenge(b);
+      return issue(
+        scope,
+        state,
+        viewer,
+        request.challenge,
+        request.purpose,
+        now
       );
-      state.spent.push({ nonce: service.nonce, until: now + 12000 });
-      return { generation: state.generation };
-    }
-    const viewer = owner ?? ticketOwner(state, service!.ticket);
-    const sessionEnd = await db.session(scope, viewer);
-    const now = Date.now();
-    clock(state, scope, now);
-    requireCheck(now < sessionEnd, 401);
-    if (service) return redeem(scope, state, service, now, sessionEnd);
-    const request = readChallenge(b);
-    return issue(scope, state, viewer, request.challenge, request.purpose, now);
-  });
+    },
+    isService
+      ? (scope) => {
+          authenticate(scope, b, Date.now());
+        }
+      : undefined
+  );
 }

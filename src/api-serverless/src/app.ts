@@ -571,8 +571,10 @@ function wireApp() {
       next();
     } else if (req.headers['x-6529-peer-service'] !== undefined) {
       res.set('Cache-Control', 'private, no-store');
-      if (!(await approvedTransport(req)))
+      if (!(await approvedTransport(req))) {
+        logger.info('Rejected Wave peer service request');
         return res.status(401).json(API_PASSWORD_REQUIRED_RESPONSE);
+      }
       if (req.method === 'GET' && req.originalUrl === '/api/')
         return res.status(200).json({ active: true });
       return next();

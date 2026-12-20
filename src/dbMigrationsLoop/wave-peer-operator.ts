@@ -195,10 +195,20 @@ export async function wavePeerOperator(event: Data) {
         { id: assignment.epochId },
         opts
       );
-      await insert('retired', { retired: true }, now, assignment.epochId);
+      await insert(
+        'retired',
+        { retired: true },
+        Number.MAX_SAFE_INTEGER,
+        assignment.epochId
+      );
       return { schema_scope, retired: true };
     }
-    check(!current && !identityReadsFromChain());
+    check(
+      !current &&
+        !identityReadsFromChain() &&
+        !isIdentityFrozen() &&
+        !isWavesFrozen()
+    );
     if (operation === 'probe') {
       exact(assignment, ['epochId', 'webServiceSpki', 'untilMs', 'origin']);
       const { epochId, webServiceSpki, untilMs, origin } = assignment;
@@ -360,7 +370,8 @@ export async function wavePeerOperator(event: Data) {
         Number.isSafeInteger(endMs) &&
         startMs <= now &&
         startMs > 0 &&
-        endMs > now
+        endMs > now &&
+        endMs - startMs <= 30 * 86400000
     );
     if (stage) {
       check(

@@ -827,3 +827,15 @@ to workflow dispatch, issue discussions or logs.
 
 Do not reuse an active epoch or overwrite a different assignment. Stop if
 any eligibility, origin, actor, freeze, signature or scope check is uncertain.
+
+Production assignments last at most 30 days. Schedule renewal review on day
+23. Close the old service and retire the old epoch before authorizing a fresh
+epoch and new device consent. One profile can use one Web and one Desktop
+device. Its eight pending ticket slots are shared across sessions. A change
+invalidates outstanding observations and tickets. Restart from a fresh challenge
+after checking membership. Never repeat a Post automatically.
+
+The staging setup grants exactly one attempt per operation. If an outcome is
+uncertain, first reconcile the public address, profile and Wave with the API.
+Do not repeat the write. If no effect is confirmed, stop and retire the epoch
+before reauthorizing setup. Preserve completed records for reconciliation.

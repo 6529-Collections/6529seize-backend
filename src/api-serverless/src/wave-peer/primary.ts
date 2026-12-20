@@ -31,7 +31,22 @@ export class Primary {
   constructor(tx: Tx) {
     this.options = { wrappedConnection: tx, forcePool: DbPoolName.WRITE };
   }
-  async locked(host: string | undefined, now: number) {
+  async now() {
+    const row = await this.db.oneOrNull<{ ms: string | number }>(
+      'select floor(unix_timestamp(current_timestamp(3))*1000) as ms',
+      {},
+      this.options
+    );
+    const ms = Number(row?.ms);
+    requireCheck(natural(ms), 503);
+    return ms;
+  }
+
+  async locked(
+    host: string | undefined,
+    now: number,
+    beforeLock?: (scope: Scope) => void
+  ) {
     const config = await this.db.oneOrNull<Row>(
       "select contents from wave_peer_gate where kind='scope' and entry_id='active' for share",
       {},
@@ -40,6 +55,7 @@ export class Primary {
     requireCheck(config);
     const scope: Scope = JSON.parse(config.contents);
     checkScope(scope, host, process.env.AWS_REGION, now);
+    beforeLock?.(scope);
     const row = await this.db.oneOrNull<Row>(
       "select contents from wave_peer_gate where kind='ledger' and entry_id=:epochId for update",
       { epochId: scope.epochId },
@@ -149,7 +165,7 @@ export class Primary {
       this.options
     );
     const lost = new Set<string>();
-    const now = Date.now();
+    const now = await this.now();
     clock(state, scope, now);
     for (const m of state.members) {
       const matches = rows.filter((r) => r.id === m.grantId);
