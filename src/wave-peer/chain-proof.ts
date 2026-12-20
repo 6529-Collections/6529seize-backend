@@ -156,11 +156,12 @@ function paired(s: ChainStatus, network: string): Pair {
   return { head: h, finalized: f, rule };
 }
 
-async function current(network: string): Promise<Pair> {
+async function current(network: string, signal: AbortSignal): Promise<Pair> {
   const [status, pin] = await Promise.all([
     client.getStatus(),
     client.getHead(true)
   ]);
+  check(!signal.aborted);
   const p = paired(status, network);
   check(
     pin.ready &&
@@ -276,19 +277,41 @@ async function snapshot(at: ChainReadStamp, input: PeerChainInput) {
 export async function verifyPeerChain(
   input: PeerChainInput
 ): Promise<string | null> {
+  // The gateway bounds each fetch. A network change can trigger an extra
+  // status read even without retries. Bound the whole proof as well, so the
+  // caller can roll back without waiting for that fetch to finish.
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, MAX_MS);
+  });
+  try {
+    return await Promise.race([prove(input, controller.signal), deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function prove(
+  input: PeerChainInput,
+  signal: AbortSignal
+): Promise<string | null> {
   try {
     const wall = Date.now();
     const start = performance.now();
     const network = expectedChainNetwork();
     check(word(network));
     const chosen = selected(input);
-    const p = await current(network);
+    const p = await current(network, signal);
     const [finalized, head] = await Promise.all([
       snapshot(p.finalized, chosen),
       snapshot(p.head, chosen)
     ]);
-    check(finalized === head);
-    const end = await current(network);
+    check(!signal.aborted && finalized === head);
+    const end = await current(network, signal);
     check(
       end.rule === p.rule &&
         matches(end.finalized, p.finalized) &&
