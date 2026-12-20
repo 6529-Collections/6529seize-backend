@@ -23,6 +23,7 @@ import type {
 import { identityChainMirrorDb } from '@/identity-chain-mirror/identity-chain-mirror.db';
 import type { RequestContext } from '@/request.context';
 import { dbSupplier } from '@/sql-executor';
+import { CustomTypeCaster } from '@/db/my-sql.helpers';
 import { wavesChainMirrorDb as mirror } from '@/waves-chain-mirror/waves-chain-mirror.db';
 import { assertWaveVisible } from '@/api/waves/wave-rep.handlers';
 import { aDecisionConfig } from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
@@ -804,6 +805,84 @@ it.each([
     expect(project).not.toHaveBeenCalled();
   }
 );
+
+it('keeps exact MySQL flag semantics, including null and absent direct-message evidence', async () => {
+  decisionState();
+  const cast = CustomTypeCaster as (
+    field: { type: string; string: () => string | null },
+    next: () => unknown
+  ) => unknown;
+  const page = (value: unknown) => {
+    jest.mocked(assertWaveVisible).mockResolvedValue({
+      ...site,
+      is_direct_message: value
+    } as never);
+    return publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    );
+  };
+  const flag = (raw: string | null) =>
+    cast({ type: 'TINY', string: () => raw }, () => raw);
+  expect(await page(flag('0'))).toBe(true);
+  expect(await page(flag('1'))).toBeNull();
+  expect(await page(flag(null))).toBeNull();
+  expect(await page(undefined)).toBeNull();
+  expect(await page(0)).toBeNull();
+});
+
+it('writes only one closed outcome per page, without errors or identities', async () => {
+  decisionState();
+  jest.replaceProperty(process, 'env', {
+    ...process.env,
+    AWS_LAMBDA_FUNCTION_NAME: 'test'
+  });
+  const writer = jest.spyOn(process.stdout, 'write').mockReturnValue(true);
+  expect(
+    await publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    )
+  ).toBe(true);
+  expect(
+    await publicDecisionPage(
+      async () => c,
+      anon,
+      async () => {
+        throw new Error('never log this value');
+      }
+    )
+  ).toBeNull();
+  grouped = true;
+  expect(
+    await publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    )
+  ).toBeNull();
+  const lines = writer.mock.calls.filter(
+    ([line]) => typeof line === 'string' && line.includes('DecisionVoteRead')
+  );
+  expect(lines).toEqual(
+    ['completed', 'page', 'wave_policy'].map((stage) => [
+      JSON.stringify({ DecisionVoteRead: stage }) + '\n'
+    ])
+  );
+  grouped = false;
+  writer.mockImplementationOnce(() => {
+    throw new Error('unavailable');
+  });
+  expect(
+    await publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    )
+  ).toBe(true);
+});
 
 it('projects signed-out decision ballots and actual edits, including a replacement at the same height', async () => {
   decisionState();
