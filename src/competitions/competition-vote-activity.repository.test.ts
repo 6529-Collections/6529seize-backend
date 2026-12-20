@@ -1,7 +1,8 @@
 import {
   COMPETITION_ENTRIES_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
-  PROFILES_ACTIVITY_LOGS_TABLE
+  PROFILES_ACTIVITY_LOGS_TABLE,
+  WAVES_CHAIN_MIRROR_EVENTS_TABLE
 } from '@/constants';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
@@ -114,6 +115,38 @@ describeWithSeed(
     });
     const list = (offset: number, limit: number) =>
       repository.list(competitionId, offset, limit, {});
+
+    it('pages only uncommitted indexed edits and preserves later local sequence numbers', async () => {
+      const network = '0x' + 'aa'.repeat(32);
+      await sqlExecutor.execute(
+        `insert into ${WAVES_CHAIN_MIRROR_EVENTS_TABLE} (network,height,seq,applied_at)
+        values (:network,12,1,1),(:network,13,1,1)`,
+        { network }
+      );
+      const tail = () => ({
+        network,
+        from: 13,
+        included: [] as number[],
+        changes: [12, 13].map((height) => ({
+          height,
+          seq: 1,
+          sequence: 'vote-' + height + '-1',
+          drop_id: 'drop-entry',
+          voter_profile_id: 'voter',
+          submitter_id: 'submitter',
+          previous_value: 5,
+          value: 7,
+          occurred_at: transferredAt + height * 10000
+        }))
+      });
+      const view = tail();
+      const first = await repository.list(competitionId, 0, 1, {}, view);
+      expect(first.map((r) => r.sequence)).toEqual(['vote-13-1']);
+      expect(view.included).toEqual([1]);
+      expect(await repository.list(competitionId, 1, 8, {}, tail())).toEqual(
+        await list(0, 8)
+      );
+    });
 
     it('combines retained logs and native changes before applying stable pagination', async () => {
       const pages = [];

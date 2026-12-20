@@ -1,6 +1,7 @@
 import {
   COMPETITION_ENTRIES_TABLE,
-  COMPETITION_VOTE_HISTORY_TABLE
+  COMPETITION_VOTE_HISTORY_TABLE,
+  WAVES_CHAIN_MIRROR_EVENTS_TABLE
 } from '@/constants';
 import { competitionEntryVisibleSql } from './competition-entry-visibility';
 import { pageCompetitionVoteActivity } from './competition-vote-activity-time';
@@ -26,18 +27,66 @@ export interface CompetitionVoteActivity {
   readonly proxy_id?: string | null;
 }
 
+export interface VoteHistoryTail {
+  readonly network: string;
+  readonly from: number;
+  readonly changes: readonly (CompetitionVoteActivity & {
+    height: number;
+    seq: number;
+  })[];
+  readonly included: number[];
+}
+
+// Read the committed event positions in the same snapshot as the two
+// authorized history prefixes. Sequence numbers above the index are local
+// to the filtered chain feed and must never match an indexed marker.
+const committedPositions = `UNION ALL
+  SELECT 2 AS source_order, proposed.idx AS sequence, NULL, NULL, NULL,
+         NULL, NULL, NULL, NULL, NULL, NULL, NULL
+    FROM JSON_TABLE(:positions, '$[*]' COLUMNS (
+      idx FOR ORDINALITY, h BIGINT PATH '$.h', s INT PATH '$.s'
+    )) proposed
+    JOIN ${WAVES_CHAIN_MIRROR_EVENTS_TABLE} applied
+      ON applied.network=:network AND applied.height=proposed.h AND applied.seq=proposed.s
+    WHERE proposed.h < :fromHeight`;
+
+type HistoryCandidate = CompetitionVoteActivity & {
+  source_order: number | string;
+};
+
+export function combineHistory(
+  candidates: HistoryCandidate[],
+  tail: VoteHistoryTail
+) {
+  const marked = new Set(
+    candidates
+      .filter((row) => Number(row.source_order) === 2)
+      .map((row) => Number(row.sequence))
+  );
+  const extra = tail.changes.filter((_, i) => {
+    if (marked.has(i + 1)) return false;
+    tail.included.push(i);
+    return true;
+  });
+  return [
+    ...extra.reverse(),
+    ...candidates.filter((row) => Number(row.source_order) !== 2)
+  ];
+}
+
 export class CompetitionVoteActivityRepository extends LazyDbAccessCompatibleService {
   public async list(
     competitionId: string,
     offset: number,
     limit: number,
-    ctx: RequestContext
+    ctx: RequestContext,
+    tail?: VoteHistoryTail
   ): Promise<CompetitionVoteActivity[]> {
     const timerName = `${this.constructor.name}->list`;
     try {
       ctx.timer?.start(timerName);
       // Exclude exact linked IDs before pagination, including hidden entries.
-      const candidates = await this.db.execute<CompetitionVoteActivity>(
+      const candidates = await this.db.execute<HistoryCandidate>(
         `SELECT activity.* FROM (
         (SELECT 1 AS source_order, history.sequence,
           COALESCE(entry.drop_id,history.drop_id,history.activity_target_id) AS drop_id,
@@ -75,16 +124,30 @@ export class CompetitionVoteActivityRepository extends LazyDbAccessCompatibleSer
               AND log.id = CONCAT(linked.competition_id, ':', linked.sequence)
           )
         ORDER BY log.created_at DESC, log.id DESC LIMIT :candidateLimit)
+        ${tail?.changes.length ? committedPositions : ''}
       ) activity
       ORDER BY activity.source_order DESC, activity.sequence DESC, activity.legacy_id DESC`,
         {
           competitionId,
           logType: ProfileActivityLogType.DROP_VOTE_EDIT,
-          candidateLimit: offset + limit
+          candidateLimit: offset + limit,
+          ...(tail?.changes.length
+            ? {
+                network: tail.network,
+                fromHeight: tail.from,
+                positions: JSON.stringify(
+                  tail.changes.map(({ height, seq }) => ({ h: height, s: seq }))
+                )
+              }
+            : {})
         },
         { wrappedConnection: ctx.connection }
       );
-      return pageCompetitionVoteActivity(candidates, offset, limit);
+      return pageCompetitionVoteActivity(
+        tail ? combineHistory(candidates, tail) : candidates,
+        offset,
+        limit
+      );
     } finally {
       ctx.timer?.stop(timerName);
     }
