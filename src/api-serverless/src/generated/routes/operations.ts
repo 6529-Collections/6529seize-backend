@@ -1439,7 +1439,7 @@ export type GetNoncePathParams = Record<string, never>;
 
 export interface GetNonceQuery {
   "signer_address": string;
-  "short_nonce"?: string;
+  "short_nonce"?: boolean;
 }
 
 export type GetNonceResponse = ApiNonceResponse;
