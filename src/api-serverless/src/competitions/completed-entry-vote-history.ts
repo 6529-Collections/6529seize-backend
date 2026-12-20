@@ -23,7 +23,7 @@ import { mapVoters, VoteScope, VoteSnapshot } from './completed-entry-votes';
 const MAX_EVENTS = 500;
 const FAMILIES = ['0x0601', '0x0603', '0x0607', '0x0611', '0x0612', '0x0617'];
 
-function usable(state: WavesChainIndexState, scope: VoteScope) {
+export function usable(state: WavesChainIndexState, scope: VoteScope) {
   return (
     state.network === scope.read.network &&
     state.lastFullAt !== null &&
@@ -38,7 +38,11 @@ function usable(state: WavesChainIndexState, scope: VoteScope) {
   );
 }
 
-function validate(blocks: ChainFeedBlock[], scope: VoteScope) {
+function validate(
+  blocks: ChainFeedBlock[],
+  scope: VoteScope,
+  selected: ReadonlySet<string>
+) {
   for (const block of blocks) {
     const keys = new Set<string>();
     for (const record of block.records) {
@@ -46,11 +50,15 @@ function validate(blocks: ChainFeedBlock[], scope: VoteScope) {
       keys.add(record.key);
       const family = record.family.toLowerCase();
       const key = record.keyFields;
-      if (family === '0x0617' && key?.entryId === scope.entry)
+      if (
+        family === '0x0617' &&
+        word(key?.entryId) &&
+        selected.has(key.entryId)
+      )
         throw new Error('Replaced entry');
       if (family !== '0x0607') continue;
       if (!word(key?.entryId)) throw new Error('Unknown vote target');
-      if (key.entryId !== scope.entry) continue;
+      if (!selected.has(key.entryId)) continue;
       if (
         !word(key.voter) ||
         key.decisionId !== scope.decision ||
@@ -63,12 +71,54 @@ function validate(blocks: ChainFeedBlock[], scope: VoteScope) {
   }
 }
 
+function requireStableEntries(
+  blocks: ChainFeedBlock[],
+  scope: VoteScope,
+  targets: ReadonlySet<string>
+) {
+  for (const block of blocks) {
+    for (const record of block.records) {
+      const key = record.keyFields;
+      const family = record.family.toLowerCase();
+      if (
+        family === '0x0607' &&
+        (!word(key?.decisionId) || !word(key.entryId) || !word(key.voter))
+      )
+        throw new Error('Unidentified decision ballot');
+      if (
+        family === '0x0607' &&
+        key?.decisionId === scope.decision &&
+        record.value !== null
+      ) {
+        const height = integer(record.valueFields?.updatedHeight);
+        if (height === null || height < 0 || height > block.height)
+          throw new Error('Unverified vote height');
+      }
+      if (family === '0x0617' && !word(key?.entryId))
+        throw new Error('Unidentified replacement');
+      if (
+        family === '0x0607' &&
+        key?.decisionId === scope.decision &&
+        (!word(key.entryId) || !targets.has(key.entryId))
+      )
+        throw new Error('Vote outside visible decision directory');
+      if (
+        family === '0x0603' &&
+        record.valueFields?.decisionId === scope.decision &&
+        (!word(key?.entryId) || !targets.has(key.entryId))
+      )
+        throw new Error('Changed decision membership');
+    }
+  }
+}
+
 // Reuse the finalized indexer's interpretation of moves, reductions and
 // credit releases. The local overlay never writes a cursor or an event.
-async function aboveIndex(
+export async function aboveIndex(
   scope: VoteScope,
   state: WavesChainIndexState,
-  from: number
+  from: number,
+  selected?: ReadonlySet<string>
 ) {
   const page = await gateway.getCompletedChanges(from, {
     network: scope.read.network,
@@ -78,18 +128,29 @@ async function aboveIndex(
     throw new Error('Incomplete or moved Wave branch');
   scope.remainingMs();
   const blocks = [...page.blocks, ...page.head];
-  validate(blocks, scope);
+  const targets = selected ?? new Set([scope.entry]);
+  validate(blocks, scope, targets);
+  if (selected) {
+    requireStableEntries(blocks, scope, selected);
+  }
   const keys = Array.from(eventLookups(blocks).votes.values()).filter(
-    (v) => v.entryId === scope.entry && v.decisionId === scope.decision
+    (v) => targets.has(v.entryId) && v.decisionId === scope.decision
   );
   if (keys.length > MAX_EVENTS) throw new Error('Vote display budget');
   if (!keys.length) return [];
   scope.remainingMs();
   const [objects, votes] = await Promise.all([
-    index.eventObjects({ entries: [scope.entry], decisions: [scope.decision] }),
+    index.eventObjects({
+      entries: Array.from(targets),
+      decisions: [scope.decision]
+    }),
     index.eventVotes(keys)
   ]);
-  if (objects.entries.get(scope.entry)?.decisionId !== scope.decision)
+  if (
+    Array.from(targets).some(
+      (key) => objects.entries.get(key)?.decisionId !== scope.decision
+    )
+  )
     throw new Error('Unrecognized entry version');
   const { events } = deriveEvents(
     blocks,
@@ -106,7 +167,8 @@ async function aboveIndex(
   return events.filter(
     (event) =>
       event.kind === 'VOTE' &&
-      event.entryId === scope.entry &&
+      event.entryId !== null &&
+      targets.has(event.entryId) &&
       event.decisionId === scope.decision
   );
 }
