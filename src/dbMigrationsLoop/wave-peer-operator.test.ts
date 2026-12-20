@@ -1,3 +1,8 @@
+import { peerAuthority } from '@/wave-peer/current';
+jest.mock('@/wave-peer/current', () => ({
+  peerAuthority: jest.fn(),
+  peerAuthorityStatus: jest.fn()
+}));
 import { generateKeyPairSync } from 'node:crypto';
 import { WAVE_PEER_SCHEMA, wavePeerOperator } from './wave-peer-operator';
 jest.mock('@/sql-executor', () => ({ dbSupplier: () => mockDb }));
@@ -37,6 +42,15 @@ const mockDb = {
         field_count: 4,
         pk: 'kind,entry_id',
         expiry: 'kind,expires_ms'
+      };
+    if (
+      sql.startsWith('select id,name,created_by') &&
+      p.waveUuid === importedWave.waveUuid
+    )
+      return {
+        id: importedWave.waveUuid,
+        name: importedWave.name,
+        created_by: importedWave.creator
       };
     const contents = assigned.get(
       sql.includes("kind='retired'") ? 'retired' : p.kind!
@@ -91,4 +105,44 @@ it('refuses test ingress in production and unrelated operations', async () => {
   await expect(run('enable', setup)).rejects.toThrow();
   await expect(run('other', setup)).rejects.toThrow();
   expect(assigned.size).toBe(0);
+});
+
+const importedWave = {
+  waveUuid: '00000000-0000-4000-8000-000000000001',
+  creator: '00000000-0000-4000-8000-000000000002',
+  name: 'Example'
+};
+it('reports eligibility without installing the Wave, and rechecks on activation', async () => {
+  await expect(run('inspect', importedWave)).rejects.toThrow();
+  process.env.AWS_REGION = 'us-east-1';
+  const authority = '0x' + '4'.repeat(64);
+  jest
+    .mocked(peerAuthority)
+    .mockResolvedValueOnce(authority)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(authority);
+  await expect(run('inspect', importedWave)).resolves.toEqual({
+    schema_scope: WAVE_PEER_SCHEMA,
+    eligible: true
+  });
+  expect(assigned.size).toBe(0);
+  const request = {
+    ...importedWave,
+    epochId,
+    policyHash: '0x' + '3'.repeat(64),
+    spki: webServiceSpki,
+    audience: 'api.6529.io',
+    startMs: Date.now() - 1000,
+    endMs: Date.now() + 60000,
+    pair: null
+  };
+  await expect(run('enable', request)).rejects.toThrow();
+  expect(assigned.size).toBe(0);
+  await expect(run('enable', request)).resolves.toEqual({
+    schema_scope: WAVE_PEER_SCHEMA,
+    installed: true
+  });
+  expect(JSON.parse(assigned.get('scope')!)).toEqual({ ...request, authority });
+  await expect(run('inspect', importedWave)).rejects.toThrow();
+  expect(peerAuthority).toHaveBeenCalledTimes(3);
 });

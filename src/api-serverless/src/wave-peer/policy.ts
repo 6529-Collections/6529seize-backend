@@ -20,6 +20,7 @@ export type Scope = Readonly<{
   audience: 'api.staging.6529.io' | 'api.6529.io';
   waveUuid: string;
   creator: string;
+  authority?: string;
   name: string;
   policyHash: string;
   epochId: string;
