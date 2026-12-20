@@ -141,10 +141,21 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     { $ref: '#/components/schemas/ApiNftLinkResponse' }
   ],
   // GET /drops has always answered a limit above 20 with its default of 10;
-  // it never refused one, so the spec no longer states a maximum.
+  // it never refused one, so the spec no longer states a maximum. A limit of
+  // 0 has always returned an empty list, so the minimum is 0.
   [
     'GET /drops.parameters.query:limit.schema',
-    { type: 'integer', format: 'int64', minimum: 1 }
+    { type: 'integer', format: 'int64', minimum: 0 }
+  ],
+  // GET /waves has always taken a limit up to 50 (its Joi rule).
+  [
+    'GET /waves.parameters.query:limit.schema',
+    { type: 'integer', format: 'int64', minimum: 1, maximum: 50 }
+  ],
+  // GET /waves/{id}/drops has always served a missing limit as 50.
+  [
+    'GET /waves/{id}/drops.parameters.query:limit.schema',
+    { type: 'integer', format: 'int64', minimum: 1, maximum: 200, default: 50 }
   ],
   // These responses were always one page object, never a list of pages.
   [

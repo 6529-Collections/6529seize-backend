@@ -25,21 +25,7 @@ import * as yaml from 'js-yaml';
  * known gap to close in the spec; the list may only shrink, and an entry that
  * is no longer a gap fails the check.
  */
-export const KNOWN_UNDOCUMENTED_DESIGNED_503S: readonly string[] = [
-  // Membership eligibility unavailable (eligibility-unavailable.ts).
-  'getBookmarkedDrops',
-  'getDropIds',
-  'getFavouriteWavesOfIdentity',
-  'getFeed',
-  'getHotWavesOverview',
-  'getLightDrops',
-  'getWavesOverview',
-  'hideDrop',
-  'reportDrop',
-  // Market provider unavailable (marketplace.http.ts).
-  'getMarketBatchCapabilities',
-  'rejectMarketTransactionAttempt'
-];
+export const KNOWN_UNDOCUMENTED_DESIGNED_503S: readonly string[] = [];
 
 const HTTP_VERBS = new Set(['get', 'post', 'put', 'patch', 'delete']);
 

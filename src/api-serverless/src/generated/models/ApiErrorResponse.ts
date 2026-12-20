@@ -14,6 +14,10 @@ import { HttpFile } from '../http/http';
 
 export class ApiErrorResponse {
     'error': string;
+    /**
+    * Machine-readable error code, sent when the error has one.
+    */
+    'code'?: string;
 
     static readonly discriminator: string | undefined = undefined;
 
@@ -23,6 +27,12 @@ export class ApiErrorResponse {
         {
             "name": "error",
             "baseName": "error",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "code",
+            "baseName": "code",
             "type": "string",
             "format": ""
         }    ];
