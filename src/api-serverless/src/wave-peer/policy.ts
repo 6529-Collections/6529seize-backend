@@ -211,5 +211,5 @@ export function authenticate(
     return { nonce, generation: Number(ticket), purpose: 'veto' as const };
   requireCheck(typeof ticket === 'string', 403);
   purpose(action);
-  return { nonce, ticket, purpose: action };
+  return { nonce, ticket, purpose: action } as const;
 }
