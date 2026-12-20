@@ -65,12 +65,15 @@ function harness({
   online,
   viewing = [],
   enqueue = async () => [] as WaveFanoutJob[],
-  getByDropIds
+  getByDropIds,
+  twoPhase = true
 }: {
   online: ReturnType<typeof recipient>[];
   viewing?: string[];
   enqueue?: (jobs: readonly WaveFanoutJob[]) => Promise<WaveFanoutJob[]>;
   getByDropIds?: jest.Mock;
+  /** False builds the notifier of a process that never turned it on. */
+  twoPhase?: boolean;
 }) {
   const appWebSockets = {
     send: jest.fn().mockResolvedValue({ status: 'sent' })
@@ -104,6 +107,7 @@ function harness({
     undefined,
     ledger
   );
+  if (twoPhase) notifier.enableTwoPhaseFanout();
   const sentTo = () =>
     appWebSockets.send.mock.calls.map(([call]) => call.connectionId as string);
   const queuedJobs = () =>
@@ -132,7 +136,6 @@ describe('two-phase websocket fan-out', () => {
     jest
       .spyOn(competitionAnonymityService, 'hiddenDropIds')
       .mockResolvedValue(new Set());
-    process.env.WS_ASYNC_FANOUT = 'true';
     process.env.WS_INLINE_WHOLE_AUDIENCE_MAX = '2';
     process.env.WS_INLINE_FANOUT_MAX = '3';
     process.env.WS_FANOUT_CHUNK_SIZE = '3';
@@ -144,9 +147,8 @@ describe('two-phase websocket fan-out', () => {
   });
 
   describe('in the request', () => {
-    it('sends to everyone itself while the flag is off', async () => {
-      delete process.env.WS_ASYNC_FANOUT;
-      const h = harness({ online: recipients(10, [2]) });
+    it('sends to everyone itself in a process that did not turn it on', async () => {
+      const h = harness({ online: recipients(10, [2]), twoPhase: false });
 
       await h.notifier.notifyAboutDropUpdate(createDrop(), {});
 
@@ -306,9 +308,8 @@ describe('two-phase websocket fan-out', () => {
       expect(h.ledger.markLatest).toHaveBeenCalledTimes(1);
     });
 
-    it('records nothing while the flag is off', async () => {
-      process.env.WS_ASYNC_FANOUT = 'false';
-      const h = harness({ online: recipients(6, [0]) });
+    it('records nothing in a process that did not turn it on', async () => {
+      const h = harness({ online: recipients(6, [0]), twoPhase: false });
 
       await h.notifier.notifyAboutDropReactionUpdate(createDrop(), {});
 
@@ -577,9 +578,8 @@ describe('two-phase websocket fan-out', () => {
       expect(h.appWebSockets.send).toHaveBeenCalledTimes(4);
     });
 
-    it('records nothing while the flag is off', async () => {
-      process.env.WS_ASYNC_FANOUT = 'false';
-      const h = harness({ online: recipients(2) });
+    it('records nothing in a process that did not turn it on', async () => {
+      const h = harness({ online: recipients(2), twoPhase: false });
 
       await h.notifier.notifyAboutDropDeletes(deleted, null, {});
 

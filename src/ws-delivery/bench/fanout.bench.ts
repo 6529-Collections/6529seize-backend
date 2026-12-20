@@ -183,6 +183,7 @@ describeWithSeed('inline fan-out lab benchmark', [withWaves([wave])], () => {
         }
       }
     );
+    asyncNotifier.enableTwoPhaseFanout();
     process.env.WS_ASYNC_FANOUT = 'true';
     const requestShares: number[] = [];
     const chunkTimes: number[] = [];

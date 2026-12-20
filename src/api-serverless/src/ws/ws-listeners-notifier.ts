@@ -69,7 +69,6 @@ import {
 import {
   fanoutChunkSize,
   inlineFanoutLimit,
-  isAsyncFanoutEnabled,
   WaveFanoutQueue,
   waveFanoutQueue,
   wholeAudienceInlineMax
@@ -820,6 +819,18 @@ export class WsListenersNotifier {
     });
   }
 
+  private twoPhaseFanout = false;
+
+  /**
+   * Turns two-phase fan-out on for this process: drop frames go to open-wave
+   * viewers here and to everyone else through the wave fan-out worker. The
+   * API calls it at start, because a request waits for its sends. Every
+   * other process that pushes frames keeps sending to everyone itself.
+   */
+  enableTwoPhaseFanout(): void {
+    this.twoPhaseFanout = true;
+  }
+
   async notifyAboutCompetitionUpdate(
     event: {
       event_id: string;
@@ -1173,11 +1184,12 @@ export class WsListenersNotifier {
   }
 
   /**
-   * Null while `WS_ASYNC_FANOUT` is off. Otherwise the fan-out's id and its
-   * split, if it has one. Every frame is recorded as the newest of its kind,
-   * also one this request sends whole: an older frame of that kind may
-   * still be queued and must not follow this one. If a caller's transaction
-   * then rolls back, the record only makes the worker skip that older frame.
+   * Null in a process without two-phase fan-out. Otherwise the fan-out's id
+   * and its split, if it has one. Every frame is recorded as the newest of
+   * its kind, also one this request sends whole: an older frame of that kind
+   * may still be queued and must not follow this one. If a caller's
+   * transaction then rolls back, the record only makes the worker skip that
+   * older frame.
    */
   private async planAsyncFanout(
     frames: DropFrames,
@@ -1185,7 +1197,7 @@ export class WsListenersNotifier {
     waveId: string,
     ctx: RequestContext
   ): Promise<{ fanoutId: string; split: AsyncFanoutSplit | null } | null> {
-    if (!isAsyncFanoutEnabled()) return null;
+    if (!this.twoPhaseFanout) return null;
     const fanoutId = randomUUID();
     const [split] = await Promise.all([
       this.splitForAsyncFanout(recipients, waveId, ctx),
@@ -1865,7 +1877,7 @@ export class WsListenersNotifier {
       // If a caller's transaction then rolls back, the record only makes
       // the worker skip the drop's queued frames, which clients repair from
       // REST like any missed frame.
-      if (isAsyncFanoutEnabled()) {
+      if (this.twoPhaseFanout) {
         await this.fanoutLedger.markDeleted(
           dropInfos.map((dropInfo) => dropInfo.drop_id)
         );

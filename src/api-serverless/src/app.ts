@@ -478,6 +478,9 @@ async function initializeApp() {
 
 // Registers middleware and routes; runs once, after initializeApp succeeds.
 function wireApp() {
+  // A request waits for its websocket sends, so the API sends drop frames
+  // only to open-wave viewers and leaves the rest to the fan-out worker.
+  wsListenersNotifier.enableTwoPhaseFanout();
   app.use(cmsAgentPrivateHeadersMiddleware);
   app.use(
     requestLogMiddleware({
