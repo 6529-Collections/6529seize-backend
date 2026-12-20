@@ -139,6 +139,7 @@ let locked = false;
 let grouped = false;
 let incomplete = false;
 let announced = 0;
+let presentation: unknown;
 function update(next: number[]) {
   votes = next;
   announced = next.reduce((n, v) => n + v, 0);
@@ -147,6 +148,7 @@ function profiles(ids: readonly string[]) {
   return Object.fromEntries(ids.map((profile) => [profile, { profile }]));
 }
 beforeEach(() => {
+  presentation = [];
   branch = stamp.root;
   mismatch = false;
   incomplete = false;
@@ -169,7 +171,7 @@ beforeEach(() => {
         },
         voting_config: { group_id: null },
         decision_config: { time_lock_ms: null },
-        presentation_config: []
+        presentation_config: presentation
       }
     ]
   } as never);
@@ -712,6 +714,75 @@ function decisionState() {
   );
   return state;
 }
+
+const customRules = {
+  data_key: 'wave_display.rules.custom',
+  data_value: 'Public entry guidelines'
+};
+const card = (recipe: unknown) => ({
+  data_key: 'wave_display.proposals.card_recipe',
+  data_value: JSON.stringify(recipe)
+});
+const summary = {
+  version: 1,
+  layout: 'summary',
+  excerpt_max_characters: 120,
+  show_media_thumbnail: false
+};
+
+it.each([
+  { version: 1, layout: 'full' },
+  summary,
+  { ...summary, excerpt_max_characters: 1000, show_media_thumbnail: true }
+])(
+  'accepts public rules with a known presentation %j while keeping the scope checks',
+  async (recipe) => {
+    decisionState();
+    presentation = JSON.stringify([customRules, card(recipe)]);
+    const page = () =>
+      publicDecisionPage(
+        async () => c,
+        anon,
+        async (view) => view
+      );
+    const result = await page();
+    expect(result?.voters).toEqual([
+      { profile_id: 'profile-1', votes: 9, credit_spent: 9 }
+    ]);
+    expect(result?.tail.changes).toHaveLength(1);
+    grouped = true;
+    expect(await page()).toBeNull();
+    grouped = false;
+    locked = true;
+    expect(await page()).toBeNull();
+  }
+);
+
+it.each([
+  { items: [customRules, customRules] },
+  { items: [{ ...customRules, data_value: ' ' }] },
+  { items: [{ ...customRules, data_value: 3 }] },
+  { items: [{ ...customRules, mask: true }] },
+  { items: [{ ...customRules, data_key: 'hide_score' }] },
+  { items: [{ ...card(summary), data_value: 'invalid' }] },
+  { items: [card({ ...summary, version: 2 })] },
+  { items: [card({ ...summary, layout: 'hidden' })] },
+  { items: [card({ ...summary, layout: 'full' })] },
+  { items: [card({ ...summary, mask: true })] },
+  { items: [card({ ...summary, show_media_thumbnail: 1 })] },
+  { items: [card({ ...summary, excerpt_max_characters: 119 })] },
+  { items: [card({ ...summary, excerpt_max_characters: 200.5 })] },
+  { items: [card({ ...summary, excerpt_max_characters: 1001 })] }
+])(
+  'withholds completed votes and edits for unknown presentation %j',
+  async ({ items }) => {
+    decisionState();
+    presentation = items;
+    const project = jest.fn(async () => true);
+    expect(await publicDecisionPage(async () => c, anon, project)).toBeNull();
+    expect(project).not.toHaveBeenCalled();
+  }
+);
 
 it('projects signed-out decision ballots and actual edits, including a replacement at the same height', async () => {
   decisionState();
