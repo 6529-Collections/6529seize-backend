@@ -5,7 +5,7 @@
   "statistic": "p95",
   "windowSeconds": 3600,
   "minRequests": 100,
-  "defaultThresholdMs": 2000,
+  "defaultThresholdMs": 1500,
   "routes": {
     "GET /api/drop-media/uploads/:media_upload_id": {
       "bucket": "media-ready-wait",

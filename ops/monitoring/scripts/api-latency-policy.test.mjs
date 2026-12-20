@@ -55,7 +55,7 @@ test('the shipped policy is valid, names routes the API has, and matches the bun
   assert.equal(parsed.statistic, 'p95');
   assert.equal(parsed.windowSeconds, 3600);
   assert.equal(parsed.minRequests, 100);
-  assert.equal(parsed.defaultThresholdMs, 2000);
+  assert.equal(parsed.defaultThresholdMs, 1500);
   assert.deepEqual(
     parsed.excluded.toSorted(compareCodeUnits),
     FALLBACK_LABELS.toSorted(compareCodeUnits)

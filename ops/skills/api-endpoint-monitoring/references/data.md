@@ -167,7 +167,7 @@ See `ops/monitoring/README.md`, "Routes that wait by design".
   has none): `seize-monitoring-prod-api-latency/<route>`, one per
   route that had an hour with at least `min_requests` (100) requests. Each
   watches the route's p95 over a sliding hour against the threshold of
-  `ops/monitoring/api-latency-policy.json`: the default (2,000 ms) or the
+  `ops/monitoring/api-latency-policy.json`: the default (1,500 ms) or the
   route's bucket. An hour with fewer requests keeps the alarm's state. The
   route is in the `Route` dimension inside `Metrics`; the description states
   the threshold and the bucket. A scheduled job

@@ -616,7 +616,7 @@ anywhere. Staging has none. One file sets the rule,
 | `statistic`            | `p95`         | The `Latency` percentile every alarm watches, `p1` to `p99.99`.                                                                                     |
 | `window_seconds`       | `3600`        | The window the percentile and the request count are taken over: a multiple of 60, at most 86400.                                                    |
 | `min_requests`         | `100`         | A window with fewer requests is not evaluated, and a route gets its alarm once a window reaches this count.                                         |
-| `default_threshold_ms` | `2000`        | The threshold of every route that is in no bucket. A new endpoint falls under it with no change to the file.                                        |
+| `default_threshold_ms` | `1500`        | The threshold of every route that is in no bucket. A new endpoint falls under it with no change to the file.                                        |
 | `buckets`              | one bucket    | Routes with a reason to be slower: each bucket has a `name`, a `threshold_ms` and `routes`, and each route a `route` label and a `reason`.          |
 | `excluded`             | three labels  | Route labels that get no alarm, each with a `reason`: `OPTIONS (preflight)`, `(rate limited)` and `(unmatched)`, which are not endpoints.           |
 
@@ -659,8 +659,10 @@ When an endpoint is slower than the default for a good reason:
    keeps the alarm's state; CloudWatch re-evaluates it within a minute.
 
 Change `default_threshold_ms`, or any other value of the policy, with the same
-three steps: the next run rewrites every alarm. Nothing but the file and its
-generated copy changes.
+three steps: the next run rewrites every alarm. Two tests pin the shipped
+values (`scripts/api-latency-policy.test.mjs` and
+`src/api-latency-alarms.test.ts`): update them and the table above in the same
+PR.
 
 Validation is strict: unknown keys, a route listed twice, a bucket named
 `default` and out-of-range values fail generation, and so does a route label
@@ -717,7 +719,7 @@ after it reach Discord as `API_LATENCY_ALARM` (warning) and
 `API_LATENCY_RECOVERY` for service `api`:
 
 > POST /api/drops: p95 latency over a 1-hour window is 2,483 ms, at or over
-> its 2,000 ms alarm threshold.
+> its 1,500 ms alarm threshold.
 
 The post's fields repeat the endpoint, the statistic, the period, the
 threshold and the evaluated value.

@@ -67,7 +67,7 @@ test('the bundled policy is the shipped one', () => {
   assert.equal(LATENCY_POLICY.statistic, 'p95');
   assert.equal(LATENCY_POLICY.windowSeconds, 3600);
   assert.equal(LATENCY_POLICY.minRequests, 100);
-  assert.equal(LATENCY_POLICY.defaultThresholdMs, 2000);
+  assert.equal(LATENCY_POLICY.defaultThresholdMs, 1500);
   assert.deepEqual(routeThreshold(LATENCY_POLICY, SLOW), {
     bucket: 'media-ready-wait',
     thresholdMs: 4000
