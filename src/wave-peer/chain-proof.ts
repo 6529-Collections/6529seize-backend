@@ -12,6 +12,7 @@ import type {
 } from '@/chain-gateway/chain-gateway.types';
 import { expectedChainNetwork } from '@/waves-chain-index/waves-chain-mapping';
 import { Logger } from '@/logging';
+import { captureMessageAtMostEvery } from '@/sentry.context';
 
 type Actor = Readonly<{
   wallet: string;
@@ -44,14 +45,18 @@ type Pair = { head: ChainReadStamp; finalized: ChainReadStamp; rule: number };
 
 /**
  * Why a proof attempt failed. The retryable ones describe the gateway or the
- * chain moving or stalling while the proof read it: asking again can pass.
- * The rest are the chain's own answer, or this API's setup, and repeat.
+ * chain moving or stalling while the proof read it: a later request can pass.
+ * The first three can clear within one request, so they are asked again at
+ * once. The rest are the chain's own answer, or this API's setup, and repeat.
  */
-const RETRYABLE_FAILURES = [
+const ASK_AGAIN_NOW = [
   'gateway', // a read timed out or failed, got a 429 or 5xx, or met a lagging node
   'not_ready', // the answering node is behind or its driver stalled
+  'moved' // a block landed between reads, or two nodes answered differently
+] as const;
+const RETRYABLE_FAILURES = [
+  ...ASK_AGAIN_NOW,
   'stale', // the head is a minute old or more
-  'moved', // a block landed between reads, or two nodes answered differently
   'unsettled', // head and finalized governance differ: a change is finalizing
   'slow', // the attempt ran past its budget
   'deadline' // the overall deadline released the caller
@@ -67,6 +72,7 @@ export type PeerChainFailure =
   | 'policy' // the Wave is not an open public chat of this controller
   | 'error'; // anything else thrown
 const retryable: ReadonlySet<PeerChainFailure> = new Set(RETRYABLE_FAILURES);
+const askAgainNow: ReadonlySet<PeerChainFailure> = new Set(ASK_AGAIN_NOW);
 
 /** What one proof found, after at most ATTEMPTS attempts. */
 export type PeerChainProof = Readonly<{
@@ -82,8 +88,16 @@ const ZERO = '0x' + '0'.repeat(64);
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const BATCH = 36; // Leave room in the gateway's 2 KiB query for network and height.
 const MAX_MS = 1750;
-// One retry for a retryable failure, inside the same overall deadline.
+// One retry for a failure that can clear at once, inside the same deadline.
 const ATTEMPTS = 2;
+// Retryable failures answer with a designed 503 that Sentry does not record.
+// When they run on in this container with no proof in between, for at least
+// this many proofs over at least this long, Sentry gets one warning per
+// interval: a halted chain or a gateway outage, not a passing block.
+const OUTAGE_PROOFS = 3;
+const OUTAGE_MS = 60_000;
+const OUTAGE_SIGNAL_EVERY_MS = 10 * 60_000;
+let outage: { since: number; proofs: number } | null = null;
 const logger = Logger.get('WAVE_PEER_CHAIN_PROOF');
 const client = new ChainGatewayClient(() => {
   const config = identityReadsGatewayConfigFromEnv();
@@ -399,6 +413,7 @@ export async function provePeerChain(
       deadline
     ]);
     report(result, performance.now() - start);
+    track(result, Date.now());
     return result;
   } finally {
     clearTimeout(timer);
@@ -417,9 +432,9 @@ async function attempts(
     } catch (error) {
       const failure = failureOf(error);
       failures.push(failure);
-      const again = retryable.has(failure);
-      if (!again || attempt >= ATTEMPTS || signal.aborted) {
-        return { proof: null, failures: [...failures], retryable: again };
+      if (!askAgainNow.has(failure) || attempt >= ATTEMPTS || signal.aborted) {
+        const later = retryable.has(failure);
+        return { proof: null, failures: [...failures], retryable: later };
       }
     }
   }
@@ -437,6 +452,28 @@ function report(result: PeerChainProof, elapsedMs: number) {
   })}`;
   if (result.proof === null) logger.warn(line);
   else logger.info(line);
+}
+
+// A proof, or an answer from the chain refusing one, ends an outage.
+function track(result: PeerChainProof, now: number) {
+  if (!result.retryable) {
+    outage = null;
+    return;
+  }
+  outage = outage
+    ? { since: outage.since, proofs: outage.proofs + 1 }
+    : { since: now, proofs: 1 };
+  if (outage.proofs < OUTAGE_PROOFS || now - outage.since < OUTAGE_MS) return;
+  captureMessageAtMostEvery(
+    'wave-peer-chain-proof-outage',
+    OUTAGE_SIGNAL_EVERY_MS,
+    'Wave peer chain proof unavailable for over a minute',
+    {
+      failure: result.failures[result.failures.length - 1] ?? 'unknown',
+      proofs: String(outage.proofs)
+    },
+    now
+  );
 }
 
 async function prove(

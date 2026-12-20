@@ -74,7 +74,12 @@ let mockGatewayErrors: [number | null, string][] = [];
 let mockLateAfter = 0;
 const mockLogger = { info: jest.fn(), warn: jest.fn() };
 
+const mockCapture = jest.fn();
+
 jest.mock('@/logging', () => ({ Logger: { get: () => mockLogger } }));
+jest.mock('@/sentry.context', () => ({
+  captureMessageAtMostEvery: (...args: unknown[]) => mockCapture(...args)
+}));
 
 jest.mock('@/waves-chain-index/waves-chain-mapping', () => ({
   expectedChainNetwork: () => mockNetwork
@@ -194,6 +199,7 @@ beforeEach(() => {
   mockLateAfter = 0;
   mockLogger.info.mockClear();
   mockLogger.warn.mockClear();
+  mockCapture.mockClear();
 });
 
 test('one commitment covers the public Wave, independent of audience size', async () => {
@@ -440,4 +446,66 @@ it('keeps a retry inside the overall deadline', async () => {
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('a stale head or a finalizing change is retryable later, not asked again now', async () => {
+  mockBefore.head.time = mockAfter.head.time = Date.now() - 60_000;
+  expect(await prove()).toEqual({
+    proof: null,
+    failures: ['stale'],
+    retryable: true
+  });
+  expect(mockCalls).toBe(1);
+  mockBefore = fresh();
+  mockAfter = fresh();
+  mockCalls = 0;
+  mockVersion = 2;
+  expect(await prove()).toEqual({
+    proof: null,
+    failures: ['unsettled'],
+    retryable: true
+  });
+  expect(mockCalls).toBe(1);
+});
+
+test('tells Sentry once retryable failures run on for a minute with no proof between', async () => {
+  expect(await verify()).toMatch(/^0x[0-9a-f]{64}$/);
+  mockMoves = 1000;
+  const now = Date.now();
+  jest.useFakeTimers({ now });
+  try {
+    for (let i = 0; i < 3; i++) expect((await prove()).retryable).toBe(true);
+    expect(mockCapture).not.toHaveBeenCalled();
+    // A minute on, the head is stale as well: still retryable.
+    jest.setSystemTime(now + 61_000);
+    expect(await prove()).toMatchObject({ failures: ['stale'] });
+    expect(mockCapture).toHaveBeenCalledTimes(1);
+    expect(mockCapture).toHaveBeenCalledWith(
+      'wave-peer-chain-proof-outage',
+      600_000,
+      'Wave peer chain proof unavailable for over a minute',
+      { failure: 'stale', proofs: '4' },
+      now + 61_000
+    );
+  } finally {
+    jest.useRealTimers();
+  }
+  // A proof ends the outage; a refusal does too.
+  mockMoves = 0;
+  expect(await verify()).toMatch(/^0x[0-9a-f]{64}$/);
+  mockCapture.mockClear();
+  mockMoves = 1000;
+  await prove();
+  mockMoves = 0;
+  mockWave.status = 'closed';
+  expect(await prove()).toMatchObject({ retryable: false });
+  mockWave = policy();
+  mockMoves = 1000;
+  jest.useFakeTimers({ now: Date.now() + 61_000 });
+  try {
+    expect((await prove()).retryable).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(mockCapture).not.toHaveBeenCalled();
 });
