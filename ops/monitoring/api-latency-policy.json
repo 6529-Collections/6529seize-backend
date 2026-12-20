@@ -5,7 +5,7 @@
   "statistic": "p95",
   "window_seconds": 3600,
   "min_requests": 100,
-  "default_threshold_ms": 2000,
+  "default_threshold_ms": 1500,
   "buckets": [
     {
       "name": "media-ready-wait",
