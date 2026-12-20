@@ -88,11 +88,9 @@ description: Write, open, iterate, and prepare pull requests in the 6529 SEIZE b
 7. Decide readiness:
    - Agent-happy means the diff is scoped, reviewed, validates the requested behavior, and has no known unaddressed high-risk issues.
    - Bot-happy means every available review bot has no remaining blocking concerns on the latest pushed commit, or the agent has documented why a remaining item is safe to defer.
-   - One verified maintainer can merge their own PR after the required checks
-     pass. Pending or failed E2E unrelated to the change
-     does not block release work. Report it separately and use the authorized
-     merge path if it is the only cause of a blocked aggregate check; do not
-     change repository protections or claim the E2E passed.
+   - One verified maintainer can merge their own PR once all required checks
+     pass. Report unrelated E2E separately. If a required check includes an
+     E2E failure, diagnose it and get the check passing before merging.
 
 ## Validation
 
@@ -111,8 +109,9 @@ description: Write, open, iterate, and prepare pull requests in the 6529 SEIZE b
   latest commit. One maintainer can merge, including the author. A request
   to merge or release to production covers that permission.
 - Follow [Verify GitHub authority](../deploy-6529/SKILL.md#verify-github-authority).
-  Run `seize-merge NUMBER` and use `--merge REVIEWED_HEAD_SHA` for the
-  authorized merge. A blocked status alone does not require another reviewer.
+  Use the verified helper in [Merging into main](../../../AGENTS.md#merging-into-main).
+  Run `seize-merge NUMBER -R OWNER/REPO` and keep the same target when
+  adding `--merge REVIEWED_HEAD_SHA`. Check the cause of any blocked status.
 - Always list all lambdas/services that need redeployment and their deployment order when finishing development or writing the PR.
 - Use `ops/skills/deploy-6529/SKILL.md` as the source of truth for deployment workflow dispatch mechanics.
 - Deploy `dbMigrationsLoop` before services that depend on new schema/entity sync or data backfills.
