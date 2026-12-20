@@ -27,7 +27,7 @@ import { isWavesSwitchedOn } from '@/waves-freeze/waves-freeze';
 import { sameHead } from '@/api/waves/wave-pending-entries-scores';
 import { word } from '@/api/waves/wave-completed-display';
 import { DecisionDisplayObservation } from './decision-display-observation';
-import { aboveIndex, usable } from './completed-entry-vote-history';
+import { aboveIndex, ballotBoundary } from './completed-entry-vote-history';
 import {
   completedVotes,
   mapVoters,
@@ -123,11 +123,11 @@ async function checkpoint(
       accounts.sync_phase === null &&
       accounts.events_rebuild_height === null
   );
-  observation.stage = 'index';
-  const from = state.eventsNext;
+  const boundary = ballotBoundary(state, scope, observation);
+  check(boundary);
+  const { from, eventsNext } = boundary;
   const cursor = parseEventCursor(applied.eventsCursor);
   const key = scope.decision;
-  check(from && usable(state, scope) && from <= scope.read.finalizedHeight + 1);
   observation.stage = 'mirror';
   check(
     applied.network === scope.read.network &&
@@ -138,14 +138,17 @@ async function checkpoint(
       !applied.retryIds.includes(key) &&
       !(key in applied.replayFrom) &&
       !(key in applied.voteTimeWaits) &&
-      (!cursor || (cursor.network === state.network && cursor.height < from))
+      (!cursor ||
+        (cursor.network === state.network && cursor.height < eventsNext))
   );
   return {
     from,
     state,
+    eventsNext,
     after: applied.eventsCursor,
     position: [
       from,
+      eventsNext,
       state.generation,
       state.trustFrom,
       applied.eventsCursor,
@@ -250,7 +253,7 @@ async function decisionRead<T>(
     observation
   );
   scope.remainingMs();
-  observation.stage = 'sources';
+  observation.stage = state.eventsNext === from ? 'sources' : 'sparse_sources';
   const [batch, branch, [weights, winners]] = await Promise.all([
     index.readEvents(start.after, WINDOW + 1),
     aboveIndex(scope, state, from, new Set(site.keys())),
@@ -261,7 +264,9 @@ async function decisionRead<T>(
     batch.network === scope.read.network &&
       batch.appliedHeight === from - 1 &&
       batch.events.length <= WINDOW &&
-      !batch.events.some((e) => e.kind === 'GAP') &&
+      !batch.events.some(
+        (e) => e.kind === 'GAP' || e.height >= start.eventsNext
+      ) &&
       weights.length + winners.length <= WINDOW
   );
   const logged = batch.events.filter((e) => e.decisionId === scope.decision);
