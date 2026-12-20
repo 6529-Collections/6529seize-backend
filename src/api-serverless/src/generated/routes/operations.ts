@@ -480,6 +480,12 @@ import { ApiWaveOutcomeDistributionItemsPage } from '@/api/generated/models/ApiW
 import { ApiWaveOutcomesPage } from '@/api/generated/models/ApiWaveOutcomesPage';
 import { ApiWaveOverview } from '@/api/generated/models/ApiWaveOverview';
 import { ApiWaveOverviewPage } from '@/api/generated/models/ApiWaveOverviewPage';
+import { ApiWavePeerAssociation } from '@/api/generated/models/ApiWavePeerAssociation';
+import { ApiWavePeerAssociationStatus } from '@/api/generated/models/ApiWavePeerAssociationStatus';
+import { ApiWavePeerCheckpoint } from '@/api/generated/models/ApiWavePeerCheckpoint';
+import { ApiWavePeerCheckpointQuery } from '@/api/generated/models/ApiWavePeerCheckpointQuery';
+import { ApiWavePeerConsent } from '@/api/generated/models/ApiWavePeerConsent';
+import { ApiWavePeerConsentReceipt } from '@/api/generated/models/ApiWavePeerConsentReceipt';
 import { ApiWavePendingEntries } from '@/api/generated/models/ApiWavePendingEntries';
 import { ApiWaveRepCategoriesPage } from '@/api/generated/models/ApiWaveRepCategoriesPage';
 import { ApiWaveRepContributorsPage } from '@/api/generated/models/ApiWaveRepContributorsPage';
@@ -9459,6 +9465,62 @@ export type CreateWaveMediaUrlRequest = Request<
   ApiResponse<CreateWaveMediaUrlResponse>,
   ApiCreateMediaUploadUrlRequest,
   CreateWaveMediaUrlQuery,
+  Record<string, never>
+>;
+
+export type ReadWavePeerCheckpointPathParams = Record<string, never>;
+
+export type ReadWavePeerCheckpointQuery = Record<string, never>;
+
+export type ReadWavePeerCheckpointResponse = ApiWavePeerCheckpoint;
+
+export type ReadWavePeerCheckpointRequest = Request<
+  ReadWavePeerCheckpointPathParams,
+  ApiResponse<ReadWavePeerCheckpointResponse>,
+  ApiWavePeerCheckpointQuery,
+  ReadWavePeerCheckpointQuery,
+  Record<string, never>
+>;
+
+export type LinkWavePeerDevicePathParams = Record<string, never>;
+
+export type LinkWavePeerDeviceQuery = Record<string, never>;
+
+export type LinkWavePeerDeviceResponse = ApiWavePeerConsentReceipt;
+
+export type LinkWavePeerDeviceRequest = Request<
+  LinkWavePeerDevicePathParams,
+  ApiResponse<LinkWavePeerDeviceResponse>,
+  ApiWavePeerConsent,
+  LinkWavePeerDeviceQuery,
+  Record<string, never>
+>;
+
+export type LookupWavePeerDevicePathParams = Record<string, never>;
+
+export type LookupWavePeerDeviceQuery = Record<string, never>;
+
+export type LookupWavePeerDeviceResponse = ApiWavePeerAssociationStatus;
+
+export type LookupWavePeerDeviceRequest = Request<
+  LookupWavePeerDevicePathParams,
+  ApiResponse<LookupWavePeerDeviceResponse>,
+  ApiWavePeerAssociation,
+  LookupWavePeerDeviceQuery,
+  Record<string, never>
+>;
+
+export type WithdrawWavePeerDevicePathParams = Record<string, never>;
+
+export type WithdrawWavePeerDeviceQuery = Record<string, never>;
+
+export type WithdrawWavePeerDeviceResponse = ApiWavePeerAssociation;
+
+export type WithdrawWavePeerDeviceRequest = Request<
+  WithdrawWavePeerDevicePathParams,
+  ApiResponse<WithdrawWavePeerDeviceResponse>,
+  ApiWavePeerAssociation,
+  WithdrawWavePeerDeviceQuery,
   Record<string, never>
 >;
 
