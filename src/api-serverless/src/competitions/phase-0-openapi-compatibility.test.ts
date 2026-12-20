@@ -34,6 +34,10 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   // window; clients render an unknown reason with the generic copy.
   'schema ApiVotingCreditReleaseReason.enum': ['AUTHOR_EDITED'],
   'schema ApiPushNotificationSettings.required': ['subscription_coverage'],
+  // Distribution items have always carried is_missing_info (a stored column),
+  // and ratings by rater their rater's consolidation_key.
+  'schema DistributionNormalized.required': ['is_missing_info'],
+  'schema ApiRatingWithProfileInfoAndLevel.required': ['consolidation_key'],
   // The explicitly configured Drop Forge alert shortcut extends existing groups.
   'schema ApiDropGroupMention.enum': ['DROPS_6529'],
   // Mention suggestions include the requested display level; existing response
@@ -144,10 +148,28 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     { $ref: '#/components/schemas/ApiNftLinkResponse' }
   ],
   // GET /drops has always answered a limit above 20 with its default of 10;
-  // it never refused one, so the spec no longer states a maximum.
+  // it never refused one, so the spec no longer states a maximum. A limit of
+  // 0 has always returned an empty list, so the minimum is 0.
   [
     'GET /drops.parameters.query:limit.schema',
-    { type: 'integer', format: 'int64', minimum: 1 }
+    { type: 'integer', format: 'int64', minimum: 0 }
+  ],
+  // GET /groups has always refused a created_at_less_than that is not a
+  // whole number (its Joi rule).
+  [
+    'GET /groups.parameters.query:created_at_less_than.schema',
+    { type: 'integer', format: 'int64' }
+  ],
+  // GET /waves has always taken a limit up to 50 (its Joi rule).
+  [
+    'GET /waves.parameters.query:limit.schema',
+    { type: 'integer', format: 'int64', minimum: 1, maximum: 50 }
+  ],
+  // GET /waves/{id}/drops has always served a missing limit as 50, and a
+  // limit of 200 or more as 50 too, so 199 is the largest page it serves.
+  [
+    'GET /waves/{id}/drops.parameters.query:limit.schema',
+    { type: 'integer', format: 'int64', minimum: 1, maximum: 199, default: 50 }
   ],
   // These responses were always one page object, never a list of pages.
   [

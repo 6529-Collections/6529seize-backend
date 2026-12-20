@@ -163,7 +163,7 @@ describe('wave reads on the generated router', () => {
   it('keeps the curation drops paging defaults', async () => {
     const drops = jest
       .spyOn(dropsService, 'findWaveCurationDrops')
-      .mockResolvedValue({ page: 1, next: false, count: 0, data: [] } as never);
+      .mockResolvedValue({ page: 1, next: false, data: [] });
 
     const response = await get('/waves/wave-1/curations/curation-1/drops');
     expect(response.status).toBe(200);
@@ -173,8 +173,8 @@ describe('wave reads on the generated router', () => {
     );
   });
 
-  // The spec says at most 20; the route has always taken up to 50.
-  it('serves a wave search with a limit above the spec maximum', async () => {
+  // The route has always taken up to 50, as the spec now says.
+  it('serves a wave search with a limit of 50', async () => {
     const search = jest
       .spyOn(waveApiService, 'searchWaves')
       .mockResolvedValue([]);
