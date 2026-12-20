@@ -29,6 +29,10 @@ const FAMILIES = ['0x0601', '0x0603', '0x0607', '0x0611', '0x0612', '0x0617'];
 // Leave capacity for the completed branch in the 1,000-block gateway read.
 const MAX_QUIET_PREFIX = 950;
 
+function positiveHeight(value: number | null): value is number {
+  return value !== null && Number.isSafeInteger(value) && value > 0;
+}
+
 // feedNext is the applied SQL boundary. The index advances eventsNext
 // only for a nonempty batch. A trailing log is a candidate, never proof:
 // aboveIndex must still certify every intervening height before projection.
@@ -54,11 +58,8 @@ export function ballotBoundary(
   const { eventsNext, feedNext } = state;
   if (
     state.feedPart !== 0 ||
-    !eventsNext ||
-    !Number.isSafeInteger(eventsNext) ||
-    eventsNext < 1 ||
-    !feedNext ||
-    !Number.isSafeInteger(feedNext) ||
+    !positiveHeight(eventsNext) ||
+    !positiveHeight(feedNext) ||
     feedNext < eventsNext ||
     feedNext > scope.read.finalizedHeight + 1
   )
@@ -142,6 +143,50 @@ function requireStableEntries(
   }
 }
 
+function voteRecords(block: ChainFeedBlock) {
+  return {
+    ...block,
+    records: block.records.filter((r) =>
+      FAMILIES.includes(r.family.toLowerCase())
+    )
+  };
+}
+
+function certifyPrefix(
+  pageBlocks: ChainFeedBlock[],
+  start: number,
+  from: number,
+  ceiling: number
+) {
+  // The gateway attests the requested start, through, complete blocks,
+  // finality and linked head. Filtered finalized heights with no matching
+  // writes can be omitted. No write in *any* index family may be skipped.
+  const blocks: ChainFeedBlock[] = [];
+  let previous = start - 1;
+  for (const block of pageBlocks) {
+    if (
+      !Number.isSafeInteger(block.height) ||
+      block.height <= previous ||
+      block.height > ceiling ||
+      block.complete === false
+    )
+      throw new Error('Invalid vote feed order');
+    previous = block.height;
+    if (block.height < from) {
+      if (
+        block.complete !== true ||
+        block.recordsFrom !== 0 ||
+        block.records.length
+      )
+        throw new Error('Unlogged Wave change');
+      continue;
+    }
+    // Keep the same event sequence as the normal vote feed.
+    blocks.push(start < from ? voteRecords(block) : block);
+  }
+  return blocks;
+}
+
 // Reuse the finalized indexer's interpretation of moves, reductions and
 // credit releases. The local overlay never writes a cursor or an event.
 export async function aboveIndex(
@@ -167,41 +212,12 @@ export async function aboveIndex(
   )
     throw new Error('Incomplete or moved Wave branch');
   scope.remainingMs();
-  // The gateway attests the requested start, through, complete blocks,
-  // finality and linked head. Filtered finalized heights with no matching
-  // writes can be omitted. No write in *any* index family may be skipped.
-  const blocks: ChainFeedBlock[] = [];
-  let previous = start - 1;
-  for (const block of [...page.blocks, ...page.head]) {
-    if (
-      !Number.isSafeInteger(block.height) ||
-      block.height <= previous ||
-      block.height > scope.read.height ||
-      block.complete === false
-    )
-      throw new Error('Invalid vote feed order');
-    previous = block.height;
-    if (block.height < from) {
-      if (
-        block.complete !== true ||
-        block.recordsFrom !== 0 ||
-        block.records.length
-      )
-        throw new Error('Unlogged Wave change');
-      continue;
-    }
-    // Preserve the same synthetic event sequence as the normal vote feed.
-    blocks.push(
-      trailing
-        ? {
-            ...block,
-            records: block.records.filter((r) =>
-              FAMILIES.includes(r.family.toLowerCase())
-            )
-          }
-        : block
-    );
-  }
+  const blocks = certifyPrefix(
+    [...page.blocks, ...page.head],
+    start,
+    from,
+    scope.read.height
+  );
   const targets = selected ?? new Set([scope.entry]);
   validate(blocks, scope, targets);
   if (selected) {
