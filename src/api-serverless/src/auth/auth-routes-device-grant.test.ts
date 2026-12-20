@@ -71,6 +71,8 @@ import { clearStructuredWalletSignatureReplayCacheForTests } from '../wallet-sig
 import { E2EE_CIPHERSUITE } from '@/e2ee/e2ee.constants';
 import { identitiesDb } from '@/identities/identities.db';
 import './auth.routes';
+import { handleGetWalletAuthSessionNonce } from './session-nonce.handler';
+import { generatedAuthRoute } from './generated-auth-route-for-tests';
 
 const DEVICE_KEY =
   '0xd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a';
@@ -87,7 +89,9 @@ const webSessionResponse = {
 const storedGrant = { id: `0x${'f'.repeat(64)}`, device_label: 'Browser' };
 const SIGNER_PROFILE_ID = 'signer-profile-id';
 
-const sessionNonceHandler = getRouteHandler(mockRouterGet, '/session-nonce');
+const sessionNonceHandler = generatedAuthRoute(
+  handleGetWalletAuthSessionNonce
+).at(-1)!;
 const sessionLoginHandler = getRouteHandler(mockRouterPost, '/session-login');
 
 describe('wallet auth device grants', () => {
