@@ -202,7 +202,13 @@ export async function wavePeerOperator(event: Data) {
     if (operation === 'probe') {
       exact(assignment, ['epochId', 'webServiceSpki', 'untilMs', 'origin']);
       const { epochId, webServiceSpki, untilMs, origin } = assignment;
-      check(typeof origin === 'string' && /^https:\/\/[a-z0-9][a-z0-9-]{0,60}[a-z0-9]\.staging\.6529\.io$/.test(origin) && origin !== 'https://api.staging.6529.io');
+      check(
+        typeof origin === 'string' &&
+          /^https:\/\/[a-z0-9][a-z0-9-]{0,60}[a-z0-9]\.staging\.6529\.io$/.test(
+            origin
+          ) &&
+          origin !== 'https://api.staging.6529.io'
+      );
       check(stage && !preview && !ingress);
       hex(epochId);
       publicKey(webServiceSpki);

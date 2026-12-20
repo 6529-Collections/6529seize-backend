@@ -189,7 +189,7 @@ export async function approvedTransport(req: Request): Promise<boolean> {
           if (!probe)
             requireCheck(
               origin === gate.origin &&
-              /^p2pw[a-z0-9]{8}$/.test(gate.handle) &&
+                /^p2pw[a-z0-9]{8}$/.test(gate.handle) &&
                 /^0x[a-f0-9]{40}$/.test(gate.web) &&
                 (!verified || verified === gate.web) &&
                 matchesPreview(gate, req.method, path, req.body ?? {}, verified)

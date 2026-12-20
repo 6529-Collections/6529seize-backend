@@ -4,14 +4,14 @@ import { DbPoolName } from '@/db-query.options';
 import { dbSupplier } from '@/sql-executor';
 import { getJwtSecret } from '../auth/auth';
 import { getVerifiedAccessTokenWalletOrNull } from '../auth/access-token-wallet';
-import {
-  withinPreview,
-  activePreview,
-  type Preview
-} from './preview';
+import { withinPreview, activePreview, type Preview } from './preview';
 
 export const previewContext: RequestHandler = async (req, res, next) => {
-  if (!req.get('x-6529-peer-service') || !req.get('origin')?.startsWith('https://')) return next();
+  if (
+    !req.get('x-6529-peer-service') ||
+    !req.get('origin')?.startsWith('https://')
+  )
+    return next();
   try {
     if (
       req.get('x-6529-peer-service') &&
@@ -165,7 +165,11 @@ export function matchesPreview(
   );
 }
 export async function previewAllowed(req: Request) {
-  if (!req.get('x-6529-peer-service') || !req.get('origin')?.startsWith('https://')) return true;
+  if (
+    !req.get('x-6529-peer-service') ||
+    !req.get('origin')?.startsWith('https://')
+  )
+    return true;
   try {
     const c = activePreview();
     const user =

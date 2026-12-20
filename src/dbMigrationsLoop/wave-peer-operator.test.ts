@@ -61,12 +61,19 @@ const webServiceSpki =
     .toString('hex');
 const run = (operation: string, assignment: Record<string, unknown>) =>
   wavePeerOperator({ schema_scope: WAVE_PEER_SCHEMA, operation, assignment });
-const setup = { origin: 'https://test-client.staging.6529.io', epochId, webServiceSpki, untilMs: Date.now() + 3600000 };
+const setup = {
+  origin: 'https://test-client.staging.6529.io',
+  epochId,
+  webServiceSpki,
+  untilMs: Date.now() + 3600000
+};
 const actor = { epochId, web: '0x' + 'a'.repeat(40), handle: 'p2pw12345678' };
 it('rejects wrong order, stale assignments, invalid roles and retired epochs', async () => {
   await expect(run('preview', actor)).rejects.toThrow();
   await expect(run('probe', { ...setup, untilMs: 1 })).rejects.toThrow();
-  await expect(run('probe', { ...setup, origin: 'https://6529.io' })).rejects.toThrow();
+  await expect(
+    run('probe', { ...setup, origin: 'https://6529.io' })
+  ).rejects.toThrow();
   await expect(run('probe', setup)).resolves.toMatchObject({ probe: true });
   await expect(run('probe', setup)).rejects.toThrow();
   await expect(run('preview', { ...actor, handle: 'other' })).rejects.toThrow();

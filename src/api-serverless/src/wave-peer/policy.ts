@@ -107,7 +107,7 @@ export function bind(s: Scope, v: Direct) {
     ? viewerCommitment
     : hash(sitePublisherPayload(epochId, waveUuid, v.address));
   return {
-    viewerIndex,
+    viewerIndex: viewerIndex as 0 | 1,
     viewerCommitment,
     principal,
     route: {

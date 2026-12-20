@@ -89,7 +89,11 @@ it('only admits a unique access check until Web assignment', async () => {
   expect(await approvedTransport(check)).toBe(true);
   expect(await approvedTransport(check)).toBe(false);
   selected = { ...assignment, ...seat };
-  expect(await approvedTransport(prepare('/api/identities/' + seat.web,'https://other.staging.6529.io'))).toBe(false);
+  expect(
+    await approvedTransport(
+      prepare('/api/identities/' + seat.web, 'https://other.staging.6529.io')
+    )
+  ).toBe(false);
   expect(await approvedTransport(own)).toBe(true);
   expect(
     await approvedTransport(prepare('/api/identities/other', QA_ORIGIN))
