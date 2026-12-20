@@ -9,7 +9,7 @@ description: Write, open, iterate, and prepare pull requests in the 6529 SEIZE b
 
 1. Determine the requested completion mode:
    - `review-ready`: create or update the PR and stop once available review bots and the agent are satisfied.
-   - `merge`: do everything in `review-ready`, then hand off to `ops/skills/deploy-6529/SKILL.md` for merge execution when required checks and approvals allow it.
+   - `merge`: do everything in `review-ready`, then hand off to `ops/skills/deploy-6529/SKILL.md` for merge execution once the required checks pass and the maintainer can merge.
    - `staging`: hand off to `ops/skills/deploy-6529/SKILL.md` for merge,
      staging deployment, and smoke validation. Never prepare, publish, or
      trigger a release note for staging.
@@ -88,8 +88,8 @@ description: Write, open, iterate, and prepare pull requests in the 6529 SEIZE b
 7. Decide readiness:
    - Agent-happy means the diff is scoped, reviewed, validates the requested behavior, and has no known unaddressed high-risk issues.
    - Bot-happy means every available review bot has no remaining blocking concerns on the latest pushed commit, or the agent has documented why a remaining item is safe to defer.
-   - Required approvals and relevant CI govern merge eligibility, subject to the
-     user's existing authorization. Pending or failed E2E unrelated to the change
+   - One verified maintainer can merge their own PR after the required checks
+     pass. Pending or failed E2E unrelated to the change
      does not block release work. Report it separately and use the authorized
      merge path if it is the only cause of a blocked aggregate check; do not
      change repository protections or claim the E2E passed.
@@ -107,15 +107,12 @@ description: Write, open, iterate, and prepare pull requests in the 6529 SEIZE b
 
 - Never merge, deploy staging, or deploy production unless the user explicitly asked for that mode or repo standing instructions require it.
 - Use `ops/skills/deploy-6529/SKILL.md` for actual merge execution, staging deployment, production deployment, frontend coordination, failed-gate recovery, and deployed-environment validation.
-- Before claiming the requester lacks maintainer/admin authority or asking again,
-  follow [Verify GitHub authority](../deploy-6529/SKILL.md#verify-github-authority).
-  Check the authenticated account, repository permissions, actual required team,
-  and effective rules; an unmet approval is not evidence of non-membership.
-- For the ordinary review path, verify that the required team's approval counts
-  for the exact PR and head; membership alone does not satisfy self-review or
-  last-push rules. Honor an explicit owner/admin bypass already authorized for
-  this release when the actor is eligible, without asking again or changing
-  protections. Report which path applies and retain relevant validation.
+- Complete the agent and bot review. Resolve conversations and check the
+  latest commit. One maintainer can merge, including the author. A request
+  to merge or release to production covers that permission.
+- Follow [Verify GitHub authority](../deploy-6529/SKILL.md#verify-github-authority).
+  Run `seize-merge NUMBER` and use `--merge REVIEWED_HEAD_SHA` for the
+  authorized merge. A blocked status alone does not require another reviewer.
 - Always list all lambdas/services that need redeployment and their deployment order when finishing development or writing the PR.
 - Use `ops/skills/deploy-6529/SKILL.md` as the source of truth for deployment workflow dispatch mechanics.
 - Deploy `dbMigrationsLoop` before services that depend on new schema/entity sync or data backfills.
