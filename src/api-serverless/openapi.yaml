@@ -11630,7 +11630,10 @@ paths:
           description: >-
             Temporarily unavailable. When membership eligibility cannot be read,
             the body has no code. When the write gave up before committing, the
-            code is WRITE_BUSY, with a Retry-After header.
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -12139,7 +12142,10 @@ paths:
           description: >-
             Temporarily unavailable. When membership eligibility cannot be read,
             the body has no code. When the write gave up before committing, the
-            code is WRITE_BUSY, with a Retry-After header.
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -12196,7 +12202,10 @@ paths:
           description: >-
             Temporarily unavailable. When membership eligibility cannot be read,
             the body has no code. When the write gave up before committing, the
-            code is WRITE_BUSY, with a Retry-After header.
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -12390,7 +12399,10 @@ paths:
           description: >-
             Temporarily unavailable. When membership eligibility cannot be read,
             the body has no code. When the write gave up before committing, the
-            code is WRITE_BUSY, with a Retry-After header.
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -12454,7 +12466,10 @@ paths:
           description: >-
             Temporarily unavailable. When membership eligibility cannot be read,
             the body has no code. When the write gave up before committing, the
-            code is WRITE_BUSY, with a Retry-After header.
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
