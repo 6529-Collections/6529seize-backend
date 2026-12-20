@@ -84,16 +84,54 @@ function instant(value: unknown) {
   );
 }
 
+// Only the presentation formats with known, purely visual effects qualify.
+// New recipe versions and fields require review before displaying weights.
+function knownCardRecipe(value: string) {
+  const recipe = decode(value);
+  if (
+    !knownOnly(recipe, [
+      'version',
+      'layout',
+      'excerpt_max_characters',
+      'show_media_thumbnail'
+    ]) ||
+    recipe.version !== 1
+  )
+    return false;
+  if (recipe.layout === 'full') return Object.keys(recipe).length === 2;
+  const length = recipe.excerpt_max_characters;
+  return (
+    recipe.layout === 'summary' &&
+    typeof length === 'number' &&
+    Number.isInteger(length) &&
+    length >= 120 &&
+    length <= 1000 &&
+    typeof recipe.show_media_thumbnail === 'boolean'
+  );
+}
+
+function knownPresentation(item: unknown) {
+  if (!knownOnly(item, ['data_key', 'data_value'])) return false;
+  const value = item.data_value;
+  if (typeof value !== 'string') return false;
+  switch (item.data_key) {
+    case 'wave_display.submission.button_label':
+      return true;
+    case 'wave_display.rules.custom':
+      return value.length <= 2000 && value.trim().length > 0;
+    case 'wave_display.proposals.card_recipe':
+      return value.length <= 50000 && knownCardRecipe(value);
+    default:
+      return false;
+  }
+}
+
 function unmasked(c: PendingCompetition) {
   const display = decode(c.presentation_config);
   return (
     Array.isArray(display) &&
-    display.every(
-      (item) =>
-        knownOnly(item, ['data_key', 'data_value']) &&
-        item.data_key === 'wave_display.submission.button_label' &&
-        typeof item.data_value === 'string'
-    ) &&
+    display.every(knownPresentation) &&
+    new Set(display.map((item) => item.data_key)).size === display.length &&
     openParticipation(decode(c.participation_config)) &&
     openVoting(decode(c.voting_config)) &&
     instant(decode(c.decision_config))
