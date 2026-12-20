@@ -5,6 +5,8 @@ import {
   WALLET_AUTH_SESSIONS_TABLE,
   WAVES_TABLE
 } from '@/constants';
+import { peerAuthority } from '@/wave-peer/current';
+import { legacyGetView } from '@/competitions/legacy-competition-get-facade';
 import { dbSupplier } from '@/sql-executor';
 import { DbPoolName, type DbQueryOptions } from '@/db-query.options';
 import { identityReadsFromChain } from '@/identity-chain-mirror/chain-identity-reads';
@@ -74,10 +76,26 @@ export class Primary {
       this.options
     );
   }
-  async validWave(s: Scope) {
+  async validWave(s: Scope, state: Ledger, viewer?: Direct) {
+    if (!s.pair) {
+      requireCheck(s.authority && word(s.authority), 503);
+      const actors = state.members.map((m) => m.owner);
+      if (viewer) actors.push(viewer);
+      requireCheck(
+        (await peerAuthority(s, actors, this.options)) === s.authority,
+        503
+      );
+      const now = await this.now();
+      clock(state, s, now);
+      requireCheck(
+        state.members.every((m) => m.expires > now),
+        409
+      );
+      return;
+    }
     requireCheck(!identityReadsFromChain(), 503);
     const row = await this.db.oneOrNull<{ id: string }>(
-      `select id from ${WAVES_TABLE} where id=:id and created_by=:creator and binary name=:name
+      `select id from ${legacyGetView(WAVES_TABLE)} where id=:id and created_by=:creator and binary name=:name
       and type='CHAT' and parent_wave_id is null and visibility_group_id is null
       and chat_group_id is null and participation_group_id is null and chat_enabled=1
       and coalesce(is_direct_message,0)=0 for share`,
