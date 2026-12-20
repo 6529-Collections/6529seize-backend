@@ -464,6 +464,17 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'schema ApiWaveDecisionWinner.properties.awards.items',
     { $ref: '#/components/schemas/ApiWaveDecisionWinnerAward' }
   ],
+  // A wave voter's average_vote has always been avg(votes), which need not be
+  // a whole number.
+  [
+    'schema ApiWaveVoter.properties.average_vote',
+    {
+      type: 'number',
+      format: 'double',
+      description:
+        "The mean of the voter's non-zero votes in scope, which need not be a whole number."
+    }
+  ],
   ...AGGREGATED_ACTIVITY_VALUE_CORRECTIONS,
   // NextGen token ids come from a BIGINT column and have always been sent as
   // strings; The Memes and gradients keep the shared integer-id schemas.
