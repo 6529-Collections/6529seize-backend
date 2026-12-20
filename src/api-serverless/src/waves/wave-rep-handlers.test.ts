@@ -132,6 +132,7 @@ describe('wave REP read handlers', () => {
     const row = {
       profile_id: 'rater-1',
       handle: 'rater',
+      consolidation_key: '0xabc',
       wallets: ['0xabc'],
       tdh: 120000,
       xtdh: 3000,

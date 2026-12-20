@@ -31,6 +31,10 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   ],
   'schema ApiProfileCmsPointerEvent.properties.event_type.enum': ['unpublish'],
   'schema ApiPushNotificationSettings.required': ['subscription_coverage'],
+  // Distribution items have always carried is_missing_info (a stored column),
+  // and ratings by rater their rater's consolidation_key.
+  'schema DistributionNormalized.required': ['is_missing_info'],
+  'schema ApiRatingWithProfileInfoAndLevel.required': ['consolidation_key'],
   // The explicitly configured Drop Forge alert shortcut extends existing groups.
   'schema ApiDropGroupMention.enum': ['DROPS_6529'],
   // Mention suggestions include the requested display level; existing response

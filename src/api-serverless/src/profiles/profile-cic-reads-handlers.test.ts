@@ -93,6 +93,7 @@ const ratingsPage = () => ({
     {
       profile_id: 'rater-id',
       handle: 'rater',
+      consolidation_key: '0x0000000000000000000000000000000000000001',
       wallets: ['0x0000000000000000000000000000000000000001'],
       tdh: 10,
       xtdh: 0,
