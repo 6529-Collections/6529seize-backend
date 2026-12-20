@@ -265,7 +265,7 @@ export const openApiOperationContracts: Readonly<
   "getIdentityActivity": {"method":"GET","route":"/identities/{id}/activity","statusCodes":["200","404"],"params":[{"name":"id","in":"path","type":"string"}],"validatesParams":true,"validatesResponse":true},
   "getIdentityByKey": {"method":"GET","route":"/identities/{identity_key}","statusCodes":["200","404","503"],"params":[{"name":"identity_key","in":"path","type":"string"}],"validatesParams":true,"validatesResponse":true},
   "getIdentityByWallet": {"method":"GET","route":"/identities/by-wallet/{wallet}","statusCodes":["200","400","404","503"],"params":[{"name":"wallet","in":"path","type":"string"}],"validatesParams":true,"validatesResponse":true},
-  "getIdentityContentBlocks": {"method":"GET","route":"/identity-content/blocks","statusCodes":["200","403","503"],"params":[],"validatesParams":false,"validatesResponse":true},
+  "getIdentityContentBlocks": {"method":"GET","route":"/identity-content/blocks","statusCodes":["200","401","403","503"],"params":[],"validatesParams":false,"validatesResponse":true},
   "getIdentityContentCapabilities": {"method":"GET","route":"/identity-content/capabilities","statusCodes":["200"],"params":[],"validatesParams":false,"validatesResponse":true},
   "getIdentityContentDenylist": {"method":"GET","route":"/identity-content/blocked.deny","statusCodes":["200","503"],"params":[],"validatesParams":false,"validatesResponse":false},
   "getIdentityContentImage": {"method":"GET","route":"/identity-content/{cid}","statusCodes":["200","400","404","451","503"],"params":[{"name":"cid","in":"path","type":"string"},{"name":"format","in":"query","type":"string"}],"validatesParams":true,"validatesResponse":true},
