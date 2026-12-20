@@ -1,4 +1,7 @@
 import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
+import { loggerContext } from '@/logger-context';
+import { votersSlice } from './decision-tallies';
+import { publicDecisionPage } from './public-decision-ballots';
 import { displayLeaderboard } from '@/api/waves/wave-completed-display';
 import { readWaveHub } from '@/api/waves/wave-hub.handlers';
 import {
@@ -449,12 +452,22 @@ export async function handleListCompetitionVotersV3(
   );
   const query = getValidatedByJoiOrThrow(req.query, VotersQuerySchema);
   const ctx = await getContext(req);
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const page = await competitionService.listVoters(
     wave_id,
     competition_id,
     toCursorRequest(query),
     query.entry_id,
-    ctx
+    ctx,
+    async (resolve, request) => {
+      const projected = await publicDecisionPage(
+        resolve,
+        ctx,
+        async ({ voters }) => votersSlice(voters, request)
+      );
+      if (!projected) loggerContext.setWaveDisplay('finalized');
+      return projected;
+    }
   );
   return await toApiVoterPage(page, ctx);
 }
@@ -618,6 +631,7 @@ export async function handleListCompetitionVoteActivityV3(
       .unknown(false)
       .required()
   );
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   return listCompetitionVoteActivity(
     wave_id,
     competition_id,
