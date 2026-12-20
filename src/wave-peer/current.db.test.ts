@@ -15,6 +15,20 @@ import * as index from '@/waves-chain-index/waves-chain-mapping';
 import * as gateway from './chain-proof';
 import { peerAuthority } from './current';
 
+const proved = (proof: string | null) => ({
+  proof,
+  failures: proof ? [] : ['policy' as const],
+  retryable: false
+});
+async function rejection(promise: Promise<unknown>): Promise<unknown> {
+  try {
+    await promise;
+  } catch (error) {
+    return error;
+  }
+  throw new Error('resolved');
+}
+
 import { Wallet } from 'ethers';
 import { generateKeyPairSync } from 'node:crypto';
 import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
@@ -36,7 +50,8 @@ import {
   readWavePeerCheckpoint
 } from '@/api/wave-peer/public-association';
 import { bind, type Direct, type Scope } from '@/api/wave-peer/policy';
-import { encode } from '@/api/wave-peer/terms';
+import { ChainProofUnavailable, Denied, encode } from '@/api/wave-peer/terms';
+import { isDesignedRetryResponse } from '@/exceptions';
 
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: async () => ({
@@ -234,8 +249,8 @@ describeWithSeed(
         jest.spyOn(waves, 'isWavesSwitchedOn').mockReturnValue(true);
         jest.spyOn(index, 'expectedChainNetwork').mockReturnValue(network);
         const proof = jest
-          .spyOn(gateway, 'verifyPeerChain')
-          .mockResolvedValue('0x' + '4'.repeat(64));
+          .spyOn(gateway, 'provePeerChain')
+          .mockResolvedValue(proved('0x' + '4'.repeat(64)));
         const operation = { schema_scope: WAVE_PEER_SCHEMA };
         await wavePeerOperator(operation);
         await wavePeerOperator({
@@ -264,16 +279,28 @@ describeWithSeed(
         await expect(
           readWavePeerCheckpoint(request(publish))
         ).resolves.toHaveProperty('ticket');
-        proof.mockResolvedValueOnce('0x' + '7'.repeat(64));
-        await expect(
-          readWavePeerCheckpoint(request(publish))
-        ).rejects.toThrow();
-        proof.mockResolvedValue(null);
+        // A proof that could not finish is a designed retry 503; one that
+        // finishes with another authority stays a 503 for Sentry.
+        proof.mockResolvedValueOnce({
+          proof: null,
+          failures: ['moved', 'moved'],
+          retryable: true
+        });
+        const busy = await rejection(readWavePeerCheckpoint(request(publish)));
+        expect(busy).toBeInstanceOf(ChainProofUnavailable);
+        expect(isDesignedRetryResponse(busy)).toBe(true);
+        expect((busy as Denied).getStatusCode()).toBe(503);
+        proof.mockResolvedValueOnce(proved('0x' + '7'.repeat(64)));
+        const moved = await rejection(readWavePeerCheckpoint(request(publish)));
+        expect(moved).toBeInstanceOf(Denied);
+        expect(isDesignedRetryResponse(moved)).toBe(false);
+        expect((moved as Denied).getStatusCode()).toBe(503);
+        proof.mockResolvedValue(proved(null));
         await expect(lookupWavePeerDevice(request(identity))).rejects.toThrow();
         await expect(
           withdrawWavePeerDevice(request(identity))
         ).resolves.toEqual(identity);
-        proof.mockResolvedValue('0x' + '4'.repeat(64));
+        proof.mockResolvedValue(proved('0x' + '4'.repeat(64)));
         await expect(
           lookupWavePeerDevice(request(identity))
         ).resolves.toMatchObject({ active: false });
@@ -292,8 +319,8 @@ describeWithSeed(
       jest.spyOn(waves, 'isWavesSwitchedOn').mockReturnValue(true);
       jest.spyOn(index, 'expectedChainNetwork').mockReturnValue(network);
       const proof = jest
-        .spyOn(gateway, 'verifyPeerChain')
-        .mockResolvedValue('0x' + '4'.repeat(64));
+        .spyOn(gateway, 'provePeerChain')
+        .mockResolvedValue(proved('0x' + '4'.repeat(64)));
       await dbSupplier().executeNativeQueriesInTransaction(async (tx) => {
         const opts = { forcePool: DbPoolName.WRITE, wrappedConnection: tx };
         expect(await peerAuthority(target, [], opts)).toMatch(

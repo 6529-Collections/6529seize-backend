@@ -1,7 +1,7 @@
 import { disclosure } from './reference';
 import { createHash } from 'node:crypto';
 import { recoverAddress } from 'ethers';
-import { ApiCompliantException } from '@/exceptions';
+import { ApiCompliantException, DesignedRetryResponse } from '@/exceptions';
 import type { ApiWavePeerAssociation } from '@/api/generated/models/ApiWavePeerAssociation';
 import type { DeviceGrantEntity } from '@/entities/IDeviceGrant';
 import {
@@ -54,6 +54,22 @@ export class Denied extends ApiCompliantException {
   }
   constructor(readonly status: number) {
     super('Association unavailable');
+  }
+}
+/**
+ * The Wave's chain proof could not finish: the gateway was slow, or the chain
+ * moved while the proof read it (see provePeerChain). The same 503 and body
+ * as Denied, sent by design, so the API logs it as a designed retry instead
+ * of reporting it to Sentry. A proof that finishes and disagrees with the
+ * pinned authority stays a plain Denied.
+ */
+export class ChainProofUnavailable
+  extends Denied
+  implements DesignedRetryResponse
+{
+  readonly designedRetryLabel = 'WAVE_PEER_CHAIN_PROOF_UNAVAILABLE';
+  constructor() {
+    super(503);
   }
 }
 export function requireCheck(value: unknown, status = 404): asserts value {

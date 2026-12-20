@@ -66,79 +66,121 @@ let mockActor: Mutation | null = null;
 let mockFault = '';
 let mockHeadOnly = true;
 let mockVersion = 0;
+// The closing status read of the next this-many attempts shows a new head.
+let mockMoves = 0;
+// The next gateway reads fail with these [status, code] pairs, in order.
+let mockGatewayErrors: [number | null, string][] = [];
+// A 'late' fault holds reads made after this many status reads.
+let mockLateAfter = 0;
+const mockLogger = { info: jest.fn(), warn: jest.fn() };
+
+const mockCapture = jest.fn();
+
+jest.mock('@/logging', () => ({ Logger: { get: () => mockLogger } }));
+jest.mock('@/sentry.context', () => ({
+  captureMessageAtMostEvery: (...args: unknown[]) => mockCapture(...args)
+}));
 
 jest.mock('@/waves-chain-index/waves-chain-mapping', () => ({
   expectedChainNetwork: () => mockNetwork
 }));
-jest.mock('@/chain-gateway/chain-gateway.client', () => ({
-  identityReadsGatewayConfigFromEnv: () => ({ timeoutMs: 3000 }),
-  ChainGatewayClient: class {
-    async getStatus() {
-      return ++mockCalls % 2 ? mockBefore : mockAfter;
-    }
-    async getHead(force: boolean) {
-      if (force !== true) throw Error('uncached head required');
-      const { network, height, time } = mockBefore.finalized;
-      return {
-        network,
-        ready: mockFault !== 'unready',
-        headHeight: 100,
-        finalizedHeight: height,
-        nodeFinalizedHeight: mockFault === 'floor' ? 93 : height,
-        finalizedTime: time
-      };
-    }
-    async read(
-      path: string,
-      query: { wallets?: string },
-      options: { at?: string; height?: number; network: string }
+jest.mock('@/chain-gateway/chain-gateway.client', () => {
+  class ChainGatewayError extends Error {
+    constructor(
+      message: string,
+      readonly status: number | null,
+      readonly code: string,
+      readonly path: string
     ) {
-      const head = options.at === 'head';
-      const read = { ...(head ? mockBefore.head : mockBefore.finalized) };
-      if (
-        options.network !== mockNetwork ||
-        (head ? options.height !== undefined : options.height !== 94)
-      ) {
-        throw Error('unbound read');
-      }
-      if (mockFault === 'exception') throw Error('gone');
-      if (mockFault === 'late')
-        await new Promise<void>((resolve) => setTimeout(resolve, 2200));
-      if (mockFault === 'root' && head) read.root = mockId(1000);
-      if (mockFault === 'network' && !head) read.network = mockId(1000);
-      if (mockFault === 'height' && !head) read.height--;
-      const next = mockFault === 'partial' ? 'more' : null;
-      if (path === '/v1/waves/' + mockInput.waveChainId) {
-        const data = { ...mockWave };
-        if (head && mockVersion) data.policyVersion = mockVersion;
-        return { read, next, data };
-      }
-      if (path !== '/v1/identities/by-wallets' || !query.wallets)
-        throw Error('route');
-      const rows: Record<string, unknown> = {};
-      const wallets = query.wallets.split(',');
-      mockBatches.push(wallets.length);
-      for (const w of wallets) {
-        const n = Number(w);
-        const row: Record<string, unknown> = {
-          kind: 'person',
-          status: 'active',
-          mergedInto: null,
-          wallets: [w],
-          legacyId: mockUuid(n),
-          principalId: mockId(n)
-        };
-        if (mockHeadOnly === head && n === 2) mockActor?.(row);
-        if (mockFault !== 'omitted' || n !== 2) rows[w] = row;
-      }
-      return { read, next, data: rows };
+      super(message);
+      Object.setPrototypeOf(this, new.target.prototype);
     }
   }
-}));
+  return {
+    ChainGatewayError,
+    identityReadsGatewayConfigFromEnv: () => ({ timeoutMs: 3000 }),
+    ChainGatewayClient: class {
+      async getStatus() {
+        if (++mockCalls % 2) return mockBefore;
+        if (mockMoves > 0) {
+          mockMoves--;
+          return {
+            ...mockAfter,
+            head: { ...mockAfter.head, root: mockId(224) }
+          };
+        }
+        return mockAfter;
+      }
+      async getHead(force: boolean) {
+        if (force !== true) throw Error('uncached head required');
+        const { network, height, time } = mockBefore.finalized;
+        return {
+          network,
+          ready: mockFault !== 'unready',
+          headHeight: 100,
+          finalizedHeight: height,
+          nodeFinalizedHeight: mockFault === 'floor' ? 93 : height,
+          finalizedTime: time
+        };
+      }
+      async read(
+        path: string,
+        query: { wallets?: string },
+        options: { at?: string; height?: number; network: string }
+      ) {
+        const head = options.at === 'head';
+        const read = { ...(head ? mockBefore.head : mockBefore.finalized) };
+        if (
+          options.network !== mockNetwork ||
+          (head ? options.height !== undefined : options.height !== 94)
+        ) {
+          throw Error('unbound read');
+        }
+        if (mockFault === 'exception') throw Error('gone');
+        const failed = mockGatewayErrors.shift();
+        if (failed) throw new ChainGatewayError('failed', ...failed, path);
+        if (mockFault === 'late' && mockCalls > mockLateAfter)
+          await new Promise<void>((resolve) => setTimeout(resolve, 2200));
+        if (mockFault === 'root' && head) read.root = mockId(1000);
+        if (mockFault === 'network' && !head) read.network = mockId(1000);
+        if (mockFault === 'height' && !head) read.height--;
+        const next = mockFault === 'partial' ? 'more' : null;
+        if (path === '/v1/waves/' + mockInput.waveChainId) {
+          const data = { ...mockWave };
+          if (head && mockVersion) data.policyVersion = mockVersion;
+          return { read, next, data };
+        }
+        if (path !== '/v1/identities/by-wallets' || !query.wallets)
+          throw Error('route');
+        const rows: Record<string, unknown> = {};
+        const wallets = query.wallets.split(',');
+        mockBatches.push(wallets.length);
+        for (const w of wallets) {
+          const n = Number(w);
+          const row: Record<string, unknown> = {
+            kind: 'person',
+            status: 'active',
+            mergedInto: null,
+            wallets: [w],
+            legacyId: mockUuid(n),
+            principalId: mockId(n)
+          };
+          if (mockHeadOnly === head && n === 2) mockActor?.(row);
+          if (mockFault !== 'omitted' || n !== 2) rows[w] = row;
+        }
+        return { read, next, data: rows };
+      }
+    }
+  };
+});
 
 async function verify(x = mockInput) {
   const { verifyPeerChain } = await import('./chain-proof');
   return verifyPeerChain(x);
+}
+async function prove(x = mockInput) {
+  const { provePeerChain } = await import('./chain-proof');
+  return provePeerChain(x);
 }
 
 beforeEach(() => {
@@ -152,6 +194,12 @@ beforeEach(() => {
   mockFault = '';
   mockHeadOnly = true;
   mockVersion = 0;
+  mockMoves = 0;
+  mockGatewayErrors = [];
+  mockLateAfter = 0;
+  mockLogger.info.mockClear();
+  mockLogger.warn.mockClear();
+  mockCapture.mockClear();
 });
 
 test('one commitment covers the public Wave, independent of audience size', async () => {
@@ -282,4 +330,190 @@ it('releases at the overall deadline and ignores late reads', async () => {
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('asks once more when a block lands mid-proof, and proves the same commitment', async () => {
+  const binding = await verify();
+  expect(mockLogger.info).not.toHaveBeenCalled();
+  mockCalls = 0;
+  mockMoves = 1;
+  expect(await prove()).toEqual({
+    proof: binding,
+    failures: ['moved'],
+    retryable: false
+  });
+  expect(mockCalls).toBe(4);
+  expect(mockLogger.info).toHaveBeenCalledWith(
+    expect.stringContaining(
+      '[PEER_CHAIN_PROOF] {"proved":true,"failures":["moved"]'
+    )
+  );
+  expect(mockLogger.warn).not.toHaveBeenCalled();
+});
+
+test('asks only once more, and says a later request can pass', async () => {
+  mockMoves = 2;
+  expect(await prove()).toEqual({
+    proof: null,
+    failures: ['moved', 'moved'],
+    retryable: true
+  });
+  expect(mockCalls).toBe(4);
+  expect(mockLogger.warn).toHaveBeenCalledWith(
+    expect.stringContaining(
+      '[PEER_CHAIN_PROOF] {"proved":false,"failures":["moved","moved"],"retryable":true'
+    )
+  );
+});
+
+test('asks again after a gateway read times out, fails or meets a lagging node', async () => {
+  const binding = await verify();
+  const transient: [number | null, string][] = [
+    [null, 'timeout'],
+    [null, 'network'],
+    [409, 'height_gone'],
+    [429, 'rate_limited'],
+    [503, 'unavailable']
+  ];
+  for (const failed of transient) {
+    mockGatewayErrors = [failed];
+    expect(await prove()).toEqual({
+      proof: binding,
+      failures: ['gateway'],
+      retryable: false
+    });
+  }
+  mockCalls = 0;
+  mockGatewayErrors = [[400, 'bad_request']];
+  expect(await prove()).toEqual({
+    proof: null,
+    failures: ['error'],
+    retryable: false
+  });
+  expect(mockCalls).toBe(1);
+});
+
+test('does not ask again when the chain or the input refuses', async () => {
+  const refusals: [() => void, string][] = [
+    [() => (mockWave.status = 'closed'), 'policy'],
+    [() => (mockFault = 'omitted'), 'identity'],
+    [() => (mockBefore.ruleVersion = mockAfter.ruleVersion = 20), 'rule'],
+    [() => (mockFault = 'partial'), 'status'],
+    [() => (mockFault = 'exception'), 'error'],
+    [() => (mockNetwork = null), 'config']
+  ];
+  for (const [refuse, failure] of refusals) {
+    mockBefore = fresh();
+    mockAfter = fresh();
+    mockWave = policy();
+    mockNetwork = mockId(999);
+    mockFault = '';
+    mockCalls = 0;
+    refuse();
+    expect(await prove()).toEqual({
+      proof: null,
+      failures: [failure],
+      retryable: false
+    });
+    expect(mockCalls).toBeLessThanOrEqual(2);
+  }
+  mockNetwork = mockId(999);
+  expect(
+    await prove({
+      ...mockInput,
+      actors: [actor(1), { ...actor(2), wallet: address(1) }]
+    })
+  ).toEqual({ proof: null, failures: ['input'], retryable: false });
+});
+
+it('keeps a retry inside the overall deadline', async () => {
+  jest.useFakeTimers();
+  try {
+    mockMoves = 1;
+    mockFault = 'late';
+    mockLateAfter = 2;
+    const proof = prove();
+    await jest.advanceTimersByTimeAsync(1750);
+    await expect(proof).resolves.toEqual({
+      proof: null,
+      failures: ['moved', 'deadline'],
+      retryable: true
+    });
+    expect(mockCalls).toBe(3);
+    await jest.advanceTimersByTimeAsync(2200);
+    expect(mockCalls).toBe(3);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('a stale head or a finalizing change is retryable later, not asked again now', async () => {
+  mockBefore.head.time = mockAfter.head.time = Date.now() - 60_000;
+  expect(await prove()).toEqual({
+    proof: null,
+    failures: ['stale'],
+    retryable: true
+  });
+  expect(mockCalls).toBe(1);
+  mockBefore = fresh();
+  mockAfter = fresh();
+  mockCalls = 0;
+  mockVersion = 2;
+  expect(await prove()).toEqual({
+    proof: null,
+    failures: ['unsettled'],
+    retryable: true
+  });
+  expect(mockCalls).toBe(1);
+});
+
+test('tells Sentry once retryable failures run on for a minute with no proof between', async () => {
+  const hex = /^0x[0-9a-f]{64}$/;
+  expect(await verify()).toMatch(hex);
+  mockMoves = 1000;
+  const now = Date.now();
+  jest.useFakeTimers({ now });
+  try {
+    for (let i = 0; i < 3; i++) expect((await prove()).retryable).toBe(true);
+    // Three, but within a second.
+    expect(mockCapture).not.toHaveBeenCalled();
+    // A refusal for another reason neither starts nor ends it.
+    mockMoves = 0;
+    mockWave.status = 'closed';
+    expect(await prove()).toMatchObject({ retryable: false });
+    mockWave = policy();
+    mockMoves = 1000;
+    // A minute on, the head is stale as well: still retryable.
+    jest.setSystemTime(now + 61_000);
+    expect(await prove()).toMatchObject({ failures: ['stale'] });
+    expect(mockCapture).toHaveBeenCalledTimes(1);
+    expect(mockCapture).toHaveBeenCalledWith(
+      'wave-peer-chain-proof-outage',
+      600_000,
+      'Wave peer chain proof unavailable for over a minute',
+      { failure: 'stale', proofs: '4' },
+      now + 61_000
+    );
+    // Failures over two minutes apart are separate blips, not one outage.
+    mockCapture.mockClear();
+    for (let i = 1; i <= 3; i++) {
+      jest.setSystemTime(now + 61_000 + i * 121_000);
+      expect((await prove()).retryable).toBe(true);
+    }
+    expect(mockCapture).not.toHaveBeenCalled();
+  } finally {
+    jest.useRealTimers();
+  }
+  // A proof ends it.
+  mockMoves = 0;
+  expect(await verify()).toMatch(hex);
+  mockMoves = 1000;
+  jest.useFakeTimers({ now: Date.now() + 61_000 });
+  try {
+    expect((await prove()).retryable).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+  expect(mockCapture).not.toHaveBeenCalled();
 });
