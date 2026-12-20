@@ -1494,6 +1494,34 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       );
     });
 
+    it('answers 201 with a live cookie, then 401 with the same cookie after logout', async () => {
+      const session = await webSession();
+      const headers = {
+        origin: WEB_ORIGIN,
+        cookie: session.cookie,
+        authorization: `Bearer ${session.accessToken}`
+      };
+      const live = await call('POST', '/api/auth/connection-share', {
+        body: { target_client_type: 'native' },
+        headers
+      });
+      expect(live.status).toBe(201);
+      const logout = await call('POST', '/api/auth/session-logout', {
+        body: { client_type: 'web', client_address: session.address },
+        headers: { origin: WEB_ORIGIN, cookie: session.cookie }
+      });
+      expect(logout.status).toBe(204);
+      const after = await call('POST', '/api/auth/connection-share', {
+        body: { target_client_type: 'native' },
+        headers
+      });
+      expectError(
+        after,
+        401,
+        'Connection sharing requires an active session-v2 web session'
+      );
+    });
+
     it("refuses one wallet's session cookie with another wallet's token with 401", async () => {
       const cookieOwner = await webSession();
       const tokenOwner = await webSession();

@@ -119,7 +119,15 @@ export const REVIEWED_LENIENCIES: ReadonlyArray<ReviewedLeniency> = [
     'nextgen-merkle-reads.handlers.ts'
   ),
   clampedPageSize('getNextgenCollections', 50, 'nextgen-reads.handlers.ts'),
-  clampedPageSize('getRoyaltiesUploads', 50, 'royalties.handlers.ts')
+  clampedPageSize('getRoyaltiesUploads', 50, 'royalties.handlers.ts'),
+  {
+    operationId: 'getNonce',
+    location: 'query',
+    path: '/short_nonce',
+    keyword: 'type',
+    reason:
+      'Joi.boolean() takes true or false in any letter case, such as True or FALSE (legacy-auth.handlers.ts NonceQueryRequestSchema); the validator reads only the lowercase forms as booleans. Any other value is refused with 400.'
+  }
 ];
 
 function leniencyKey(entry: {
