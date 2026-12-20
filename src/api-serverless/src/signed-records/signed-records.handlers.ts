@@ -4,7 +4,11 @@ import {
   GetSignedRecordsAnchorRequest,
   GetSignedRecordsOwnersRequest
 } from '@/api/generated/routes/operations';
-import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
+import {
+  BadRequestException,
+  CustomApiCompliantException,
+  TemporarilyUnavailableException
+} from '@/exceptions';
 import {
   RecordAnchorService,
   recordAnchorService
@@ -50,10 +54,10 @@ export async function handleGetSignedRecordsOwners(
     );
   }
   if (!recordOwnerDirectory.hasChain()) {
-    throw new CustomApiCompliantException(
-      503,
+    // Planned until the gateway is wired in: a designed 503, not a Sentry error.
+    throw new TemporarilyUnavailableException(
       'The chain gateway is not configured, so wallets have no owners yet',
-      'OWNERS_UNAVAILABLE'
+      { code: 'OWNERS_UNAVAILABLE' }
     );
   }
   const { anchor } = await recordAnchorService.getAnchor();

@@ -9,11 +9,6 @@ import { jobByteLength, WaveFanoutJob } from './wave-fanout-job';
 
 export const WAVE_FANOUT_QUEUE_NAME = 'wave-fanout';
 
-/** `WS_ASYNC_FANOUT=true` turns on reply-after-commit (waves 1.1). */
-export function isAsyncFanoutEnabled(): boolean {
-  return process.env.WS_ASYNC_FANOUT === 'true';
-}
-
 function positiveInt(name: string, fallback: number, max: number): number {
   const value = Number(process.env[name]);
   return Number.isSafeInteger(value) && value > 0

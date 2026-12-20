@@ -1,10 +1,10 @@
-import { peerAuthority } from './current';
-import { verifyPeerChain } from './chain-proof';
+import { peerAuthority, readPeerAuthority } from './current';
+import { provePeerChain } from './chain-proof';
 import { isWavesSwitchedOn } from '@/waves-freeze/waves-freeze';
 import { isIdentityOnChain } from '@/identity-freeze/identity-freeze';
 import { expectedChainNetwork } from '@/waves-chain-index/waves-chain-mapping';
 
-jest.mock('./chain-proof', () => ({ verifyPeerChain: jest.fn() }));
+jest.mock('./chain-proof', () => ({ provePeerChain: jest.fn() }));
 jest.mock('@/identity-freeze/identity-freeze', () => ({
   isIdentityOnChain: jest.fn()
 }));
@@ -39,13 +39,14 @@ const creator = {
   principal_id: creatorPrincipalId
 };
 const author = { profile_id: actor.profileId, principal_id: principalId };
-const verify = jest.mocked(verifyPeerChain);
+const prove = jest.mocked(provePeerChain);
+const proved = (proof: string) => ({ proof, failures: [], retryable: false });
 beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(expectedChainNetwork).mockReturnValue(network);
   jest.mocked(isIdentityOnChain).mockReturnValue(true);
   jest.mocked(isWavesSwitchedOn).mockReturnValue(true);
-  verify.mockResolvedValue('0x' + 'b'.repeat(64));
+  prove.mockResolvedValue(proved('0x' + 'b'.repeat(64)));
 });
 function records(rows: (typeof creator)[]) {
   mockQuery
@@ -56,7 +57,7 @@ it('checks each wallet once and binds the same Wave across viewer sets', async (
   records([creator, author]);
   const active = await peerAuthority(target, [actor, actor], {});
   expect(active).toMatch(/^0x[0-9a-f]{64}$/);
-  expect(verify).toHaveBeenCalledWith({
+  expect(prove).toHaveBeenCalledWith({
     waveUuid: target.waveUuid,
     waveChainId,
     creatorPrincipalId,
@@ -70,7 +71,7 @@ it('checks each wallet once and binds the same Wave across viewer sets', async (
   records([creator]);
   expect(await peerAuthority(target, [], {})).toBe(active);
   records([creator]);
-  verify.mockResolvedValue('0x' + 'c'.repeat(64));
+  prove.mockResolvedValue(proved('0x' + 'c'.repeat(64)));
   expect(await peerAuthority(target, [], {})).not.toBe(active);
 });
 it('requires both switches and an explicit network before looking up any actor', async () => {
@@ -95,8 +96,46 @@ it('does not trust missing, ambiguous or stale local rows', async () => {
     records(rows);
     expect(await peerAuthority(target, [actor], {})).toBeNull();
   }
-  expect(verify).not.toHaveBeenCalled();
+  expect(prove).not.toHaveBeenCalled();
   records([creator, author]);
-  verify.mockResolvedValue(null);
+  prove.mockResolvedValue({
+    proof: null,
+    failures: ['policy'],
+    retryable: false
+  });
   expect(await peerAuthority(target, [actor], {})).toBeNull();
+});
+it('passes on a retryable proof failure, and only that', async () => {
+  records([creator, author]);
+  prove.mockResolvedValue({
+    proof: null,
+    failures: ['moved', 'moved'],
+    retryable: true
+  });
+  expect(await readPeerAuthority(target, [actor], {})).toEqual({
+    authority: null,
+    retryable: true
+  });
+  records([creator, author]);
+  expect(await peerAuthority(target, [actor], {})).toBeNull();
+  records([creator, author]);
+  prove.mockResolvedValue({
+    proof: null,
+    failures: ['policy'],
+    retryable: false
+  });
+  expect(await readPeerAuthority(target, [actor], {})).toEqual({
+    authority: null,
+    retryable: false
+  });
+  records([creator]);
+  expect(await readPeerAuthority(target, [actor], {})).toEqual({
+    authority: null,
+    retryable: false
+  });
+  records([creator, author]);
+  prove.mockResolvedValue(proved('0x' + 'b'.repeat(64)));
+  const { authority, retryable } = await readPeerAuthority(target, [actor], {});
+  expect(authority).toMatch(/^0x[0-9a-f]{64}$/);
+  expect(retryable).toBe(false);
 });

@@ -24,16 +24,6 @@
           "reason": "Holds the request up to 3 seconds (MEDIA_READY_WAIT) while the uploaded image is processed."
         }
       ]
-    },
-    {
-      "name": "drop-post-push",
-      "threshold_ms": 3000,
-      "routes": [
-        {
-          "route": "POST /api/drops",
-          "reason": "Pushes the new drop to every socket of the wave inside the request, so its p95 sits at about 2 seconds and the alarm flips at the default. Temporary: return it to the default once the two-phase push (PR 2963, setting WS_ASYNC_FANOUT) is on in production and the p95 is back under 2 seconds."
-        }
-      ]
     }
   ],
   "excluded": [
