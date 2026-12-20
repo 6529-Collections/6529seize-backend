@@ -136,7 +136,7 @@ it('requires exact API, region, authorized pair, and P-256 statement', () => {
 });
 it('rejects consumed tickets, nonces, and stale operations even after rejoin', () => {
   const state = ledger();
-  const { ticket } = issue(s, state, desktop, hex('1'), 'publish', now);
+  const { ticket } = issue(s, state, desktop, hex('5'), 'publish', now);
   const publish = { ticket, nonce: hex('f'), purpose: 'publish' as const };
   const response = redeem(s, state, publish, now, now + 70000);
   expect(response.publisher).toEqual(hex('b'));
@@ -144,7 +144,9 @@ it('rejects consumed tickets, nonces, and stale operations even after rejoin', (
   expect(decoded.slice(-2)).toEqual([hex('a'), hex('b')]);
   expect(decoded[8]).toBe(now);
   expect(decoded[9]).toBe(now + 35000);
+  expect(decoded[12]).toBe(hex('5'));
   expect(response.head).not.toContain(web.address);
+  expect(response.head).not.toContain(desktop.address);
   expect(() => redeem(s, state, publish, now, now + 70000)).toThrow();
   const second = issue(s, state, desktop, hex('2'), 'publish', now);
   expect(() =>
