@@ -100,7 +100,7 @@ export class Primary {
   async session(scope: Scope, v: Direct) {
     role(scope, v);
     const row = await this.db.oneOrNull<SessionEnd>(
-      `select floor(unix_timestamp(expires_at)*1000) as end_ms from ${WALLET_AUTH_SESSIONS_TABLE}
+      `select timestampdiff(microsecond,'1970-01-01',expires_at) div 1000 as end_ms from ${WALLET_AUTH_SESSIONS_TABLE}
       where id=:sessionId and address=:address and client_type=:client and signature_format=:binding
       and (role is null or role=:profileId) and revoked_at is null and expires_at>utc_timestamp(3)
       and (:client='web' or refresh_token_hash is not null) for share`,
@@ -149,7 +149,7 @@ export class Primary {
     });
     const rows = await this.db.execute<Live>(
       `select d.id,d.wallet as address,i.profile_id,d.device_key,
-       s.id as session_id,floor(unix_timestamp(s.expires_at)*1000) as end_ms,d.expires_at
+       s.id as session_id,timestampdiff(microsecond,'1970-01-01',s.expires_at) div 1000 as end_ms,d.expires_at
       from ${DEVICE_GRANTS_TABLE} d
       join ${WALLET_AUTH_SESSIONS_TABLE} s on d.registered_session_id=s.id and d.wallet=s.address
       join ${ADDRESS_CONSOLIDATION_KEY} a on a.address=d.wallet
@@ -179,9 +179,23 @@ export class Primary {
         Number(r.end_ms) < m.expires ||
         Number(r.expires_at) < m.expires
       ) {
-        await this.tombstone(scope, m.grantId);
         lost.add(m.grantId);
       }
+    }
+    // Keep the locked section bounded even if every session expires at once.
+    // The ledger serializes writers. A live grant cannot already be withdrawn.
+    if (lost.size) {
+      const entries: Record<string, string> = {};
+      const values = Array.from(lost, (id, i) => {
+        entries['id' + i] = hash(scope.epochId + id);
+        return "('withdrawn',:id" + i + ",'1',:expiry)";
+      });
+      await this.db.execute(
+        `insert into wave_peer_gate(kind,entry_id,contents,expires_ms)
+         values ${values.join(',')}`,
+        { ...entries, expiry: scope.endMs },
+        this.options
+      );
     }
     retire(state, lost);
   }
