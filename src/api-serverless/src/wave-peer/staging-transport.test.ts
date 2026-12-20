@@ -72,13 +72,13 @@ function prepare(
 }
 const initial = process.env.AWS_REGION;
 beforeEach(() => {
-  jest.useFakeTimers().setSystemTime(time);
+  jest.spyOn(Date, 'now').mockReturnValue(time);
   process.env.AWS_REGION = 'eu-west-1';
   used.clear();
   selected = assignment;
 });
 afterEach(() => {
-  jest.useRealTimers();
+  jest.restoreAllMocks();
   if (initial === undefined) delete process.env.AWS_REGION;
   else process.env.AWS_REGION = initial;
 });
