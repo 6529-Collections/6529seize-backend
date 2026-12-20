@@ -6,6 +6,7 @@ import type { RequestContext } from '@/request.context';
 import {
   deriveEvents,
   eventLookups,
+  EVENT_ONLY_FAMILIES,
   parseEventCursor
 } from '@/waves-chain-index/waves-chain-index.events';
 import {
@@ -18,24 +19,53 @@ import {
 } from '@/waves-chain-mirror/waves-chain-mirror.db';
 import { integer, word } from '@/api/waves/wave-completed-display';
 import { sameHead } from '@/api/waves/wave-pending-entries-scores';
+import { WAVES_FEED_FAMILIES } from '@/waves-chain-index/waves-chain-index.feed';
+import type { DecisionDisplayObservation } from './decision-display-observation';
 import { mapVoters, VoteScope, VoteSnapshot } from './completed-entry-votes';
 
 const MAX_EVENTS = 500;
 const FAMILIES = ['0x0601', '0x0603', '0x0607', '0x0611', '0x0612', '0x0617'];
 
-export function usable(state: WavesChainIndexState, scope: VoteScope) {
-  return (
-    state.network === scope.read.network &&
-    state.lastFullAt !== null &&
-    !state.lastError &&
-    !state.fullPhase &&
-    state.generation >= state.trustFrom &&
-    state.feedPart === 0 &&
-    state.feedNext === state.eventsNext &&
-    !state.voteRereads.entries.length &&
-    !state.voteRereads.votes.length &&
-    Date.now() < scope.deadline
-  );
+// Leave capacity for the completed branch in the 1,000-block gateway read.
+const MAX_QUIET_PREFIX = 950;
+
+// feedNext is the applied SQL boundary. The index advances eventsNext
+// only for a nonempty batch. A trailing log is a candidate, never proof:
+// aboveIndex must still certify every intervening height before projection.
+export function ballotBoundary(
+  state: WavesChainIndexState,
+  scope: VoteScope,
+  observation?: DecisionDisplayObservation
+) {
+  if (observation) observation.stage = 'index';
+  if (
+    state.network !== scope.read.network ||
+    state.lastFullAt === null ||
+    state.lastError ||
+    state.fullPhase ||
+    !(state.generation >= state.trustFrom) ||
+    Date.now() >= scope.deadline
+  )
+    return null;
+  if (observation) observation.stage = 'index_reread';
+  if (state.voteRereads.entries.length || state.voteRereads.votes.length)
+    return null;
+  if (observation) observation.stage = 'index_cursor';
+  const { eventsNext, feedNext } = state;
+  if (
+    state.feedPart !== 0 ||
+    !eventsNext ||
+    !Number.isSafeInteger(eventsNext) ||
+    eventsNext < 1 ||
+    !feedNext ||
+    !Number.isSafeInteger(feedNext) ||
+    feedNext < eventsNext ||
+    feedNext > scope.read.finalizedHeight + 1
+  )
+    return null;
+  if (observation) observation.stage = 'index_distance';
+  if (feedNext - eventsNext > MAX_QUIET_PREFIX) return null;
+  return { from: feedNext, eventsNext };
 }
 
 function validate(
@@ -120,14 +150,58 @@ export async function aboveIndex(
   from: number,
   selected?: ReadonlySet<string>
 ) {
-  const page = await gateway.getCompletedChanges(from, {
+  const start = state.eventsNext;
+  if (!start || from !== state.feedNext || from < start)
+    throw new Error('Unknown vote boundary');
+  const trailing = start < from;
+  const page = await gateway.getCompletedChanges(start, {
     network: scope.read.network,
-    families: FAMILIES
+    families: trailing
+      ? [...WAVES_FEED_FAMILIES, ...EVENT_ONLY_FAMILIES]
+      : FAMILIES
   });
-  if (!page.head || !sameHead(scope.read, page.read))
+  if (
+    !page.head ||
+    !sameHead(scope.read, page.read) ||
+    page.read.finalizedHeight !== scope.read.finalizedHeight
+  )
     throw new Error('Incomplete or moved Wave branch');
   scope.remainingMs();
-  const blocks = [...page.blocks, ...page.head];
+  // The gateway attests the requested start, through, complete blocks,
+  // finality and linked head. Filtered finalized heights with no matching
+  // writes can be omitted. No write in *any* index family may be skipped.
+  const blocks: ChainFeedBlock[] = [];
+  let previous = start - 1;
+  for (const block of [...page.blocks, ...page.head]) {
+    if (
+      !Number.isSafeInteger(block.height) ||
+      block.height <= previous ||
+      block.height > scope.read.height ||
+      block.complete === false
+    )
+      throw new Error('Invalid vote feed order');
+    previous = block.height;
+    if (block.height < from) {
+      if (
+        block.complete !== true ||
+        block.recordsFrom !== 0 ||
+        block.records.length
+      )
+        throw new Error('Unlogged Wave change');
+      continue;
+    }
+    // Preserve the same synthetic event sequence as the normal vote feed.
+    blocks.push(
+      trailing
+        ? {
+            ...block,
+            records: block.records.filter((r) =>
+              FAMILIES.includes(r.family.toLowerCase())
+            )
+          }
+        : block
+    );
+  }
   const targets = selected ?? new Set([scope.entry]);
   validate(blocks, scope, targets);
   if (selected) {
@@ -230,10 +304,9 @@ export async function completedLogs(
     index.loadState(),
     mirror.loadState()
   ]);
-  const from = state.eventsNext;
+  const boundary = ballotBoundary(state, scope);
   if (
-    !from ||
-    !usable(state, scope) ||
+    !boundary ||
     applied.network !== scope.read.network ||
     applied.fullRunning ||
     applied.lastError ||
@@ -244,14 +317,19 @@ export async function completedLogs(
   )
     return null;
   const cursor = parseEventCursor(applied.eventsCursor);
-  if (cursor && cursor.network !== scope.read.network) return null;
+  const { from, eventsNext } = boundary;
+  if (
+    cursor &&
+    (cursor.network !== scope.read.network || cursor.height >= eventsNext)
+  )
+    return null;
   scope.remainingMs();
   const [indexed, recent] = await Promise.all([
     mirror.decisionVoteEvents(
       scope.decision,
       [scope.entry],
       cursor,
-      { height: from, seq: -1 },
+      { height: eventsNext, seq: -1 },
       MAX_EVENTS + 1
     ),
     aboveIndex(scope, state, from)
@@ -274,8 +352,9 @@ export async function completedLogs(
   );
   scope.remainingMs();
   const end = await index.loadState();
-  return usable(end, scope) &&
-    end.eventsNext === from &&
+  return ballotBoundary(end, scope)?.from === from &&
+    end.eventsNext === eventsNext &&
+    end.trustFrom === state.trustFrom &&
     end.generation === state.generation
     ? rows
     : null;

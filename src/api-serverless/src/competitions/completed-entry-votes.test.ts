@@ -41,6 +41,7 @@ import {
 import { completedVotes } from './completed-entry-votes';
 import { competitionRepository } from '@/competitions/competition.repository';
 import { publicDecisionPage } from './public-decision-ballots';
+import { ballotBoundary } from './completed-entry-vote-history';
 
 jest.mock('@/identity-chain-mirror/chain-identity-reads', () => ({
   ...jest.requireActual('@/identity-chain-mirror/chain-identity-reads'),
@@ -623,7 +624,7 @@ it('binds each completed page to its own network, height and root', async () => 
   await history();
   expect(mark).toHaveBeenCalledTimes(2);
 });
-function historyState() {
+function historyState(cursorHeight = 100) {
   const state = {
     network,
     lastFullAt: 1000,
@@ -646,7 +647,7 @@ function historyState() {
     replayFrom: {},
     voteTimeWaits: {},
     lastFullAt: 1000,
-    eventsCursor: '100:0@' + network
+    eventsCursor: cursorHeight + ':0@' + network
   };
   jest.spyOn(index, 'loadState').mockResolvedValue(state as never);
   jest.spyOn(mirror, 'loadState').mockResolvedValue(applied as never);
@@ -659,8 +660,8 @@ function historyState() {
   jest.spyOn(db, 'logs').mockResolvedValue([]);
   return state;
 }
-function decisionState() {
-  const state = historyState();
+function decisionState(cursorHeight = 100) {
+  const state = historyState(cursorHeight);
   jest
     .spyOn(competitionRepository, 'listNativeEntries')
     .mockResolvedValue({ data: [entry], has_more: false, next_cursor: null });
@@ -935,6 +936,138 @@ it('projects signed-out decision ballots and actual edits, including a replaceme
   expect(stamps.mock.calls[2][0].split(':')[2]).toBe(branch);
 });
 
+function sparseState() {
+  const state = decisionState(98);
+  state.eventsNext = 99;
+  return state;
+}
+
+const decisionView = () =>
+  publicDecisionPage(
+    async () => c,
+    anon,
+    async (view) => view
+  );
+
+it('certifies sparse and explicit empty finalized heights without dropping the head ballot', async () => {
+  const state = sparseState();
+  const mark = jest
+    .spyOn(loggerContext, 'setVoteStamp')
+    .mockImplementation(() => undefined);
+  const sparse = await decisionView();
+  expect(sparse?.voters).toEqual([
+    { profile_id: 'profile-1', votes: 9, credit_spent: 9 }
+  ]);
+  expect(sparse?.tail.changes).toHaveLength(1);
+  expect(sparse?.tail.from).toBe(101);
+  expect(gateway.getCompletedChanges).toHaveBeenCalledWith(99, {
+    network,
+    families: expect.arrayContaining([
+      '0x0401',
+      '0x0506',
+      '0x0607',
+      '0x0612',
+      '0x0701'
+    ])
+  });
+  const read = jest.mocked(gateway.getCompletedChanges);
+  const normal = read.getMockImplementation()!;
+  read.mockImplementationOnce(
+    async (...args) =>
+      ({
+        ...(await normal(...args)),
+        blocks: [{ height: 99, complete: true, recordsFrom: 0, records: [] }]
+      }) as never
+  );
+  expect(await decisionView()).toEqual(sparse);
+  expect(mark.mock.calls[1][0]).toEqual(mark.mock.calls[0][0]);
+  state.eventsNext++;
+  expect(await decisionView()).toEqual(sparse);
+  expect(mark.mock.calls[2][0]).not.toEqual(mark.mock.calls[0][0]);
+});
+
+it('uses the same certified sparse prefix for selected-entry history', async () => {
+  sparseState();
+  await history();
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('completed');
+  expect(db.logs).toHaveBeenCalledWith(
+    entry,
+    0,
+    50,
+    'DESC',
+    ctx,
+    expect.objectContaining({
+      network,
+      from: 101,
+      changes: [expect.objectContaining({ old_vote: 0, new_vote: 9 })]
+    })
+  );
+});
+
+it.each([
+  {
+    blocks: [
+      {
+        height: 99,
+        complete: true,
+        recordsFrom: 0,
+        records: [{ family: '0x0401' }]
+      }
+    ]
+  },
+  { blocks: [{ height: 100, complete: false, records: [] }] },
+  {
+    blocks: [
+      { height: 100, complete: true, recordsFrom: 0, records: [] },
+      { height: 100, complete: true, recordsFrom: 0, records: [] }
+    ]
+  },
+  { blocks: [{ height: 98, complete: true, recordsFrom: 0, records: [] }] },
+  { head: null },
+  { read: { ...stamp, finalizedHeight: 99 } },
+  { read: { ...stamp, root: id(77) } }
+])('refuses unproven feed coverage %j on both views', async (bad) => {
+  sparseState();
+  jest.mocked(gateway.getCompletedChanges).mockResolvedValue({
+    read: stamp,
+    blocks: [],
+    head: [],
+    ...bad
+  } as never);
+  expect(await decisionView()).toBeNull();
+  await history();
+  expect(db.logs).toHaveBeenLastCalledWith(entry, 0, 50, 'DESC', ctx);
+  expect(loggerContext.setWaveDisplay).toHaveBeenLastCalledWith('finalized');
+});
+
+it.each([
+  { feedPart: 1 },
+  { eventsNext: 98 },
+  { eventsNext: 102 },
+  { eventsNext: null },
+  { feedNext: 102 },
+  { feedNext: null },
+  { trustFrom: 3 },
+  { fullPhase: 'decisions' },
+  { lastError: 'retry' },
+  { voteRereads: { entries: [target], votes: [] } },
+  { voteRereads: { entries: [], votes: ['pending'] } }
+])('never repairs an unsafe cursor or reread %j', async (bad) => {
+  Object.assign(sparseState(), bad);
+  expect(await decisionView()).toBeNull();
+  expect(gateway.getCompletedChanges).not.toHaveBeenCalled();
+});
+
+it('rechecks both boundaries even if the source root and applied height stay stable', async () => {
+  const state = sparseState();
+  const project = jest.fn(async () => {
+    state.eventsNext++;
+    return true;
+  });
+  expect(await publicDecisionPage(async () => c, anon, project)).toBeNull();
+  expect(project).toHaveBeenCalledTimes(1);
+});
+
 it('never labels a partial, private, inconsistent or moved decision page completed', async () => {
   const state = decisionState();
   const project = jest.fn(async () => true);
@@ -965,6 +1098,24 @@ it('never labels a partial, private, inconsistent or moved decision page complet
   });
   expect(await page()).toBeNull();
   expect(project).toHaveBeenCalledTimes(1);
+});
+
+it('bounds the quiet interval independently of the event limit', async () => {
+  historyState();
+  const snapshot = await read();
+  if (!snapshot) throw new Error('No snapshot');
+  const scope = {
+    ...snapshot.scope,
+    read: {
+      ...snapshot.scope.read,
+      finalizedHeight: 1050,
+      height: 1051,
+      headHeight: 1051
+    }
+  };
+  const state = { ...(await index.loadState()), feedNext: 1051 };
+  expect(ballotBoundary(state, scope)).toEqual({ from: 1051, eventsNext: 101 });
+  expect(ballotBoundary({ ...state, eventsNext: 100 }, scope)).toBeNull();
 });
 
 function history() {
