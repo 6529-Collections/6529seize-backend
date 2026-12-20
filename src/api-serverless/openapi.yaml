@@ -13350,7 +13350,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
+              $ref: "#/components/schemas/ApiCreateWaveMediaUploadUrlRequest"
       responses:
         "200":
           description: successful operation
@@ -16724,7 +16724,7 @@ paths:
           in: query
           required: false
           schema:
-            type: number
+            type: integer
             format: int64
         - name: include_profile_groups
           description: Include pure profile groups in search results
@@ -29569,7 +29569,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
+              $ref: "#/components/schemas/ApiCreateWaveMediaUploadUrlRequest"
       responses:
         "200":
           description: successful operation
@@ -42015,6 +42015,7 @@ components:
             generation. Ignored for other media.
         parts:
           type: array
+          minItems: 1
           items:
             $ref: "#/components/schemas/ApiCompleteMultipartUploadRequestPart"
     ApiCompleteMultipartUploadRequestPart:
@@ -42027,6 +42028,7 @@ components:
         part_no:
           type: integer
           format: int64
+          minimum: 1
     ApiCompleteMultipartUploadResponse:
       required:
         - media_url
@@ -43066,6 +43068,19 @@ components:
             - desktop
         deep_link_path:
           type: string
+    ApiCreateWaveMediaUploadUrlRequest:
+      type: object
+      required:
+        - content_type
+        - file_name
+      properties:
+        content_type:
+          $ref: "#/components/schemas/ApiWaveMediaUploadMimeType"
+        file_name:
+          type: string
+          example: image.png
+        purpose:
+          $ref: "#/components/schemas/ApiMediaUploadPurpose"
     ApiCreatedProfileCmsAgentGrant:
       type: object
       additionalProperties: false
@@ -60381,6 +60396,7 @@ components:
         part_no:
           type: integer
           format: int64
+          minimum: 1
     ApiUploadPartOfMultipartUploadResponse:
       required:
         - upload_url
@@ -61733,6 +61749,14 @@ components:
             - WAVE_LOGS_TIMEOUT
         retry_after_seconds:
           type: integer
+    ApiWaveMediaUploadMimeType:
+      type: string
+      description: The image types the wave media routes take.
+      enum:
+        - image/png
+        - image/jpeg
+        - image/gif
+        - image/webp
     ApiWaveMentionSearchResult:
       type: object
       required:

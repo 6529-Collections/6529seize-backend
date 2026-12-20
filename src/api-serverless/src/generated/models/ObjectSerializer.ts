@@ -395,6 +395,7 @@ export * from '../models/ApiCreateProfileCmsWalletGallerySnapshotRequest';
 export * from '../models/ApiCreateWaveConfig';
 export * from '../models/ApiCreateWaveDropRequest';
 export * from '../models/ApiCreateWaveHubRequest';
+export * from '../models/ApiCreateWaveMediaUploadUrlRequest';
 export * from '../models/ApiCreateWaveMetadataRequest';
 export * from '../models/ApiCreateWaveOutcome';
 export * from '../models/ApiCreateWaveOutcomeDistributionItem';
@@ -1052,6 +1053,7 @@ export * from '../models/ApiWaveGroupValidationRequest';
 export * from '../models/ApiWaveGroupValidationResponse';
 export * from '../models/ApiWaveLog';
 export * from '../models/ApiWaveLogsUnavailable';
+export * from '../models/ApiWaveMediaUploadMimeType';
 export * from '../models/ApiWaveMentionSearchResult';
 export * from '../models/ApiWaveMetadata';
 export * from '../models/ApiWaveMetadataType';
@@ -1588,6 +1590,7 @@ import { ApiCreateProfileCmsWalletGallerySnapshotRequest } from '../models/ApiCr
 import { ApiCreateWaveConfig          } from '../models/ApiCreateWaveConfig';
 import { ApiCreateWaveDropRequest } from '../models/ApiCreateWaveDropRequest';
 import { ApiCreateWaveHubRequest } from '../models/ApiCreateWaveHubRequest';
+import { ApiCreateWaveMediaUploadUrlRequest    } from '../models/ApiCreateWaveMediaUploadUrlRequest';
 import { ApiCreateWaveMetadataRequest } from '../models/ApiCreateWaveMetadataRequest';
 import { ApiCreateWaveOutcome        } from '../models/ApiCreateWaveOutcome';
 import { ApiCreateWaveOutcomeDistributionItem } from '../models/ApiCreateWaveOutcomeDistributionItem';
@@ -2245,6 +2248,7 @@ import { ApiWaveGroupValidationRequest } from '../models/ApiWaveGroupValidationR
 import { ApiWaveGroupValidationResponse } from '../models/ApiWaveGroupValidationResponse';
 import { ApiWaveLog } from '../models/ApiWaveLog';
 import { ApiWaveLogsUnavailable , ApiWaveLogsUnavailableCodeEnum    } from '../models/ApiWaveLogsUnavailable';
+import { ApiWaveMediaUploadMimeType } from '../models/ApiWaveMediaUploadMimeType';
 import { ApiWaveMentionSearchResult } from '../models/ApiWaveMentionSearchResult';
 import { ApiWaveMetadata } from '../models/ApiWaveMetadata';
 import { ApiWaveMetadataType } from '../models/ApiWaveMetadataType';
@@ -2737,6 +2741,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWaveCreditType",
     "ApiWaveGroupRole",
     "ApiWaveLogsUnavailableCodeEnum",
+    "ApiWaveMediaUploadMimeType",
     "ApiWaveMetadataType",
     "ApiWaveOutcomeCredit",
     "ApiWaveOutcomeSubType",
@@ -3139,6 +3144,7 @@ let typeMap: {[index: string]: any} = {
     "ApiCreateWaveConfig": ApiCreateWaveConfig,
     "ApiCreateWaveDropRequest": ApiCreateWaveDropRequest,
     "ApiCreateWaveHubRequest": ApiCreateWaveHubRequest,
+    "ApiCreateWaveMediaUploadUrlRequest": ApiCreateWaveMediaUploadUrlRequest,
     "ApiCreateWaveMetadataRequest": ApiCreateWaveMetadataRequest,
     "ApiCreateWaveOutcome": ApiCreateWaveOutcome,
     "ApiCreateWaveOutcomeDistributionItem": ApiCreateWaveOutcomeDistributionItem,

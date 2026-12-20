@@ -151,6 +151,12 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /drops.parameters.query:limit.schema',
     { type: 'integer', format: 'int64', minimum: 0 }
   ],
+  // GET /groups has always refused a created_at_less_than that is not a
+  // whole number (its Joi rule).
+  [
+    'GET /groups.parameters.query:created_at_less_than.schema',
+    { type: 'integer', format: 'int64' }
+  ],
   // GET /waves has always taken a limit up to 50 (its Joi rule).
   [
     'GET /waves.parameters.query:limit.schema',

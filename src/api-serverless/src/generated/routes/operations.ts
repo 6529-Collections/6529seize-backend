@@ -161,6 +161,7 @@ import { ApiCreateNewWave } from '@/api/generated/models/ApiCreateNewWave';
 import { ApiCreateProfileCmsAgentGrantRequest } from '@/api/generated/models/ApiCreateProfileCmsAgentGrantRequest';
 import { ApiCreateProfileCmsWalletGallerySnapshotRequest } from '@/api/generated/models/ApiCreateProfileCmsWalletGallerySnapshotRequest';
 import { ApiCreateWaveHubRequest } from '@/api/generated/models/ApiCreateWaveHubRequest';
+import { ApiCreateWaveMediaUploadUrlRequest } from '@/api/generated/models/ApiCreateWaveMediaUploadUrlRequest';
 import { ApiCreateWaveMetadataRequest } from '@/api/generated/models/ApiCreateWaveMetadataRequest';
 import { ApiCurationDropsPage } from '@/api/generated/models/ApiCurationDropsPage';
 import { ApiDefaultCompetition } from '@/api/generated/models/ApiDefaultCompetition';
@@ -9546,7 +9547,7 @@ export type CreateMultipartWaveMediaUrlResponse = ApiStartMultipartMediaUploadRe
 export type CreateMultipartWaveMediaUrlRequest = Request<
   CreateMultipartWaveMediaUrlPathParams,
   ApiResponse<CreateMultipartWaveMediaUrlResponse>,
-  ApiCreateMediaUploadUrlRequest,
+  ApiCreateWaveMediaUploadUrlRequest,
   CreateMultipartWaveMediaUrlQuery,
   Record<string, never>
 >;
@@ -9588,7 +9589,7 @@ export type CreateWaveMediaUrlResponse = ApiCreateMediaUrlResponse;
 export type CreateWaveMediaUrlRequest = Request<
   CreateWaveMediaUrlPathParams,
   ApiResponse<CreateWaveMediaUrlResponse>,
-  ApiCreateMediaUploadUrlRequest,
+  ApiCreateWaveMediaUploadUrlRequest,
   CreateWaveMediaUrlQuery,
   Record<string, never>
 >;
