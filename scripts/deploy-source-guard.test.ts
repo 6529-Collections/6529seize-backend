@@ -354,6 +354,7 @@ describe('generated deployment source guard', () => {
         'validator-wallets',
         'validator-accounts',
         'identity-content',
+        'wave-peer-pilot-schema',
         'wave-id-columns',
         'wave-creator-follows',
         'wave-score-input-index',
