@@ -4,18 +4,30 @@
 // response does not match openapi.yaml then fails, unless it calls
 // `allowResponseMismatches()` because it sends a wrong body on purpose.
 //
-// It counts the EMF lines the reporter writes for every mismatch, not the
-// detailed log line, which is written once per 10 minutes per mismatch.
+// It counts what the reporter is handed, one record per mismatch, as the EMF
+// counter does; the detailed log line is written once per 10 minutes per
+// mismatch. It reads no output, so it also works in a suite that captures
+// stdout itself.
 //
 // A test also fails when the checks themselves fail (an internal validation
 // error, or validators that cannot load): a guard that cannot validate is
 // blind. `allowInternalErrors()` is for a test that breaks them on purpose.
-// Response keys the spec does not list are recorded (`unlistedKeys()`), not
-// failed on.
+// It fails, too, on response keys the spec does not list: the spec follows
+// the code, so a key the route sends belongs in the spec, and a key the
+// route never sends does not belong in the fixture. `allowUnlistedKeys()` is
+// for a test that sends one on purpose.
+//
+// Request verdicts are recorded (`requestVerdicts()`), not failed on: many
+// tests send a request the spec refuses on purpose. So is every response the
+// checks validated (`responsesChecked()`), so a test can show that they ran.
 
-import { OpenApiValidationReporter } from '@/api/openapi-validation/openapi-validation-reporter';
+import {
+  classifyRequest,
+  type OpenApiMismatch,
+  type OpenApiOutcome,
+  OpenApiValidationReporter
+} from '@/api/openapi-validation/openapi-validation-reporter';
 
-const EMF_TYPE = '"_type":"6529.openapi_contract_drift.v1"';
 const MAX_ERROR_MESSAGE_LENGTH = 200;
 
 export interface ResponseMismatch {
@@ -37,32 +49,19 @@ export interface UnlistedResponseKeys {
   readonly paths: string[];
 }
 
-function text(value: unknown): string {
-  return typeof value === 'string' ? value : '';
+/** A response the checks validated against the spec. */
+export interface CheckedResponse {
+  readonly operationId: string;
+  readonly status: number;
 }
 
-function parsed(line: string): Record<string, unknown> | undefined {
-  try {
-    const value: unknown = JSON.parse(line);
-    return typeof value === 'object' && value !== null
-      ? (value as Record<string, unknown>)
-      : undefined;
-  } catch {
-    // Not a whole EMF line (a prefix, or split across writes): not ours.
-    return undefined;
-  }
-}
-
-function responseMismatchOf(line: string): ResponseMismatch | undefined {
-  if (!line.includes(EMF_TYPE)) return undefined;
-  const fields = parsed(line);
-  if (fields?.Outcome !== 'response_mismatch') return undefined;
-  return {
-    operationId: text(fields.OperationId),
-    path: text(fields.Path),
-    keyword: text(fields.Keyword),
-    status: Number(fields.Status)
-  };
+/** A finished request as the reporter classifies it. */
+export interface RequestVerdict {
+  readonly operationId: string;
+  readonly status: number;
+  /** `undefined` when the request is fine and nothing is reported. */
+  readonly outcome: OpenApiOutcome | undefined;
+  readonly mismatch?: OpenApiMismatch;
 }
 
 function internalErrorOf(
@@ -84,6 +83,8 @@ export function responseGuardFailure(state: {
   readonly mismatchesAllowed: boolean;
   readonly internalErrors: ReadonlyArray<InternalValidationError>;
   readonly internalErrorsAllowed: boolean;
+  readonly unlistedKeys: ReadonlyArray<UnlistedResponseKeys>;
+  readonly unlistedKeysAllowed: boolean;
 }): string | undefined {
   const reasons: string[] = [];
   if (!state.mismatchesAllowed && state.mismatches.length) {
@@ -94,6 +95,11 @@ export function responseGuardFailure(state: {
   if (!state.internalErrorsAllowed && state.internalErrors.length) {
     reasons.push(
       `OpenAPI validation could not check this test: ${JSON.stringify(state.internalErrors)}. Fix what stops it, or call allowInternalErrors() in a test that breaks the checks on purpose.`
+    );
+  }
+  if (!state.unlistedKeysAllowed && state.unlistedKeys.length) {
+    reasons.push(
+      `The response has keys openapi.yaml does not list: ${JSON.stringify(state.unlistedKeys)}. List a key the route sends in the spec, drop a key it never sends from the fixture, or call allowUnlistedKeys() in a test that sends one on purpose.`
     );
   }
   return reasons.length ? reasons.join('\n') : undefined;
@@ -110,17 +116,73 @@ export interface ResponseMismatchWatch {
   allowInternalErrors(): void;
   /** Response keys the spec does not list, in the current test so far. */
   unlistedKeys(): UnlistedResponseKeys[];
+  /** The current test sends a response key the spec does not list on purpose. */
+  allowUnlistedKeys(): void;
+  /** Every finished request's verdict in the current test so far. */
+  requestVerdicts(): RequestVerdict[];
+  /** Every response validated against the spec in the current test so far. */
+  responsesChecked(): CheckedResponse[];
 }
 
-function watchReporter(record: {
+interface Recorder {
+  mismatch(mismatch: ResponseMismatch): void;
   internalError(error: InternalValidationError): void;
   unlistedKeys(keys: UnlistedResponseKeys): void;
-}): jest.SpyInstance[] {
+  requestVerdict(verdict: RequestVerdict): void;
+  checkedResponse(response: CheckedResponse): void;
+}
+
+/** Spies that record what the reporter is handed and still let it report. */
+function watchReporter(record: Recorder): jest.SpyInstance[] {
   const reporter = OpenApiValidationReporter.prototype;
+  const reportRequest = reporter.reportRequest;
+  const reportResponseMismatches = reporter.reportResponseMismatches;
   const reportInternalError = reporter.reportInternalError;
   const reportValidatorsUnavailable = reporter.reportValidatorsUnavailable;
   const reportUnlistedResponseKeys = reporter.reportUnlistedResponseKeys;
   return [
+    jest.spyOn(reporter, 'reportRequest').mockImplementation(function (
+      this: OpenApiValidationReporter,
+      context,
+      request,
+      joiRejection
+    ) {
+      reportRequest.call(this, context, request, joiRejection);
+      record.requestVerdict({
+        operationId: context.operationId,
+        status: context.statusCode,
+        outcome: classifyRequest({
+          operationId: context.operationId,
+          requestValid: request.valid,
+          reviewedLeniency: request.reviewedLeniency,
+          statusCode: context.statusCode,
+          joiRejection
+        }),
+        ...(request.mismatch ? { mismatch: request.mismatch } : {})
+      });
+    }),
+    jest
+      .spyOn(reporter, 'reportResponseMismatches')
+      .mockImplementation(function (
+        this: OpenApiValidationReporter,
+        context,
+        mismatches
+      ) {
+        // Called for every validated response, with no mismatches too.
+        record.checkedResponse({
+          operationId: context.operationId,
+          status: context.statusCode
+        });
+        for (const mismatch of mismatches) {
+          record.mismatch({
+            operationId: context.operationId,
+            path: mismatch.path,
+            keyword: mismatch.keyword,
+            status: context.statusCode
+          });
+        }
+        reportResponseMismatches.call(this, context, mismatches);
+      }),
     jest.spyOn(reporter, 'reportInternalError').mockImplementation(function (
       this: OpenApiValidationReporter,
       stage,
@@ -158,35 +220,29 @@ export function failOnResponseMismatches(): ResponseMismatchWatch {
   let seen: ResponseMismatch[] = [];
   let internalErrors: InternalValidationError[] = [];
   let unlistedKeys: UnlistedResponseKeys[] = [];
+  let requestVerdicts: RequestVerdict[] = [];
+  let responsesChecked: CheckedResponse[] = [];
   let allowed = false;
   let internalErrorsAllowed = false;
+  let unlistedKeysAllowed = false;
   let spies: jest.SpyInstance[] = [];
 
   beforeEach(() => {
     seen = [];
     internalErrors = [];
     unlistedKeys = [];
+    requestVerdicts = [];
+    responsesChecked = [];
     allowed = false;
     internalErrorsAllowed = false;
-    const original = process.stdout.write.bind(process.stdout);
-    spies = [
-      jest.spyOn(process.stdout, 'write').mockImplementation(((
-        chunk: unknown,
-        ...rest: unknown[]
-      ) => {
-        if (typeof chunk === 'string') {
-          for (const line of chunk.split('\n')) {
-            const mismatch = responseMismatchOf(line);
-            if (mismatch) seen.push(mismatch);
-          }
-        }
-        return (original as (...args: unknown[]) => boolean)(chunk, ...rest);
-      }) as typeof process.stdout.write),
-      ...watchReporter({
-        internalError: (error) => internalErrors.push(error),
-        unlistedKeys: (keys) => unlistedKeys.push(keys)
-      })
-    ];
+    unlistedKeysAllowed = false;
+    spies = watchReporter({
+      mismatch: (mismatch) => seen.push(mismatch),
+      internalError: (error) => internalErrors.push(error),
+      unlistedKeys: (keys) => unlistedKeys.push(keys),
+      requestVerdict: (verdict) => requestVerdicts.push(verdict),
+      checkedResponse: (response) => responsesChecked.push(response)
+    });
   });
 
   // No wait here: the reporter runs in the response's `finish` listener,
@@ -199,7 +255,9 @@ export function failOnResponseMismatches(): ResponseMismatchWatch {
       mismatches: seen,
       mismatchesAllowed: allowed,
       internalErrors,
-      internalErrorsAllowed
+      internalErrorsAllowed,
+      unlistedKeys,
+      unlistedKeysAllowed
     });
     if (failure) throw new Error(failure);
   });
@@ -213,6 +271,11 @@ export function failOnResponseMismatches(): ResponseMismatchWatch {
     allowInternalErrors: () => {
       internalErrorsAllowed = true;
     },
-    unlistedKeys: () => [...unlistedKeys]
+    unlistedKeys: () => [...unlistedKeys],
+    allowUnlistedKeys: () => {
+      unlistedKeysAllowed = true;
+    },
+    requestVerdicts: () => [...requestVerdicts],
+    responsesChecked: () => [...responsesChecked]
   };
 }

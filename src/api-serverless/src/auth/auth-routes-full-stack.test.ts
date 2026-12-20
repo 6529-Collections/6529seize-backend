@@ -1,6 +1,7 @@
 import type { APIGatewayProxyResult, Context, Handler } from 'aws-lambda';
 import { ethers } from 'ethers';
 import { DEVICE_GRANT_KEY_TYPE } from '@/api/device-signing/device-grant-message';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
 import { describeWithSeed } from '@/tests/_setup/seed';
 
 /**
@@ -15,6 +16,11 @@ import { describeWithSeed } from '@/tests/_setup/seed';
  * CORS headers, the session cookies' names and attributes, and the legacy
  * sign-in metric each legacy route records. It exercises no internal
  * function, so it holds whichever router registers a route.
+ *
+ * Request and response validation run in `log` mode on every response, as
+ * in production, and a response that does not match openapi.yaml fails the
+ * test (`failOnResponseMismatches`). The guard counts what the reporter is
+ * handed, so this suite's own stdout capture does not hide it.
  */
 
 // Under ts-jest, `import * as passport` drops the instance's methods.
@@ -45,6 +51,18 @@ jest.mock('node:fs', () => {
         : actual.readFileSync(file, ...rest)
   };
 });
+
+// The validator files are build output that the CI test job does not
+// generate; build each operation's validators from openapi.yaml instead.
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
+
+const guard = failOnResponseMismatches();
 
 type RedisSetOptions = { readonly NX?: boolean };
 
@@ -258,6 +276,8 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
     process.env.JWT_EXPIRY_SECONDS = '3600';
     process.env.AUTH_SESSION_HASH_SECRET = 'auth-full-stack-test-session-hash';
     process.env.WEB_APP_ADDITIONAL_ORIGINS = OTHER_SITE_ORIGIN;
+    process.env.OPENAPI_REQUEST_VALIDATION = 'log';
+    process.env.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE = '1';
     // Outside local mode wireApp calls app.listen; the test never serves.
     process.env.NODE_ENV = 'auth-full-stack-test';
     const express = require('express');
@@ -609,6 +629,30 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       );
       expect(body.server_signature).toMatch(JWT);
       expect(reply.legacyMetrics).toEqual([]);
+    });
+
+    // The guard sees only what validation checks: a request or response it
+    // never saw would pass whatever it holds. Responses are validated on the
+    // operation's success status only.
+    it('validates the request and the response against openapi.yaml', async () => {
+      const { address } = newWallet();
+      await call('GET', '/api/auth/nonce', {
+        query: { signer_address: address }
+      });
+      await call('GET', '/api/auth/nonce', {
+        query: { signer_address: address, short_nonce: 'yes' }
+      });
+      expect(guard.requestVerdicts()).toEqual([
+        { operationId: 'getNonce', status: 200, outcome: undefined },
+        expect.objectContaining({
+          operationId: 'getNonce',
+          status: 400,
+          outcome: 'request_invalid_rejected'
+        })
+      ]);
+      expect(guard.responsesChecked()).toEqual([
+        { operationId: 'getNonce', status: 200 }
+      ]);
     });
 
     it('answers a UUID nonce when short_nonce is true', async () => {

@@ -24,13 +24,9 @@ jest.mock('@/api/auth/auth', () => ({
 
 import { customErrorMiddleware } from '@/api/api-error-middleware';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
-import {
-  classifyRequest,
-  OpenApiValidationReporter
-} from '@/api/openapi-validation/openapi-validation-reporter';
 import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
 
-failOnResponseMismatches();
+const guard = failOnResponseMismatches();
 
 // GET /auth/nonce publishes short_nonce as a boolean. Its Joi rule, which
 // answers the request, also takes true or false in another letter case
@@ -77,38 +73,6 @@ afterAll(async () => {
   });
 });
 
-let reportRequest: jest.SpyInstance<
-  ReturnType<OpenApiValidationReporter['reportRequest']>,
-  Parameters<OpenApiValidationReporter['reportRequest']>
->;
-
-beforeEach(() => {
-  reportRequest = jest.spyOn(
-    OpenApiValidationReporter.prototype,
-    'reportRequest'
-  );
-});
-
-afterEach(() => {
-  reportRequest.mockRestore();
-});
-
-/** Each finished request's verdict, as the reporter classifies it. */
-function requestVerdicts() {
-  return () =>
-    reportRequest.mock.calls.map(([context, request, joiRejection]) => ({
-      status: context.statusCode,
-      mismatch: request.mismatch,
-      outcome: classifyRequest({
-        operationId: context.operationId,
-        requestValid: request.valid,
-        reviewedLeniency: request.reviewedLeniency,
-        statusCode: context.statusCode,
-        joiRejection
-      })
-    }));
-}
-
 async function getNonce(
   shortNonce: string | undefined
 ): Promise<{ status: number; nonce?: string }> {
@@ -123,11 +87,10 @@ describe('GET /auth/nonce short_nonce', () => {
   it.each(['true', 'false', undefined])(
     'takes short_nonce=%s with no request mismatch',
     async (shortNonce) => {
-      const verdicts = requestVerdicts();
       const { status, nonce } = await getNonce(shortNonce);
       expect(status).toBe(200);
       expect(UUID.test(nonce ?? '')).toBe(shortNonce === 'true');
-      expect(verdicts()).toEqual([
+      expect(guard.requestVerdicts()).toEqual([
         expect.objectContaining({ status: 200, outcome: undefined })
       ]);
     }
@@ -142,12 +105,12 @@ describe('GET /auth/nonce short_nonce', () => {
   ])(
     'answers short_nonce=%s as the lowercase value, a reviewed leniency',
     async (shortNonce, short) => {
-      const verdicts = requestVerdicts();
       const { status, nonce } = await getNonce(shortNonce);
       expect(status).toBe(200);
       expect(UUID.test(nonce ?? '')).toBe(short);
-      expect(verdicts()).toEqual([
+      expect(guard.requestVerdicts()).toEqual([
         {
+          operationId: 'getNonce',
           status: 200,
           mismatch: expect.objectContaining({
             location: 'query',
@@ -163,10 +126,9 @@ describe('GET /auth/nonce short_nonce', () => {
   it.each(['1', 'yes', ' true'])(
     'refuses short_nonce=%j with 400, as before',
     async (shortNonce) => {
-      const verdicts = requestVerdicts();
       const { status } = await getNonce(shortNonce);
       expect(status).toBe(400);
-      expect(verdicts()).toEqual([
+      expect(guard.requestVerdicts()).toEqual([
         expect.objectContaining({
           status: 400,
           outcome: 'request_invalid_rejected'

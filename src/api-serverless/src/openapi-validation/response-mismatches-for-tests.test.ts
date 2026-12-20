@@ -3,47 +3,111 @@ import {
   responseGuardFailure
 } from '@/api/openapi-validation/response-mismatches-for-tests';
 import {
+  type OpenApiMismatch,
   type OpenApiReportSink,
   OpenApiValidationReporter
 } from '@/api/openapi-validation/openapi-validation-reporter';
 
 const watch = failOnResponseMismatches();
 
-function emf(fields: Record<string, unknown>): string {
-  return `${JSON.stringify({
-    _type: '6529.openapi_contract_drift.v1',
-    Direction: 'response',
-    OperationId: 'getThing',
-    Status: 200,
-    Path: '/id',
-    Keyword: 'type',
-    ...fields
-  })}\n`;
+const context = {
+  operationId: 'getThing',
+  method: 'GET',
+  route: '/things/{id}',
+  statusCode: 200
+};
+
+function mismatchAt(path: string): OpenApiMismatch {
+  return {
+    location: 'response',
+    path,
+    keyword: 'type',
+    schemaPath: '#/type',
+    message: 'must be string'
+  };
 }
 
 describe('failOnResponseMismatches', () => {
-  it('records the response mismatches a test writes', () => {
-    process.stdout.write(emf({ Outcome: 'response_mismatch' }));
+  it('records every response mismatch, also those the reporter does not log again', () => {
+    const logs: string[] = [];
+    const emf: string[] = [];
+    const sameReporter = reporter((event) => logs.push(event), emf);
+    sameReporter.reportResponseMismatches(context, [
+      mismatchAt('/id'),
+      mismatchAt('/name')
+    ]);
+    sameReporter.reportResponseMismatches(context, [mismatchAt('/id')]);
+    expect(watch.seen()).toEqual([
+      { operationId: 'getThing', path: '/id', keyword: 'type', status: 200 },
+      { operationId: 'getThing', path: '/name', keyword: 'type', status: 200 },
+      { operationId: 'getThing', path: '/id', keyword: 'type', status: 200 }
+    ]);
+    // As many as the EMF counter; the detailed line once per mismatch.
+    expect(emf).toHaveLength(3);
+    expect(watch.responsesChecked()).toEqual([
+      { operationId: 'getThing', status: 200 },
+      { operationId: 'getThing', status: 200 }
+    ]);
+    expect(logs).toEqual([
+      'openapi_contract_mismatch',
+      'openapi_contract_mismatch'
+    ]);
+    watch.allowResponseMismatches();
+  });
+
+  it('records mismatches while the test captures stdout itself', () => {
+    const write = jest
+      .spyOn(process.stdout, 'write')
+      .mockImplementation(() => true);
+    try {
+      new OpenApiValidationReporter().reportResponseMismatches(context, [
+        mismatchAt('/id')
+      ]);
+    } finally {
+      write.mockRestore();
+    }
     expect(watch.seen()).toEqual([
       { operationId: 'getThing', path: '/id', keyword: 'type', status: 200 }
     ]);
     watch.allowResponseMismatches();
   });
 
-  it('ignores request outcomes and other output', () => {
-    process.stdout.write(emf({ Outcome: 'request_invalid_accepted' }));
-    process.stdout.write(
-      'openapi_contract_mismatch {"direction":"response"}\n'
-    );
+  it('records a validated response with no mismatches as checked', () => {
+    reporter().reportResponseMismatches(context, []);
+    expect(watch.responsesChecked()).toEqual([
+      { operationId: 'getThing', status: 200 }
+    ]);
     expect(watch.seen()).toEqual([]);
   });
 
-  it('skips a line that names the EMF type but does not parse', () => {
-    // Cut mid-line, after the whole type marker, so the parser sees it.
-    const line = emf({ Outcome: 'response_mismatch' });
-    const cut = line.slice(0, line.indexOf('"Outcome"') + 15);
-    expect(cut).toContain('"_type":"6529.openapi_contract_drift.v1"');
-    expect(() => process.stdout.write(`prefix ${cut}\n`)).not.toThrow();
+  it('records request verdicts without failing the test', () => {
+    const query = { ...mismatchAt('/limit'), location: 'query' as const };
+    reporter().reportRequest(context, { valid: true }, undefined);
+    reporter().reportRequest(
+      context,
+      { valid: false, mismatch: query },
+      undefined
+    );
+    reporter().reportRequest(
+      { ...context, statusCode: 400 },
+      { valid: false, mismatch: query },
+      { type: 'number.base', path: 'limit' }
+    );
+    expect(watch.requestVerdicts()).toEqual([
+      { operationId: 'getThing', status: 200, outcome: undefined },
+      {
+        operationId: 'getThing',
+        status: 200,
+        outcome: 'request_invalid_accepted',
+        mismatch: query
+      },
+      {
+        operationId: 'getThing',
+        status: 400,
+        outcome: 'request_invalid_rejected',
+        mismatch: query
+      }
+    ]);
     expect(watch.seen()).toEqual([]);
   });
 
@@ -86,24 +150,21 @@ describe('failOnResponseMismatches', () => {
     watch.allowInternalErrors();
   });
 
-  it('records unlisted response keys without failing the test', () => {
-    const context = {
-      operationId: 'getThing',
-      method: 'GET',
-      route: '/things/{id}',
-      statusCode: 200
-    };
+  it('records unlisted response keys', () => {
     reporter().reportUnlistedResponseKeys(context, []);
     reporter().reportUnlistedResponseKeys(context, ['/data/*/extra']);
     expect(watch.unlistedKeys()).toEqual([
       { operationId: 'getThing', status: 200, paths: ['/data/*/extra'] }
     ]);
+    watch.allowUnlistedKeys();
   });
 
   it('starts each test with nothing seen', () => {
     expect(watch.seen()).toEqual([]);
     expect(watch.internalErrors()).toEqual([]);
     expect(watch.unlistedKeys()).toEqual([]);
+    expect(watch.requestVerdicts()).toEqual([]);
+    expect(watch.responsesChecked()).toEqual([]);
   });
 });
 
@@ -115,11 +176,18 @@ describe('responseGuardFailure', () => {
     status: 200
   };
   const internal = { stage: 'response', error: 'Error', message: 'x' };
+  const unlisted = {
+    operationId: 'getThing',
+    status: 200,
+    paths: ['/data/*/extra']
+  };
   const clean = {
     mismatches: [],
     mismatchesAllowed: false,
     internalErrors: [],
-    internalErrorsAllowed: false
+    internalErrorsAllowed: false,
+    unlistedKeys: [],
+    unlistedKeysAllowed: false
   };
 
   it('passes a test with nothing seen', () => {
@@ -152,7 +220,20 @@ describe('responseGuardFailure', () => {
     ).toBeUndefined();
   });
 
-  it('allowing one kind does not allow the other', () => {
+  it('fails a test on unlisted response keys unless it allows them', () => {
+    expect(
+      responseGuardFailure({ ...clean, unlistedKeys: [unlisted] })
+    ).toContain('The response has keys openapi.yaml does not list');
+    expect(
+      responseGuardFailure({
+        ...clean,
+        unlistedKeys: [unlisted],
+        unlistedKeysAllowed: true
+      })
+    ).toBeUndefined();
+  });
+
+  it('allowing one kind does not allow the others', () => {
     expect(
       responseGuardFailure({
         ...clean,
@@ -161,16 +242,25 @@ describe('responseGuardFailure', () => {
         mismatchesAllowed: true
       })
     ).toContain('OpenAPI validation could not check this test');
+    expect(
+      responseGuardFailure({
+        ...clean,
+        mismatches: [mismatch],
+        unlistedKeys: [unlisted],
+        mismatchesAllowed: true
+      })
+    ).toContain('The response has keys openapi.yaml does not list');
   });
 });
 
 function reporter(
-  log: (event: string) => void = () => undefined
+  log: (event: string) => void = () => undefined,
+  emf: string[] = []
 ): OpenApiValidationReporter {
   const sink: OpenApiReportSink = {
     log,
     info: () => undefined,
-    emf: () => undefined,
+    emf: (line) => emf.push(line),
     sentry: () => undefined,
     now: () => 0
   };

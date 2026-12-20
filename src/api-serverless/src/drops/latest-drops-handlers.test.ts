@@ -31,7 +31,7 @@ import {
 import express from 'express';
 import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
 
-failOnResponseMismatches();
+const guard = failOnResponseMismatches();
 
 jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
   ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
@@ -328,8 +328,8 @@ describe('latest drops read', () => {
     );
   });
 
-  // Outside the spec's 1..20, but request validation only logs (`off` and
-  // `log` are its only modes), so the old fallback still decides.
+  // The spec takes any limit from 0 and says what the route does with it:
+  // above 20 serves the default 10, 0 an empty list. Neither request is drift.
   it.each([
     { limit: '50', amount: 10 },
     { limit: '0', amount: 0 }
@@ -348,6 +348,9 @@ describe('latest drops read', () => {
         expect.objectContaining({ amount }),
         expect.anything()
       );
+      expect(guard.requestVerdicts()).toEqual([
+        { operationId: 'getLatestDrops', status: 200, outcome: undefined }
+      ]);
     }
   );
 
