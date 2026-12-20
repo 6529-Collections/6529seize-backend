@@ -22,6 +22,8 @@ import {
   verifiedRankings
 } from '@/api/waves/wave-pending-entries-scores';
 
+import { DecisionDisplayObservation } from './decision-display-observation';
+
 type RecordValue = Record<string, unknown>;
 
 export type VoteCompetition = Pick<
@@ -59,12 +61,15 @@ const DEADLINE_MS = 1800;
 function displayCandidate(
   c: VoteCompetition,
   entry: CompetitionEntry,
-  ctx: RequestContext
+  ctx: RequestContext,
+  observation: DecisionDisplayObservation
 ) {
+  observation.stage = 'network';
   const network = expectedChainNetwork();
+  if (!word(network)) return null;
+  observation.stage = 'candidate';
   const decision = c.chain_id;
   if (
-    !word(network) ||
     !word(decision) ||
     !isWavesSwitchedOn() ||
     ctx.connection ||
@@ -85,11 +90,13 @@ async function eligible(
   entry: CompetitionEntry,
   ctx: RequestContext,
   deadline: number,
-  remainingMs: () => number
+  remainingMs: () => number,
+  observation: DecisionDisplayObservation
 ) {
-  const candidate = displayCandidate(c, entry, ctx);
+  const candidate = displayCandidate(c, entry, ctx, observation);
   if (!candidate) return null;
   const { network, decision } = candidate;
+  observation.stage = 'mapping';
   const [waves, entries, hidden, rows] = await Promise.all([
     chainIdResolver.toChainIds('wave', [entry.wave_id], ctx),
     chainIdResolver.toChainIds('entry', [entry.drop_id], ctx),
@@ -115,6 +122,7 @@ async function eligible(
   )
     return null;
 
+  observation.stage = 'entry';
   const live = await gateway.read<RecordValue>(
     '/v1/entries/' + id,
     {},
@@ -133,19 +141,26 @@ async function eligible(
   )
     return null;
   remainingMs();
+  observation.stage = 'author';
   const author = await mapVoters([live.data.author]);
   if (author.get(live.data.author) !== entry.submitter_id) return null;
   // The wave and decision must both independently match the entry stamp.
   remainingMs();
+  observation.stage = 'ranking';
   const allowed = await verifiedRankings(
     new Map([[decision, rows[0]]]),
     wave,
     live.read,
-    deadline
+    deadline,
+    (stage) => {
+      observation.stage = stage;
+    }
   );
+  if (!allowed.has(decision)) return null;
+  observation.stage = 'score';
   const total = integer(live.data.total);
   const rating = integer(live.data.score);
-  if (!allowed.has(decision) || total === null || rating === null) return null;
+  if (total === null || rating === null) return null;
   return {
     scope: { entry: id, decision, read: live.read, deadline, remainingMs },
     rating,
@@ -211,18 +226,29 @@ async function snapshot(
   entry: CompetitionEntry,
   ctx: RequestContext,
   deadline: number,
-  remainingMs: () => number
+  remainingMs: () => number,
+  observation: DecisionDisplayObservation
 ): Promise<VoteSnapshot | null> {
-  const info = await eligible(c, entry, ctx, deadline, remainingMs);
+  const info = await eligible(
+    c,
+    entry,
+    ctx,
+    deadline,
+    remainingMs,
+    observation
+  );
   if (!info || Date.now() >= deadline) return null;
   remainingMs();
+  observation.stage = 'ballots';
   const values = await current(info.scope);
   if (!values || Date.now() >= deadline) return null;
   remainingMs();
+  observation.stage = 'profiles';
   const [profiles, head] = await Promise.all([
     mapVoters(Array.from(values.keys())),
     gateway.getHead()
   ]);
+  observation.stage = 'height';
   if (
     !head.ready ||
     head.network !== info.scope.read.network ||
@@ -234,6 +260,7 @@ async function snapshot(
     voter_id: profiles.get(voter)!,
     vote
   })).filter((v) => v.vote !== 0);
+  observation.stage = 'sum';
   const sum = votes.reduce((n, v) => n + BigInt(v.vote), BigInt(0));
   if (sum !== BigInt(info.total)) return null;
   return { ...info, votes, profiles };
@@ -244,7 +271,8 @@ export async function completedVotes<T>(
   c: VoteCompetition,
   entry: CompetitionEntry,
   ctx: RequestContext,
-  project: (value: VoteSnapshot) => Promise<T>
+  project: (value: VoteSnapshot) => Promise<T>,
+  observation = new DecisionDisplayObservation()
 ): Promise<T | null> {
   const deadline = Date.now() + DEADLINE_MS;
   // An in-flight read may settle late. Close the request budget on every exit
@@ -258,8 +286,9 @@ export async function completedVotes<T>(
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const candidate = displayCandidate(c, entry, ctx);
+    const candidate = displayCandidate(c, entry, ctx, observation);
     if (!candidate) return null;
+    observation.stage = 'wave';
     return await Promise.race([
       assertWaveVisible(entry.wave_id, ctx).then(async (site) => {
         if (
@@ -270,9 +299,11 @@ export async function completedVotes<T>(
         )
           return null;
         remainingMs();
+        observation.stage = 'head';
         const head = await gateway.getHead();
         if (!head.ready || head.network !== candidate.network) return null;
         remainingMs();
+        observation.stage = 'identity';
         const base = await identityChainMirrorDb.getState();
         if (
           !base?.chain_id ||
@@ -284,11 +315,19 @@ export async function completedVotes<T>(
         )
           return null;
         remainingMs();
-        const value = await snapshot(c, entry, ctx, deadline, remainingMs);
+        const value = await snapshot(
+          c,
+          entry,
+          ctx,
+          deadline,
+          remainingMs,
+          observation
+        );
         if (!value || Date.now() >= deadline) return null;
         remainingMs();
         const result = await project(value);
         remainingMs();
+        observation.stage = 'identity_end';
         const end = await identityChainMirrorDb.getState();
         if (
           result === null ||
@@ -301,6 +340,7 @@ export async function completedVotes<T>(
         // Status can be cached and has no root. Confirm the branch again
         // after the last history, identity and cursor reads, inside the budget.
         remainingMs();
+        observation.stage = 'branch';
         const finalEntry = await gateway.read<RecordValue>(
           '/v1/entries/' + value.scope.entry,
           {},
@@ -324,6 +364,7 @@ export async function completedVotes<T>(
     return null;
   } finally {
     closed = true;
+    if (Date.now() >= deadline) observation.stage = 'deadline';
     clearTimeout(timer);
   }
 }
