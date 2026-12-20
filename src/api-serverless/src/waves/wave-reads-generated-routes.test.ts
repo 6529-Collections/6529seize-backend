@@ -32,7 +32,7 @@ import { ratingsDb } from '@/rates/ratings.db';
 import express from 'express';
 import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
 
-failOnResponseMismatches();
+const guard = failOnResponseMismatches();
 
 jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
   ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
@@ -197,6 +197,9 @@ describe('wave reads on the generated router', () => {
       { limit: 50, direct_message: true, name: 'memes' },
       expect.anything()
     );
+    expect(guard.requestVerdicts()).toEqual([
+      { operationId: 'getWaves', status: 200, outcome: undefined }
+    ]);
   });
 
   it('answers 400 with the old message for a limit above 50', async () => {
@@ -207,6 +210,13 @@ describe('wave reads on the generated router', () => {
       body: { error: '"limit" must be less than or equal to 50' }
     });
     expect(search).not.toHaveBeenCalled();
+    expect(guard.requestVerdicts()).toEqual([
+      expect.objectContaining({
+        operationId: 'getWaves',
+        status: 400,
+        outcome: 'request_invalid_rejected'
+      })
+    ]);
   });
 
   it('reads the voters of a drop in the wave', async () => {
