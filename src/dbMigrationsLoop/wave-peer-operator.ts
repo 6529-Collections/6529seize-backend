@@ -1,4 +1,6 @@
+import { peerAuthority, peerAuthorityStatus } from '@/wave-peer/current';
 import { createPublicKey } from 'node:crypto';
+import { legacyGetView } from '@/competitions/legacy-competition-get-facade';
 import { dbSupplier } from '@/sql-executor';
 import { DbPoolName } from '@/db-query.options';
 import {
@@ -147,12 +149,14 @@ export async function wavePeerOperator(event: Data) {
       previewActive,
       identityFrozen: isIdentityFrozen(),
       wavesFrozen: isWavesFrozen(),
-      identityFromChain: identityReadsFromChain()
+      identityFromChain: identityReadsFromChain(),
+      ...peerAuthorityStatus()
     };
   }
   exact(event, ['schema_scope', 'operation', 'assignment']);
   check(
-    operation === 'probe' ||
+    operation === 'inspect' ||
+      operation === 'probe' ||
       operation === 'preview' ||
       operation === 'ingress' ||
       operation === 'enable' ||
@@ -211,12 +215,34 @@ export async function wavePeerOperator(event: Data) {
       );
       return { schema_scope, retired: true };
     }
-    check(
-      !current &&
-        !identityReadsFromChain() &&
-        !isIdentityFrozen() &&
-        !isWavesFrozen()
-    );
+    check(!current);
+    if (stage) {
+      check(
+        !identityReadsFromChain() && !isIdentityFrozen() && !isWavesFrozen()
+      );
+    } else {
+      // Production only admits already migrated chat. No identity, Wave,
+      // or other application records are created or changed here.
+      check(
+        !preview &&
+          !ingress &&
+          (operation === 'enable' || operation === 'inspect')
+      );
+    }
+    if (operation === 'inspect') {
+      check(!stage);
+      exact(assignment, ['waveUuid', 'creator', 'name']);
+      const { waveUuid, creator, name } = assignment;
+      uuid(waveUuid);
+      uuid(creator);
+      check(typeof name === 'string' && name.length > 0 && name.length <= 255);
+      const authorized = await peerAuthority(
+        { waveUuid, creator, name },
+        [],
+        opts
+      );
+      return { schema_scope, eligible: !!authorized };
+    }
     if (operation === 'probe') {
       exact(assignment, ['epochId', 'webServiceSpki', 'untilMs', 'origin']);
       const { epochId, webServiceSpki, untilMs, origin } = assignment;
@@ -312,7 +338,7 @@ export async function wavePeerOperator(event: Data) {
       name: string;
       created_by: string;
     }>(
-      `select id,name,created_by from ${WAVES_TABLE} where id=:waveUuid and type='CHAT'
+      `select id,name,created_by from ${legacyGetView(WAVES_TABLE)} where id=:waveUuid and type='CHAT'
       and parent_wave_id is null and visibility_group_id is null and chat_group_id is null
       and participation_group_id is null and chat_enabled=1 and coalesce(is_direct_message,0)=0 for share`,
       { waveUuid },
@@ -362,6 +388,7 @@ export async function wavePeerOperator(event: Data) {
       await insert('ingress', assignment, untilMs);
       return { schema_scope, ingress: true };
     }
+    let installedScope = assignment;
     const { pair, startMs, endMs } = assignment;
     check(
       assignment.audience === (stage ? 'api.staging.6529.io' : 'api.6529.io') &&
@@ -406,7 +433,16 @@ export async function wavePeerOperator(event: Data) {
         pair[0].profileId === assignment.creator &&
           pair[0].profileId !== pair[1].profileId
       );
-    } else check(!preview && !ingress && pair === null);
+    } else {
+      check(pair === null);
+      const authority = await peerAuthority(
+        { waveUuid, creator: wave.created_by, name: wave.name },
+        [],
+        opts
+      );
+      check(authority && Date.now() < endMs);
+      installedScope = { ...assignment, authority };
+    }
     await insert(
       'ledger',
       {
@@ -421,7 +457,7 @@ export async function wavePeerOperator(event: Data) {
       endMs,
       epochId
     );
-    await insert('scope', assignment, endMs);
+    await insert('scope', installedScope, endMs);
     return { schema_scope, installed: true };
   });
 }
