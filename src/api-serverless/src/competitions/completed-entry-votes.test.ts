@@ -758,6 +758,27 @@ it.each([
   }
 );
 
+it('accepts presentation text at each size limit and rejects one character over', async () => {
+  decisionState();
+  const visible = (rulesLength: number, cardLength: number) => {
+    presentation = [
+      { ...customRules, data_value: 'x'.repeat(rulesLength) },
+      {
+        ...card(summary),
+        data_value: card(summary).data_value.padEnd(cardLength)
+      }
+    ];
+    return publicDecisionPage(
+      async () => c,
+      anon,
+      async () => true
+    );
+  };
+  expect(await visible(2000, 50000)).toBe(true);
+  expect(await visible(2001, 50000)).toBeNull();
+  expect(await visible(2000, 50001)).toBeNull();
+});
+
 it.each([
   { items: [customRules, customRules] },
   { items: [{ ...customRules, data_value: ' ' }] },
