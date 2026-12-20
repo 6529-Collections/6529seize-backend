@@ -5,7 +5,8 @@ import { listRouteTemplates, listTrackedRoutes } from '@/api/route-templates';
 /**
  * Wires the real API's routers (no config, database, secrets or Redis) and
  * checks the route labels its requests can get. With API_ROUTE_LABELS_FILE
- * set, also writes every label, one per line, sorted by code point.
+ * set, also writes every label, one per line, sorted by code point. Also
+ * checks that wiring turns two-phase websocket fan-out on for the API.
  */
 
 // Under ts-jest, `import * as passport` drops the instance's methods.
@@ -46,6 +47,7 @@ describe('route labels of the real API', () => {
   const nodeEnv = process.env.NODE_ENV;
   let app: Express;
   let listen: jest.SpyInstance;
+  let enableTwoPhaseFanout: jest.SpyInstance;
 
   beforeAll(async () => {
     // Outside local mode wireApp calls app.listen; the test never serves.
@@ -54,6 +56,11 @@ describe('route labels of the real API', () => {
     listen = jest
       .spyOn(express.application, 'listen')
       .mockImplementation(() => undefined);
+    const { wsListenersNotifier } = require('@/api/ws/ws-listeners-notifier');
+    enableTwoPhaseFanout = jest.spyOn(
+      wsListenersNotifier,
+      'enableTwoPhaseFanout'
+    );
     const api = require('@/api/app');
     await api.ensureInitialized();
     app = api.app;
@@ -62,11 +69,18 @@ describe('route labels of the real API', () => {
   afterAll(() => {
     process.env.NODE_ENV = nodeEnv;
     listen.mockRestore();
+    enableTwoPhaseFanout.mockRestore();
   });
 
   it('wires every router without serving', () => {
     expect(listen).toHaveBeenCalledTimes(1);
     expect(listTrackedRoutes().length).toBeGreaterThan(100);
+  });
+
+  // Without this the API sends every frame inside the request again: no
+  // error, only slower posts and reactions.
+  it('turns two-phase websocket fan-out on for the API process', () => {
+    expect(enableTwoPhaseFanout).toHaveBeenCalledTimes(1);
   });
 
   it('gives every route registered with a string path its own label', () => {
