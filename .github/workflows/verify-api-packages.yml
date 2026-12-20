@@ -1,0 +1,135 @@
+name: Compare development lock and API packages
+on:
+  push:
+    branches: ['codex/verify-api-packages-20261220']
+    paths: ['.github/workflows/verify-api-packages.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-api-packages-20261220'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CI: 'true'
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      AWS_EC2_METADATA_DISABLED: 'true'
+      SCARF_ANALYTICS: 'false'
+      SLS_TELEMETRY_DISABLED: '1'
+      npm_config_audit: 'false'
+      npm_config_fund: 'false'
+      PRIOR: 'b7ce503d3c586bc16f42b2278ff7114db8daf455'
+      CANDIDATE: 'a12ff67a23ba3d6c66967ee2b073b98b02c4e0c1'
+    steps:
+      - name: Check out the exact lock change
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 'a12ff67a23ba3d6c66967ee2b073b98b02c4e0c1'
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up Node as in pull request checks
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+
+      - name: Check the revisions and runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git rev-parse HEAD^)" = "$PRIOR"
+          test "$(git diff --name-only "$PRIOR" "$CANDIDATE")" = src/api-serverless/package-lock.json
+          test "$(node --version)" = 'v24.24.0'
+          test "$(uname -m)" = x86_64
+          corepack --version
+          java -version
+          command -v zip
+          command -v python3
+
+      - name: Compare the exact archive contents after clean installs
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/api-compare.XXXXXXXX")"
+          export HOME="$root/home"
+          mkdir "$HOME"
+          jar_sha=615e014705af34861e789e0b2a11075d3c80db134f881e937265479a4a83996e
+          deploy_jar=node_modules/.openapi-generator/7.10.0.jar
+          for variant in prior candidate; do
+            if [[ "$variant" = prior ]]; then
+              rev="$PRIOR"
+              expected='4.33.0'
+              binary='serverless-linux-amd64-0.0.2'
+            else
+              rev="$CANDIDATE"
+              expected='4.49.0'
+              binary='sls-linux-amd64-v1'
+            fi
+            work="$root/work"
+            mkdir "$work"
+            git archive "$rev" | tar -x -C "$work"
+            (
+              cd "$work"
+              test "$(./bin/6529 npm:version)" = 10.9.8
+              ./bin/6529 run package-manager:check
+              ./bin/6529 ci
+              cd src/api-serverless
+              ../../bin/6529 ci
+              test "$(node -p "require('./node_modules/serverless/package.json').version")" = "$expected"
+              launcher="node_modules/serverless/node_modules/.bin/$binary"
+              if [[ ! -f "$launcher" || ! -s "$launcher" || ! -x "$launcher" || -L "$launcher" ]]; then
+                echo "::error::Expected launcher missing for $variant"
+                exit 1
+              fi
+              echo "Checked $expected installer output without invoking the CLI."
+              if [[ "$variant" = candidate ]]; then
+                mkdir -p "$(dirname "$deploy_jar")"
+                cp "$root/verified.jar" "$deploy_jar"
+              fi
+              attempt=1
+              until timeout 120 node openapi-jar.cjs; do
+                if [[ -f "$deploy_jar" || "$attempt" -ge 5 ]]; then
+                  echo "::error::OpenAPI generator verification failed."
+                  exit 1
+                fi
+                delay=$((attempt * 30))
+                sleep "$delay"
+                attempt=$((attempt + 1))
+              done
+              test "$(stat -c '%s' "$deploy_jar")" = 30147456
+              printf '%s  %s\n' "$jar_sha" "$deploy_jar" | sha256sum -c -
+              if [[ "$variant" = prior ]]; then
+                cp "$deploy_jar" "$root/verified.jar"
+              fi
+              ../../bin/6529 run build
+              sha256sum dist/index.js dist/index.js.map > "$root/$variant.bundle"
+              python3 - "$root/$variant.manifest" <<'PY'
+          import hashlib
+          import json
+          import sys
+          from zipfile import ZipFile
+          with ZipFile("dist/index.zip") as archive:
+              rows = archive.infolist()
+              assert len(rows) == len({r.filename for r in rows})
+              files = [r.filename for r in rows if not r.is_dir()]
+              for required in ("index.js", "index.js.map", "openapi.yaml", "openapi.oracle.yaml", "swagger-ui.css"):
+                  assert required in files, required
+              for prefix in ("openapi-validators/", "node_modules/@img/sharp-linux-arm64/", "node_modules/@img/sharp-libvips-linux-arm64/"):
+                  assert any(name.startswith(prefix) for name in files), prefix
+              manifest = sorted((r.filename, r.external_attr >> 16, r.file_size, hashlib.sha256(archive.read(r)).hexdigest()) for r in rows)
+              with open(sys.argv[1], "w", encoding="utf-8") as output:
+                  json.dump(manifest, output)
+              print("Checked", len(rows), "archive entries including the validators and ARM64 libraries.")
+          PY
+            )
+            mv "$work" "$root/$variant"
+          done
+          cd "$root"
+          sha256sum prior.manifest candidate.manifest
+          cmp prior.bundle candidate.bundle
+          cmp prior.manifest candidate.manifest
+          echo "Both bundles, maps and all archive entries matched."
