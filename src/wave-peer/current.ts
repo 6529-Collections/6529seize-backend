@@ -17,10 +17,21 @@ import {
   IMPORTED_ORIGIN
 } from '@/waves-chain-index/waves-chain-mapping';
 import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
-import { verifyPeerChain } from './chain-proof';
+import { provePeerChain } from './chain-proof';
 
 type Target = Readonly<{ waveUuid: string; creator: string; name: string }>;
 type Account = Readonly<{ address: string; profileId: string }>;
+export type PeerAuthority = Readonly<{
+  /** The authority for this Wave and its actors, or null when unproved. */
+  authority: string | null;
+  /**
+   * No authority, only because the chain proof could not finish: the gateway
+   * was slow or the chain moved while it read. Asking again can pass. False
+   * when local records or the chain refuse it.
+   */
+  retryable: boolean;
+}>;
+const refused: PeerAuthority = { authority: null, retryable: false };
 
 export function peerAuthorityStatus() {
   return {
@@ -59,6 +70,15 @@ export async function peerAuthority(
   accounts: readonly Account[],
   options: DbQueryOptions
 ): Promise<string | null> {
+  return (await readPeerAuthority(target, accounts, options)).authority;
+}
+
+// peerAuthority, with whether a missing authority is worth asking again for.
+export async function readPeerAuthority(
+  target: Target,
+  accounts: readonly Account[],
+  options: DbQueryOptions
+): Promise<PeerAuthority> {
   const network = expectedChainNetwork();
   if (
     !network ||
@@ -66,7 +86,7 @@ export async function peerAuthority(
     !isWavesSwitchedOn() ||
     accounts.length > 129
   )
-    return null;
+    return refused;
   const db = dbSupplier();
   const waves = await db.execute<{ wave_id: string }>(
     `select c.wave_id from ${CHAIN_WAVES_TABLE} c
@@ -91,7 +111,7 @@ export async function peerAuthority(
     options
   );
   const waveChainId = waves.length === 1 ? chainIdOf(waves[0]?.wave_id) : null;
-  if (!waveChainId) return null;
+  if (!waveChainId) return refused;
   const profiles = new Set([
     target.creator,
     ...accounts.map((a) => a.profileId)
@@ -104,11 +124,11 @@ export async function peerAuthority(
   );
   const ids = uniquePrincipals(rows, profiles);
   const creatorPrincipalId = ids?.get(target.creator);
-  if (!ids || !creatorPrincipalId) return null;
+  if (!ids || !creatorPrincipalId) return refused;
   const byWallet = new Map<string, string>();
   for (const a of accounts) {
     const seen = byWallet.get(a.address);
-    if (seen && seen !== a.profileId) return null;
+    if (seen && seen !== a.profileId) return refused;
     byWallet.set(a.address, a.profileId);
   }
   const actors = Array.from(byWallet, ([wallet, profileId]) => ({
@@ -116,19 +136,24 @@ export async function peerAuthority(
     profileId,
     principalId: ids.get(profileId)!
   }));
-  const proof = await verifyPeerChain({
+  const { proof, retryable } = await provePeerChain({
     waveUuid: target.waveUuid,
     waveChainId,
     creatorPrincipalId,
     actors
   });
-  if (!proof || !/^0x[0-9a-f]{64}$/.test(proof)) return null;
+  if (!proof) return { authority: null, retryable };
+  if (!/^0x[0-9a-f]{64}$/.test(proof)) return refused;
   // A change to the controller, policy, network or identity source requires
   // retirement and a new assignment. Viewer changes do not rotate this pin.
-  return (
-    '0x' +
-    createHash('sha256')
-      .update(JSON.stringify([network, waveChainId, creatorPrincipalId, proof]))
-      .digest('hex')
-  );
+  return {
+    authority:
+      '0x' +
+      createHash('sha256')
+        .update(
+          JSON.stringify([network, waveChainId, creatorPrincipalId, proof])
+        )
+        .digest('hex'),
+    retryable: false
+  };
 }
