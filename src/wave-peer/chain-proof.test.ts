@@ -102,6 +102,8 @@ jest.mock('@/chain-gateway/chain-gateway.client', () => ({
         throw Error('unbound read');
       }
       if (mockFault === 'exception') throw Error('gone');
+      if (mockFault === 'late')
+        await new Promise<void>((resolve) => setTimeout(resolve, 2200));
       if (mockFault === 'root' && head) read.root = mockId(1000);
       if (mockFault === 'network' && !head) read.network = mockId(1000);
       if (mockFault === 'height' && !head) read.height--;
@@ -261,4 +263,23 @@ it('rejects a recording or missing node even with a current timestamp', async ()
   mockBefore = fresh();
   mockBefore.node = '';
   expect(await verify()).toBeNull();
+});
+
+it('releases at the overall deadline and ignores late reads', async () => {
+  jest.useFakeTimers();
+  try {
+    mockFault = 'late';
+    const proof = verify();
+    await jest.advanceTimersByTimeAsync(1749);
+    expect(mockCalls).toBe(1);
+    await jest.advanceTimersByTimeAsync(1);
+    await expect(proof).resolves.toBeNull();
+    await jest.advanceTimersByTimeAsync(500);
+    expect(mockCalls).toBe(1);
+    mockFault = '';
+    await expect(verify()).resolves.toMatch(/^0x[0-9a-f]{64}$/);
+    expect(jest.getTimerCount()).toBe(0);
+  } finally {
+    jest.useRealTimers();
+  }
 });
