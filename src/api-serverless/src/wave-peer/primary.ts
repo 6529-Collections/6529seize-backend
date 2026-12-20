@@ -45,7 +45,7 @@ export class Primary {
   async locked(
     host: string | undefined,
     now: number,
-    beforeLock?: (scope: Scope) => void
+    beforeLock?: (scope: Scope, now: number) => void
   ) {
     const config = await this.db.oneOrNull<Row>(
       "select contents from wave_peer_gate where kind='scope' and entry_id='active' for share",
@@ -55,7 +55,7 @@ export class Primary {
     requireCheck(config);
     const scope: Scope = JSON.parse(config.contents);
     checkScope(scope, host, process.env.AWS_REGION, now);
-    beforeLock?.(scope);
+    beforeLock?.(scope, now);
     const row = await this.db.oneOrNull<Row>(
       "select contents from wave_peer_gate where kind='ledger' and entry_id=:epochId for update",
       { epochId: scope.epochId },
@@ -107,10 +107,8 @@ export class Primary {
       { ...v },
       this.options
     );
-    requireCheck(
-      row && natural(Number(row.end_ms)) && Date.now() < Number(row.end_ms),
-      401
-    );
+    requireCheck(row && natural(Number(row.end_ms)), 401);
+    requireCheck((await this.now()) < Number(row.end_ms), 401);
     await this.profile(v);
     return Number(row.end_ms);
   }

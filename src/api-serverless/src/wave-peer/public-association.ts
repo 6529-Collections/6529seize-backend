@@ -78,7 +78,7 @@ type Snapshot = Awaited<ReturnType<Primary['locked']>>;
 async function run<T>(
   req: PeerRequest,
   fn: (db: Primary, transaction: Snapshot) => Promise<T>,
-  beforeLock?: (scope: Snapshot['scope']) => void
+  beforeLock?: (scope: Snapshot['scope'], now: number) => void
 ) {
   try {
     const result = await dbSupplier().executeNativeQueriesInTransaction(
@@ -250,8 +250,8 @@ export async function readWavePeerCheckpoint(
       );
     },
     isService
-      ? (scope) => {
-          authenticate(scope, b, Date.now());
+      ? (scope, now) => {
+          authenticate(scope, b, now);
         }
       : undefined
   );
