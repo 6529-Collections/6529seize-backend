@@ -173,10 +173,11 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /waves.parameters.query:limit.schema',
     { type: 'integer', format: 'int64', minimum: 1, maximum: 50 }
   ],
-  // GET /waves/{id}/drops has always served a missing limit as 50.
+  // GET /waves/{id}/drops has always served a missing limit as 50, and a
+  // limit of 200 or more as 50 too, so 199 is the largest page it serves.
   [
     'GET /waves/{id}/drops.parameters.query:limit.schema',
-    { type: 'integer', format: 'int64', minimum: 1, maximum: 200, default: 50 }
+    { type: 'integer', format: 'int64', minimum: 1, maximum: 199, default: 50 }
   ],
   // These responses were always one page object, never a list of pages.
   [
