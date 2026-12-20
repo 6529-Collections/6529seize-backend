@@ -157,6 +157,17 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /groups.parameters.query:created_at_less_than.schema',
     { type: 'integer', format: 'int64' }
   ],
+  // GET /auth/nonce has always taken short_nonce as true or false in any
+  // letter case (Joi's boolean() lowercases strings); a query value is a
+  // string either way.
+  [
+    'GET /auth/nonce.parameters.query:short_nonce.schema',
+    {
+      type: 'string',
+      pattern: '^(?:[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee])$',
+      default: 'false'
+    }
+  ],
   // GET /waves has always taken a limit up to 50 (its Joi rule).
   [
     'GET /waves.parameters.query:limit.schema',

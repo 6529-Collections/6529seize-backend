@@ -1422,7 +1422,7 @@ export type RedeemWalletConnectionShareRequest = Request<
 export type GetAuthTokenPathParams = Record<string, never>;
 
 export interface GetAuthTokenQuery {
-  "signer_address": string;
+  "signer_address"?: string;
 }
 
 export type GetAuthTokenResponse = ApiLoginResponse;
@@ -1439,7 +1439,7 @@ export type GetNoncePathParams = Record<string, never>;
 
 export interface GetNonceQuery {
   "signer_address": string;
-  "short_nonce"?: boolean;
+  "short_nonce"?: string;
 }
 
 export type GetNonceResponse = ApiNonceResponse;
