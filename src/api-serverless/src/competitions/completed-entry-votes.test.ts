@@ -768,13 +768,11 @@ it('never labels a partial, private, inconsistent or moved decision page complet
   const state = decisionState();
   const project = jest.fn(async () => true);
   const page = () => publicDecisionPage(async () => c, anon, project);
-  jest
-    .mocked(competitionRepository.listNativeEntries)
-    .mockResolvedValueOnce({
-      data: [entry],
-      has_more: true,
-      next_cursor: 'next'
-    });
+  jest.mocked(competitionRepository.listNativeEntries).mockResolvedValueOnce({
+    data: [entry],
+    has_more: true,
+    next_cursor: 'next'
+  });
   expect(await page()).toBeNull();
   grouped = true;
   expect(await page()).toBeNull();
@@ -782,14 +780,12 @@ it('never labels a partial, private, inconsistent or moved decision page complet
   incomplete = true;
   expect(await page()).toBeNull();
   incomplete = false;
-  jest
-    .mocked(index.readEvents)
-    .mockResolvedValueOnce({
-      network,
-      events: [],
-      appliedHeight: 99,
-      next: null
-    });
+  jest.mocked(index.readEvents).mockResolvedValueOnce({
+    network,
+    events: [],
+    appliedHeight: 99,
+    next: null
+  });
   expect(await page()).toBeNull();
   expect(project).not.toHaveBeenCalled();
   project.mockImplementationOnce(async () => {

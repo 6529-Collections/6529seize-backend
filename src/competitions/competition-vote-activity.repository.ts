@@ -44,11 +44,20 @@ const committedPositions = `UNION ALL
   SELECT 2 AS source_order, proposed.idx AS sequence, NULL, NULL, NULL,
          NULL, NULL, NULL, NULL, NULL, NULL, NULL
     FROM JSON_TABLE(:positions, '$[*]' COLUMNS (
-      idx FOR ORDINALITY, h BIGINT PATH '$.h', s INT PATH '$.s'
+      idx FOR ORDINALITY, h BIGINT PATH '$[0]', s INT PATH '$[1]'
     )) proposed
     JOIN ${WAVES_CHAIN_MIRROR_EVENTS_TABLE} applied
       ON applied.network=:network AND applied.height=proposed.h AND applied.seq=proposed.s
     WHERE proposed.h < :fromHeight`;
+
+function markerPairs(tail: VoteHistoryTail) {
+  // Keep the single-snapshot statement within the proxy's 16 KB limit.
+  const pairs = JSON.stringify(
+    tail.changes.map(({ height, seq }) => [height, seq])
+  );
+  if (pairs.length > 8000) throw new Error('Vote marker query budget');
+  return pairs;
+}
 
 type HistoryCandidate = CompetitionVoteActivity & {
   source_order: number | string;
@@ -135,9 +144,7 @@ export class CompetitionVoteActivityRepository extends LazyDbAccessCompatibleSer
             ? {
                 network: tail.network,
                 fromHeight: tail.from,
-                positions: JSON.stringify(
-                  tail.changes.map(({ height, seq }) => ({ h: height, s: seq }))
-                )
+                positions: markerPairs(tail)
               }
             : {})
         },
