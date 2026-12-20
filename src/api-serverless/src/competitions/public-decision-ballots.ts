@@ -26,6 +26,7 @@ import {
 import { isWavesSwitchedOn } from '@/waves-freeze/waves-freeze';
 import { sameHead } from '@/api/waves/wave-pending-entries-scores';
 import { word } from '@/api/waves/wave-completed-display';
+import { DecisionDisplayObservation } from './decision-display-observation';
 import { aboveIndex, usable } from './completed-entry-vote-history';
 import {
   completedVotes,
@@ -57,7 +58,8 @@ type LiveEntry = {
 async function verifyDirectory(
   scope: VoteScope,
   entries: readonly CompetitionEntry[],
-  ctx: RequestContext
+  ctx: RequestContext,
+  observation: DecisionDisplayObservation
 ) {
   const drops = entries.map((e) => e.drop_id);
   scope.remainingMs();
@@ -97,13 +99,18 @@ async function verifyDirectory(
     totals.set(row.entryId, amount(row.total));
   }
   scope.remainingMs();
+  observation.stage = 'authors';
   const authors = await mapVoters(answer.data.map((e) => e.author));
   for (const row of answer.data)
     check(site.get(row.entryId)?.submitter_id === authors.get(row.author));
   return { site, totals };
 }
 
-async function checkpoint(scope: VoteScope) {
+async function checkpoint(
+  scope: VoteScope,
+  observation: DecisionDisplayObservation
+) {
+  observation.stage = 'checkpoint';
   scope.remainingMs();
   const [state, applied, accounts] = await Promise.all([
     index.loadState(),
@@ -116,14 +123,14 @@ async function checkpoint(scope: VoteScope) {
       accounts.sync_phase === null &&
       accounts.events_rebuild_height === null
   );
+  observation.stage = 'index';
   const from = state.eventsNext;
   const cursor = parseEventCursor(applied.eventsCursor);
   const key = scope.decision;
+  check(from && usable(state, scope) && from <= scope.read.finalizedHeight + 1);
+  observation.stage = 'mirror';
   check(
-    from &&
-      usable(state, scope) &&
-      from <= scope.read.finalizedHeight + 1 &&
-      applied.network === scope.read.network &&
+    applied.network === scope.read.network &&
       applied.lastFullAt !== null &&
       !applied.fullRunning &&
       !applied.lastError &&
@@ -229,18 +236,27 @@ async function decisionRead<T>(
   snapshot: VoteSnapshot,
   entries: readonly CompetitionEntry[],
   ctx: RequestContext,
-  project: (view: View) => Promise<T>
+  project: (view: View) => Promise<T>,
+  observation: DecisionDisplayObservation
 ) {
   const { scope } = snapshot;
-  const start = await checkpoint(scope);
+  const start = await checkpoint(scope, observation);
   const { state, from } = start;
-  const { site, totals } = await verifyDirectory(scope, entries, ctx);
+  observation.stage = 'directory';
+  const { site, totals } = await verifyDirectory(
+    scope,
+    entries,
+    ctx,
+    observation
+  );
   scope.remainingMs();
+  observation.stage = 'sources';
   const [batch, branch, [weights, winners]] = await Promise.all([
     index.readEvents(start.after, WINDOW + 1),
     aboveIndex(scope, state, from, new Set(site.keys())),
     sourceRows(scope, entries[0].competition_id, Array.from(site.keys()))
   ]);
+  observation.stage = 'window';
   check(
     batch.network === scope.read.network &&
       batch.appliedHeight === from - 1 &&
@@ -249,6 +265,7 @@ async function decisionRead<T>(
       weights.length + winners.length <= WINDOW
   );
   const logged = batch.events.filter((e) => e.decisionId === scope.decision);
+  observation.stage = 'weights';
   const ballots = projectWeights(
     totals,
     weights,
@@ -265,9 +282,13 @@ async function decisionRead<T>(
     principals.add(event.actor);
   }
   scope.remainingMs();
+  observation.stage = 'principals';
   const profiles = await mapVoters(Array.from(principals));
+  observation.stage = 'anchor';
   checkAnchor(ballots, snapshot, profiles);
+  observation.stage = 'totals';
   const voters = voteTotals(ballots, profiles, winners);
+  observation.stage = 'history';
   const tail: VoteHistoryTail = {
     network: scope.read.network,
     from,
@@ -275,8 +296,10 @@ async function decisionRead<T>(
     included: []
   };
   scope.remainingMs();
+  observation.stage = 'page';
   const page = await project({ voters, tail });
-  const end = await checkpoint(scope);
+  const end = await checkpoint(scope, observation);
+  observation.stage = 'boundary';
   check(start.position === end.position);
   const { network, height, root } = scope.read;
   // Include the public branch and materialization boundary, never the
@@ -295,10 +318,13 @@ export async function publicDecisionPage<T>(
   ctx: RequestContext,
   project: (view: View) => Promise<T>
 ): Promise<T | null> {
+  const observation = new DecisionDisplayObservation();
   try {
     if (ctx.connection || !isWavesSwitchedOn()) return null;
+    observation.stage = 'competition';
     const competition = await resolve();
     if (!word(competition.chain_id)) return null;
+    observation.stage = 'entries';
     const { data, has_more } = await competitionRepository.listNativeEntries(
       competition.id,
       { offset: 0, limit: WINDOW, direction: 'ASC' },
@@ -319,14 +345,21 @@ export async function publicDecisionPage<T>(
       )
     )
       return null;
-    const result = await completedVotes(competition, data[0], ctx, (snapshot) =>
-      decisionRead(snapshot, data, ctx, project)
+    const result = await completedVotes(
+      competition,
+      data[0],
+      ctx,
+      (snapshot) => decisionRead(snapshot, data, ctx, project, observation),
+      observation
     );
     if (!result) return null;
     loggerContext.setWaveDisplay('completed');
     loggerContext.setVoteStamp(result.stamp);
+    observation.stage = 'completed';
     return result.page;
   } catch {
     return null;
+  } finally {
+    observation.finish();
   }
 }
