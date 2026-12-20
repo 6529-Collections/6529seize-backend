@@ -97,7 +97,13 @@ const ATTEMPTS = 2;
 const OUTAGE_PROOFS = 3;
 const OUTAGE_MS = 60_000;
 const OUTAGE_SIGNAL_EVERY_MS = 10 * 60_000;
-let outage: { since: number; proofs: number } | null = null;
+// A longer gap between two retryable failures starts a new count: blips an
+// hour apart are not one outage.
+const OUTAGE_GAP_MS = 2 * OUTAGE_MS;
+// Per container: a Lambda container serves one request at a time, so this
+// needs no locking. Across containers, the API's 5xx response hook
+// (operationalResponse) already reports each of these 503s to monitoring.
+let outage: { since: number; last: number; proofs: number } | null = null;
 const logger = Logger.get('WAVE_PEER_CHAIN_PROOF');
 const client = new ChainGatewayClient(() => {
   const config = identityReadsGatewayConfigFromEnv();
@@ -454,15 +460,18 @@ function report(result: PeerChainProof, elapsedMs: number) {
   else logger.info(line);
 }
 
-// A proof, or an answer from the chain refusing one, ends an outage.
+// Only a proof ends an outage. A refusal, for this Wave or another, neither
+// starts nor ends one.
 function track(result: PeerChainProof, now: number) {
-  if (!result.retryable) {
+  if (result.proof !== null) {
     outage = null;
     return;
   }
-  outage = outage
-    ? { since: outage.since, proofs: outage.proofs + 1 }
-    : { since: now, proofs: 1 };
+  if (!result.retryable) return;
+  outage =
+    outage && now - outage.last <= OUTAGE_GAP_MS
+      ? { since: outage.since, last: now, proofs: outage.proofs + 1 }
+      : { since: now, last: now, proofs: 1 };
   if (outage.proofs < OUTAGE_PROOFS || now - outage.since < OUTAGE_MS) return;
   captureMessageAtMostEvery(
     'wave-peer-chain-proof-outage',

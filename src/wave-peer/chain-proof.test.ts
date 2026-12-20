@@ -469,13 +469,21 @@ test('a stale head or a finalizing change is retryable later, not asked again no
 });
 
 test('tells Sentry once retryable failures run on for a minute with no proof between', async () => {
-  expect(await verify()).toMatch(/^0x[0-9a-f]{64}$/);
+  const hex = /^0x[0-9a-f]{64}$/;
+  expect(await verify()).toMatch(hex);
   mockMoves = 1000;
   const now = Date.now();
   jest.useFakeTimers({ now });
   try {
     for (let i = 0; i < 3; i++) expect((await prove()).retryable).toBe(true);
+    // Three, but within a second.
     expect(mockCapture).not.toHaveBeenCalled();
+    // A refusal for another reason neither starts nor ends it.
+    mockMoves = 0;
+    mockWave.status = 'closed';
+    expect(await prove()).toMatchObject({ retryable: false });
+    mockWave = policy();
+    mockMoves = 1000;
     // A minute on, the head is stale as well: still retryable.
     jest.setSystemTime(now + 61_000);
     expect(await prove()).toMatchObject({ failures: ['stale'] });
@@ -487,19 +495,19 @@ test('tells Sentry once retryable failures run on for a minute with no proof bet
       { failure: 'stale', proofs: '4' },
       now + 61_000
     );
+    // Failures over two minutes apart are separate blips, not one outage.
+    mockCapture.mockClear();
+    for (let i = 1; i <= 3; i++) {
+      jest.setSystemTime(now + 61_000 + i * 121_000);
+      expect((await prove()).retryable).toBe(true);
+    }
+    expect(mockCapture).not.toHaveBeenCalled();
   } finally {
     jest.useRealTimers();
   }
-  // A proof ends the outage; a refusal does too.
+  // A proof ends it.
   mockMoves = 0;
-  expect(await verify()).toMatch(/^0x[0-9a-f]{64}$/);
-  mockCapture.mockClear();
-  mockMoves = 1000;
-  await prove();
-  mockMoves = 0;
-  mockWave.status = 'closed';
-  expect(await prove()).toMatchObject({ retryable: false });
-  mockWave = policy();
+  expect(await verify()).toMatch(hex);
   mockMoves = 1000;
   jest.useFakeTimers({ now: Date.now() + 61_000 });
   try {
