@@ -111,6 +111,11 @@ jest.mock('./global-tdh-history-schema', () => ({
   widenGlobalTdhHistoryBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
 }));
 import { widenConsolidationKeysBeforeSchemaSync } from './consolidation-key-schema';
+import { wavePeerOperator } from './wave-peer-operator';
+jest.mock('./wave-peer-operator', () => ({
+  WAVE_PEER_SCHEMA: 'wave-peer-pilot-schema',
+  wavePeerOperator: jest.fn()
+}));
 import { widenWaveIdColumnsBeforeSchemaSync } from './wave-id-columns-schema';
 jest.mock('./wave-id-columns-schema', () => ({
   widenWaveIdColumnsBeforeSchemaSync: jest.fn().mockResolvedValue(undefined)
@@ -662,6 +667,20 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     }
   );
 
+  it('isolates the Wave peer operator from schema synchronization and unrelated work', async () => {
+    const event = { schema_scope: 'wave-peer-pilot-schema' };
+    jest.mocked(wavePeerOperator).mockResolvedValueOnce(event);
+    await expect(invoke(event)).resolves.toEqual(event);
+    expect(wavePeerOperator).toHaveBeenCalledWith(event);
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(synchronizeSchemaBounded).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
   it('widens the columns before mirror deployment without backfilling follows', async () => {
     const event = { schema_scope: 'wave-id-columns' };
     await expect(invoke(event)).resolves.toEqual(event);
@@ -1011,6 +1030,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'validator-wallets',
     'validator-accounts',
     'identity-content',
+    'wave-peer-pilot-schema',
     'wave-id-columns',
     'wave-creator-follows',
     'wave-hub-configuration-preparation',
