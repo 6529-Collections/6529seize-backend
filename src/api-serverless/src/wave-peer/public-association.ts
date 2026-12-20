@@ -136,8 +136,8 @@ async function association(
       retire(state, new Set([key.grantId]));
       return { identity, link: null, status: null };
     }
-    await db.validWave(scope);
     await db.refresh(scope, state);
+    await db.validWave(scope, state, owner);
     const now = await db.now();
     clock(state, scope, now);
     requireCheck(now < sessionEnd, 401);
@@ -220,10 +220,11 @@ export async function readWavePeerCheckpoint(
     req,
     async (db, { scope, state }) => {
       const service = owner ? null : authenticate(scope, b, await db.now());
-      await db.validWave(scope);
       await db.refresh(scope, state);
       if (service?.purpose === 'veto') {
+        await db.validWave(scope, state);
         const now = await db.now();
+        authenticate(scope, b, now);
         clock(state, scope, now);
         requireCheck(
           state.spent.length < 2048 &&
@@ -235,10 +236,14 @@ export async function readWavePeerCheckpoint(
       }
       const viewer = owner ?? ticketOwner(state, service!.ticket);
       const sessionEnd = await db.session(scope, viewer);
+      await db.validWave(scope, state, viewer);
       const now = await db.now();
       clock(state, scope, now);
       requireCheck(now < sessionEnd, 401);
-      if (service) return redeem(scope, state, service, now, sessionEnd);
+      if (service) {
+        authenticate(scope, b, now);
+        return redeem(scope, state, service, now, sessionEnd);
+      }
       const request = readChallenge(b);
       return issue(
         scope,
