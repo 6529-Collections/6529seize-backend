@@ -295,10 +295,16 @@ The existing policies, trust policy and runtime role are unchanged. The
 worker's first production deploy followed the same day and created the stack,
 both queues, the queue mapping and the alarms.
 
-`WS_ASYNC_FANOUT=true` for `seizeAPI` turns the queued sends on; it is a
-separate decision. The API's runtime role already may send to the queue. With
-the setting on and the queue unreachable, every hand-off is refused and the
-request sends to everyone itself.
+`seizeAPI` hands sends to the queue whenever it splits an audience; no
+setting turns that on. The API's runtime role already may send to the queue.
+With the queue unreachable, every hand-off is refused and the request sends
+to everyone itself.
+
+API builds from before that change split only with `WS_ASYNC_FANOUT=true`,
+which was set by hand on production `seizeAPI`. Newer builds ignore it. Keep
+the setting while a rollback to an older build is still possible: without it
+such a build sends every frame inside the request, with no error. Remove it
+once that rollback is off the table.
 
 The service catalog lists `waveFanoutWorker` as a dependency of `api`. That
 entry states the order for a release that changes both; nothing deploys a

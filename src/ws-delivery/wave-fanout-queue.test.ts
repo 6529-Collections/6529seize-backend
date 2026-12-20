@@ -16,7 +16,6 @@ import {
   FanoutQueueBreaker,
   fanoutChunkSize,
   inlineFanoutLimit,
-  isAsyncFanoutEnabled,
   SqsWaveFanoutQueue,
   wholeAudienceInlineMax
 } from './wave-fanout-queue';
@@ -48,13 +47,7 @@ describe('wave fan-out queue', () => {
     process.env = { ...env };
   });
 
-  it('reads the flag and bounded tunables', () => {
-    delete process.env.WS_ASYNC_FANOUT;
-    expect(isAsyncFanoutEnabled()).toBe(false);
-    process.env.WS_ASYNC_FANOUT = 'TRUE';
-    expect(isAsyncFanoutEnabled()).toBe(false);
-    process.env.WS_ASYNC_FANOUT = 'true';
-    expect(isAsyncFanoutEnabled()).toBe(true);
+  it('reads the bounded tunables', () => {
     delete process.env.WS_INLINE_FANOUT_MAX;
     expect(inlineFanoutLimit()).toBe(64);
     process.env.WS_INLINE_FANOUT_MAX = '10';
