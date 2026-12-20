@@ -5424,3 +5424,23 @@ the same completed block and matches the site's configuration version.
 It omits both values if it cannot verify that view. The optional checks
 cover up to three Decisions per request and have a 500 ms budget.
 Previews have no rank and do not enter the leaderboard's page count.
+
+## Public peer Wave
+
+The Wave peer API is disabled until an operator assigns one existing public,
+unrestricted CHAT Wave in the deployment's database. The staging issuer
+accepts exactly the two assigned QA accounts. Production uses its own signing
+key, audience and epoch. Up to 128 devices can join that Wave. Device consent
+never applies to another Wave.
+
+Join links a post-only device grant to a direct account. Leave records a
+withdrawal even when the publishing service is unavailable. A withdrawn grant
+cannot rejoin. A fresh Join requires a fresh grant. Link and lookup return only
+the device owner's consent information.
+
+The API serializes each membership change and ticket redemption on the primary
+database. Authenticated readers and publishers obtain short-lived, single-use
+tickets through the checkpoint endpoint. The designated service redeems each
+ticket using a signed request and returns a signed site observation. A generation
+check can only invalidate an observation. It cannot authorize delivery. This
+path uses the site's own Wave, session, profile and device records.

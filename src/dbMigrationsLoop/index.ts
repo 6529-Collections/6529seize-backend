@@ -2,6 +2,7 @@ import {
   CompetitionScoreResetEntity,
   CompetitionScoreResetStateEntity
 } from '@/entities/ICompetitionScoreReset';
+import { WAVE_PEER_SCHEMA, wavePeerOperator } from './wave-peer-operator';
 import { expandCompetitionVoteHistory } from './competition-vote-activity-schema';
 import {
   COMPETITION_SCORE_RESETS_SCOPE,
@@ -201,6 +202,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== 'validator-wallets' &&
       scope !== 'validator-accounts' &&
       scope !== 'identity-content' &&
+      scope !== WAVE_PEER_SCHEMA &&
       scope !== 'wave-id-columns' &&
       scope !== 'wave-creator-follows' &&
       scope !== 'nft-history-events' &&
@@ -262,6 +264,12 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     ? { schemaSync: { acknowledgedDestructivePlanSha256 } }
     : {};
   logger.info(`[RUNNING]`);
+  if (scope === WAVE_PEER_SCHEMA) {
+    return doInDbContext(
+      () => wavePeerOperator(event as Record<string, unknown>),
+      { logger, syncEntities: false, skipRedis: true }
+    );
+  }
   if (scope === 'wave-id-columns' || scope === 'wave-creator-follows') {
     await doInDbContext(
       async () => {

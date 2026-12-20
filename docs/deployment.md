@@ -777,3 +777,45 @@ Report the run links, affected services, health/E2E outcomes, and remaining
 failures. Preserve useful logs and artifact evidence without exposing secrets.
 
 See [CI Pipeline Alerts](ci-pipeline-alerts.md) and the [deployment skill](../ops/skills/deploy-6529/SKILL.md).
+
+### Public peer Wave
+
+Deploy `dbMigrationsLoop` with `db_schema_scope=wave-peer-pilot-schema`
+before the API. This scope creates and verifies only `wave_peer_gate` on the
+writer. It does not run general synchronization. Confirm the migration response
+echoes the exact requested scope. Keep the API inactive if verification fails.
+
+Use an authorized operator's direct invocation of that same Lambda with the
+same schema_scope and one explicit operation. Never pass identifiers or keys
+to workflow dispatch, issue discussions or logs.
+
+* `status` reads the installation flag and reports the runtime freeze settings.
+* `probe` binds the private staging Web service verification key and expiring epoch to a signed access check only.
+* `preview` authorizes one exact private staging Web origin for the designated Web wallet and reserved handle. Set a bounded expiry. Verify exclusive TLS ownership and network restrictions before activation. Confirm preview retirement before removing the tenant.
+* `ingress` applies only to the staging region. Verify the two designated
+  test wallet addresses, the exact test Wave, the creator, the reserved
+  Desktop handle, the service public key and an expiry within one day.
+  The normal application authorization checks still run.
+* `enable` pins the approved Wave, epoch, policy, bounded validity interval,
+  audience and independent public verification key. In staging the operator
+  must also verify both assigned profiles. In production no QA assignment
+  or staging ingress is accepted. Verify the matching signer and clients before
+  enabling. Never substitute test credentials or a test issuer.
+* `retire` takes the exact epoch. It withdraws authority for the deployment and
+  that epoch cannot be reused. Stop the worker, invalidate client registrations,
+  and verify delivery has stopped. Roll back the API while retaining the table.
+
+Do not reuse an active epoch or overwrite a different assignment. Stop if
+any eligibility, origin, actor, freeze, signature or scope check is uncertain.
+
+Production assignments last at most 30 days. Schedule renewal review on day
+23. Close the old service and retire the old epoch before authorizing a fresh
+epoch and new device consent. One profile can use one Web and one Desktop
+device. Its eight pending ticket slots are shared across sessions. A change
+invalidates outstanding observations and tickets. Restart from a fresh challenge
+after checking membership. Never repeat a Post automatically.
+
+The staging setup grants exactly one attempt per operation. If an outcome is
+uncertain, first reconcile the public address, profile and Wave with the API.
+Do not repeat the write. If no effect is confirmed, stop and retire the epoch
+before reauthorizing setup. Preserve completed records for reconciliation.

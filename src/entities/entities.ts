@@ -398,6 +398,7 @@ export {
 export { IdentityTdhSyncStateEntity } from './IIdentityTdhSyncState';
 export { IdentityTdhSyncScopeEntity } from './IIdentityTdhSyncScope';
 
+export { WavePeerGate } from './IWavePeerGate';
 export * from './ICompetitionScoreReset';
 export {
   ChainPendingOperationEntity,
