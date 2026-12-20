@@ -12,6 +12,8 @@ import { documentationErrorMiddleware } from '@/api/artwork-documentation/artwor
 import { marketErrorMiddleware } from '@/api/marketplace/marketplace.http';
 import oracleRoutes from './oracle/api.oracle.routes';
 import ciPipelineAlertRoutes from '@/api/ci-pipeline-alerts/ci-pipeline-alert.routes';
+import { previewAllowed, previewContext } from './wave-peer/preview-gate';
+import { approvedTransport } from './wave-peer/staging-transport';
 import { shouldCaptureRawBody } from './raw-body-paths';
 import { withLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
 
@@ -514,6 +516,10 @@ function wireApp() {
             validateDocumentationRawJson(buf);
           }
           // Store raw body only for webhook endpoints that need signature verification
+          if (req.headers['x-6529-peer-service'] && buf.length <= 4096) {
+            req.peerDigest =
+              '0x' + crypto.createHash('sha256').update(buf).digest('hex');
+          }
           if (shouldCaptureRawBody(req.url)) {
             req.rawBody = buf;
           }
@@ -563,6 +569,15 @@ function wireApp() {
   const requireLogin = async (req: any, res: any, next: any) => {
     if (req.method == 'OPTIONS') {
       next();
+    } else if (req.headers['x-6529-peer-service'] !== undefined) {
+      res.set('Cache-Control', 'private, no-store');
+      if (!(await approvedTransport(req))) {
+        logger.info('Rejected Wave peer service request');
+        return res.status(401).json(API_PASSWORD_REQUIRED_RESPONSE);
+      }
+      if (req.method === 'GET' && req.originalUrl === '/api/')
+        return res.status(200).json({ active: true });
+      return next();
     } else if (
       process.env.ACTIVATE_API_PASSWORD &&
       process.env.ACTIVATE_API_PASSWORD === 'true'
@@ -582,7 +597,15 @@ function wireApp() {
   const BASE_PATH = '/api';
   const apiRouter = asyncRouter();
 
-  app.all(`${BASE_PATH}*`, requireLogin);
+  app.all(
+    `${BASE_PATH}*`,
+    requireLogin,
+    previewContext,
+    async (req: Request, res: Response, next: NextFunction) => {
+      if (await previewAllowed(req)) return next();
+      res.status(403).end();
+    }
+  );
 
   // A reorg can replace completed public ratings at the same height.
   apiRouter.use((req, res, next) => {
