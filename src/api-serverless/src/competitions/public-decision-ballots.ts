@@ -11,6 +11,7 @@ import {
   COMPETITION_VOTES_TABLE,
   COMPETITION_ENTRIES_TABLE
 } from '@/constants';
+import { chunkSqlInListValues } from '@/db/sql-in-list-chunks';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import { identityChainMirrorDb } from '@/identity-chain-mirror/identity-chain-mirror.db';
 import { loggerContext } from '@/logger-context';
@@ -150,6 +151,23 @@ async function checkpoint(scope: VoteScope) {
 
 // Bound the entire decision, including ballots that did not change. This
 // avoids per-entry gateway walks or guessing a voter's edits from net scores.
+async function indexedWeights(scope: VoteScope, entries: string[]) {
+  const weights: Weight[] = [];
+  for (const ids of chunkSqlInListValues(entries)) {
+    const budget = scope.remainingMs();
+    // One overflow row across all chunks suffices to reject the snapshot.
+    const rows = await dbSupplier().execute<Weight>(
+      `select /*+ MAX_EXECUTION_TIME(${budget}) */ entry_id, voter, cast(value as char) as value, updated_height, generation
+       from ${CHAIN_VOTES_TABLE}
+       where decision_id=:decision and entry_id in (:ids) limit :remaining`,
+      { decision: scope.decision, ids, remaining: WINDOW + 1 - weights.length }
+    );
+    weights.push(...rows);
+    check(weights.length <= WINDOW);
+  }
+  return weights;
+}
+
 async function sourceRows(
   scope: VoteScope,
   competitionId: string,
@@ -157,11 +175,7 @@ async function sourceRows(
 ) {
   const budget = scope.remainingMs();
   return Promise.all([
-    dbSupplier().execute<Weight>(
-      `select /*+ MAX_EXECUTION_TIME(${budget}) */ entry_id, voter, cast(value as char) as value, updated_height, generation
-   from ${CHAIN_VOTES_TABLE} where decision_id=:decision and entry_id in (:ids) limit 501`,
-      { decision: scope.decision, ids }
-    ),
+    indexedWeights(scope, ids),
     dbSupplier().execute<FinalWeight>(
       `select /*+ MAX_EXECUTION_TIME(${budget}) */ v.voter_profile_id,v.value,v.credit_spent
     from ${COMPETITION_VOTES_TABLE} v join ${COMPETITION_ENTRIES_TABLE} e
