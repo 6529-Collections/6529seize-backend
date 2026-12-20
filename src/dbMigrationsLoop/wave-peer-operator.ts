@@ -66,7 +66,16 @@ function publicKey(v: unknown) {
 }
 async function checkedSchema(create: boolean) {
   const db = dbSupplier();
-  if (create) await db.execute(ddl, {}, primary);
+  if (create) {
+    const present = await db.oneOrNull<{ present: number }>(
+      `select 1 as present from information_schema.tables
+       where table_schema=database() and table_name=:table`,
+      { table },
+      primary
+    );
+    // Existing installations only run the read-only shape checks below.
+    if (!present) await db.execute(ddl, {}, primary);
+  }
   const columns = await db.execute<{ n: string; t: string; c: string | null }>(
     `select column_name n,column_type t,collation_name c from information_schema.columns
      where table_schema=database() and table_name=:table and is_nullable='NO'
@@ -87,7 +96,7 @@ async function checkedSchema(create: boolean) {
     pk: string;
     expiry: string;
   }>(
-    `select engine,
+    `select ENGINE AS engine,
     (select count(*) from information_schema.columns where table_schema=database() and table_name=:table) field_count,
     (select group_concat(column_name order by seq_in_index) from information_schema.statistics
       where table_schema=database() and table_name=:table and index_name='PRIMARY') pk,
@@ -97,12 +106,11 @@ async function checkedSchema(create: boolean) {
     { table },
     primary
   );
-  check(
-    result?.engine === 'InnoDB' &&
-      Number(result.field_count) === 4 &&
-      result.pk === 'kind,entry_id' &&
-      result.expiry === 'kind,expires_ms'
-  );
+  if (result?.engine !== 'InnoDB') throw Error('Wave peer engine mismatch');
+  if (Number(result.field_count) !== 4) throw Error('Wave peer field count');
+  if (result.pk !== 'kind,entry_id') throw Error('Wave peer primary index');
+  if (result.expiry !== 'kind,expires_ms')
+    throw Error('Wave peer expiry index');
 }
 
 export async function wavePeerOperator(event: Data) {
