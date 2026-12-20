@@ -92,6 +92,7 @@
     "jest-when": "^3.6.0",
     "libheif-js": "1.23.7",
     "nodemon": "^3.0.1",
+    "path-loader": "file:vendor/serverless-path-loader",
     "prettier": "^3.5.3",
     "reflect-metadata": "^0.1.13",
     "rimraf": "6.1.4",
@@ -224,6 +225,9 @@
     },
     "node-schedule": {
       "cron-parser": "$cron-parser"
+    },
+    "json-refs@3.0.15": {
+      "path-loader": "$path-loader"
     }
   },
   "packageManager": "npm@10.9.8"

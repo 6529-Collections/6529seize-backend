@@ -128,7 +128,11 @@ device counters, following the [kernel counter documentation](https://docs.kerne
 
 The root Serverless 3 CLI uses the private packages under
 `vendor/serverless-*` for its callable Git factory, archive extractor and
-file-type lookup. The root and API offline plugins both use `node-schedule`,
+file-type lookup. The `json-refs` dependency uses the private `path-loader`
+adapter to read local files and HTTP or HTTPS references. It passes the
+text to the Serverless YAML parser. The adapter supports plain reads only.
+
+The root and API offline plugins both use `node-schedule`,
 which expects `parseExpression` and `cron-parser/lib/date`. The shared adapter
 in `src/api-serverless/vendor/serverless-cron-parser` exports those two names
 from the upstream parser installed as `cron-parser-v5`. Its location lets it
