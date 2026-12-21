@@ -1,3 +1,4 @@
+const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -21,8 +22,8 @@ function cached(file, artifact) {
   const info = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!info) return false;
   const recovery =
-    ' Invalidate the cached node_modules/@openapitools/openapi-generator-cli/' +
-    `versions/${artifact.version}.jar and restore the pinned artifact.`;
+    ' Invalidate the cached node_modules/.openapi-generator/' +
+    `${artifact.version}.jar and restore the pinned artifact.`;
   if (!info.isFile() || info.size !== artifact.bytes) {
     throw new Error('Unexpected OpenAPI generator file.' + recovery);
   }
@@ -82,13 +83,13 @@ async function ensureJar(directory, config, offline, request, artifact = pin) {
   ) {
     throw new Error('Review the OpenAPI generator version, storage and digest');
   }
-  const versions = path.join(directory, 'versions');
+  const versions = path.join(directory, '.openapi-generator');
   fs.mkdirSync(versions, { recursive: true });
   if (!fs.lstatSync(versions).isDirectory()) {
     throw new Error('Unexpected OpenAPI generator storage');
   }
   const file = path.join(versions, artifact.version + '.jar');
-  if (cached(file, artifact)) return;
+  if (cached(file, artifact)) return file;
   if (offline) throw new Error('OpenAPI generator missing in offline mode');
   const bytes = await download(artifact, request);
   const temp = fs.mkdtempSync(path.join(versions, '.verified-'));
@@ -101,14 +102,15 @@ async function ensureJar(directory, config, offline, request, artifact = pin) {
       if (error.code !== 'EEXIST') throw error;
     }
     if (!cached(file, artifact)) throw new Error('OpenAPI generator missing');
+    return file;
   } finally {
     fs.rmSync(staged, { force: true });
     fs.rmdirSync(temp);
   }
 }
 
-// The CLI resolves its config from PWD before INIT_CWD and process.cwd().
-// Refuse a stale shell path before either the download or the CLI can run.
+// Keep the original config lookup order. Refuse a stale shell path before
+// either the download or generation can run.
 function assertConfigPath(directory, env) {
   const cwd = env.PWD || env.INIT_CWD || process.cwd();
   const expected = fs.realpathSync(path.join(directory, 'openapitools.json'));
@@ -118,20 +120,97 @@ function assertConfigPath(directory, env) {
   }
 }
 
-module.exports = { assertConfigPath, ensureJar };
+// JAVA_OPTS can include quoted property values. Parse arguments only, without
+// shell expansion or the ability to select another main class or JAR.
+function javaOptions(value) {
+  if (!value?.trim()) return [];
+  const invalid = () => {
+    throw new Error('Expected JVM flags in JAVA_OPTS');
+  };
+  let args;
+  try {
+    args = require('shell-quote/parse')(value, invalid, {
+      escape: process.platform === 'win32' ? '^' : '\\'
+    });
+  } catch {
+    return invalid();
+  }
+  const options = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (
+      typeof arg !== 'string' ||
+      !arg.startsWith('-') ||
+      /^(?:-jar|-m|--module|--source)(?:=|$)/.test(arg)
+    ) {
+      invalid();
+    }
+    if (/^--(?:add-opens|add-exports|add-reads|add-modules)$/.test(arg)) {
+      const operand = args[++i];
+      if (typeof operand !== 'string' || /^[-@]/.test(operand)) invalid();
+      options.push(arg + '=' + operand);
+    } else {
+      options.push(arg);
+    }
+  }
+  return options;
+}
+
+function runGenerator(
+  file,
+  javaOpts,
+  spawn = spawnSync,
+  directory = __dirname
+) {
+  const args = [
+    ...javaOptions(javaOpts),
+    '-jar',
+    file,
+    'generate',
+    '-i',
+    'openapi.yaml',
+    '-g',
+    'typescript',
+    '-o',
+    'tmp_gen_outp',
+    '--additional-properties=modelPropertyNaming=snake_case'
+  ];
+  const result = spawn('java', args, {
+    cwd: directory,
+    shell: false,
+    stdio: 'inherit'
+  });
+  if (result.error)
+    throw new Error('Unable to start Java for OpenAPI generation');
+  if (result.status !== 0) throw new Error('OpenAPI generation failed');
+  // JVM options such as -version can exit successfully without running the JAR.
+  // Require a real, nonempty model before the caller replaces src/generated.
+  const model = fs.lstatSync(
+    path.join(directory, 'tmp_gen_outp', 'models', 'ApiDrop.ts'),
+    { throwIfNoEntry: false }
+  );
+  if (!model?.isFile() || !model.size) {
+    throw new Error('OpenAPI generation produced no ApiDrop model');
+  }
+}
+
+module.exports = { assertConfigPath, ensureJar, runGenerator };
 
 if (require.main === module) {
   assertConfigPath(__dirname, process.env);
-  const directory = fs.realpathSync(
-    path.join(__dirname, 'node_modules/@openapitools/openapi-generator-cli')
-  );
+  const directory = fs.realpathSync(path.join(__dirname, 'node_modules'));
   ensureJar(
     directory,
     require('./openapitools.json')['generator-cli'],
     ['true', '1'].includes(process.env.npm_config_offline),
     fetch
-  ).catch((error) => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
+  )
+    .then((file) => {
+      if (process.argv[2] === 'generate')
+        runGenerator(file, process.env.JAVA_OPTS);
+    })
+    .catch((error) => {
+      console.error(error.message);
+      process.exitCode = 1;
+    });
 }

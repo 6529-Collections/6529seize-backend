@@ -13,24 +13,25 @@ import type { ProfileNicActivityPosition } from './profile-nic-activity.query';
 type Window = NonNullable<Awaited<ReturnType<typeof completedRatings>>>;
 type Query = { sql: string; params: Record<string, unknown> };
 
-export interface RatingActivity {
+export type RatingActivity = {
   window: Window;
-  profile: string;
-  direction: 'incoming' | 'outgoing' | 'all';
   target?: string;
   matter?: string;
   category?: string;
-}
+} & (
+  | { profile: string; direction: 'incoming' | 'outgoing' | 'all' }
+  | { profile: null; direction: 'network' }
+);
 
 /** Only identity REP and CIC have public chain history. Group searches still use the site's membership query. */
 export async function ratingActivityFor(
   params: ProfileLogSearchParams,
   nic: boolean,
-  load: typeof completedRatings
+  load: typeof completedRatings,
+  loadNetwork?: () => ReturnType<typeof completedRatings>
 ): Promise<RatingActivity | undefined> {
   const profile = params.profile_id || params.target_id;
   if (
-    !profile ||
     profile === '-' ||
     params.group_id ||
     (params.type?.length &&
@@ -38,6 +39,24 @@ export async function ratingActivityFor(
     (params.rating_matter && !['REP', 'CIC'].includes(params.rating_matter))
   )
     return;
+  if (!profile) {
+    if (
+      nic ||
+      params.group_id !== null ||
+      params.profile_id !== undefined ||
+      params.target_id !== undefined
+    )
+      return;
+    const window = await loadNetwork?.();
+    if (!window) return;
+    return {
+      window,
+      profile: null,
+      direction: 'network',
+      matter: params.rating_matter,
+      category: params.category
+    };
+  }
   const window = await load(profile);
   if (!window) return;
   const direction = params.profile_id

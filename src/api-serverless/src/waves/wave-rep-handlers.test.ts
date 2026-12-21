@@ -1,3 +1,7 @@
+import {
+  displayRepCategories,
+  displayRepCategoryContributors
+} from './wave-completed-rep';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import {
@@ -20,6 +24,12 @@ import {
   handleGetWaveRepRating,
   handleGetWaveRepRatingsByRater
 } from './wave-rep.handlers';
+
+jest.mock('./wave-completed-rep', () => ({
+  ...jest.requireActual('./wave-completed-rep'),
+  displayRepCategories: jest.fn(),
+  displayRepCategoryContributors: jest.fn()
+}));
 
 jest.mock('@/api/auth/auth', () => ({ getAuthenticationContext: jest.fn() }));
 jest.mock('@/api/waves/wave-access.helpers', () => ({
@@ -122,6 +132,7 @@ describe('wave REP read handlers', () => {
     const row = {
       profile_id: 'rater-1',
       handle: 'rater',
+      consolidation_key: '0xabc',
       wallets: ['0xabc'],
       tdh: 120000,
       xtdh: 3000,
@@ -182,7 +193,22 @@ describe('wave REP read handlers', () => {
       .spyOn(waveRepOverviewApiService, 'getCategories')
       .mockResolvedValue({} as never);
 
-    await handleGetWaveRepCategories(request({ id: 'wave-1' }));
+    const setHeader = jest.fn();
+    const args = request<Parameters<typeof handleGetWaveRepCategories>[0]>({
+      id: 'wave-1'
+    });
+    await handleGetWaveRepCategories(
+      Object.assign(args, { res: { setHeader } })
+    );
+    expect(setHeader).toHaveBeenCalledWith(
+      'Cache-Control',
+      'private, no-store'
+    );
+    expect(displayRepCategories).toHaveBeenCalledWith({}, 'wave-1', ctx, {
+      page: 1,
+      page_size: 10,
+      top_contributors_limit: 5
+    });
     expect(categories).toHaveBeenCalledWith(
       { waveId: 'wave-1', page: 1, page_size: 10, top_contributors_limit: 5 },
       ctx
@@ -197,10 +223,37 @@ describe('wave REP read handlers', () => {
     await handleGetWaveRepCategoryContributors(
       request({ id: 'wave-1', category: 'Good taste' }, { page_size: '20' })
     );
+    expect(displayRepCategoryContributors).toHaveBeenCalledWith({}, ctx, {
+      id: 'wave-1',
+      category: 'Good taste',
+      page: 1,
+      page_size: 20
+    });
     expect(contributors).toHaveBeenCalledWith(
       { waveId: 'wave-1', category: 'Good taste', page: 1, page_size: 20 },
       ctx
     );
+  });
+
+  it('never requests a projection when site visibility rejects the read', async () => {
+    jest.mocked(displayRepCategories).mockClear();
+    jest.mocked(displayRepCategoryContributors).mockClear();
+    jest
+      .spyOn(waveRepOverviewApiService, 'getCategories')
+      .mockRejectedValue(new NotFoundException('Hidden'));
+    jest
+      .spyOn(waveRepOverviewApiService, 'getCategoryContributors')
+      .mockRejectedValue(new NotFoundException('Hidden'));
+    await expect(
+      handleGetWaveRepCategories(request({ id: 'wave-1' }))
+    ).rejects.toThrow(NotFoundException);
+    await expect(
+      handleGetWaveRepCategoryContributors(
+        request({ id: 'wave-1', category: 'Art' })
+      )
+    ).rejects.toThrow(NotFoundException);
+    expect(displayRepCategories).not.toHaveBeenCalled();
+    expect(displayRepCategoryContributors).not.toHaveBeenCalled();
   });
 
   it('refuses a category the REP rules do not allow', async () => {

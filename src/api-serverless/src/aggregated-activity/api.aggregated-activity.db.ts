@@ -22,6 +22,7 @@ import { sqlExecutor } from '../../../sql-executor';
 import { ApiAggregatedActivity } from '../generated/models/ApiAggregatedActivity';
 import { ApiAggregatedActivityMemes } from '../generated/models/ApiAggregatedActivityMemes';
 import { ApiAggregatedActivityPage } from '../generated/models/ApiAggregatedActivityPage';
+import type { ApiAggregatedActivityRow } from '@/api/generated/models/ApiAggregatedActivityRow';
 import type { ApiWalletAggregatedActivity } from '@/api/generated/models/ApiWalletAggregatedActivity';
 import type { ApiWalletAggregatedActivityMemes } from '@/api/generated/models/ApiWalletAggregatedActivityMemes';
 
@@ -242,7 +243,7 @@ export const fetchAggregatedActivity = async (
     joins += ` LEFT JOIN ${CONSOLIDATED_AGGREGATED_ACTIVITY_MEMES_TABLE} ON ${CONSOLIDATED_AGGREGATED_ACTIVITY_TABLE}.consolidation_key = ${CONSOLIDATED_AGGREGATED_ACTIVITY_MEMES_TABLE}.consolidation_key and ${CONSOLIDATED_AGGREGATED_ACTIVITY_MEMES_TABLE}.season = :season`;
   }
 
-  const results = await fetchPaginated<ApiAggregatedActivity>(
+  const results = await fetchPaginated<ApiAggregatedActivityRow>(
     CONSOLIDATED_AGGREGATED_ACTIVITY_TABLE,
     params,
     `${sort} ${sortDir}, ${CONSOLIDATED_AGGREGATED_ACTIVITY_TABLE}.consolidation_key ${sortDir}`,

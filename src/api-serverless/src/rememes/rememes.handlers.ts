@@ -7,6 +7,7 @@ import type {
   GetRememesRequest,
   GetRememesResponse
 } from '@/api/generated/routes/operations';
+import { optionalQueryString } from '@/api/query-values';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import {
   canonicalRememeMemeId,
@@ -94,10 +95,12 @@ export async function handleGetRememes(
       ? rawQuery.sort
       : undefined;
 
+  // A repeated sort_direction is a 400; it used to fail with a TypeError.
+  const sortDirection = optionalQueryString(rawQuery, 'sort_direction');
   const sortDir =
-    rawQuery.sort_direction &&
-    SORT_DIRECTIONS.includes(rawQuery.sort_direction.toUpperCase())
-      ? sqlSortDirection(rawQuery.sort_direction)
+    sortDirection &&
+    (SORT_DIRECTIONS as string[]).includes(sortDirection.toUpperCase())
+      ? sqlSortDirection(sortDirection)
       : 'desc';
   const result = await db.fetchRememes(
     memeIds,

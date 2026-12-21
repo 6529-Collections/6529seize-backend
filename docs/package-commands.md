@@ -126,6 +126,23 @@ Linux IO-wait counters are approximate and can regress; derived CPU percentages
 are `null` when counters regress. Interpret IO wait together with pressure and
 device counters, following the [kernel counter documentation](https://docs.kernel.org/filesystems/proc.html).
 
+The root Serverless 3 CLI uses the private packages under
+`vendor/serverless-*` for its callable Git factory, archive extractor and
+file-type lookup. The `json-refs` dependency uses the private `path-loader`
+adapter to read local files and HTTP or HTTPS references. It passes the
+text to the Serverless YAML parser. The adapter supports plain reads only.
+
+The root and API offline plugins both use `node-schedule`,
+which expects `parseExpression` and `cron-parser/lib/date`. The shared adapter
+in `src/api-serverless/vendor/serverless-cron-parser` exports those two names
+from the upstream parser installed as `cron-parser-v5`. Its location lets it
+resolve the pinned implementation in a standalone API or root install.
+
+Keep these adapters in development tooling. When upgrading Serverless or
+its plugins, remove each adapter once the caller supports the current
+exports. Run `6529 run test -- src/serverless-cli.test.ts` after a clean
+install to check CLI startup, archives and offline scheduling.
+
 The API has its own package and lockfile, so run API commands from its package
 directory:
 
@@ -135,6 +152,16 @@ cd src/api-serverless
 6529 run generate:openapi
 6529 run build
 ```
+
+API generation requires Java 11 or newer on `PATH`. The build runs the
+generator JAR pinned in `openapi-jar.cjs` and `openapitools.json`. The first
+run after `6529 ci` downloads the JAR from Maven Central and checks its size
+and SHA-256. To prepare for offline work, run `node openapi-jar.cjs` from the
+API directory while connected. With `npm_config_offline=true`, generation
+requires the verified file at `node_modules/.openapi-generator/7.10.0.jar`.
+If the integrity check fails, invalidate that cached file and fetch it again.
+Use `JAVA_OPTS` for JVM flags such as `-Xmx2g`. Quote values containing spaces.
+The launcher passes arguments directly to Java without shell expansion.
 
 Independently packaged Lambdas work the same way:
 
@@ -159,7 +186,7 @@ Linux x64/glibc optional packages, ignores global libvips for deployment, and
 extracts the final ZIP to verify codecs and handler loading. PR CI repeats this
 verification in the official Lambda Node 24 image without network access.
 
-Developer installs may use custom libvips; Sharp 0.35.5 requires libvips >=8.18.7
+Developer installs may use custom libvips; Sharp 0.35.6 requires libvips >=8.18.8
 and such builds are developer-managed. Set `SHARP_IGNORE_GLOBAL_LIBVIPS=1` to
 use the tested bundled binaries. Windows ARM64 optional packages remain in the
 lockfiles but that developer runtime is not covered by this workflow.

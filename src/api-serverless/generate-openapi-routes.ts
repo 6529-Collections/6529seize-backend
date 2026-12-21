@@ -98,8 +98,13 @@ type OpenApiOperation = {
   'x-6529-router'?: RouteGenerationConfig;
 };
 
+type OpenApiPathItem = Partial<Record<HttpMethod, OpenApiOperation>> & {
+  /** Applies to every operation of the path item (OpenAPI 3). */
+  parameters?: OpenApiParameterOrRef[];
+};
+
 export type OpenApiDocument = {
-  paths?: Record<string, Partial<Record<HttpMethod, OpenApiOperation>>>;
+  paths?: Record<string, OpenApiPathItem>;
   security?: SecurityRequirement[];
   components?: {
     schemas?: Record<string, unknown>;
@@ -396,13 +401,19 @@ function getOptedInOperations(document: OpenApiDocument): GeneratedOperation[] {
 
   for (const [openApiPath, pathItem] of Object.entries(document.paths ?? {})) {
     for (const method of SUPPORTED_METHODS) {
-      const operation = pathItem[method];
-      const config = operation?.[ROUTER_EXTENSION];
-      if (!operation || !config?.enabled) {
+      const ownOperation = pathItem[method];
+      const config = ownOperation?.[ROUTER_EXTENSION];
+      if (!ownOperation || !config?.enabled) {
         continue;
       }
+      const componentParameters = document.components?.parameters ?? {};
+      const operation = withPathItemParameters(
+        ownOperation,
+        pathItem.parameters,
+        componentParameters
+      );
       const generated = toGeneratedOperation({
-        componentParameters: document.components?.parameters ?? {},
+        componentParameters,
         componentSchemas: document.components?.schemas ?? {},
         config,
         method,
@@ -483,6 +494,52 @@ function describeAuthDisagreement(
 }
 
 const COMPONENT_PARAMETER_REF_PREFIX = '#/components/parameters/';
+
+/** `in` and `name` of a parameter, or of the component parameter it refers to. */
+function parameterKey(
+  param: OpenApiParameterOrRef,
+  componentParameters: Record<string, OpenApiParameterOrRef>
+): string {
+  if (!('$ref' in param)) {
+    return `${param.in}:${param.name}`;
+  }
+  const resolved = param.$ref.startsWith(COMPONENT_PARAMETER_REF_PREFIX)
+    ? componentParameters[
+        param.$ref.substring(COMPONENT_PARAMETER_REF_PREFIX.length)
+      ]
+    : undefined;
+  return resolved && !('$ref' in resolved)
+    ? `${resolved.in}:${resolved.name}`
+    : param.$ref;
+}
+
+/**
+ * The operation with its path item's `parameters` added, as OpenAPI applies
+ * them to every operation of the path. An operation's own parameter with the
+ * same `in` and `name` takes the place of the path item's.
+ */
+export function withPathItemParameters(
+  operation: OpenApiOperation,
+  pathItemParameters: OpenApiParameterOrRef[] | undefined,
+  componentParameters: Record<string, OpenApiParameterOrRef>
+): OpenApiOperation {
+  if (!pathItemParameters?.length) {
+    return operation;
+  }
+  const ownParameters = operation.parameters ?? [];
+  const ownKeys = new Set(
+    ownParameters.map((param) => parameterKey(param, componentParameters))
+  );
+  return {
+    ...operation,
+    parameters: [
+      ...pathItemParameters.filter(
+        (param) => !ownKeys.has(parameterKey(param, componentParameters))
+      ),
+      ...ownParameters
+    ]
+  };
+}
 
 /** The operation's parameters, with `#/components/parameters` refs resolved. */
 function resolveParameters(

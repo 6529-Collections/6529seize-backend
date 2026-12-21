@@ -29,7 +29,16 @@ const uriSchema = z.string().min(1).max(2048);
 const hashSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const localeSchema = z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/);
 const ethereumAddressSchema = z.string().regex(/^0x[a-fA-F0-9]{40}$/);
-const dateTimeSchema = z.string().datetime({ offset: true });
+const isoDateTime = z.iso.datetime({ offset: true });
+const minuteDateTime = z.iso.datetime({ offset: true, precision: -1 });
+// Check compact offsets without changing the signed timestamp.
+const dateTimeSchema = z.string().refine((value) => {
+  const normalized = value.replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  return (
+    isoDateTime.safeParse(normalized).success ||
+    minuteDateTime.safeParse(normalized).success
+  );
+}, 'Invalid datetime');
 
 export type CmsBlockTypeV1 = (typeof CMS_BLOCK_TYPES)[number];
 export type CmsPageTypeV1 = (typeof CMS_PAGE_TYPES)[number];
@@ -388,7 +397,7 @@ const blockValueSchema: z.ZodType<CmsBlockValueV1> = z.lazy(() =>
     z.boolean(),
     z.null(),
     z.array(blockValueSchema),
-    z.record(blockValueSchema)
+    z.record(z.string(), blockValueSchema)
   ])
 ) as z.ZodType<CmsBlockValueV1>;
 
@@ -404,7 +413,9 @@ export const themeSchema = z
   .object({
     mode: z.enum(['light', 'dark', 'system']),
     accent: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-    tokens: z.record(z.union([z.string(), z.number(), z.boolean()])).optional()
+    tokens: z
+      .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+      .optional()
   })
   .strict();
 
@@ -473,14 +484,17 @@ export const interactivePolicySchema = z
     requires_user_activation: z.boolean().optional(),
     fallback_asset_id: idSchema.optional(),
     sandbox_permissions: z.array(z.string()).optional(),
-    performance_budget: z.record(z.union([z.number(), z.string()])).optional()
+    performance_budget: z
+      .record(z.string(), z.union([z.number(), z.string()]))
+      .optional()
   })
   .strict();
 
 export const blockSchema: z.ZodType<CmsBlockV1> = z
   .object({
     id: idSchema,
-    block_type: z.enum(CMS_BLOCK_TYPES),
+    // Distinguish a missing or mistyped field from an unknown type name.
+    block_type: z.string().pipe(z.enum(CMS_BLOCK_TYPES)),
     interactive_policy: interactivePolicySchema.optional()
   })
   .catchall(blockValueSchema) as z.ZodType<CmsBlockV1>;
@@ -488,7 +502,7 @@ export const blockSchema: z.ZodType<CmsBlockV1> = z
 export const sourceRefSchema = z
   .object({
     source_packet_id: idSchema.optional(),
-    field_sources: z.record(z.string()).optional()
+    field_sources: z.record(z.string(), z.string()).optional()
   })
   .strict();
 
@@ -700,7 +714,7 @@ export const signatureEnvelopeSchema: z.ZodType<CmsSignatureEnvelopeV1> = z
     signer: z.string(),
     signature: z.string(),
     signed_at: dateTimeSchema,
-    domain: z.record(z.unknown()).optional()
+    domain: z.record(z.string(), z.unknown()).optional()
   })
   .strict() as z.ZodType<CmsSignatureEnvelopeV1>;
 

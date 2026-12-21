@@ -126,10 +126,12 @@ ${indent(yamlList(serviceNames))}
           - profile-rating-rater-index
           - competition-outbox-created-entry-index
           - transactions-address-date-indexes
+          - distribution-normalized-phases-index
           - voting-credit-returns
           - validator-wallets
           - validator-accounts
           - identity-content
+          - wave-peer-pilot-schema
           - wave-id-columns
           - wave-creator-follows
           - wave-score-input-index
@@ -234,7 +236,7 @@ jobs:
           set -euo pipefail
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(${serviceCasePattern})$ ]] || exit 1
-          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|profile-rating-rater-index|competition-outbox-created-entry-index|transactions-address-date-indexes|voting-credit-returns|validator-wallets|validator-accounts|identity-content|wave-id-columns|wave-creator-follows|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
+          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|profile-rating-rater-index|competition-outbox-created-entry-index|transactions-address-date-indexes|distribution-normalized-phases-index|voting-credit-returns|validator-wallets|validator-accounts|identity-content|wave-peer-pilot-schema|wave-id-columns|wave-creator-follows|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
           if [ "$DB_SCHEMA_SCOPE" != full ] && [ "$INPUT_SERVICE" != dbMigrationsLoop ]; then
             echo "db_schema_scope is only supported for dbMigrationsLoop" >&2
             exit 1
@@ -357,7 +359,7 @@ jobs:
       - name: Install Node.js with cached deploy-tool downloads
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Verify pinned npm through the 6529 wrapper
@@ -387,15 +389,13 @@ jobs:
           version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
           [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
           [[ "$JAR_CHECK_HASH" =~ ^[0-9a-f]{64}$ ]]
-          jar_dir="$(node -p 'const path = require("path"); path.relative(process.env.GITHUB_WORKSPACE, path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions"))')"
-          echo "path=$jar_dir" >> "$GITHUB_OUTPUT"
-          echo "jar=$jar_dir/$version.jar" >> "$GITHUB_OUTPUT"
+          echo "jar=src/api-serverless/node_modules/.openapi-generator/$version.jar" >> "$GITHUB_OUTPUT"
           echo "key=$RUNNER_OS-openapi-generator-cli-$version-$JAR_CHECK_HASH" >> "$GITHUB_OUTPUT"
       - name: Cache the OpenAPI generator jar
         if: github.event.inputs.service == 'api'
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: \${{ steps.openapi_generator_jar.outputs.path }}
+          path: \${{ steps.openapi_generator_jar.outputs.jar }}
           key: \${{ steps.openapi_generator_jar.outputs.key }}
       - name: Verify or fetch the OpenAPI generator jar
         if: github.event.inputs.service == 'api'

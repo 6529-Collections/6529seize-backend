@@ -148,6 +148,19 @@ describe('profile site archives', () => {
     });
   });
 
+  it('reads archives with omitted JSON fields without inserting defaults', () => {
+    const archive = anArchive();
+    delete archive.packages[0].recovery_receipt;
+    delete archive.pointer_events[0].typed_data;
+    delete archive.legacy.packages[0].signature_json;
+    expect(
+      readProfileCmsArchive(encodeProfileCmsArchive(archive))
+    ).toStrictEqual({
+      ok: true,
+      archive
+    });
+  });
+
   it('accepts an archive whose rows all belong to its profile', () => {
     expect(archiveOwnershipProblem(anArchive())).toBeNull();
   });

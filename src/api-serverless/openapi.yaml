@@ -18,16 +18,26 @@ paths:
         - Aggregated Activity
       summary: Get aggregated activity
       operationId: getAggregatedActivity
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        responseMode: raw
+        handler:
+          import: "@/api/aggregated-activity/aggregated-activity.handlers"
+          name: handleGetAggregatedActivity
       parameters:
         - name: page_size
           in: query
-          description: Default is 50
+          description: >-
+            Default is 50. Any positive whole number; the route sets no upper
+            limit.
           required: false
           schema:
             type: number
             format: int64
             minimum: 1
-            maximum: 100
         - name: page
           in: query
           description: Default is 1
@@ -38,30 +48,24 @@ paths:
             minimum: 1
         - name: sort_direction
           in: query
-          description: Default is ASC; applied to id sort
+          description: >-
+            `ASC` or `DESC`, in any letter case. Default is DESC, which any
+            other value of up to 10 characters also gets; a longer value returns
+            400.
           required: false
           schema:
             type: string
-            enum:
-              - ASC
-              - DESC
         - name: sort
           in: query
-          description: Default is primary_purchases_count
+          description: >-
+            One of `primary_purchases_count` (the default),
+            `primary_purchases_value`, `secondary_purchases_count`,
+            `secondary_purchases_value`, `sales_count`, `sales_value`,
+            `transfers_in`, `transfers_out`, `airdrops` and `burns`, in any
+            letter case. Any other value sorts by `primary_purchases_count`.
           required: false
           schema:
             type: string
-            enum:
-              - primary_purchases_count
-              - primary_purchases_value
-              - secondary_purchases_count
-              - secondary_purchases_value
-              - sales_count
-              - sales_value
-              - transfers_in
-              - transfers_out
-              - airdrops
-              - burns
         - name: search
           in: query
           description: Search by wallet address, profile handle or ENS
@@ -70,15 +74,13 @@ paths:
             type: string
         - name: content
           in: query
-          description: Filter by content
+          description: >-
+            Filter by content: `Memes`, `Gradient`, `MemeLab` or `NextGen`, in
+            any letter case. Any other value of up to 100 characters filters
+            nothing; a longer value returns 400.
           required: false
           schema:
             type: string
-            enum:
-              - Memes
-              - Gradient
-              - MemeLab
-              - NextGen
         - name: season
           in: query
           description: Filter by season
@@ -88,27 +90,53 @@ paths:
             format: int64
         - name: collector
           in: query
-          description: Filter by collector type
+          description: >-
+            Filter by collector type: `All`, `Memes`, `Meme SZN Set`, `Genesis
+            Set`, `Gradient`, `MemeLab` or `NextGen`, in any letter case. Any
+            other value of up to 100 characters filters nothing; a longer value
+            returns 400.
           required: false
           schema:
             type: string
-            enum:
-              - All
-              - Memes
-              - Meme SZN Set
-              - Genesis Set
-              - Gradient
-              - MemeLab
-              - NextGen
+        - name: download_page
+          in: query
+          description: >-
+            A presence flag, not a boolean: any non-empty value, `false`
+            included, returns the requested page as CSV.
+          required: false
+          schema:
+            type: string
+        - name: download_all
+          in: query
+          description: >-
+            A presence flag, not a boolean: any non-empty value, `false`
+            included, returns every row as CSV, ignoring `page` and
+            `page_size`.
+          required: false
+          schema:
+            type: string
       responses:
         "200":
-          description: successful operation
+          description: >-
+            One page of aggregated activity, or CSV when `download_page` or
+            `download_all` has a non-empty value.
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ApiAggregatedActivityPage"
+                $ref: "#/components/schemas/ApiAggregatedActivityPage"
+            text/csv:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: >-
+            A `page`, `page_size` or `season` that is not a positive whole
+            number, or a `search`, `content`, `collector` or `sort_direction`
+            value that is too long.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /aggregated-activity/consolidation/{consolidation_key}:
     get:
       tags:
@@ -325,6 +353,8 @@ paths:
           description: Record changed; reload before retry
         "422":
           description: Invalid record or evidence
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - ArtworkDocumentation
@@ -383,6 +413,8 @@ paths:
           description: Invalid record or evidence
         "428":
           description: Idempotency key and draft version required
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/dossier:
     get:
       tags:
@@ -424,6 +456,8 @@ paths:
           description: Dossier record, asset or byte limit exceeded (DOSSIER_RECORD_LIMIT)
         "422":
           description: Invalid record or evidence
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/dossier/exports:
     post:
       tags:
@@ -485,6 +519,8 @@ paths:
           description: Invalid record or evidence
         "428":
           description: Idempotency key and draft version required
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/dossier/exports/{exportId}:
     get:
       tags:
@@ -530,6 +566,8 @@ paths:
           description: Record changed; reload before retry
         "422":
           description: Invalid record or evidence
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/profiles:
     get:
       tags:
@@ -586,6 +624,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/works:
     get:
       tags:
@@ -653,6 +693,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - ArtworkDocumentation
@@ -714,6 +756,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -781,6 +825,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}:
     get:
       tags:
@@ -842,6 +888,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     patch:
       tags:
         - ArtworkDocumentation
@@ -914,6 +962,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -998,6 +1048,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -1077,6 +1129,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -1156,6 +1210,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -1229,6 +1285,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/source-imports:
     post:
       tags:
@@ -1302,6 +1360,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -1381,6 +1441,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -1459,6 +1521,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/revisions/{revisionId}:
     get:
       tags:
@@ -1525,6 +1589,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/threads:
     get:
       tags:
@@ -1586,6 +1652,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - ArtworkDocumentation
@@ -1652,6 +1720,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -1730,6 +1800,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -1808,6 +1880,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -1891,6 +1965,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2003,6 +2079,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/grants:
     get:
       tags:
@@ -2064,6 +2142,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - ArtworkDocumentation
@@ -2130,6 +2210,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2208,6 +2290,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/profile-upgrades/preview:
     post:
       tags:
@@ -2268,6 +2352,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2347,6 +2433,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2420,6 +2508,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2492,6 +2582,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - ArtworkDocumentation
@@ -2563,6 +2655,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/assets/uploads/{uploadId}/parts:
     post:
       tags:
@@ -2636,6 +2730,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2714,6 +2810,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2793,6 +2891,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2877,6 +2977,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -2960,6 +3062,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/contexts/{id}/assets/{assetId}/download:
     post:
       tags:
@@ -3032,6 +3136,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -3099,6 +3205,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /artwork-documentation/works/{workId}/contexts:
     post:
       tags:
@@ -3168,6 +3276,8 @@ paths:
           description: >-
             Private documentation domain error; stable code, safe message and
             request ID. Missing and unauthorized records are indistinguishable.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -3216,6 +3326,8 @@ paths:
           description: >-
             Missing records and authenticated readers other than the artist both
             return 404.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /auth/nonce:
     get:
       tags:
@@ -3223,6 +3335,12 @@ paths:
       summary: Get a message to sign with your web3 wallet
       operationId: getNonce
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/auth/legacy-auth.handlers"
+          name: handleGetNonce
       parameters:
         - name: signer_address
           in: query
@@ -3236,7 +3354,9 @@ paths:
           schema:
             type: boolean
             default: false
-          description: If true, the nonce will be shorter and easier to sign.
+          description: >-
+            If true, the nonce will be shorter and easier to sign. Takes `true`
+            or `false` in any letter case.
       responses:
         "200":
           description: successful operation
@@ -3244,17 +3364,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiNonceResponse"
+        "400":
+          description: Invalid request
+        "401":
+          description: Invalid signer address
+        "410":
+          description: >-
+            Plain-text sign-in is switched off; use /auth/session-nonce and
+            /auth/session-login.
   /auth/login:
     post:
       tags:
         - Authentication
       summary: Authenticate and get JWT token
       operationId: getAuthToken
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        middleware:
+          beforeAuth:
+            - import: "@/api/auth/legacy-auth-metrics"
+              name: recordLegacyAuthUseOnFinish
+              args:
+                - login
+        handler:
+          import: "@/api/auth/legacy-auth.handlers"
+          name: handleGetAuthToken
       parameters:
         - name: signer_address
           in: query
-          description: Your wallet address
-          required: true
+          description: Your wallet address. Optional; the server does not read it.
+          required: false
           schema:
             type: string
       requestBody:
@@ -3272,12 +3413,31 @@ paths:
                 $ref: "#/components/schemas/ApiLoginResponse"
         "400":
           description: Invalid request
+        "401":
+          description: >-
+            Authentication failed: the challenge or the signature was refused,
+            the challenge was already used, or the chosen role is not allowed.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /auth/redeem-refresh-token:
     post:
       tags:
         - Authentication
       summary: Redeem refresh token
       operationId: redeemRefreshToken
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        middleware:
+          beforeAuth:
+            - import: "@/api/auth/legacy-auth-metrics"
+              name: recordLegacyAuthUseOnFinish
+              args:
+                - redeem_refresh_token
+        handler:
+          import: "@/api/auth/legacy-auth.handlers"
+          name: handleRedeemRefreshToken
       requestBody:
         required: true
         content:
@@ -3285,7 +3445,7 @@ paths:
             schema:
               $ref: "#/components/schemas/ApiRedeemRefreshTokenRequest"
       responses:
-        "200":
+        "201":
           description: successful operation
           content:
             application/json:
@@ -3293,6 +3453,12 @@ paths:
                 $ref: "#/components/schemas/ApiRedeemRefreshTokenResponse"
         "400":
           description: Invalid request
+        "401":
+          description: The refresh token's role is no longer granted
+        "410":
+          description: Legacy refresh token redemption is switched off
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /auth/session-nonce:
     get:
       tags:
@@ -3307,6 +3473,12 @@ paths:
         localhost Origin. The response shape is identical for every client type.
       operationId: getWalletAuthSessionNonce
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/auth/session-nonce.handler"
+          name: handleGetWalletAuthSessionNonce
       parameters:
         - name: signer_address
           in: query
@@ -3413,6 +3585,8 @@ paths:
                 $ref: "#/components/schemas/ApiSessionNonceResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Invalid signer address
   /signed-records/owners:
     get:
       tags:
@@ -3483,6 +3657,193 @@ paths:
                 $ref: "#/components/schemas/ApiSignedRecordsAnchor"
         "503":
           description: The chain gateway is unavailable
+  /wave-peer/public-associations/link:
+    post:
+      tags:
+        - Authentication
+      security:
+        - bearerAuth: []
+      operationId: linkWavePeerDevice
+      summary: Link one public posting device to a Wave
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        middleware:
+          beforeAuth:
+            - import: "@/api/wave-peer/public-association"
+              name: varyPeerAuthorization
+        handler:
+          import: "@/api/wave-peer/public-association"
+          name: linkWavePeerDevice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiWavePeerConsent"
+      responses:
+        "200":
+          description: Exact link receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiWavePeerConsentReceipt"
+        "400":
+          description: Association unavailable
+        "401":
+          description: Association unavailable
+        "403":
+          description: Association unavailable
+        "404":
+          description: Association unavailable
+        "409":
+          description: Association unavailable
+        "503":
+          description: Association unavailable
+  /wave-peer/public-associations/lookup:
+    post:
+      tags:
+        - Authentication
+      security:
+        - bearerAuth: []
+      operationId: lookupWavePeerDevice
+      summary: Check the current public Wave device link
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        middleware:
+          beforeAuth:
+            - import: "@/api/wave-peer/public-association"
+              name: varyPeerAuthorization
+        handler:
+          import: "@/api/wave-peer/public-association"
+          name: lookupWavePeerDevice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiWavePeerAssociation"
+      responses:
+        "200":
+          description: Current device association
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiWavePeerAssociationStatus"
+        "400":
+          description: Association unavailable
+        "401":
+          description: Association unavailable
+        "403":
+          description: Association unavailable
+        "404":
+          description: Association unavailable
+        "409":
+          description: Association unavailable
+        "503":
+          description: Association unavailable
+  /wave-peer/public-associations/withdraw:
+    post:
+      tags:
+        - Authentication
+      security:
+        - bearerAuth: []
+      operationId: withdrawWavePeerDevice
+      summary: Permanently withdraw one device from the public pilot
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        middleware:
+          beforeAuth:
+            - import: "@/api/wave-peer/public-association"
+              name: varyPeerAuthorization
+        handler:
+          import: "@/api/wave-peer/public-association"
+          name: withdrawWavePeerDevice
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiWavePeerAssociation"
+      responses:
+        "200":
+          description: Withdrawn association
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiWavePeerAssociation"
+        "400":
+          description: Association unavailable
+        "401":
+          description: Association unavailable
+        "403":
+          description: Association unavailable
+        "404":
+          description: Association unavailable
+        "409":
+          description: Association unavailable
+        "503":
+          description: Association unavailable
+  /wave-peer/public-associations/checkpoint:
+    post:
+      tags:
+        - Authentication
+      security:
+        - bearerAuth: []
+        - {}
+      operationId: readWavePeerCheckpoint
+      summary: Issue a staging viewer ticket or redeem it with a signed service request
+      x-6529-router:
+        enabled: true
+        auth: optional
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        middleware:
+          beforeAuth:
+            - import: "@/api/wave-peer/public-association"
+              name: varyPeerAuthorization
+        handler:
+          import: "@/api/wave-peer/public-association"
+          name: readWavePeerCheckpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ApiWavePeerCheckpointQuery"
+      responses:
+        "200":
+          description: >-
+            One single-use ticket or the corresponding authenticated site
+            observation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiWavePeerCheckpoint"
+        "400":
+          description: Association unavailable
+        "401":
+          description: Association unavailable
+        "403":
+          description: Association unavailable
+        "404":
+          description: Association unavailable
+        "409":
+          description: Association unavailable
+        "503":
+          description: Association unavailable
   /device-grants:
     get:
       tags:
@@ -3516,6 +3877,8 @@ paths:
           description: Authentication required
         "403":
           description: Not available to proxies
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - Authentication
@@ -3567,6 +3930,8 @@ paths:
           description: Authentication required
         "403":
           description: Not available to proxies, or not the signed-in wallet
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /device-grants/{grantId}/label:
     post:
       tags:
@@ -3611,6 +3976,8 @@ paths:
           description: Not available to proxies
         "404":
           description: Grant is missing, revoked or belongs to another profile
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /device-security-notices:
     get:
       tags:
@@ -3640,6 +4007,8 @@ paths:
           description: Authentication required
         "403":
           description: Not available to proxies
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /device-grants/{grantId}/acknowledge:
     post:
       tags:
@@ -3680,6 +4049,8 @@ paths:
           description: Not available to proxies
         "404":
           description: Grant is missing, inactive or belongs to another profile
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /device-grants/{grantId}/revoke:
     post:
       tags:
@@ -3720,6 +4091,8 @@ paths:
           description: Not available to proxies
         "404":
           description: Grant not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /auth/session-login:
     post:
       tags:
@@ -3805,6 +4178,12 @@ paths:
       operationId: createWalletConnectionShare
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/auth/connection-share.handlers"
+          name: handleCreateWalletConnectionShare
       requestBody:
         required: true
         content:
@@ -3820,6 +4199,10 @@ paths:
                 $ref: "#/components/schemas/ApiCreateConnectionShareResponse"
         "400":
           description: Invalid request
+        "401":
+          description: >-
+            Authentication required, or no live session-v2 session (web cookie
+            or native refresh token) matches the bearer token.
   /auth/connection-share/legacy-desktop:
     post:
       tags:
@@ -3833,6 +4216,18 @@ paths:
       operationId: createLegacyDesktopConnectionShare
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        middleware:
+          beforeAuth:
+            - import: "@/api/auth/legacy-auth-metrics"
+              name: recordLegacyAuthUseOnFinish
+              args:
+                - legacy_desktop_link
+        handler:
+          import: "@/api/auth/connection-share.handlers"
+          name: handleCreateLegacyDesktopConnectionShare
       requestBody:
         required: false
         content:
@@ -3850,6 +4245,12 @@ paths:
                   #/components/schemas/ApiCreateLegacyDesktopConnectionShareResponse
         "400":
           description: Invalid request
+        "401":
+          description: >-
+            Authentication required, or no live session-v2 session (web cookie
+            or native refresh token) matches the bearer token.
+        "410":
+          description: Legacy refresh token redemption is switched off
   /auth/connection-share/redeem:
     post:
       tags:
@@ -3857,6 +4258,12 @@ paths:
       summary: Redeem a one-time wallet connection share code
       operationId: redeemWalletConnectionShare
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        handler:
+          import: "@/api/auth/connection-share.handlers"
+          name: handleRedeemWalletConnectionShare
       requestBody:
         required: true
         content:
@@ -3872,6 +4279,12 @@ paths:
                 $ref: "#/components/schemas/ApiRedeemConnectionShareResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Invalid connection share code
+        "429":
+          description: >-
+            Too many invalid connection share codes from one source; try again
+            later.
   /chain/pending:
     get:
       tags:
@@ -4204,6 +4617,8 @@ paths:
                 $ref: "#/components/schemas/ApiCmsPublishedSite"
         "404":
           description: Profile or CMS site not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /cms/packages/{package_hash}:
     get:
       tags:
@@ -4270,6 +4685,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /cms/sites:
     post:
       tags:
@@ -4278,6 +4695,12 @@ paths:
       operationId: createCmsSite
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/cms/cms-writes.handlers"
+          name: handleCreateCmsSite
       requestBody:
         required: true
         content:
@@ -4291,8 +4714,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCmsSite"
+        "400":
+          description: >-
+            Invalid request body, the slug is already taken, or the profile
+            already has the most CMS sites allowed
         "401":
           description: Unauthorized - authentication required
+        "403":
+          description: >-
+            Forbidden - the authenticated wallet has no profile, or no wallet
+            was found for the authentication
         "410":
           description: >-
             Legacy CMS sites are read-only once profile sites follow the 6529
@@ -4301,6 +4732,8 @@ paths:
           description: >-
             The identity freeze is on (code IDENTITY_FROZEN), while profiles
             move to the 6529 Network.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /cms/sites/{site_id}/published-packages:
     post:
       tags:
@@ -4309,6 +4742,12 @@ paths:
       operationId: publishCmsPackage
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/cms/cms-writes.handlers"
+          name: handlePublishCmsPackage
       parameters:
         - name: site_id
           in: path
@@ -4328,6 +4767,11 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCmsPublishedSite"
+        "400":
+          description: >-
+            Invalid request body, package hashes that do not match the package,
+            a package hash that belongs to another site, or the profile already
+            has the most published packages allowed
         "401":
           description: Unauthorized - authentication required
         "403":
@@ -4342,6 +4786,8 @@ paths:
           description: >-
             The identity freeze is on (code IDENTITY_FROZEN), while profiles
             move to the 6529 Network.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /collect/capabilities:
     get:
       tags:
@@ -4371,6 +4817,10 @@ paths:
           description: Profile or catalog unavailable
         "503":
           description: Required snapshot or provider unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/catalog:
     get:
       tags:
@@ -4400,6 +4850,10 @@ paths:
           description: Profile or catalog unavailable
         "503":
           description: Required snapshot or provider unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/assets:
     get:
       tags:
@@ -4455,6 +4909,10 @@ paths:
           description: Profile or catalog unavailable
         "503":
           description: Required snapshot or provider unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/analyses:
     post:
       tags:
@@ -4490,6 +4948,10 @@ paths:
           description: Profile or catalog unavailable
         "503":
           description: Required snapshot or provider unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/offer-analyses:
     post:
       tags:
@@ -4529,6 +4991,10 @@ paths:
           description: Direct profile and paying-wallet authorization required
         "503":
           description: Required catalog, holdings or funding snapshot unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/plans:
     post:
       tags:
@@ -4568,6 +5034,10 @@ paths:
           description: Profile or catalog changed
         "503":
           description: Source data unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/plans/{id}:
     get:
       tags:
@@ -4610,6 +5080,10 @@ paths:
           description: Profile or catalog changed
         "503":
           description: Source data unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/plans/{id}/advance:
     post:
       tags:
@@ -4650,6 +5124,10 @@ paths:
           description: Profile or catalog changed
         "503":
           description: Source data unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/tdh-scenarios:
     post:
       tags:
@@ -4689,6 +5167,10 @@ paths:
           description: Profile or catalog changed
         "503":
           description: Source data unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/listings:
     get:
       tags:
@@ -4745,6 +5227,10 @@ paths:
                 type: integer
         "503":
           description: Source unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/tdh-listings:
     get:
       tags:
@@ -4796,6 +5282,10 @@ paths:
           description: Listings changed; restart pagination
         "503":
           description: Indexed source unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/tdh-ranking:
     post:
       tags:
@@ -4831,6 +5321,10 @@ paths:
           description: Profile not authorized
         "503":
           description: Source unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/tdh-target-plans:
     post:
       tags:
@@ -4872,6 +5366,10 @@ paths:
           description: Profile not authorized
         "503":
           description: Official source unavailable or analysis work window exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/tdh-daily-plans:
     post:
       tags:
@@ -4916,6 +5414,10 @@ paths:
           description: Profile not authorized
         "503":
           description: Official source unavailable or analysis work window exceeded
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/rules:
     post:
       tags:
@@ -4962,6 +5464,10 @@ paths:
           description: Rule changed, has an unresolved operation, or exceeds review limits
         "503":
           description: A source cannot be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
     get:
       tags:
         - Collect
@@ -4997,6 +5503,10 @@ paths:
           description: Rule changed, has an unresolved operation, or exceeds review limits
         "503":
           description: A source cannot be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/rules/{id}:
     get:
       tags:
@@ -5039,6 +5549,10 @@ paths:
           description: Rule changed, has an unresolved operation, or exceeds review limits
         "503":
           description: A source cannot be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/rules/{id}/pause:
     post:
       tags:
@@ -5085,6 +5599,10 @@ paths:
           description: Rule changed, has an unresolved operation, or exceeds review limits
         "503":
           description: A source cannot be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/rules/{id}/prepare:
     post:
       tags:
@@ -5137,6 +5655,10 @@ paths:
           description: Rule changed, has an unresolved operation, or exceeds review limits
         "503":
           description: A source cannot be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collect/rules/{id}/reconcile:
     post:
       tags:
@@ -5177,6 +5699,10 @@ paths:
           description: Rule changed, has an unresolved operation, or exceeds review limits
         "503":
           description: A source cannot be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /collected-stats/{identityKey}:
     get:
       tags:
@@ -5209,6 +5735,8 @@ paths:
                 $ref: "#/components/schemas/ApiCollectedStats"
         "404":
           description: Identity not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /community-members:
     get:
       tags:
@@ -5269,6 +5797,8 @@ paths:
                   $ref: "#/components/schemas/ApiCommunityMemberMinimal"
         "400":
           description: A `sort` other than `level`.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /community-members/top:
     get:
       tags:
@@ -8115,6 +8645,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8133,6 +8666,8 @@ paths:
           description: Developer access required; proxies are not allowed
         "409":
           description: Reviewed revision changed or action key conflicts
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/checks:
     get:
       tags:
@@ -8235,6 +8770,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8259,6 +8797,8 @@ paths:
           description: Developer access required; proxies are not allowed
         "409":
           description: Reviewed revision changed or action key conflicts
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/checks/cases:
     get:
       tags:
@@ -8287,6 +8827,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8309,6 +8852,8 @@ paths:
           description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/checks/counts:
     get:
       tags:
@@ -8321,6 +8866,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8339,6 +8887,8 @@ paths:
           description: Developer access required; proxies are not allowed
         "409":
           description: Reviewed revision changed or action key conflicts
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/checks/{id}:
     get:
       tags:
@@ -8356,6 +8906,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8380,6 +8933,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "409":
           description: Reviewed revision changed or action key conflicts
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/checks/{id}/actions:
     post:
       tags:
@@ -8397,6 +8952,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8413,6 +8971,8 @@ paths:
           description: Developer access required; proxies are not allowed
         "409":
           description: Reviewed revision changed or action key conflicts
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       requestBody:
         required: true
         content:
@@ -8436,6 +8996,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8460,6 +9023,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "409":
           description: Reviewed revision changed or action key conflicts
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/checks/profile/{profile_id}:
     get:
       tags:
@@ -8478,6 +9043,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         cache: false
         typeImportGroup: moderation-review
         handler:
@@ -8502,6 +9070,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "409":
           description: Reviewed revision changed or action key conflicts
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/blocked-profiles:
     get:
       tags:
@@ -8536,6 +9106,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/profiles/{profile_id}/block:
     parameters:
       - name: profile_id
@@ -8551,6 +9123,15 @@ paths:
       operationId: blockProfile
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleBlockProfile
       responses:
         "200":
           description: Block state
@@ -8558,6 +9139,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiProfileBlockState"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Content Moderation
@@ -8565,6 +9148,15 @@ paths:
       operationId: unblockProfile
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleUnblockProfile
       responses:
         "200":
           description: Block state
@@ -8572,6 +9164,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiProfileBlockState"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/drops/{drop_id}/hide:
     parameters:
       - name: drop_id
@@ -8589,6 +9183,15 @@ paths:
       operationId: hideDrop
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleHideDrop
       responses:
         "200":
           description: Hidden state
@@ -8598,6 +9201,8 @@ paths:
                 $ref: "#/components/schemas/ApiDropHiddenState"
         "409":
           description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
     delete:
       tags:
         - Content Moderation
@@ -8605,6 +9210,15 @@ paths:
       operationId: unhideDrop
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleUnhideDrop
       responses:
         "200":
           description: Hidden state
@@ -8614,6 +9228,8 @@ paths:
                 $ref: "#/components/schemas/ApiDropHiddenState"
         "409":
           description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/drops/{drop_id}/reports:
     post:
       tags:
@@ -8622,6 +9238,15 @@ paths:
       operationId: reportDrop
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleReportDrop
       parameters:
         - name: drop_id
           in: path
@@ -8646,6 +9271,8 @@ paths:
                 $ref: "#/components/schemas/ApiContentModerationReportResponse"
         "409":
           description: The drop was made on the 6529 Network, and hiding or reporting such drops isn't open yet (code CHAIN_DROP_MODERATION_NOT_OPEN).
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /content-moderation/moderator-access:
     get:
       tags:
@@ -8678,6 +9305,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/block-activity:
     get:
       tags:
@@ -8730,9 +9359,14 @@ paths:
           description: Authentication required
         "403":
           description: Moderator access required
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
       x-6529-router:
         enabled: true
         auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         handler:
           import: "@/api/content-moderation/get-block-activity.handler"
           name: handleGetContentModerationBlockActivity
@@ -8812,6 +9446,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/reports/mine:
     get:
       tags:
@@ -8866,6 +9502,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/drops/{drop_id}/reports/mine:
     delete:
       tags:
@@ -8874,6 +9512,15 @@ paths:
       operationId: withdrawContentModerationReport
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
+        handler:
+          import: "@/api/content-moderation/content-moderation-writes.handlers"
+          name: handleWithdrawContentModerationReport
       parameters:
         - name: drop_id
           in: path
@@ -8893,6 +9540,8 @@ paths:
                   #/components/schemas/ApiContentModerationReportWithdrawalResponse
         "404":
           description: No open report exists for this profile and drop
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /content-moderation/drops/{drop_id}/decision:
     post:
       tags:
@@ -8952,6 +9601,9 @@ paths:
       x-6529-router:
         enabled: true
         auth: none
+        headers:
+          beforeAuth:
+            Cache-Control: private, no-store
         handler:
           import: "@/api/content-moderation/get-public-profile-status.handler"
           name: handleGetPublicContentModerationProfileStatus
@@ -9041,6 +9693,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /delegations:
     get:
       tags:
@@ -9517,6 +10171,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /distributions:
     get:
       tags:
@@ -9768,6 +10424,13 @@ paths:
         `ApiDistributionAirdropsCsvUploadRequest`, with a `csv` property whose
         value is CSV text in `address,count` format.
       operationId: uploadDistributionArtistAirdrops
+      x-6529-router:
+        enabled: true
+        auth: required
+        responseMode: raw
+        handler:
+          import: "@/api/distributions/distribution-airdrops.handlers"
+          name: handleUploadDistributionArtistAirdrops
       parameters:
         - name: contract
           in: path
@@ -9797,8 +10460,16 @@ paths:
                 $ref: "#/components/schemas/ApiDistributionAirdropsUploadResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Forbidden - not a Subscription Admin
+        "409":
+          description: >-
+            Drop Forge's launch safety refused the change; the body is
+            `{ success: false, error }`
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /distributions/{contract}/{id}/team-airdrops:
     get:
       tags:
@@ -9860,6 +10531,13 @@ paths:
         `ApiDistributionAirdropsCsvUploadRequest`, with a `csv` property whose
         value is CSV text in `address,count` format.
       operationId: uploadDistributionTeamAirdrops
+      x-6529-router:
+        enabled: true
+        auth: required
+        responseMode: raw
+        handler:
+          import: "@/api/distributions/distribution-airdrops.handlers"
+          name: handleUploadDistributionTeamAirdrops
       parameters:
         - name: contract
           in: path
@@ -9889,8 +10567,16 @@ paths:
                 $ref: "#/components/schemas/ApiDistributionAirdropsUploadResponse"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Forbidden - not a Subscription Admin
+        "409":
+          description: >-
+            Drop Forge's launch safety refused the change; the body is
+            `{ success: false, error }`
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-forge/automation-settings:
     get:
       tags:
@@ -10028,6 +10714,8 @@ paths:
           description: Operation not found
         "409":
           description: Conflicting operation
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-forge/launches/{contract}/{claim_id}/metadata:
     post:
       tags:
@@ -10217,6 +10905,8 @@ paths:
           description: Launch or distribution job not found
         "409":
           description: Revision or existing launch conflict
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     put:
       tags:
         - Drop Forge
@@ -10262,6 +10952,8 @@ paths:
           description: Administrator access required
         "409":
           description: Revision or existing launch conflict
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-forge/launches/{contract}/{claim_id}/control:
     post:
       tags:
@@ -10310,6 +11002,8 @@ paths:
           description: Launch or distribution job not found
         "409":
           description: Revision or existing launch conflict
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-forge/launches/{contract}/{claim_id}/recovery:
     post:
       tags:
@@ -10486,6 +11180,8 @@ paths:
           description: Administrator access required
         "409":
           description: Revision or existing launch conflict
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-forge/distribution-jobs/{job_id}:
     get:
       tags:
@@ -10714,6 +11410,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops:
     get:
       tags:
@@ -10745,13 +11443,13 @@ paths:
         - name: limit
           in: query
           description: >-
-            How many drops to return (10 by default). Values above 20 return
-            the default 10.
+            How many drops to return (10 by default). Values above 20 return the
+            default 10. 0 returns an empty list.
           required: false
           schema:
             type: integer
             format: int64
-            minimum: 1
+            minimum: 0
         - name: author
           in: query
           description: >-
@@ -10936,9 +11634,12 @@ paths:
             WAVES_ON_CHAIN after it. Chat drops without a poll are not refused.
         "503":
           description: >-
-            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
-            when membership eligibility cannot be read, or WRITE_BUSY, with a
-            Retry-After header, when the write gave up before committing.
+            Temporarily unavailable. When membership eligibility cannot be read,
+            the body has no code. When the write gave up before committing, the
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -11020,6 +11721,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}/boosts:
     post:
       tags:
@@ -11289,6 +11992,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /drops/{dropId}:
     get:
       tags:
@@ -11441,9 +12146,12 @@ paths:
             wave is frozen before the move and WAVES_ON_CHAIN after it.
         "503":
           description: >-
-            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
-            when membership eligibility cannot be read, or WRITE_BUSY, with a
-            Retry-After header, when the write gave up before committing.
+            Temporarily unavailable. When membership eligibility cannot be read,
+            the body has no code. When the write gave up before committing, the
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -11498,9 +12206,12 @@ paths:
           description: Drop not found
         "503":
           description: >-
-            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
-            when membership eligibility cannot be read, or WRITE_BUSY, with a
-            Retry-After header, when the write gave up before committing.
+            Temporarily unavailable. When membership eligibility cannot be read,
+            the body has no code. When the write gave up before committing, the
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -11692,9 +12403,12 @@ paths:
           description: Drop not found
         "503":
           description: >-
-            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
-            when membership eligibility cannot be read, or WRITE_BUSY, with a
-            Retry-After header, when the write gave up before committing.
+            Temporarily unavailable. When membership eligibility cannot be read,
+            the body has no code. When the write gave up before committing, the
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -11756,9 +12470,12 @@ paths:
           description: Drop not found
         "503":
           description: >-
-            Temporarily unavailable. Code MEMBERSHIP_ELIGIBILITY_UNAVAILABLE
-            when membership eligibility cannot be read, or WRITE_BUSY, with a
-            Retry-After header, when the write gave up before committing.
+            Temporarily unavailable. When membership eligibility cannot be read,
+            the body has no code. When the write gave up before committing, the
+            code is WRITE_BUSY, with a Retry-After header. When the server
+            cannot tell whether the write was saved, the code is
+            WRITE_OUTCOME_UNKNOWN, without Retry-After; refresh before trying
+            again.
           headers:
             Retry-After:
               description: Seconds to wait before retrying
@@ -12181,6 +12898,8 @@ paths:
           description: A profile and ownership of uploaded media are required
         "429":
           description: API rate limit exceeded
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-media/ipfs-pin:
     post:
       tags:
@@ -12230,6 +12949,8 @@ paths:
           description: API rate limit exceeded
         "502":
           description: The published file could not be read in full or the IPFS node returned an unexpected address
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-media/prep:
     post:
       tags:
@@ -12276,6 +12997,8 @@ paths:
           description: >-
             The profile's upload budget is used up, with code
             MEDIA_UPLOAD_BUDGET_EXCEEDED.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /attachments/multipart-upload:
     post:
       tags:
@@ -12285,6 +13008,12 @@ paths:
         Requires authentication; content_type must be one of the defined
         attachment MIME types.
       operationId: createAttachmentMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/attachments/attachments-writes.handlers"
+          name: handleCreateAttachmentMultipartUpload
       requestBody:
         required: true
         content:
@@ -12301,6 +13030,8 @@ paths:
                   #/components/schemas/ApiCreateAttachmentMultipartUploadResponse
         "400":
           description: Invalid request
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /attachments/multipart-upload/part:
     post:
       tags:
@@ -12308,6 +13039,12 @@ paths:
       summary: Upload a part of an attachment multipart upload
       description: Requires the user to be authenticated
       operationId: uploadPartOfAttachmentMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/attachments/attachments-writes.handlers"
+          name: handleUploadPartOfAttachmentMultipartUpload
       requestBody:
         required: true
         content:
@@ -12323,6 +13060,8 @@ paths:
                 $ref: "#/components/schemas/ApiUploadPartOfMultipartUploadResponse"
         "400":
           description: Invalid request
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /attachments/multipart-upload/completion:
     post:
       tags:
@@ -12330,6 +13069,12 @@ paths:
       summary: Complete an attachment multipart upload
       description: Requires the user to be authenticated
       operationId: completeAttachmentMultipartUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/attachments/attachments-writes.handlers"
+          name: handleCompleteAttachmentMultipartUpload
       requestBody:
         required: true
         content:
@@ -12345,6 +13090,8 @@ paths:
                 $ref: "#/components/schemas/ApiAttachment"
         "400":
           description: Invalid request
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /attachments/{attachment_id}:
     get:
       tags:
@@ -12379,6 +13126,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-media/multipart-upload:
     post:
       tags:
@@ -12430,6 +13179,8 @@ paths:
           description: >-
             The profile's upload budget is used up, with code
             MEDIA_UPLOAD_BUDGET_EXCEEDED.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-media/multipart-upload/part:
     post:
       tags:
@@ -12473,6 +13224,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-media/multipart-upload/completion:
     post:
       tags:
@@ -12524,6 +13277,8 @@ paths:
           description: >-
             A video, audio or GLB file is larger than 500 MiB, with code
             MEDIA_TOO_LARGE. The upload is discarded.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /drop-media/uploads/{media_upload_id}:
     get:
       tags:
@@ -12579,6 +13334,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /wave-media/multipart-upload:
     post:
       tags:
@@ -12599,7 +13356,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
+              $ref: "#/components/schemas/ApiCreateWaveMediaUploadUrlRequest"
       responses:
         "200":
           description: successful operation
@@ -12617,6 +13374,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /wave-media/multipart-upload/part:
     post:
       tags:
@@ -12653,6 +13412,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /wave-media/multipart-upload/completion:
     post:
       tags:
@@ -12694,6 +13455,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /v2/boosted-drops:
     get:
       tags:
@@ -13599,6 +14362,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices:
     post:
       tags:
@@ -13656,6 +14421,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/login-grant:
     post:
       tags:
@@ -13705,6 +14472,8 @@ paths:
           description: Not found or disabled (E2EE_DISABLED)
         "409":
           description: Conflict (E2EE_DEVICE_LIMIT, E2EE_DEVICE_EXISTS)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/lookup:
     post:
       tags:
@@ -13749,6 +14518,8 @@ paths:
           description: Forbidden (E2EE_FORBIDDEN)
         "404":
           description: Disabled (E2EE_DISABLED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}:
     get:
       tags:
@@ -13806,6 +14577,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}/acknowledge:
     post:
       tags:
@@ -13842,6 +14615,8 @@ paths:
           description: Device is unavailable, linked, or not owned by the caller
         "404":
           description: Encrypted messages are disabled
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}/label:
     post:
       tags:
@@ -13885,6 +14660,8 @@ paths:
           description: Device is revoked or belongs to another profile
         "404":
           description: Encrypted messaging is disabled
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}/revoke:
     post:
       tags:
@@ -13950,6 +14727,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}/key-packages:
     post:
       tags:
@@ -14014,6 +14793,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}/welcomes:
     get:
       tags:
@@ -14073,6 +14854,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}/welcomes/{welcome_id}/ack:
     post:
       tags:
@@ -14135,6 +14918,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}/groups:
     get:
       tags:
@@ -14193,6 +14978,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/devices/{device_key}/inbox-status:
     get:
       tags:
@@ -14237,6 +15024,8 @@ paths:
           description: Encrypted Messages disabled (E2EE_DISABLED)
         "429":
           description: Rate limited
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/profiles/{profile_id}/devices:
     get:
       tags:
@@ -14305,6 +15094,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/key-packages/claim:
     post:
       tags:
@@ -14363,6 +15154,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/eligibility:
     post:
       tags:
@@ -14418,6 +15211,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/groups:
     post:
       tags:
@@ -14474,6 +15269,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/groups/{group}:
     get:
       tags:
@@ -14538,6 +15335,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/groups/{group}/entries:
     post:
       tags:
@@ -14602,6 +15401,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/groups/{group}/log:
     get:
       tags:
@@ -14683,6 +15484,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/groups/{group}/messages:
     post:
       tags:
@@ -14746,6 +15549,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/groups/{group}/roster:
     post:
       tags:
@@ -14808,6 +15613,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/backup:
     get:
       tags:
@@ -14843,6 +15650,8 @@ paths:
           description: Forbidden (E2EE_FORBIDDEN)
         "404":
           description: Disabled (E2EE_DISABLED, E2EE_BACKUPS_DISABLED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Encrypted Messages
@@ -14875,6 +15684,8 @@ paths:
           description: Forbidden (E2EE_FORBIDDEN)
         "404":
           description: Disabled (E2EE_DISABLED, E2EE_BACKUPS_DISABLED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/backups:
     post:
       tags:
@@ -14922,6 +15733,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/backups/{backup_id}:
     get:
       tags:
@@ -14963,6 +15776,8 @@ paths:
           description: >-
             Not found or disabled (E2EE_NOT_FOUND, E2EE_DISABLED,
             E2EE_BACKUPS_DISABLED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/backups/{backup_id}/activate:
     post:
       tags:
@@ -15012,6 +15827,8 @@ paths:
           description: >-
             Not found or disabled (E2EE_NOT_FOUND, E2EE_DISABLED,
             E2EE_BACKUPS_DISABLED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/backups/{backup_id}/chunks:
     get:
       tags:
@@ -15068,6 +15885,8 @@ paths:
           description: >-
             Not found or disabled (E2EE_NOT_FOUND, E2EE_DISABLED,
             E2EE_BACKUPS_DISABLED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - Encrypted Messages
@@ -15132,6 +15951,8 @@ paths:
           description: Too large (E2EE_TOO_LARGE, E2EE_BACKUP_QUOTA)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/backups/{backup_id}/chunks/{seq}:
     get:
       tags:
@@ -15176,6 +15997,8 @@ paths:
           description: >-
             Not found or disabled (E2EE_NOT_FOUND, E2EE_DISABLED,
             E2EE_BACKUPS_DISABLED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/backups/{backup_id}/compact:
     post:
       tags:
@@ -15226,6 +16049,8 @@ paths:
           description: >-
             Not found or disabled (E2EE_NOT_FOUND, E2EE_DISABLED,
             E2EE_BACKUPS_DISABLED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/blobs:
     post:
       tags:
@@ -15284,6 +16109,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/blobs/{blob_id}/chunks/{index}:
     put:
       tags:
@@ -15351,6 +16178,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     get:
       tags:
         - Encrypted Messages
@@ -15419,6 +16248,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/blobs/{blob_id}/complete:
     post:
       tags:
@@ -15475,6 +16306,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/reports:
     post:
       tags:
@@ -15534,6 +16367,8 @@ paths:
           description: Payload too large (E2EE_TOO_LARGE)
         "429":
           description: Rate limited (E2EE_RATE_LIMITED)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/trust-and-safety/reports:
     get:
       tags:
@@ -15598,6 +16433,8 @@ paths:
           description: >-
             Not a content moderator or a member of the optional review group
             (E2EE_FORBIDDEN)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/trust-and-safety/reports/{report_id}:
     get:
       tags:
@@ -15640,6 +16477,8 @@ paths:
             (E2EE_FORBIDDEN)
         "404":
           description: Not found (E2EE_NOT_FOUND)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /e2ee/trust-and-safety/reports/{report_id}/hold:
     post:
       tags:
@@ -15691,6 +16530,8 @@ paths:
             (E2EE_FORBIDDEN)
         "404":
           description: Not found (E2EE_NOT_FOUND)
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /feed:
     get:
       tags:
@@ -15723,6 +16564,8 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiFeedItem"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /gas/collection/{collection_type}:
     get:
       tags:
@@ -15735,6 +16578,13 @@ paths:
         transactions have zero gas.
       operationId: getCollectionGas
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        handler:
+          import: "@/api/gas/gas.handlers"
+          name: handleGetCollectionGas
       parameters:
         - name: collection_type
           in: path
@@ -15880,7 +16730,7 @@ paths:
           in: query
           required: false
           schema:
-            type: number
+            type: integer
             format: int64
         - name: include_profile_groups
           description: Include pure profile groups in search results
@@ -16324,6 +17174,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /identities/{identity_key}/completed:
     get:
       tags:
@@ -16398,6 +17250,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /identities/{id}/subscriptions:
     get:
       tags:
@@ -16440,6 +17294,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Identity not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - Identities
@@ -16496,6 +17352,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Identities
@@ -16553,6 +17411,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /identities/{id}/artwork-alerts:
     get:
       tags:
@@ -16591,6 +17451,8 @@ paths:
           description: Own profile required or artist is blocked
         "404":
           description: Identity not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - Identities
@@ -16628,6 +17490,8 @@ paths:
           description: Own profile required or artist is blocked
         "404":
           description: Identity not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Identities
@@ -16665,6 +17529,8 @@ paths:
           description: Own profile required or artist is blocked
         "404":
           description: Identity not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /identities/{id}/mute:
     get:
       tags:
@@ -16711,6 +17577,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - Identities
@@ -16758,6 +17626,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Identities
@@ -16805,6 +17675,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /identities/{id}/activity:
     get:
       tags:
@@ -17251,6 +18123,10 @@ paths:
                 type: integer
         "503":
           description: Trading unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/orders/{order_hash}:
     get:
       tags:
@@ -17323,6 +18199,10 @@ paths:
                 type: integer
         "503":
           description: Provider or chain status could not be verified in time
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/operations:
     post:
       tags:
@@ -17369,6 +18249,10 @@ paths:
           description: Trade state or idempotency conflict
         "503":
           description: Trading unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/me/operations:
     get:
       tags:
@@ -17404,6 +18288,10 @@ paths:
           description: Trade state or idempotency conflict
         "503":
           description: Trading unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
       parameters:
         - name: cursor
           in: query
@@ -17469,6 +18357,10 @@ paths:
           description: Trade state or idempotency conflict
         "503":
           description: Trading unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/operations/{id}/continue:
     post:
       tags:
@@ -17509,6 +18401,10 @@ paths:
           description: Trade state or idempotency conflict
         "503":
           description: Trading unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/operations/{id}/preflight:
     post:
       tags:
@@ -17563,6 +18459,10 @@ paths:
           description: Another check is running or checks were requested too quickly
         "503":
           description: Preflight or its rate limiter is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/operations/{id}/send-attempts:
     post:
       tags:
@@ -17609,6 +18509,10 @@ paths:
           description: Review changed or an unresolved attempt already exists
         "503":
           description: Attempt could not be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/operations/{id}/send-attempts/rejection:
     post:
       tags:
@@ -17651,6 +18555,12 @@ paths:
           description: Original signing wallet required
         "409":
           description: Attempt changed or already has a transaction hash
+        "503":
+          description: Attempt could not be verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/operations/{id}/signature:
     post:
       tags:
@@ -17697,6 +18607,10 @@ paths:
           description: Trade state or idempotency conflict
         "503":
           description: Trading unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/operations/{id}/submissions:
     post:
       tags:
@@ -17743,6 +18657,10 @@ paths:
           description: Trade state or idempotency conflict
         "503":
           description: Trading unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /market/batch-capabilities:
     get:
       tags:
@@ -17769,6 +18687,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiMarketBatchCapabilities"
+        "503":
+          description: >-
+            The request could not be verified (code MARKET_UNAVAILABLE); try
+            again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /media/resolve:
     post:
       tags:
@@ -18620,6 +19546,13 @@ paths:
         provided fields are updated. Only DISTRIBUTION_ADMIN_WALLETS can call
         this.
       operationId: patchMintingClaim
+      x-6529-router:
+        enabled: true
+        auth: required
+        responseMode: raw
+        handler:
+          import: "@/api/minting-claims/minting-claims-writes.handlers"
+          name: handlePatchMintingClaim
       parameters:
         - name: contract
           in: path
@@ -18652,6 +19585,8 @@ paths:
           description: Forbidden - only distribution admins can access
         "404":
           description: Claim not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /minting-claims/{contract}/claims/{claim_id}/arweave-upload:
     post:
       tags:
@@ -18663,6 +19598,13 @@ paths:
         image URL and valid metadata fields. If already synced or already
         uploading returns 409. Only DISTRIBUTION_ADMIN_WALLETS can call this.
       operationId: postMintingClaimArweaveUpload
+      x-6529-router:
+        enabled: true
+        auth: required
+        responseMode: raw
+        handler:
+          import: "@/api/minting-claims/minting-claims-writes.handlers"
+          name: handlePostMintingClaimArweaveUpload
       parameters:
         - name: contract
           in: path
@@ -18694,6 +19636,8 @@ paths:
           description: Claim not found
         "409":
           description: Conflict - claim already synced or upload already in progress
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /minting-claims/actions/{contract}/types:
     get:
       tags:
@@ -18828,6 +19772,12 @@ paths:
         verification failures return 503. Unsupported contracts or unsupported
         action names for the given contract return 400.
       operationId: postMintingClaimAction
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/minting-claims/minting-claims-writes.handlers"
+          name: handlePostMintingClaimAction
       parameters:
         - name: contract
           in: path
@@ -18875,6 +19825,13 @@ paths:
         phase, address and spots. The trailing-slash form is also accepted.
       operationId: getNextgenAllowlist
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        handler:
+          import: "@/api/nextgen/nextgen-merkle-reads.handlers"
+          name: handleGetNextgenAllowlist
       parameters:
         - name: collection_id
           in: path
@@ -18929,6 +19886,13 @@ paths:
         collection. An unmatched root returns an empty page.
       operationId: getNextgenAllowlistByMerkleRoot
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        handler:
+          import: "@/api/nextgen/nextgen-merkle-reads.handlers"
+          name: handleGetNextgenAllowlistByMerkleRoot
       parameters:
         - name: collection_id
           in: path
@@ -18991,6 +19955,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlist
         auth: none
         handler:
           import: "@/api/nextgen/nextgen-reads.handlers"
@@ -19032,6 +19998,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlistByMerkleRoot
         auth: none
         responseMode: raw
         handler:
@@ -19134,6 +20102,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlist
         auth: none
         cache: true
         handler:
@@ -19176,6 +20146,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlistByMerkleRoot
         auth: none
         middleware:
           afterAuth:
@@ -19296,6 +20268,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlistByMerkleRoot
         auth: none
         middleware:
           afterAuth:
@@ -19484,6 +20458,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlistByMerkleRoot
         auth: none
         middleware:
           afterAuth:
@@ -19529,6 +20505,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlistByMerkleRoot
         auth: none
         middleware:
           afterAuth:
@@ -19629,6 +20607,13 @@ paths:
         collection fields. An unknown root returns JSON null.
       operationId: getNextgenMerkleRoot
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        handler:
+          import: "@/api/nextgen/nextgen-merkle-reads.handlers"
+          name: handleGetNextgenMerkleRoot
       parameters:
         - name: merkle_root
           in: path
@@ -19656,6 +20641,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlistByMerkleRoot
         auth: none
         responseMode: raw
         handler:
@@ -19752,6 +20739,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlist
         auth: none
         cache: true
         handler:
@@ -19799,6 +20788,8 @@ paths:
       security: []
       x-6529-router:
         enabled: true
+        registerAfter:
+          - getNextgenAllowlistByMerkleRoot
         auth: none
         cache: true
         handler:
@@ -19906,6 +20897,8 @@ paths:
           description: Invalid query or expired snapshot cursor
         "404":
           description: Unsupported collection or unknown token
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /nft-activity:
     get:
       tags:
@@ -20555,6 +21548,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /notifications/{id}/read:
     post:
       tags:
@@ -20601,6 +21596,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /notifications/wave/{wave_id}/read:
     post:
       tags:
@@ -20696,6 +21693,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - Notifications
@@ -20749,6 +21748,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Notifications
@@ -20785,6 +21786,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /v2/notifications:
     get:
       tags:
@@ -20946,6 +21949,8 @@ paths:
                 $ref: "#/components/schemas/ApiOgMetadata"
         "404":
           description: Profile not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /og-metadata/waves/{id}:
     get:
       tags:
@@ -21490,6 +22495,8 @@ paths:
                 $ref: "#/components/schemas/ApiSaveEulaConsentResponse"
         "400":
           description: Invalid EULA acceptance
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Policies
@@ -21524,6 +22531,8 @@ paths:
           description: Invalid device identifier
         "401":
           description: Authentication required
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /policies/eula-consent/{deviceId}:
     get:
       tags:
@@ -21611,6 +22620,8 @@ paths:
                 $ref: "#/components/schemas/ApiProfileCmsPrimaryPackage"
         "404":
           description: Primary published CMS package not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/wallet-gallery/snapshot:
     post:
       tags:
@@ -21647,6 +22658,8 @@ paths:
           description: Invalid wallet, ENS, or exclusion input
         "403":
           description: Wallet gallery snapshot feature is disabled
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages:
     post:
       tags:
@@ -21677,6 +22690,8 @@ paths:
           description: Invalid CMS package
         "403":
           description: Missing CMS publish permissions
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages/validate:
     post:
       tags:
@@ -21735,6 +22750,8 @@ paths:
                 $ref: "#/components/schemas/ApiProfileCmsPackage"
         "404":
           description: CMS package not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages/{id}/agent/source-packet:
     get:
       tags:
@@ -21770,6 +22787,8 @@ paths:
                 $ref: "#/components/schemas/ApiProfileCmsAgentSourcePacket"
         "404":
           description: CMS package not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages/{id}/agent/patch/validate:
     post:
       tags:
@@ -21813,6 +22832,8 @@ paths:
           description: Missing CMS publish permissions
         "404":
           description: CMS package not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages/{id}/publish:
     post:
       tags:
@@ -21989,6 +23010,8 @@ paths:
           description: >-
             The identity freeze is on (code IDENTITY_FROZEN), while profiles
             move to the 6529 Network.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages/{id}/export:
     get:
       tags:
@@ -22023,6 +23046,8 @@ paths:
                 $ref: "#/components/schemas/ApiProfileCmsPackageExport"
         "404":
           description: CMS package not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages/by-hash/{package_hash}:
     get:
       tags:
@@ -22053,6 +23078,8 @@ paths:
                 $ref: "#/components/schemas/ApiProfileCmsPackage"
         "404":
           description: CMS package not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/profiles/{profile_id}/packages:
     get:
       tags:
@@ -22086,6 +23113,8 @@ paths:
                   $ref: "#/components/schemas/ApiProfileCmsPackage"
         "404":
           description: Profile not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/profiles/{profile_id}/packages/{package_id}/versions/{version}:
     get:
       tags:
@@ -22135,6 +23164,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: CMS package not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages/{id}/storage/upload:
     post:
       tags:
@@ -22225,6 +23256,8 @@ paths:
           description: >-
             The identity freeze is on (code IDENTITY_FROZEN), while profiles
             move to the 6529 Network.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profile-cms/packages/{id}/agent-grants:
     post:
       tags:
@@ -22737,12 +23770,28 @@ paths:
           description: successful operation
         "400":
           description: Invalid request
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /profiles/{identity}/cic/rating/{raterIdentity}:
     get:
       tags:
         - ProfileCIC
       summary: Get a rater's profile NIC rating and remaining allowance
       operationId: getProfileCicRatingByRater
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-cic-reads.handlers"
+          name: handleGetProfileCicRatingByRater
       parameters:
         - name: identity
           in: path
@@ -22767,6 +23816,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiProfileRaterCicState"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/cic/statements:
     get:
       tags:
@@ -22801,6 +23852,8 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiCicStatement"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - ProfileCIC
@@ -22839,6 +23892,11 @@ paths:
           description: Authenticated wallet does not own the profile
         "404":
           description: Profile not found
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /profiles/{identity}/cic/statements/{statement_id}:
     get:
       tags:
@@ -22880,6 +23938,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - ProfileCIC
@@ -22906,12 +23966,28 @@ paths:
           description: Authenticated wallet does not own the profile
         "404":
           description: Profile or statement not found
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /profiles/{identity}/cic/ratings/by-rater:
     get:
       tags:
         - ProfileCIC
       summary: Get profile CIC ratings by rater
       operationId: getProfileCicRatingsByRater
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-cic-reads.handlers"
+          name: handleGetProfileCicRatingsByRater
       parameters:
         - name: identity
           in: path
@@ -22927,32 +24003,35 @@ paths:
         - name: page
           in: query
           required: false
+          description: >-
+            Default is 1. A value below 1, or one that is not a whole number,
+            reads the first page.
           schema:
             type: number
-            minimum: 1
         - name: page_size
           in: query
           required: false
+          description: >-
+            Default is 200. A value below 1 reads one rating; the route sets no
+            upper limit.
           schema:
             type: number
-            minimum: 1
-            maximum: 2000
         - name: order
           in: query
           required: false
+          description: >-
+            Sort direction, descending by default. `asc` in any letter case
+            sorts ascending; any other value sorts descending.
           schema:
             type: string
-            enum:
-              - ASC
-              - DESC
         - name: order_by
           in: query
           required: false
+          description: >-
+            `rating` in any letter case sorts by rating; any other value, like
+            the default, sorts by `last_modified`.
           schema:
             type: string
-            enum:
-              - last_modified
-              - rating
       responses:
         "200":
           description: successful operation
@@ -22962,12 +24041,31 @@ paths:
                 $ref: "#/components/schemas/ApiRatingWithProfileInfoAndLevelPage"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/cic/overview:
     get:
       tags:
         - ProfileCIC
       summary: Get profile CIC overview
       operationId: getProfileCicOverview
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-cic-reads.handlers"
+          name: handleGetProfileCicOverview
       parameters:
         - name: identity
           in: path
@@ -23000,14 +24098,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCicOverview"
+        "400":
+          description: A query value the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/cic/contributors:
     get:
       tags:
         - ProfileCIC
       summary: Get profile CIC contributors
       operationId: getProfileCicContributors
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-cic-reads.handlers"
+          name: handleGetProfileCicContributors
       parameters:
         - name: identity
           in: path
@@ -23040,8 +24163,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCicContributorsPage"
+        "400":
+          description: A query value the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/rep/rating:
     post:
       tags:
@@ -23068,11 +24203,27 @@ paths:
           description: successful operation
         "400":
           description: Invalid request
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
     get:
       tags:
         - ProfileREP
       summary: Get profile REP rating
       operationId: getProfileRepRating
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepRating
       parameters:
         - name: identity
           in: path
@@ -23100,12 +24251,29 @@ paths:
                 $ref: "#/components/schemas/ApiRepRating"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/rep/ratings/by-rater:
     get:
       tags:
         - ProfileREP
       summary: Get profile REP ratings by rater
       operationId: getProfileRepRatingsByRater
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepRatingsByRater
       parameters:
         - name: identity
           in: path
@@ -23121,32 +24289,35 @@ paths:
         - name: page
           in: query
           required: false
+          description: >-
+            Default is 1. A value below 1, or one that is not a whole number,
+            reads the first page.
           schema:
             type: number
-            minimum: 1
         - name: page_size
           in: query
           required: false
+          description: >-
+            Default is 200. A value below 1 reads one rating; the route sets no
+            upper limit.
           schema:
             type: number
-            minimum: 1
-            maximum: 2000
         - name: order
           in: query
           required: false
+          description: >-
+            Sort direction, descending by default. `asc` in any letter case
+            sorts ascending; any other value sorts descending.
           schema:
             type: string
-            enum:
-              - ASC
-              - DESC
         - name: order_by
           in: query
           required: false
+          description: >-
+            `rating` in any letter case sorts by rating; any other value, like
+            the default, sorts by `last_modified`.
           schema:
             type: string
-            enum:
-              - last_modified
-              - rating
         - name: category
           in: query
           required: false
@@ -23161,12 +24332,29 @@ paths:
                 $ref: "#/components/schemas/ApiRatingWithProfileInfoAndLevelPage"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/rep/ratings/received:
     get:
       tags:
         - ProfileREP
       summary: Get the REP a profile received, grouped by category
       operationId: getProfileRepRatingsReceived
+      security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepRatingsReceived
       parameters:
         - name: identity
           in: path
@@ -23204,12 +24392,27 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/rep/overview:
     get:
       tags:
         - ProfileREP
       summary: Get profile REP overview
       operationId: getProfileRepOverview
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepOverview
       parameters:
         - name: identity
           in: path
@@ -23242,14 +24445,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiRepOverview"
+        "400":
+          description: A query value the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/rep/categories:
     get:
       tags:
         - ProfileREP
       summary: Get profile REP categories
       operationId: getProfileRepCategories
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepCategories
       parameters:
         - name: identity
           in: path
@@ -23289,14 +24517,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiRepCategoriesPage"
+        "400":
+          description: A query value the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/rep/categories/{category}/contributors:
     get:
       tags:
         - ProfileREP
       summary: Get profile REP contributors for category
       operationId: getProfileRepCategoryContributors
+      security:
+        - {}
+        - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: optional
+        responseMode: raw
+        headers:
+          beforeAuth:
+            X-6529-Display: finalized
+        handler:
+          import: "@/api/profiles/profile-rep-reads.handlers"
+          name: handleGetProfileRepCategoryContributors
       parameters:
         - name: identity
           in: path
@@ -23311,7 +24564,7 @@ paths:
             type: string
             minLength: 1
             maxLength: 100
-            pattern: ^[a-zA-Z0-9?!,."() ]{1,100}$
+            pattern: ^[\p{L}\p{N}?!,.\x27"() ]{1,100}$
         - name: direction
           in: query
           required: false
@@ -23337,8 +24590,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiRepContributorsPage"
+        "400":
+          description: A query value or a category the route refuses
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Profile not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /rep/categories:
     get:
       tags:
@@ -23475,6 +24740,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /rep/categories/{category}/ratings:
     get:
       tags:
@@ -23550,6 +24817,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /rep/categories/{category}/recipients:
     get:
       tags:
@@ -23624,6 +24893,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /rep/categories/{category}/givers:
     get:
       tags:
@@ -23698,6 +24969,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /rep/categories/{category}/wave-overview:
     get:
       tags:
@@ -24065,6 +25338,8 @@ paths:
           description: Unauthorized
         "403":
           description: Forbidden - authenticated profile required
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     put:
       tags:
         - Profiles
@@ -24121,6 +25396,11 @@ paths:
                 $ref: "#/components/schemas/ApiIdentity"
         "400":
           description: Invalid request
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /profiles/{identity}/collected:
     get:
       tags:
@@ -24230,6 +25510,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/wave:
     get:
       tags:
@@ -24263,6 +25545,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - Profiles
@@ -24274,6 +25558,12 @@ paths:
         preference before creating the new wave. The previous wave and its
         content are preserved.
       operationId: setProfileWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleSetProfileWave
       parameters:
         - name: identity
           in: path
@@ -24296,6 +25586,8 @@ paths:
                 $ref: "#/components/schemas/ApiIdentity"
         "400":
           description: Invalid request
+        "401":
+          description: Authentication required
         "403":
           description: Forbidden
         "404":
@@ -24306,6 +25598,8 @@ paths:
             replacing it.
         "423":
           description: Profile wave changes are frozen.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Profiles
@@ -24314,6 +25608,12 @@ paths:
         After the Network move only the owner can clear a native wave
         preference. This leaves the wave and its content intact.
       operationId: clearProfileWave
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/profiles/profiles.handlers"
+          name: handleClearProfileWave
       parameters:
         - name: identity
           in: path
@@ -24328,10 +25628,23 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiIdentity"
+        "401":
+          description: Authentication required
         "403":
           description: Forbidden
         "404":
           description: Profile not found
+        "409":
+          description: >-
+            The profile wave or curation selection changed. Refresh before
+            replacing it.
+        "423":
+          description: >-
+            Profile wave changes are frozen (code IDENTITY_FROZEN): native
+            profile curations are not open, or the selected wave is not a
+            native wave.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /mention-aliases:
     get:
       tags:
@@ -24363,6 +25676,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     post:
       tags:
         - Profiles
@@ -24370,6 +25685,12 @@ paths:
       operationId: createMentionAlias
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/mention-aliases/mention-aliases.handlers"
+          name: handleCreateMentionAlias
       requestBody:
         required: true
         content:
@@ -24389,6 +25710,8 @@ paths:
           description: Unauthorized
         "403":
           description: Forbidden
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /mention-aliases/{aliasId}:
     parameters:
       - name: aliasId
@@ -24404,6 +25727,12 @@ paths:
       operationId: updateMentionAlias
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/mention-aliases/mention-aliases.handlers"
+          name: handleUpdateMentionAlias
       requestBody:
         required: true
         content:
@@ -24425,6 +25754,8 @@ paths:
           description: Forbidden
         "404":
           description: Not Found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Profiles
@@ -24432,6 +25763,12 @@ paths:
       operationId: deleteMentionAlias
       security:
         - bearerAuth: []
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/mention-aliases/mention-aliases.handlers"
+          name: handleDeleteMentionAlias
       responses:
         "204":
           description: deleted
@@ -24443,6 +25780,8 @@ paths:
           description: Forbidden
         "404":
           description: Not Found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/proxies:
     get:
       tags:
@@ -24478,6 +25817,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/proxies/received:
     get:
       tags:
@@ -24513,6 +25854,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /profiles/{identity}/proxies/granted:
     get:
       tags:
@@ -24548,6 +25891,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /proxies:
     post:
       tags:
@@ -24584,6 +25929,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /proxies/{proxyId}:
     get:
       tags:
@@ -24661,6 +26008,8 @@ paths:
             The action is ALLOCATE_REP or ALLOCATE_CIC and the identity freeze
             is on (code IDENTITY_FROZEN), while profiles move to the 6529
             Network. The freeze refuses it before authentication.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /proxies/{proxyId}/actions/{actionId}/acceptance:
     post:
       tags:
@@ -24708,6 +26057,8 @@ paths:
             The action is ALLOCATE_REP or ALLOCATE_CIC and the identity freeze
             is on (code IDENTITY_FROZEN), while profiles move to the 6529
             Network. The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /proxies/{proxyId}/actions/{actionId}:
     put:
       tags:
@@ -24755,12 +26106,20 @@ paths:
             The action is ALLOCATE_REP or ALLOCATE_CIC and the identity freeze
             is on (code IDENTITY_FROZEN), while profiles move to the 6529
             Network. The body is `{ error, code }`.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /push-notifications/register:
     post:
       tags:
         - Push Notifications
       summary: Register a push notification token
       operationId: registerPushNotificationToken
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/push-notifications/push-notifications-writes.handlers"
+          name: handleRegisterPushNotificationToken
       requestBody:
         required: true
         content:
@@ -24770,10 +26129,16 @@ paths:
       responses:
         "201":
           description: Push notification token registered successfully
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiRegisterPushNotificationTokenResponse"
         "400":
           description: Invalid request
         "401":
           description: Unauthorized
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /push-notifications/devices:
     get:
       tags:
@@ -24803,12 +26168,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /push-notifications/devices/{device_id}:
     delete:
       tags:
         - Push Notifications
       summary: Delete a registered device
       operationId: deleteDevice
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/push-notifications/push-notifications-writes.handlers"
+          name: handleDeleteDevice
       parameters:
         - name: device_id
           in: path
@@ -24823,6 +26196,8 @@ paths:
           description: Unauthorized
         "403":
           description: Forbidden - profile required
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /push-notifications/installations/badge-refresh:
     post:
       tags:
@@ -24935,11 +26310,19 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     put:
       tags:
         - Push Notifications
       summary: Update push notification settings for a device
       operationId: updatePushNotificationSettings
+      x-6529-router:
+        enabled: true
+        auth: required
+        handler:
+          import: "@/api/push-notifications/push-notifications-writes.handlers"
+          name: handleUpdatePushNotificationSettings
       parameters:
         - name: device_id
           in: path
@@ -24966,6 +26349,8 @@ paths:
           description: Unauthorized
         "403":
           description: Forbidden - profile required
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /bulk-rep:
     post:
       tags:
@@ -24987,6 +26372,11 @@ paths:
           description: successful operation
         "400":
           description: Invalid request
+        "423":
+          description: >-
+            Identity writes are closed (code IDENTITY_FROZEN) since profiles,
+            handles, REP and NIC moved to the 6529 Network. The identity freeze
+            answers before authentication.
   /ratings:
     post:
       tags:
@@ -25033,6 +26423,8 @@ paths:
             The identity freeze is on (code IDENTITY_FROZEN), while profiles
             move to the 6529 Network. The freeze refuses every rating before
             authentication.
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /ratings/credit:
     get:
       tags:
@@ -25072,6 +26464,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /rememes:
     get:
       tags:
@@ -25179,6 +26573,17 @@ paths:
         submission eligibility separately.
       operationId: validateRememe
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        middleware:
+          afterAuth:
+            - import: "@/api/rememes/rememes_validation"
+              name: validateRememe
+        handler:
+          import: "@/api/rememes/rememes-writes.handlers"
+          name: handleValidateRememe
       requestBody:
         required: true
         content:
@@ -25235,6 +26640,17 @@ paths:
         eligibility checks. Use a fresh signature for each attempt.
       operationId: addRememe
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        middleware:
+          afterAuth:
+            - import: "@/api/rememes/rememes_validation"
+              name: validateRememeAdd
+        handler:
+          import: "@/api/rememes/rememes-writes.handlers"
+          name: handleAddRememe
       requestBody:
         required: true
         content:
@@ -25274,6 +26690,8 @@ paths:
                       - metadataError: >-
                           Error fetching metadata for token_id 124: metadata
                           unavailable
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /rememes_uploads:
     get:
       tags:
@@ -25325,6 +26743,13 @@ paths:
         transactions have zero volume and proceeds.
       operationId: getCollectionRoyalties
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        responseMode: raw
+        handler:
+          import: "@/api/royalties/royalties.handlers"
+          name: handleGetCollectionRoyalties
       parameters:
         - name: collection_type
           in: path
@@ -26562,6 +27987,14 @@ paths:
         `download_page` and `download_all` return CSV instead of JSON.
       operationId: getConsolidatedTdhMetrics
       security: []
+      x-6529-router:
+        enabled: true
+        auth: none
+        cache: true
+        responseMode: raw
+        handler:
+          import: "@/api/tdh/consolidated-metrics.handlers"
+          name: handleGetConsolidatedTdhMetrics
       parameters:
         - name: page_size
           in: query
@@ -26583,27 +28016,35 @@ paths:
             default: 1
         - name: sort_direction
           in: query
-          description: Default is DESC
+          description: >-
+            `ASC` or `DESC`, in any letter case. Default is DESC. Any other
+            value returns 400.
           required: false
           schema:
-            $ref: "#/components/schemas/ApiPageSortDirection"
+            type: string
+            pattern: '^([Aa][Ss][Cc]|[Dd][Ee][Ss][Cc])$'
         - name: sort
           in: query
           description: >-
-            Default is level. Use tdh to sort by the selected tdh_view. Use
-            boosted_tdh to sort by boosted TDH regardless of tdh_view.
-            `day_change` sorts by the TDH change of the latest day.
+            Default is level. One of `level`, `balance`, `unique_memes`,
+            `memes_cards_sets`, `tdh`, `boosted_tdh` and `day_change`, in any
+            letter case; any other value returns 400. Use tdh to sort by the
+            selected tdh_view. Use boosted_tdh to sort by boosted TDH regardless
+            of tdh_view. `day_change` sorts by the TDH change of the latest day.
           required: false
           schema:
-            $ref: "#/components/schemas/ApiConsolidatedTdhMetricsSort"
+            type: string
+            pattern: '^([Ll][Ee][Vv][Ee][Ll]|[Bb][Aa][Ll][Aa][Nn][Cc][Ee]|[Uu][Nn][Ii][Qq][Uu][Ee]_[Mm][Ee][Mm][Ee][Ss]|[Mm][Ee][Mm][Ee][Ss]_[Cc][Aa][Rr][Dd][Ss]_[Ss][Ee][Tt][Ss]|[Tt][Dd][Hh]|[Bb][Oo][Oo][Ss][Tt][Ee][Dd]_[Tt][Dd][Hh]|[Dd][Aa][Yy]_[Cc][Hh][Aa][Nn][Gg][Ee])$'
         - name: tdh_view
           in: query
           description: >-
-            Selects which TDH value is returned as tdh and used when sort=tdh.
-            Default is boosted.
+            Selects which TDH value is returned as tdh and used when sort=tdh:
+            `boosted` (the default) or `unboosted`, in any letter case. Any
+            other value returns 400.
           required: false
           schema:
-            $ref: "#/components/schemas/ApiConsolidatedTdhView"
+            type: string
+            pattern: '^([Bb][Oo][Oo][Ss][Tt][Ee][Dd]|[Uu][Nn][Bb][Oo][Oo][Ss][Tt][Ee][Dd])$'
         - name: search
           in: query
           description: >-
@@ -26617,21 +28058,25 @@ paths:
           description: >-
             The collection that `balance` and the TDH fields count. Without it,
             `balance` counts the tokens of all four collections. Meme Lab cards
-            earn no TDH. Any letter case works; an unknown value returns 400.
+            earn no TDH. One of `Memes`, `Gradient`, `MemeLab` and `NextGen`, in
+            any letter case; an unknown value returns 400.
           required: false
           schema:
-            $ref: "#/components/schemas/ApiConsolidatedTdhMetricsContent"
+            type: string
+            pattern: '^([Mm][Ee][Mm][Ee][Ss]|[Gg][Rr][Aa][Dd][Ii][Ee][Nn][Tt]|[Mm][Ee][Mm][Ee][Ll][Aa][Bb]|[Nn][Ee][Xx][Tt][Gg][Ee][Nn])$'
         - name: collector
           in: query
           description: >-
             Keeps the collectors who hold a collection. `Meme SZN Set` keeps
             those with a full set of every Meme Card, or of one `season`'s
             cards. `Genesis Set` keeps those with cards 1 to 3. `All`, like no
-            value, keeps every collector. Any letter case works; an unknown
-            value returns 400.
+            value, keeps every collector. One of `All`, `Memes`, `Meme SZN Set`,
+            `Genesis Set`, `Gradient`, `MemeLab` and `NextGen`, in any letter
+            case; an unknown value returns 400.
           required: false
           schema:
-            $ref: "#/components/schemas/ApiConsolidatedTdhMetricsCollector"
+            type: string
+            pattern: '^([Aa][Ll][Ll]|[Mm][Ee][Mm][Ee][Ss]|[Mm][Ee][Mm][Ee] [Ss][Zz][Nn] [Ss][Ee][Tt]|[Gg][Ee][Nn][Ee][Ss][Ii][Ss] [Ss][Ee][Tt]|[Gg][Rr][Aa][Dd][Ii][Ee][Nn][Tt]|[Mm][Ee][Mm][Ee][Ll][Aa][Bb]|[Nn][Ee][Xx][Tt][Gg][Ee][Nn])$'
         - name: season
           in: query
           description: >-
@@ -26782,6 +28227,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /tdh/nft/{contract}/{nft_id}:
     get:
       tags:
@@ -27139,6 +28586,8 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: Identity not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /transactions:
     get:
       tags:
@@ -28114,7 +29563,12 @@ paths:
       tags:
         - Waves
       summary: Create S3 URL for wave PFP
-      description: Requires the user to be authenticated
+      description: >-
+        Deprecated: use the multipart upload (`POST
+        /wave-media/multipart-upload`), which replaces this route. It takes
+        only image types and refuses every image, so a signed-in caller with a
+        profile always gets 400.
+      deprecated: true
       operationId: createWaveMediaUrl
       x-6529-router:
         enabled: true
@@ -28127,16 +29581,18 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ApiCreateMediaUploadUrlRequest"
+              $ref: "#/components/schemas/ApiCreateWaveMediaUploadUrlRequest"
       responses:
         "200":
-          description: successful operation
+          description: Not sent; see the route's description.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiCreateMediaUrlResponse"
         "400":
-          description: Invalid request
+          description: >-
+            Always, for a signed-in caller with a profile: images must use the
+            multipart upload, and other types are refused.
         "401":
           description: Authentication required
         "403":
@@ -28145,6 +29601,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /waves-overview:
     get:
       tags:
@@ -28223,6 +29681,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves-overview/favourites-of-identity/{identityKey}:
     get:
       tags:
@@ -28292,6 +29752,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves-overview/hot:
     get:
       tags:
@@ -28338,6 +29800,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          $ref: "#/components/responses/ApiMembershipEligibilityUnavailable"
   /waves:
     get:
       tags:
@@ -28372,13 +29836,13 @@ paths:
             type: string
         - name: limit
           in: query
-          description: How many waves to return (10 by default)
+          description: How many waves to return (20 by default)
           required: false
           schema:
             type: integer
             format: int64
             minimum: 1
-            maximum: 20
+            maximum: 50
         - name: serial_no_less_than
           in: query
           description: Used to find older drops
@@ -28813,12 +30277,15 @@ paths:
         - name: limit
           in: query
           required: false
+          description: >-
+            How many drops to return (50 by default). A limit of 200 or more, or
+            below 1, is served as 50.
           schema:
             type: integer
             format: int64
             minimum: 1
-            maximum: 200
-            default: 20
+            maximum: 199
+            default: 50
         - name: serial_no_limit
           in: query
           required: false
@@ -28866,6 +30333,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiWaveDropsFeed"
+        "400":
+          description: >-
+            `drop_id`, `drop_type` or `curation_id` is sent more than once or
+            as a nested value, or so is `search_strategy` when
+            `serial_no_less_than` is not set.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
         "404":
           description: >-
             The wave is not found or not visible to the caller, `drop_id` names
@@ -28913,6 +30389,8 @@ paths:
           description: A profile is required and proxies cannot delete chat history
         "404":
           description: Wave not found
+        "503":
+          $ref: "#/components/responses/ApiTemporarilyUnavailable"
     delete:
       tags:
         - Waves
@@ -30351,8 +31829,14 @@ paths:
           description: Snapshot expired or unavailable; restart without a cursor
         "503":
           description: >-
-            Snapshot storage unavailable; retry without losing loaded waves.
-            Also sent when membership eligibility is temporarily unavailable.
+            Snapshot storage unavailable (code
+            JOINED_WAVE_SNAPSHOT_UNAVAILABLE); retry without losing loaded
+            waves. Also sent, without a code, when membership eligibility is
+            temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v2/waves/all:
     get:
       tags:
@@ -30403,8 +31887,13 @@ paths:
           description: Snapshot expired or unavailable; restart without a cursor
         "503":
           description: >-
-            Snapshot storage unavailable; retry without losing loaded waves.
-            Also sent when membership eligibility is temporarily unavailable.
+            Snapshot storage unavailable (code ALL_WAVE_SNAPSHOT_UNAVAILABLE);
+            retry without losing loaded waves. Also sent, without a code, when
+            membership eligibility is temporarily unavailable.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
   /v2/waves/active-votes:
     get:
       tags:
@@ -32043,6 +33532,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ApiErrorResponse"
+    ApiTemporarilyUnavailable:
+      description: >-
+        A service this request needs did not answer or is not available now.
+        Retry later. `code` names the cause when there is one, for example
+        IDENTITY_READS_UNAVAILABLE.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiErrorResponse"
   securitySchemes:
     bearerAuth:
       type: http
@@ -32614,7 +34112,109 @@ components:
         data:
           type: array
           items:
-            $ref: "#/components/schemas/ApiAggregatedActivity"
+            $ref: "#/components/schemas/ApiAggregatedActivityRow"
+    ApiAggregatedActivityRow:
+      type: object
+      description: >-
+        One collector's activity totals in the aggregated activity list, for
+        the `content` collection or all collections, with the collector's
+        profile. With `content=Memes` and `season`, a collector with no
+        activity in that season has a null key and null totals. Identity and
+        TDH fields are null when the collector has no such record.
+      required:
+        - consolidation_key
+        - primary_purchases_count
+        - primary_purchases_value
+        - secondary_purchases_count
+        - secondary_purchases_value
+        - sales_count
+        - sales_value
+        - transfers_in
+        - transfers_out
+        - airdrops
+        - burns
+        - handle
+        - pfp_url
+        - rep_score
+        - cic_score
+        - primary_wallet
+        - consolidation_display
+        - boosted_tdh
+        - level
+      properties:
+        consolidation_key:
+          type: string
+          nullable: true
+        primary_purchases_count:
+          type: integer
+          format: int64
+          nullable: true
+        primary_purchases_value:
+          type: number
+          format: double
+          nullable: true
+        secondary_purchases_count:
+          type: integer
+          format: int64
+          nullable: true
+        secondary_purchases_value:
+          type: number
+          format: double
+          nullable: true
+        sales_count:
+          type: integer
+          format: int64
+          nullable: true
+        sales_value:
+          type: number
+          format: double
+          nullable: true
+        transfers_in:
+          type: integer
+          format: int64
+          nullable: true
+        transfers_out:
+          type: integer
+          format: int64
+          nullable: true
+        airdrops:
+          type: integer
+          format: int64
+          nullable: true
+        burns:
+          type: integer
+          format: int64
+          nullable: true
+        handle:
+          type: string
+          nullable: true
+        pfp_url:
+          type: string
+          nullable: true
+        rep_score:
+          type: number
+          format: double
+          nullable: true
+        cic_score:
+          type: number
+          format: double
+          nullable: true
+        primary_wallet:
+          type: string
+          nullable: true
+        consolidation_display:
+          type: string
+          nullable: true
+          description: The collector's wallets or their ENS names, joined with " - ".
+        boosted_tdh:
+          type: number
+          format: double
+          nullable: true
+          description: The collector's boosted TDH across all collections.
+        level:
+          type: integer
+          format: int64
+          description: The collector's level.
     ApiAlchemyContractMetadataBatchRequest:
       type: object
       additionalProperties: false
@@ -39632,6 +41232,14 @@ components:
         user_vote:
           type: integer
           format: int64
+        completed_user_vote:
+          type: integer
+          format: int64
+          nullable: true
+          description: >-
+            Display-only vote for the acting profile at the completed block.
+            Zero means no current vote. Absent or null when unavailable.
+            Use user_vote for the finalized value and voting controls.
         rank:
           type: integer
           format: int64
@@ -40421,6 +42029,7 @@ components:
             generation. Ignored for other media.
         parts:
           type: array
+          minItems: 1
           items:
             $ref: "#/components/schemas/ApiCompleteMultipartUploadRequestPart"
     ApiCompleteMultipartUploadRequestPart:
@@ -40433,6 +42042,7 @@ components:
         part_no:
           type: integer
           format: int64
+          minimum: 1
     ApiCompleteMultipartUploadResponse:
       required:
         - media_url
@@ -40603,13 +42213,18 @@ components:
         balance:
           type: integer
           format: int64
+          nullable: true
           description: >-
             The tokens held in the `content` collection, or in all four
-            collections without `content`.
+            collections without `content`. Null with `content=Memes` and
+            `season` when the collector has no record for that season.
         unique_memes:
           type: integer
           format: int64
-          description: The number of different Meme Cards held.
+          nullable: true
+          description: >-
+            The number of different Meme Cards held. Null with `content=Memes`
+            and `season` when the collector has no record for that season.
         unique_memes_total:
           type: integer
           format: int64
@@ -40619,15 +42234,22 @@ components:
         memes_cards_sets:
           type: integer
           format: int64
-          description: The number of full sets of every Meme Card held.
+          nullable: true
+          description: >-
+            The number of full sets of every Meme Card held. Null with
+            `content=Memes` and `season` when the collector has no record for
+            that season.
         level:
           type: integer
           format: int64
           description: The collector's level.
         total_tdh:
-          type: integer
-          format: int64
-          description: The collector's boosted TDH across all collections.
+          type: number
+          format: double
+          nullable: true
+          description: >-
+            The collector's boosted TDH across all collections; null when the
+            collector has no TDH record.
         tdh:
           type: integer
           format: int64
@@ -41460,6 +43082,19 @@ components:
             - desktop
         deep_link_path:
           type: string
+    ApiCreateWaveMediaUploadUrlRequest:
+      type: object
+      required:
+        - content_type
+        - file_name
+      properties:
+        content_type:
+          $ref: "#/components/schemas/ApiWaveMediaUploadMimeType"
+        file_name:
+          type: string
+          example: image.png
+        purpose:
+          $ref: "#/components/schemas/ApiMediaUploadPurpose"
     ApiCreatedProfileCmsAgentGrant:
       type: object
       additionalProperties: false
@@ -46357,6 +47992,9 @@ components:
       properties:
         error:
           type: string
+        code:
+          type: string
+          description: Machine-readable error code, sent when the error has one.
     ApiEthereumAddress:
       type: string
       pattern: ^0x[a-fA-F0-9]{40}$
@@ -47790,15 +49428,19 @@ components:
     ApiLoginRequest:
       type: object
       required:
-        - client_address
         - client_signature
         - server_signature
-        - is_safe_wallet
       properties:
         is_safe_wallet:
           type: boolean
+          description: Optional; false when left out.
         client_address:
           type: string
+          nullable: true
+          description: >-
+            Optional, and may be null, except for a structured signature, which
+            needs it (400 "client_address is mandatory in structured
+            signatures").
         client_signature:
           type: string
         server_signature:
@@ -52520,6 +54162,12 @@ components:
           items:
             type: integer
             format: int64
+        rank:
+          type: integer
+          format: int64
+          description: >-
+            Where this holding ranks by TDH among all NextGen holdings (1 is the
+            highest).
     ApiNextgenTokenTdhRank:
       type: object
       description: >-
@@ -56160,6 +57808,7 @@ components:
         - cic
         - last_modified
         - level
+        - consolidation_key
       properties:
         profile_id:
           type: string
@@ -56186,6 +57835,11 @@ components:
         level:
           type: number
           format: int64
+        consolidation_key:
+          type: string
+          description: >-
+            The rater's consolidation key: the same wallets as `wallets`, joined
+            by `-`.
     ApiRatingWithProfileInfoAndLevelPage:
       type: object
       required:
@@ -56336,15 +57990,16 @@ components:
     ApiRedeemRefreshTokenRequest:
       type: object
       required:
-        - address
         - token
       properties:
         address:
           type: string
+          nullable: true
         token:
           type: string
         role:
           type: string
+          nullable: true
     ApiRedeemRefreshTokenResponse:
       type: object
       required:
@@ -56442,6 +58097,14 @@ components:
         platform:
           type: string
           description: Optional platform (ios, android, web)
+    ApiRegisterPushNotificationTokenResponse:
+      type: object
+      required:
+        - success
+      properties:
+        success:
+          type: boolean
+          description: Always true. Failures answer with an error status instead.
     ApiRememe:
       type: object
       required:
@@ -58291,6 +59954,12 @@ components:
           items:
             type: integer
             format: int64
+        rank:
+          type: integer
+          format: int64
+          description: >-
+            Where this holding ranks by TDH among all gradient holdings (1 is
+            the highest). Sent on `gradients` items, not on `memes` items.
     ApiTokenTdhRank:
       type: object
       properties:
@@ -58384,6 +60053,22 @@ components:
         to_display:
           type: string
           nullable: true
+        event_key:
+          type: string
+          description: >-
+            Sent only in NFT market activity (`transaction_details`): the
+            activity item's `event_id` without its `t:` prefix.
+        exact_token_id:
+          type: string
+          description: >-
+            Sent only in NFT market activity (`transaction_details`): `token_id`
+            as a string, exact for ids too large for a JSON number.
+        occurred_at:
+          type: string
+          format: date-time
+          description: >-
+            Sent only in NFT market activity (`transaction_details`): the same
+            time as `transaction_date`.
     ApiTransactionPage:
       type: object
       required:
@@ -58752,6 +60437,7 @@ components:
         part_no:
           type: integer
           format: int64
+          minimum: 1
     ApiUploadPartOfMultipartUploadResponse:
       required:
         - upload_url
@@ -60104,6 +61790,14 @@ components:
             - WAVE_LOGS_TIMEOUT
         retry_after_seconds:
           type: integer
+    ApiWaveMediaUploadMimeType:
+      type: string
+      description: The image types the wave media routes take.
+      enum:
+        - image/png
+        - image/jpeg
+        - image/gif
+        - image/webp
     ApiWaveMentionSearchResult:
       type: object
       required:
@@ -60713,6 +62407,244 @@ components:
           type: string
           format: uri
           description: Verified ready Wave image on the platform media origin.
+    ApiWavePeerAssociation:
+      type: object
+      additionalProperties: false
+      required:
+        - network_id
+        - legacy_id
+        - wave_id
+        - policy_hash
+        - profile_id
+        - wallet
+        - grant_id
+      properties:
+        network_id:
+          type: string
+          maxLength: 66
+        legacy_id:
+          type: string
+          maxLength: 66
+        wave_id:
+          type: string
+          maxLength: 66
+        policy_hash:
+          type: string
+          maxLength: 66
+        profile_id:
+          type: string
+          maxLength: 66
+        wallet:
+          type: string
+          maxLength: 66
+        grant_id:
+          type: string
+          maxLength: 66
+    ApiWavePeerAssociationStatus:
+      type: object
+      additionalProperties: false
+      required:
+        - network_id
+        - legacy_id
+        - wave_id
+        - policy_hash
+        - profile_id
+        - wallet
+        - grant_id
+        - disclosure_version
+        - created_at_ms
+        - not_before_ms
+        - ref
+        - active
+        - grant
+      properties:
+        network_id:
+          type: string
+          maxLength: 66
+        legacy_id:
+          type: string
+          maxLength: 66
+        wave_id:
+          type: string
+          maxLength: 66
+        policy_hash:
+          type: string
+          maxLength: 66
+        profile_id:
+          type: string
+          maxLength: 66
+        wallet:
+          type: string
+          maxLength: 66
+        grant_id:
+          type: string
+          maxLength: 66
+        disclosure_version:
+          type: string
+          pattern: ^scoped_post_v1$
+          nullable: true
+        created_at_ms:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        not_before_ms:
+          type: integer
+          format: int64
+          minimum: 1
+          nullable: true
+        ref:
+          type: string
+          maxLength: 66
+          nullable: true
+        active:
+          type: boolean
+        grant:
+          $ref: "#/components/schemas/ApiDeviceGrant"
+    ApiWavePeerCheckpoint:
+      type: object
+      description: >-
+        The viewer receives only ticket. Only the designated relay can redeem a
+        ticket for head.
+      additionalProperties: false
+      minProperties: 1
+      maxProperties: 3
+      properties:
+        publisher:
+          type: string
+          pattern: ^0x[0-9a-f]{64}$
+        generation:
+          type: integer
+          format: int64
+          minimum: 1
+        own_ref:
+          type: string
+          nullable: true
+          pattern: ^0x[0-9a-f]{64}$
+        ticket:
+          type: string
+          pattern: ^0x[0-9a-f]{64}$
+        head:
+          type: string
+          maxLength: 12288
+    ApiWavePeerCheckpointQuery:
+      type: object
+      description: >-
+        Supply challenge and purpose with a direct staging session, or payload
+        and signature with the designated staging relay key. Other combinations
+        are rejected.
+      additionalProperties: false
+      minProperties: 2
+      maxProperties: 2
+      properties:
+        challenge:
+          type: string
+          pattern: ^0x[0-9a-f]{64}$
+        purpose:
+          type: string
+          enum:
+            - read
+            - publish
+        payload:
+          type: string
+          maxLength: 512
+        signature:
+          type: string
+          pattern: ^0x[0-9a-f]{128}$
+    ApiWavePeerConsent:
+      type: object
+      additionalProperties: false
+      required:
+        - network_id
+        - legacy_id
+        - wave_id
+        - policy_hash
+        - profile_id
+        - wallet
+        - grant_id
+        - disclosure_version
+        - opening
+      properties:
+        network_id:
+          type: string
+          maxLength: 66
+        legacy_id:
+          type: string
+          maxLength: 66
+        wave_id:
+          type: string
+          maxLength: 66
+        policy_hash:
+          type: string
+          maxLength: 66
+        profile_id:
+          type: string
+          maxLength: 66
+        wallet:
+          type: string
+          maxLength: 66
+        grant_id:
+          type: string
+          maxLength: 66
+        disclosure_version:
+          type: string
+          enum:
+            - scoped_post_v1
+        opening:
+          type: string
+          maxLength: 66
+    ApiWavePeerConsentReceipt:
+      type: object
+      additionalProperties: false
+      required:
+        - network_id
+        - legacy_id
+        - wave_id
+        - policy_hash
+        - profile_id
+        - wallet
+        - grant_id
+        - disclosure_version
+        - created_at_ms
+        - not_before_ms
+        - ref
+      properties:
+        network_id:
+          type: string
+          maxLength: 66
+        legacy_id:
+          type: string
+          maxLength: 66
+        wave_id:
+          type: string
+          maxLength: 66
+        policy_hash:
+          type: string
+          maxLength: 66
+        profile_id:
+          type: string
+          maxLength: 66
+        wallet:
+          type: string
+          maxLength: 66
+        grant_id:
+          type: string
+          maxLength: 66
+        disclosure_version:
+          type: string
+          enum:
+            - scoped_post_v1
+        created_at_ms:
+          type: integer
+          format: int64
+          minimum: 1
+        not_before_ms:
+          type: integer
+          format: int64
+          minimum: 1
+        ref:
+          type: string
+          maxLength: 66
     ApiWavePendingEntries:
       type: object
       required:
@@ -60763,6 +62695,18 @@ components:
         author_handle:
           type: string
           nullable: true
+        rating:
+          type: integer
+          format: int64
+          description: >-
+            Public entry score at this completed block. Available only with
+            real_time_rating. A preview has no rank.
+        real_time_rating:
+          type: integer
+          format: int64
+          description: >-
+            Signed vote total at the same block as rating. This is voting
+            weight, not a voter count.
     ApiWavePoll:
       type: object
       required:
@@ -61899,6 +63843,7 @@ components:
         - total_spots
         - total_count
         - minted
+        - is_missing_info
       properties:
         card_id:
           type: integer
@@ -61938,6 +63883,11 @@ components:
           nullable: true
           items:
             type: string
+        is_missing_info:
+          type: boolean
+          description: >-
+            True while the card's name or mint date is not known: `card_name`
+            is null or empty, or `mint_date` is null.
     DistributionNormalizedPage:
       type: object
       required:

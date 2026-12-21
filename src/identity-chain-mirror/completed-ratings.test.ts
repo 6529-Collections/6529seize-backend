@@ -1,4 +1,5 @@
-import { completedRatings } from './completed-ratings';
+import { completedNetworkRatings, completedRatings } from './completed-ratings';
+import { CATEGORY_FAMILY } from './rating-events';
 import { identityChainMirrorDb } from './identity-chain-mirror.db';
 import { identityReadsGatewayClient } from '@/chain-gateway/chain-gateway.client';
 jest.mock('@/identity-freeze/identity-freeze', () => ({
@@ -52,6 +53,105 @@ beforeEach(() => {
   jest.clearAllMocks();
   cursor.mockResolvedValue(state);
 });
+it('replaces the entire public branch on reorg, removal, re-inclusion and mirror catch-up', async () => {
+  const edit = block(4, '9');
+  const replacement = { ...block(4, '-3'), root: 'other' };
+  page
+    .mockResolvedValueOnce({ blocks: [], head: [edit] })
+    .mockResolvedValueOnce({ blocks: [], head: [replacement] })
+    .mockResolvedValueOnce({ blocks: [], head: [] })
+    .mockRejectedValueOnce(new Error('404'))
+    .mockResolvedValueOnce({ blocks: [edit], head: null })
+    .mockResolvedValueOnce({ blocks: [edit], head: [] })
+    .mockResolvedValueOnce({ blocks: [], head: [] });
+  expect(await completedNetworkRatings()).toMatchObject({
+    status: 'completed',
+    events: [
+      {
+        rater_profile_id: 'giver',
+        target_profile_id: 'receiver',
+        new_rating: 9
+      }
+    ]
+  });
+  expect((await completedNetworkRatings())?.events).toMatchObject([
+    { new_rating: -3, blockRoot: 'other' }
+  ]);
+  for (const status of ['completed', 'finalized', 'finalized']) {
+    expect(await completedNetworkRatings()).toMatchObject({
+      status,
+      events: []
+    });
+  }
+  expect((await completedNetworkRatings())?.events).toMatchObject([
+    { new_rating: 9 }
+  ]);
+  cursor.mockResolvedValue({ ...state, events_next_height: 5 });
+  expect(await completedNetworkRatings()).toMatchObject({
+    status: 'completed',
+    from: 5,
+    events: []
+  });
+  expect(page).toHaveBeenLastCalledWith(
+    5,
+    expect.objectContaining({ network: 'network' })
+  );
+});
+
+it('maps public REP category and actor identities without leaking into another profile', async () => {
+  const item = block(4, '11');
+  const category = '0x' + '33'.repeat(32);
+  const record = item.records[0];
+  const head = [
+    {
+      ...item,
+      records: [
+        { ...record, keyFields: { ...record.keyFields, matter: 1, category } },
+        {
+          family: CATEGORY_FAMILY,
+          key: 'cat',
+          keyFields: { categoryId: category },
+          value: '0x01',
+          valueFields: { name: 'art' }
+        }
+      ]
+    }
+  ];
+  page
+    .mockResolvedValueOnce({ blocks: [], head })
+    .mockResolvedValueOnce({ blocks: [], head });
+  expect((await completedNetworkRatings())?.events).toMatchObject([
+    {
+      matter: 'REP',
+      matter_category: 'art',
+      origin: 'OPERATION',
+      rater_profile_id: 'giver',
+      target_profile_id: 'receiver',
+      new_rating: 11
+    }
+  ]);
+  expect((await completedRatings('other'))?.events).toEqual([]);
+});
+
+it('does not publish partial global mappings or mix another network into a refresh', async () => {
+  const unknown = block(4, '2');
+  unknown.records[0].keyFields.rater = '0x' + '99'.repeat(32);
+  page
+    .mockResolvedValueOnce({ blocks: [], head: [unknown] })
+    .mockResolvedValueOnce({ blocks: [], head: [block(4, '3')] });
+  expect(await completedNetworkRatings()).toMatchObject({
+    status: 'finalized',
+    events: []
+  });
+  cursor
+    .mockResolvedValueOnce(state)
+    .mockResolvedValueOnce({ ...state, chain_id: 'other' });
+  expect(await completedNetworkRatings()).toMatchObject({
+    status: 'finalized',
+    events: []
+  });
+});
+
 it('starts at the ledger and drops replaced provisional effects', async () => {
   page
     .mockResolvedValueOnce({ blocks: [block(4, '-1')], head: [block(5, '10')] })

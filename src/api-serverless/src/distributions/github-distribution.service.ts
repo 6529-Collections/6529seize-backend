@@ -1,4 +1,4 @@
-import fetch, { RequestInit as NodeFetchRequestInit } from 'node-fetch';
+import { discardResponseBody } from '@/api/http-response';
 import { PDFDocument } from 'pdf-lib';
 import { fetchDistributionPhotoLinks } from '@/api/distribution-photos/api.distribution_photos.db';
 import {
@@ -236,7 +236,7 @@ export class GitHubDistributionService {
     return { name, email, date };
   }
 
-  private api(path: string, options: NodeFetchRequestInit = {}) {
+  private api(path: string, options: RequestInit = {}) {
     const token = this.getToken();
     const rawHeaders = options.headers;
     const extraHeaders =
@@ -246,8 +246,9 @@ export class GitHubDistributionService {
       typeof (rawHeaders as { get?: unknown }).get !== 'function'
         ? (rawHeaders as Record<string, string>)
         : {};
-    const init: NodeFetchRequestInit = {
+    const init: RequestInit = {
       ...options,
+      redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${token}`,
@@ -300,7 +301,7 @@ export class GitHubDistributionService {
     }
 
     const committer = this.getCommitterInfo();
-    const refResp = await this.api(`/git/refs/heads/${this.branch}`);
+    const refResp = await this.api(`/git/ref/heads/${this.branch}`);
     if (!refResp.ok) {
       throw new Error(
         `Failed to get ref: ${refResp.status} - ${await refResp.text()}`
@@ -431,6 +432,7 @@ export class GitHubDistributionService {
         `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
       );
     }
+    await discardResponseBody(updateRefResp);
     try {
       await saveGitHubDistributionPublication(
         contract,
@@ -458,6 +460,7 @@ export class GitHubDistributionService {
     );
 
     if (contentResp.status === 404) {
+      await discardResponseBody(contentResp);
       this.logger.info(`Folder ${folderPath} does not exist yet`);
       return [];
     }

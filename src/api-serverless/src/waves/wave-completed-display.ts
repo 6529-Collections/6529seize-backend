@@ -24,7 +24,7 @@ export function integer(v: unknown): number | null {
   return typeof n === 'number' && Number.isSafeInteger(n) ? n : null;
 }
 
-function validStamp(s: ChainReadStamp, network: string): boolean {
+export function validStamp(s: ChainReadStamp, network: string): boolean {
   return (
     s.network === network &&
     s.at === 'head' &&

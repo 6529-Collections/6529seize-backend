@@ -33,7 +33,6 @@ import { WaveType } from '@/entities/IWave';
 import { env } from '@/env';
 import { rememeAddSpec } from '@/api/rememes/rememe-add-log';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
-import rememesRoutes from '@/api/rememes/rememes.routes';
 import type { GetRoyaltiesUploadsRequest } from '@/api/generated/routes/operations';
 import { handleGetRoyaltiesUploads } from '@/api/royalties/royalties.handlers';
 import { getMemeCollaborationState } from '@/api/meme-collaborations/meme-collaborations.handlers';
@@ -598,7 +597,6 @@ describeWithSeed(
       const endpoints = () =>
         apiAnswers(
           [
-            ['/rememes', rememesRoutes],
             ['', rememesUploads],
             ['', royaltiesUploads],
             ['', generatedOpenApiRoutes]

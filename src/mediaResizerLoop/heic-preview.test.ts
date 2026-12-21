@@ -110,7 +110,7 @@ it.each([
 it('versions rejection identities with the pinned decoder package', () => {
   const root = require('../../package.json');
   const lambda = require('./package.json');
-  expect(root.devDependencies['libheif-js']).toBe('1.23.5');
-  expect(lambda.dependencies['libheif-js']).toBe('1.23.5');
-  expect(HEIC_DECODER_POLICY).toContain('1.23.5');
+  expect(root.devDependencies['libheif-js']).toBe('1.23.7');
+  expect(lambda.dependencies['libheif-js']).toBe('1.23.7');
+  expect(HEIC_DECODER_POLICY).toContain('1.23.7');
 });

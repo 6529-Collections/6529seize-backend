@@ -2,82 +2,27 @@
   {
     "method": "GET",
     "path": "/",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/aggregated-activity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/attachments/multipart-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/attachments/multipart-upload/completion",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/attachments/multipart-upload/part",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/connection-share",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/connection-share/legacy-desktop",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/connection-share/redeem",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/login",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/auth/nonce",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/auth/redeem-refresh-token",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/auth/session-login",
-    "reason": "legacy, migrate"
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
   },
   {
     "method": "POST",
     "path": "/auth/session-logout",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/auth/session-nonce",
-    "reason": "legacy, migrate"
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
   },
   {
     "method": "POST",
     "path": "/auth/session-refresh",
-    "reason": "legacy, migrate"
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
   },
   {
     "method": "POST",
     "path": "/bulk-rep",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
   },
   {
     "method": "GET",
@@ -116,278 +61,93 @@
   },
   {
     "method": "POST",
-    "path": "/cms/sites",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/cms/sites/:site_id/published-packages",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
     "path": "/content-moderation/drops/:drop_id/decision",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/content-moderation/drops/:drop_id/hide",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/content-moderation/drops/:drop_id/hide",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/content-moderation/drops/:drop_id/reports",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/content-moderation/drops/:drop_id/reports/mine",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/content-moderation/profiles/:profile_id/block",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/content-moderation/profiles/:profile_id/block",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx"
   },
   {
     "method": "POST",
     "path": "/content-moderation/profiles/:profile_id/status",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/distributions/:contract/:id/artist-airdrops",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx"
   },
   {
     "method": "POST",
     "path": "/distributions/:contract/:id/github-upload",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/distributions/:contract/:id/normalize",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/distributions/:contract/:id/team-airdrops",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/gas/collection/:collection_type",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/mention-aliases",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/mention-aliases/:aliasId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/mention-aliases/:aliasId",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PATCH",
-    "path": "/minting-claims/:contract/claims/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/minting-claims/:contract/claims/:claim_id/arweave-upload",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/minting-claims/actions/:contract/:claim_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/:collection_id/allowlist_merkle/:merkle_root?",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/nextgen/create_allowlist",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/nextgen/merkle_roots/:merkle_root",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/nextgen/register_burn_collection",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "DELETE",
     "path": "/policies/cookies-consent",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/policies/cookies-consent",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "GET",
     "path": "/policies/country-check",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/profiles",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
   },
   {
     "method": "GET",
     "path": "/profiles/:handle/availability",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "GET",
     "path": "/profiles/:identity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/contributors",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/overview",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/profiles/:identity/cic/rating",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/rating/:raterIdentity",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/cic/ratings/by-rater",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
   },
   {
     "method": "POST",
     "path": "/profiles/:identity/cic/statements",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
   },
   {
     "method": "DELETE",
     "path": "/profiles/:identity/cic/statements/:statementId",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
   },
   {
     "method": "GET",
     "path": "/profiles/:identity/primary-address/tdh-address",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/categories",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/categories/:category/contributors",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/overview",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/rating",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/profiles/:identity/rep/rating",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/ratings/by-rater",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/profiles/:identity/rep/ratings/received",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/profiles/:identity/wave",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/profiles/:identity/wave",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
   },
   {
     "method": "POST",
     "path": "/profiles/pfp/ipfs",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "DELETE",
-    "path": "/push-notifications/devices/:device_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/push-notifications/register",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "PUT",
-    "path": "/push-notifications/settings/:device_id",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/rememes/add",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "POST",
-    "path": "/rememes/validate",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/royalties/collection/:collection_type",
-    "reason": "legacy, migrate"
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
   },
   {
     "method": "POST",
@@ -412,17 +172,12 @@
   {
     "method": "GET",
     "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/:phase_id",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "POST",
     "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/reset",
-    "reason": "legacy, migrate"
-  },
-  {
-    "method": "GET",
-    "path": "/tdh/consolidated_metrics",
-    "reason": "legacy, migrate"
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
   },
   {
     "method": "GET",

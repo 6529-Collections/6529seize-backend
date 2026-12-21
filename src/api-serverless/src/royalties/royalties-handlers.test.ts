@@ -22,6 +22,17 @@ jest.mock('@/db-api', () => ({
 
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { fetchRoyaltiesUploads } from '@/db-api';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 async function get(path: string): Promise<{ status: number; body: any }> {
   const app = express();

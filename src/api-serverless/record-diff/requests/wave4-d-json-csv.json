@@ -1,0 +1,446 @@
+{
+  "description": "Wave 4 reads, PR D: the four JSON-or-CSV reads moved to raw generated routes (GET /aggregated-activity, /tdh/consolidated_metrics, /gas/collection/:collection_type, /royalties/collection/:collection_type). Shapes from production request records, 7 days to 18 December: consolidated metrics is 99% of the traffic, mostly the web app's leaderboard page and `page&pageSize` (an unknown parameter); lower-case content and direction values appear and are accepted. Covers JSON and CSV by query, the text `Not found` 404 for an unknown collection, every 400 the routes send, trailing slashes and the season filters whose rows come back null. The artist filter uses an artist captured from the first answer. No request carries a token. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "tdh metrics: web app leaderboard page",
+      "path": "/api/tdh/consolidated_metrics?page=1&page_size=50&sort=level&sort_direction=DESC&tdh_view=boosted",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: page with the unknown pageSize param",
+      "path": "/api/tdh/consolidated_metrics?page=1&pageSize=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: content, sort and direction",
+      "path": "/api/tdh/consolidated_metrics?content=Memes&page=1&page_size=50&sort=tdh&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: memes season",
+      "path": "/api/tdh/consolidated_metrics?content=Memes&season=5&page=1&page_size=50&sort=level&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: lower-case content and direction (accepted, request drift)",
+      "path": "/api/tdh/consolidated_metrics?content=nextgen&page=1&page_size=50&sort=balance&sort_direction=desc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: collector",
+      "path": "/api/tdh/consolidated_metrics?collector=Genesis%20Set&page=1&page_size=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: unboosted view by day change",
+      "path": "/api/tdh/consolidated_metrics?tdh_view=unboosted&sort=day_change&page=2&page_size=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: search",
+      "path": "/api/tdh/consolidated_metrics?search=punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: page size over the cap (cut to 2000)",
+      "path": "/api/tdh/consolidated_metrics?page=1&page_size=5000&sort=level&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: no query",
+      "path": "/api/tdh/consolidated_metrics",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics: trailing slash",
+      "path": "/api/tdh/consolidated_metrics/?page=1&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics csv: download_page",
+      "path": "/api/tdh/consolidated_metrics?download_page=true&page=1&page_size=50&sort=level&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics csv: download_all",
+      "path": "/api/tdh/consolidated_metrics?download_all=true&sort=level&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics 400: unknown collector value",
+      "path": "/api/tdh/consolidated_metrics?collector=memes_set",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics 400: unsupported sort",
+      "path": "/api/tdh/consolidated_metrics?sort=unboosted_tdh",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics 400: unknown tdh_view",
+      "path": "/api/tdh/consolidated_metrics?tdh_view=raw",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics 400: page 0",
+      "path": "/api/tdh/consolidated_metrics?page=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics 400: repeated sort",
+      "path": "/api/tdh/consolidated_metrics?sort=tdh&sort=level",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "tdh metrics 400: bad direction",
+      "path": "/api/tdh/consolidated_metrics?sort_direction=sideways",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: first page by primary purchases",
+      "path": "/api/aggregated-activity?page_size=50&page=1&sort=primary_purchases_count&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: no query",
+      "path": "/api/aggregated-activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: one row",
+      "path": "/api/aggregated-activity?page_size=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: unknown sort falls back (request drift)",
+      "path": "/api/aggregated-activity?page_size=3&sort=boosted_tdh",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: lower-case direction and second page",
+      "path": "/api/aggregated-activity?page_size=3&page=2&sort=sales_value&sort_direction=asc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: memes season, nulls first",
+      "path": "/api/aggregated-activity?page_size=20&content=Memes&season=5&sort=primary_purchases_count&sort_direction=ASC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: season set collector",
+      "path": "/api/aggregated-activity?page_size=20&collector=Meme%20SZN%20Set&season=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: nextgen content",
+      "path": "/api/aggregated-activity?page_size=20&content=NextGen",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: search",
+      "path": "/api/aggregated-activity?search=punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list: trailing slash",
+      "path": "/api/aggregated-activity/?page_size=2",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list csv: download_page",
+      "path": "/api/aggregated-activity?download_page=true&page_size=50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list csv: download_page=false is CSV too",
+      "path": "/api/aggregated-activity?download_page=false&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list csv: download_all for nextgen",
+      "path": "/api/aggregated-activity?download_all=true&content=NextGen",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list 400: page 0",
+      "path": "/api/aggregated-activity?page=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "activity list 400: season 0",
+      "path": "/api/aggregated-activity?season=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas: memes (seeds an artist)",
+      "path": "/api/gas/collection/memes",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      },
+      "capture": {
+        "gas_artist": "/0/artist"
+      }
+    },
+    {
+      "name": "gas: memelab",
+      "path": "/api/gas/collection/memelab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas: memes primary in a date window",
+      "path": "/api/gas/collection/memes?primary=true&from_date=2025-01-01&to_date=2025-12-31",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas: memes secondary in a date window",
+      "path": "/api/gas/collection/memes?from_date=2024-06-01&to_date=2024-06-30",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas: memes block window",
+      "path": "/api/gas/collection/memes?from_block=15000000&to_block=16000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas: memes by a captured artist",
+      "path": "/api/gas/collection/memes?artist={gas_artist}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas: trailing slash",
+      "path": "/api/gas/collection/memes/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas csv: download",
+      "path": "/api/gas/collection/memes?download=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas csv: memelab primary download",
+      "path": "/api/gas/collection/memelab?primary=true&download=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas 404 text: another collection",
+      "path": "/api/gas/collection/nextgen",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas 404 text: upper-case collection",
+      "path": "/api/gas/collection/MEMES",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas 400: malformed date",
+      "path": "/api/gas/collection/memes?to_date=2026-13-45",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas 400: artist over 200 characters",
+      "path": "/api/gas/collection/memes?artist=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "gas: no collection (unmatched path)",
+      "path": "/api/gas/collection",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties: memes (seeds an artist)",
+      "path": "/api/royalties/collection/memes",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      },
+      "capture": {
+        "royalties_artist": "/0/artist"
+      }
+    },
+    {
+      "name": "royalties: memelab",
+      "path": "/api/royalties/collection/memelab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties: memes primary in a date window",
+      "path": "/api/royalties/collection/memes?primary=true&from_date=2025-01-01&to_date=2025-12-31",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties: memes secondary in a date window",
+      "path": "/api/royalties/collection/memes?from_date=2024-06-01&to_date=2024-06-30",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties: memes block window",
+      "path": "/api/royalties/collection/memes?from_block=15000000&to_block=16000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties: memes by a captured artist",
+      "path": "/api/royalties/collection/memes?artist={royalties_artist}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties: trailing slash",
+      "path": "/api/royalties/collection/memes/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties csv: download",
+      "path": "/api/royalties/collection/memes?download=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties csv: memelab primary download",
+      "path": "/api/royalties/collection/memelab?primary=true&download=true",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties 404 text: another collection",
+      "path": "/api/royalties/collection/nextgen",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties 404 text: upper-case collection",
+      "path": "/api/royalties/collection/MEMES",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties 400: malformed date",
+      "path": "/api/royalties/collection/memes?to_date=2026-13-45",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties 400: artist over 200 characters",
+      "path": "/api/royalties/collection/memes?artist=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    },
+    {
+      "name": "royalties: no collection (unmatched path)",
+      "path": "/api/royalties/collection",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-d"
+      }
+    }
+  ]
+}

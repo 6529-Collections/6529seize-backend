@@ -12,6 +12,7 @@ import {
 import { doInDbContext } from '@/secrets';
 import { sqlExecutor } from '@/sql-executor';
 import { installLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
+import { createSpecValidatorsRoot } from '@/api/openapi-validation/spec-validators-directory-for-tests';
 import {
   getTestDatabaseNamePrefix,
   getTestWorkerCount,
@@ -119,4 +120,7 @@ module.exports = async (globalConfig?: unknown) => {
 
   // 4️⃣  Make container handle available in global scope
   (global as any).__MYSQL__ = container;
+
+  // 5️⃣  One folder for the run's generated OpenAPI validators (route tests)
+  createSpecValidatorsRoot();
 };

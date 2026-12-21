@@ -1,4 +1,3 @@
-import fetch, { Response } from 'node-fetch';
 import { fetchDistributionOverview } from './api.distributions.db';
 import { GitHubDistributionService } from './github-distribution.service';
 import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
@@ -7,11 +6,8 @@ const mockSqlExecute = jest.fn();
 const mockSqlOneOrNull = jest.fn();
 const mockSqlTransaction = jest.fn();
 
-jest.mock('node-fetch', () => ({
-  __esModule: true,
-  ...jest.requireActual('node-fetch'),
-  default: jest.fn()
-}));
+const transport = jest.spyOn(globalThis, 'fetch').mockReset();
+afterAll(() => transport.mockRestore());
 jest.mock('@/sql-executor', () => ({
   sqlExecutor: {
     execute: (...args: unknown[]) => mockSqlExecute(...args),
@@ -34,6 +30,8 @@ jest.mock('@/env', () => ({
 
 const CONTRACT = '0x00000000000000000000000000000000000000aB';
 const CARD_ID = 123;
+const GIT_API =
+  'https://api.github.com/repos/6529-Collections/thememecards/git';
 const originalPhoto = { link: 'https://photos.example/card-123-original.png' };
 const replacementPhoto = {
   link: 'https://photos.example/card-123-replacement.png'
@@ -147,7 +145,7 @@ describe('GitHub distribution publication receipt', () => {
         }
         return response;
       }
-      if (url.pathname.endsWith('/refs/heads/main')) {
+      if (url.href === `${GIT_API}/ref/heads/main`) {
         return new Response(JSON.stringify({ object: { sha: branchHead } }));
       }
       if (url.pathname.endsWith(`/commits/${branchHead}`)) {
@@ -163,6 +161,23 @@ describe('GitHub distribution publication receipt', () => {
       }
       throw new Error(`Unexpected request: ${url}`);
     });
+  });
+
+  it('uses the direct GitHub routes to read and update the ref', async () => {
+    await publish();
+    const calls = jest
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([input]) => new URL(String(input)).hostname === 'api.github.com'
+      );
+    for (const [, init] of calls) {
+      expect(init?.redirect).toBe('error');
+    }
+    const requests = calls.map(
+      ([input, init]) => `${init?.method ?? 'GET'} ${String(input)}`
+    );
+    expect(requests).toContain(`GET ${GIT_API}/ref/heads/main`);
+    expect(requests).toContain(`PATCH ${GIT_API}/refs/heads/main`);
   });
 
   it('tracks photo changes and clears them only after a successful manual republish', async () => {

@@ -103,7 +103,7 @@ function verifyHeic() {
     const assert = require('node:assert/strict');
     (async () => {
       const heif = await require(process.argv[1])();
-      assert.equal(heif.heif_get_version(), '1.23.5');
+      assert.equal(heif.heif_get_version(), '1.23.7');
       const images = new heif.HeifDecoder().decode(require('node:fs').readFileSync(process.argv[3]));
       const image = images.find(candidate => candidate.is_primary());
       assert.ok(image);
@@ -227,9 +227,9 @@ function verifyMp4() {
 }
 
 async function main() {
-  assert.equal(sharp.versions.sharp, '0.35.5');
-  assert.equal(sharp.versions.vips, '8.18.7');
-  assert.equal(sharp.versions.heif, '1.23.5');
+  assert.equal(sharp.versions.sharp, '0.35.6');
+  assert.equal(sharp.versions.vips, '8.18.8');
+  assert.equal(sharp.versions.heif, '1.23.7');
   if (process.argv.includes('--lambda')) {
     assert.equal(process.platform, 'linux');
     assert.equal(process.arch, 'x64');
@@ -271,7 +271,7 @@ async function main() {
       () => {}
     );
     assert.equal(smoke.status, 'ok');
-    assert.equal(smoke.sharp, '0.35.5');
+    assert.equal(smoke.sharp, '0.35.6');
     const loadedNativeModules = Object.keys(require.cache).filter((file) =>
       file.endsWith('.node')
     );

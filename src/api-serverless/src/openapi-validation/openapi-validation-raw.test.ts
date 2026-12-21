@@ -220,6 +220,26 @@ describe('runOpenApiRawOperation response checks', () => {
     ]);
   });
 
+  it('logs the keys of a raw JSON body that the spec does not list', async () => {
+    const { logged, bodies } = await run((_req, res) =>
+      res.json({ id: 1, extra: 'value-not-for-logs' })
+    );
+
+    expect(bodies).toEqual(['{"id":1,"extra":"value-not-for-logs"}']);
+    expect(logged).toEqual([
+      {
+        event: 'openapi_unlisted_response_keys',
+        fields: {
+          operationId: 'getThingRaw',
+          method: 'GET',
+          route: '/thing',
+          status: 200,
+          paths: ['/extra']
+        }
+      }
+    ]);
+  });
+
   it('leaves res.end alone for a raw operation with no JSON body to check', async () => {
     const ends: unknown[] = [];
     const { bodies } = await run(
