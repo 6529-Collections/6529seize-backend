@@ -1,0 +1,347 @@
+name: Compare handler and sidecar output
+on:
+  push:
+    branches: ['codex/verify-http-sidecars-20261221-a']
+    paths: ['.github/workflows/verify-http-sidecars.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check worker and API output on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-http-sidecars-20261221-a'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+            tree: '7600274d1c73948c7ee9cafa68615d2ae284c003'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the reviewed development tree
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '8c3592d5f5418cb016bd4fe3121153491e9c11d9'
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Pin both trees and compare exact changed inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '8c3592d5f5418cb016bd4fe3121153491e9c11d9'
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = '68be1b31b9a497eb06cd471290987d2030342a1e'
+          test "$(git -C ../candidate rev-parse HEAD^)" = '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+          test "$(git -C ../candidate diff --name-only HEAD^ HEAD | wc -l)" -eq 51
+          git -C ../candidate diff --binary HEAD^ HEAD -- src | git apply --index
+          test "$(git diff --cached --name-only | wc -l)" -eq 51
+          while read -r f; do
+            test "$(git rev-parse ":$f")" = "$(git -C ../candidate rev-parse "HEAD:$f")"
+          done < <(git diff --cached --name-only)
+          test "$(git hash-object scripts/check-lambda-http-bundle.cjs)" = '06fedf52009a2126a706534dde66ec2e1341c645'
+          test ! -e src/lambda-http-bundle.test.ts
+          cat > scripts/check-lambda-http-bundle.cjs <<'CONTENT'
+          // Tree shaking can parse unused modules. Only the emitted files are shipped.
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const read = (name) =>
+            JSON.parse(fs.readFileSync(path.join('dist', name), 'utf8'));
+
+          function checkOutput(file, inputs, sources) {
+            const emitted = Object.keys(inputs).filter(
+              (p) => inputs[p].bytesInOutput > 0
+            );
+            assert.ok(
+              emitted.length > 0 && sources.length > 0,
+              `Empty inputs in ${file}`
+            );
+
+            for (const dependency of [...emitted, ...sources]) {
+              const name = '/' + dependency.replaceAll('\\', '/');
+              assert.ok(
+                !name.includes('/node_modules/node-fetch/') &&
+                  !name.includes('/@sentry/serverless/esm/gcpfunction/') &&
+                  !name.includes('/@sentry/serverless/cjs/'),
+                `Unexpected Lambda dependency in ${file} from ${dependency}`
+              );
+            }
+
+            // Sidecars such as the PDF parser are plain worker threads.
+            if (file === 'index.js') {
+              assert.ok(
+                emitted.some((p) =>
+                  p.replaceAll('\\', '/').includes('/@sentry/serverless/esm/awslambda')
+                ),
+                'Expected the AWS monitoring wrapper in the handler'
+              );
+            }
+          }
+
+          function checkLambdaHttpBundle({ outputs }, readOutput = read) {
+            assert.ok(outputs['dist/index.js'], 'Expected the Lambda handler');
+            for (const [output, { inputs }] of Object.entries(outputs)) {
+              if (!output.endsWith('.js')) continue;
+              assert.match(output, /^dist\/[\w.-]+\.js$/);
+              const file = path.posix.basename(output);
+              checkOutput(file, inputs, readOutput(file + '.map').sources);
+            }
+          }
+
+          module.exports = checkLambdaHttpBundle;
+
+          if (require.main === module) {
+            const sdk = require('@sentry/serverless/package.json');
+            assert.equal(path.posix.normalize(sdk.module), 'esm/index.js');
+            checkLambdaHttpBundle(read('esbuild-meta.json'));
+          }
+          CONTENT
+          cat > src/api-serverless/esbuild.config.mjs <<'CONTENT'
+          import * as esbuild from 'esbuild';
+          import checkLambdaHttpBundle from '../../scripts/check-lambda-http-bundle.cjs';
+          import path from 'node:path';
+          import { fileURLToPath } from 'node:url';
+
+          const __dirname = path.dirname(fileURLToPath(import.meta.url));
+          const repoSrc = path.resolve(__dirname, '..');
+
+          const { metafile } = await esbuild.build({
+            metafile: true,
+            entryPoints: ['src/handler.ts'],
+            bundle: true,
+            external: ['sharp'],
+            sourcemap: true,
+            platform: 'node',
+            target: 'es2020',
+            outfile: 'dist/index.js',
+            alias: {
+              // Match the AWS workers and let esbuild omit other providers.
+              '@sentry/serverless': path.resolve(
+                repoSrc,
+                '../node_modules/@sentry/serverless/esm/index.js'
+              ),
+              '@/constants': path.join(repoSrc, 'constants'),
+              '@/minting-claims': path.join(repoSrc, 'minting-claims'),
+              '@/entities': path.join(repoSrc, 'entities'),
+              '@/numbers': path.join(repoSrc, 'numbers'),
+              '@/strings': path.join(repoSrc, 'strings')
+            }
+          });
+
+          checkLambdaHttpBundle(metafile);
+          CONTENT
+          cat > src/lambda-http-bundle.test.ts <<'CONTENT'
+          type VerifyBundle = (
+            metadata: { outputs: Record<string, unknown> },
+            read: (name: string) => { sources: string[] }
+          ) => void;
+
+          const verifyLambdaBundle =
+            require('../scripts/check-lambda-http-bundle.cjs') as VerifyBundle;
+
+          const wrapper = '../../node_modules/@sentry/serverless/esm/awslambda/index.js';
+          const client = '../../node_modules/node-fetch/lib/index.js';
+          const worker = 'pdf-validation-worker.js';
+          const output = (entry: string) => ({
+            inputs: {
+              [entry]: { bytesInOutput: 40 },
+              [client]: { bytesInOutput: 0 }
+            }
+          });
+
+          function fixture() {
+            return {
+              outputs: {
+                'dist/index.js': output(wrapper),
+                'dist/pdf-validation-worker.js': output('pdf-validation-worker.ts'),
+                'dist/index.js.map': { inputs: {} }
+              }
+            };
+          }
+
+          const readMap = (name: string) => ({
+            sources: [name === 'index.js.map' ? wrapper : 'pdf-validation-worker.ts']
+          });
+
+          describe('Lambda and API HTTP bundle checks', () => {
+            it('allows tree-shaken inputs and plain PDF workers', () => {
+              const read = jest.fn(readMap);
+              verifyLambdaBundle(fixture(), read);
+              expect(read.mock.calls).toEqual([['index.js.map'], [`${worker}.map`]]);
+            });
+
+            it('requires a handler with an emitted AWS wrapper', () => {
+              expect(() => verifyLambdaBundle({ outputs: {} }, readMap)).toThrow(
+                'Expected the Lambda handler'
+              );
+              const data = fixture();
+              data.outputs['dist/index.js'] = output('index.ts');
+              expect(() => verifyLambdaBundle(data, readMap)).toThrow(
+                'Expected the AWS monitoring wrapper'
+              );
+            });
+
+            it.each(['index.js', worker])('checks emitted inputs for %s', (name) => {
+              const data = fixture();
+              const item =
+                name === worker ? 'dist/pdf-validation-worker.js' : 'dist/index.js';
+              data.outputs[item].inputs[client].bytesInOutput = 1;
+              expect(() => verifyLambdaBundle(data, readMap)).toThrow(
+                'Unexpected Lambda dependency'
+              );
+            });
+
+            it.each([
+              client,
+              'node_modules\\node-fetch\\lib\\index.js',
+              '../../node_modules/@sentry/serverless/esm/gcpfunction/index.js',
+              '../../node_modules/@sentry/serverless/cjs/awslambda/index.js'
+            ])('checks the PDF map for %s', (source) => {
+              const read = (name: string) =>
+                name === `${worker}.map` ? { sources: [source] } : readMap(name);
+              expect(() => verifyLambdaBundle(fixture(), read)).toThrow(
+                'Unexpected Lambda dependency'
+              );
+            });
+          });
+          CONTENT
+          if [[ '${{ matrix.label }}' == staging ]]; then
+            test "$(git hash-object src/websocketOutboundHandler/package.json)" = '4c880ee5f66732a0f3d27555061cdd6a02ed1eca'
+          cat > src/websocketOutboundHandler/package.json <<'CONTENT'
+          {
+            "name": "websocketoutboundhandler",
+            "version": "1.0.0",
+            "description": "",
+            "main": "index.ts",
+            "scripts": {
+              "preinstall": "node ../../scripts/require-6529-command.cjs",
+              "prebuild": "node ../../scripts/require-6529-command.cjs && rm -rf dist",
+              "build": "node ../../scripts/require-6529-command.cjs && esbuild --alias:@sentry/serverless=../../node_modules/@sentry/serverless/esm/index.js index.ts --bundle --sourcemap --platform=node --target=es2020 --outfile=dist/index.js --metafile=dist/esbuild-meta.json",
+              "postbuild": "node ../../scripts/require-6529-command.cjs && node ../../scripts/check-lambda-http-bundle.cjs && cd dist && zip index.zip index.js index.js.map",
+              "sls-deploy:prod": "node ../../scripts/require-6529-command.cjs && node ../../node_modules/serverless/bin/serverless.js deploy --stage=prod --region=us-east-1",
+              "sls-deploy:staging": "node ../../scripts/require-6529-command.cjs && node ../../node_modules/serverless/bin/serverless.js deploy --stage=staging --region=eu-west-1"
+            },
+            "author": "",
+            "license": "ISC",
+            "devDependencies": {
+              "@types/aws-lambda": "^8.10.110",
+              "esbuild": "^0.28.1"
+            },
+            "packageManager": "npm@10.9.8"
+          }
+          CONTENT
+          fi
+          git diff --check
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          inputs=(scripts/check-lambda-http-bundle.cjs src/api-serverless/esbuild.config.mjs src/lambda-http-bundle.test.ts)
+          for f in "${inputs[@]}"; do cp "$f" "$RUNNER_TEMP/$(basename "$f").orig"; done
+          ./bin/6529 exec prettier --write "${inputs[@]}"
+          for f in "${inputs[@]}"; do
+            echo "Checked input $f $(git hash-object "$f")"
+            diff -u "$RUNNER_TEMP/$(basename "$f").orig" "$f" || test $? -eq 1
+          done
+          if [[ '${{ matrix.label }}' == staging ]]; then
+            echo "Checked input src/websocketOutboundHandler/package.json $(git hash-object src/websocketOutboundHandler/package.json)"
+          fi
+      - name: Compare the actual API package
+        run: |
+          set -euo pipefail
+          cd src/api-serverless
+          ../../bin/6529 run build
+          unzip -tq dist/index.zip
+          cmp dist/index.js <(unzip -p dist/index.zip index.js)
+          cmp dist/index.js.map <(unzip -p dist/index.zip index.js.map)
+          echo "API result $(wc -c < dist/index.zip)"
+      - name: Exercise shared build scripts and API guard
+        run: |
+          set -euo pipefail
+          ./bin/6529 exec eslint --max-warnings=0 src/lambda-http-bundle.test.ts
+          ./bin/6529 exec tsc -p tsconfig.json --noEmit
+          ./bin/6529 run test -- --runInBand --runTestsByPath src/lambda-http-bundle.test.ts src/attachments/pdf-validation-runner.test.ts src/api-serverless/src/sentry-express-error-handler.test.ts src/sentry-lambda-contract.test.ts src/sentry-privacy.test.ts src/nft-links/nft-link-error-category.test.ts
+      - name: Check the deployed staging outbox contract
+        if: matrix.label == 'staging'
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath src/websocket-outbox/publisher.test.ts src/websocket-outbox/resolve.test.ts src/websocketOutboundHandler/{deployment,handler,initialization,processor}.test.ts
+      - name: Verify workers using their actual package scripts
+        run: |
+          set -euo pipefail
+          export AWS_EC2_METADATA_DISABLED=true
+          names=(attachmentsProcessor claimsBuilder claimsMediaArweaveUploader dbDumpsDaily dropMediaSanitizer helpBotReplyLoop nftLinkRefresherLoop nftLinkMediaPreviewLoop releaseDigestLoop releaseNotesGenerationLoop rememesLoop signedRecordLogLoop waveDecisionExecutionLoop webSocketDeliveryLoop waveFanoutWorker)
+          if [[ '${{ matrix.label }}' == staging ]]; then names+=(websocketOutboundHandler); fi
+          for svc in "${names[@]}"; do
+            (
+              cd "src/$svc"
+              echo "Start worker $svc"
+              ../../bin/6529 ci
+              ../../bin/6529 run build
+              git diff --exit-code --stat -- package-lock.json
+              unzip -tq dist/index.zip
+              cmp dist/index.js <(unzip -p dist/index.zip index.js)
+              cmp dist/index.js.map <(unzip -p dist/index.zip index.js.map)
+              unzip -Z1 dist/index.zip > "$RUNNER_TEMP/archive"
+              node - "$svc" "$RUNNER_TEMP/archive" <<'ARCHIVE'
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const path=require('node:path');
+          const [svc,list]=process.argv.slice(2);
+          const entries=fs.readFileSync(list,'utf8').trimEnd().split('\n');
+          const meta=JSON.parse(fs.readFileSync('dist/esbuild-meta.json','utf8'));
+          const packed=entries.filter(n=>!n.startsWith('node_modules/')).sort();
+          const expected=['index.js','index.js.map'];
+          const native=['nftLinkMediaPreviewLoop','dropMediaSanitizer','rememesLoop'].includes(svc);
+          if(svc==='attachmentsProcessor')expected.push('pdf-validation-worker.js','pdf-validation-worker.js.map');
+          if(svc==='rememesLoop')expected.push('rememes.csv');
+          if(native)expected.push('package.json');
+          assert.deepEqual(packed,expected.sort());
+          assert.equal(entries.length,new Set(entries).size);
+          assert(!entries.some(n=>('/'+n).includes('/node_modules/node-fetch/')));
+          assert.equal(native,entries.some(n=>n.startsWith('node_modules/')));
+          const modules=new Set();
+          for(const name of expected.filter(x=>x.endsWith('.js'))){
+            const out=meta.outputs['dist/'+name];
+            assert.equal(fs.statSync('dist/'+name).size,out.bytes);
+            const files=Object.keys(out.inputs).filter(k=>out.inputs[k].bytesInOutput>0);
+            const map=JSON.parse(fs.readFileSync('dist/'+name+'.map','utf8'));
+            assert(![...files,...map.sources].some(n=>('/'+n).includes('/node_modules/node-fetch/')));
+            for (const f of files.filter(n=>!n.includes('node_modules/'))){
+              const file=path.relative(path.resolve('../..'),path.resolve(f));
+              if(file.startsWith('src/'))modules.add(file);
+            }
+          }
+          const core=new Set(Object.entries(meta.outputs['dist/index.js'].inputs).filter(([p,a])=>p.includes('/@sentry/core/')&&a.bytesInOutput>0).map(([p])=>p.split('/@sentry/core/')[0]));
+          console.log('SDK copies',svc,core.size);
+          if(svc==='attachmentsProcessor')for(const name of ['pdf-validation-worker.js','pdf-validation-worker.js.map']){
+            const {execFileSync}=require('node:child_process');
+            const bytes=execFileSync('unzip',['-p','dist/index.zip',name],{maxBuffer:128*1024*1024});
+            assert.deepEqual(fs.readFileSync('dist/'+name),bytes);
+          }
+          console.log('Archive',svc,entries.length,fs.statSync('dist/index.zip').size,modules.size);
+          ARCHIVE
+            )
+          done
