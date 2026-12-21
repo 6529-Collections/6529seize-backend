@@ -159,3 +159,15 @@ it.each(['manual', 'background'] as const)(
     ).rejects.toThrow('No such plan');
   }
 );
+
+it('uses the HTTP status text for a non-string EMMA message', async () => {
+  transport.mockResolvedValueOnce(
+    new Response('{"message":{"details":"unavailable"}}', {
+      status: 503,
+      statusText: 'Service Unavailable'
+    })
+  );
+  await expect(fetchDistributionPhases('operator', 'plan')).rejects.toThrow(
+    'Service Unavailable'
+  );
+});
