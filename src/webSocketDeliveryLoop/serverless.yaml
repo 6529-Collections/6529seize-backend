@@ -8,6 +8,7 @@ plugins:
 
 provider:
   name: aws
+  environment: ${file(./poll-environment.js)}
   runtime: nodejs24.x
   memorySize: 1024
   timeout: 90

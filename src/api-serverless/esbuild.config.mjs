@@ -1,4 +1,5 @@
 import * as esbuild from 'esbuild';
+import checkLambdaHttpBundle from '../../scripts/check-lambda-http-bundle.cjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,16 +29,4 @@ const { metafile } = await esbuild.build({
   }
 });
 
-const emitted = Object.entries(metafile.outputs['dist/index.js'].inputs)
-  .filter(([, input]) => input.bytesInOutput > 0)
-  .map(([name]) => name.replaceAll('\\', '/'));
-if (
-  !emitted.some((file) => file.includes('/@sentry/serverless/esm/awslambda')) ||
-  emitted.some((file) => file.includes('/@sentry/serverless/cjs/')) ||
-  emitted.some((file) => file.includes('/@sentry/serverless/esm/gcpfunction/'))
-) {
-  throw new Error('Expected the AWS monitoring entry point in the API bundle');
-}
-if (emitted.some((file) => `/${file}`.includes('/node_modules/node-fetch/'))) {
-  throw new Error('Unexpected HTTP client in the API handler');
-}
+checkLambdaHttpBundle(metafile);
