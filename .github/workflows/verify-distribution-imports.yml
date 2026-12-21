@@ -1,4 +1,4 @@
-name: Check packaged distribution worker startup
+name: Compare distribution archives in clean Node processes
 on:
   push:
     branches: ['codex/verify-distribution-imports-20261221']
@@ -18,7 +18,7 @@ jobs:
           - label: staging
             revision: '9218ee1f1567d96c4ebe2a5fb9201261b7747baf'
             tree: '2cf21c2595489861feb8c7ef204c2934bf1e162b'
-    if: github.event.before == '7cf745076efd81bcc6e8da20629d09c3ad7d8900' && github.ref == 'refs/heads/codex/verify-distribution-imports-20261221'
+    if: github.event.before == '2cd96c41eaa91d9f106fbfd8e5a392f1657d0759' && github.ref == 'refs/heads/codex/verify-distribution-imports-20261221'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -46,6 +46,27 @@ jobs:
           (cd src/api-serverless && ../../bin/6529 ci)
           (cd src/memesDistributionHandler && ../../bin/6529 ci)
           git diff --exit-code --stat
+      - name: Start the unmodified distribution archive in a new process
+        run: |
+          set -euo pipefail
+          cd src/memesDistributionHandler
+          ../../bin/6529 run build
+          unzip -tq dist/index.zip
+          folder="$(mktemp -d "$RUNNER_TEMP/worker.XXXXXXXX")"
+          unzip -q dist/index.zip -d "$folder"
+          cd "$folder"
+          cat > start.cjs <<'NODE'
+          const assert=require('node:assert/strict');
+          const entry=require('./index.js');
+          assert.equal(typeof entry.handler,'function');
+          assert.equal(typeof entry.runPreparationJob,'function');
+          (async () => {
+            const response=await entry.handler({Records:[]},{awsRequestId:'local-fixture',getRemainingTimeInMillis:()=>20000});
+            assert.equal(response,undefined);
+            console.log('Empty queue cold start passed');
+          })().catch(error=>{console.error(error);process.exitCode=1});
+          NODE
+          env -i PATH="$PATH" HOME="$folder" AWS_EC2_METADATA_DISABLED=true timeout 30s node ./start.cjs
       - name: Test the reaction cleanup dependency and packaging
         run: |
           set -euo pipefail
@@ -120,7 +141,7 @@ jobs:
           folder="$(mktemp -d "$RUNNER_TEMP/worker.XXXXXXXX")"
           unzip -q dist/index.zip -d "$folder"
           cd "$folder"
-          env -i PATH="$PATH" HOME="$folder" AWS_EC2_METADATA_DISABLED=true timeout 30s node <<'NODE'
+          cat > start.cjs <<'NODE'
           const assert=require('node:assert/strict');
           const entry=require('./index.js');
           assert.equal(typeof entry.handler,'function');
@@ -131,6 +152,7 @@ jobs:
             console.log('Empty queue cold start passed');
           })().catch(error=>{console.error(error);process.exitCode=1});
           NODE
+          env -i PATH="$PATH" HOME="$folder" AWS_EC2_METADATA_DISABLED=true timeout 30s node ./start.cjs
       - name: Compare both monitoring builds with an in memory transport
         run: |
           set -euo pipefail
