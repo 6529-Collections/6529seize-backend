@@ -1,14 +1,9 @@
 jest.mock('@/loop-health', () => ({ reportLoopHealth: jest.fn() }));
-import {
-  COMPETITIONS_TABLE,
-  COMPETITION_OUTBOX_TABLE,
-  NFTDELEGATION_BLOCKS_TABLE
-} from '@/constants';
+import { COMPETITIONS_TABLE, COMPETITION_OUTBOX_TABLE } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { reportLoopHealth } from '@/loop-health';
 import { observeDecisionBacklogs } from './loop-health';
-import { DelegationsLoopHealth } from '@/delegationsLoop/delegations-loop-health';
 
 const now = Date.now();
 const competition = (id: string, next: number | null) => ({
@@ -40,10 +35,6 @@ const competition = (id: string, next: number | null) => ({
 describeWithSeed(
   'decision monitoring reads persisted backlog',
   [
-    {
-      table: NFTDELEGATION_BLOCKS_TABLE,
-      rows: [{ block: 123, timestamp: Math.floor(now / 1000) }]
-    },
     {
       table: COMPETITIONS_TABLE,
       rows: [
@@ -105,17 +96,6 @@ describeWithSeed(
   ],
   () => {
     beforeEach(() => jest.clearAllMocks());
-    it('reads the delegation checkpoint through the bounded monitoring reader', async () => {
-      await DelegationsLoopHealth.start(false);
-      expect(reportLoopHealth).toHaveBeenCalledWith(
-        expect.objectContaining({
-          operation: 'indexing',
-          pending: true,
-          oldestPendingAt: Math.floor(now / 1000),
-          recovery: 'automatic'
-        })
-      );
-    });
     it('monitors active native decisions including original primaries and leased/backed-off native publication only', async () => {
       await observeDecisionBacklogs();
       expect(reportLoopHealth).toHaveBeenCalledWith(

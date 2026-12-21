@@ -755,22 +755,6 @@ const REBUILDER: RebuildStep = {
 };
 
 /**
- * NFTDelegation's logs after the freeze, from the delegations loop's live
- * log scan on the run's anvil (planned: the module comes with its branch).
- */
-const FREEZE_LOGS_REBUILDER: RebuildStep = {
-  id: 'identity.nftdelegation-logs-after-freeze',
-  run: {
-    module: 'src/delegationsLoop/nftdelegation-freeze.rebuild',
-    exportName: 'rebuildNftDelegationLogsAfterFreeze'
-  },
-  writes: ['nftdelegation_logs_after_freeze'],
-  sources: ['ethereum'],
-  timeoutMinutes: 20,
-  origin: 'planned'
-};
-
-/**
  * Identity: identities, profiles, handles, consolidations, delegations,
  * REP, NIC, levels and proxies.
  */
@@ -787,12 +771,12 @@ export const identityManifest: AreaManifest = {
     profiles_archive: { class: 'INDEX' },
     nftdelegation_blocks: {
       class: 'EPHEMERAL',
-      why: 'Loop cursor: the last NFTDelegation block read.'
+      why: 'The last NFTDelegation block the delegations loop read before it stopped reading the contract. Nothing moves it now; the daily dump publishes its newest row.'
     },
-    // NFTDelegation's logs after the freeze, recorded and applied to
-    // nothing by the delegations loop: Ethereum's, not the mirror's
-    // (identity.nftdelegation-logs-after-freeze, planned).
-    nftdelegation_logs_after_freeze: { class: 'INDEX' },
+    nftdelegation_logs_after_freeze: {
+      class: 'EXEMPT',
+      why: "NFTDelegation's logs after the freeze, recorded and applied to nothing until the delegations loop stopped reading the contract. No code reads or writes the table now, so no rebuilder covers it."
+    },
     chain_pending_operations: {
       class: 'EPHEMERAL',
       why: "Identity joins signed by the identity's wallet, held until the joining wallet signs, then relayed: not on the chain until relayed, and they expire within a day."
@@ -868,7 +852,7 @@ export const identityManifest: AreaManifest = {
     }
   },
   seeds: [SEED, ACTORS_CHECK_SEED, REFERENCES_SEED],
-  rebuilders: [REBUILDER, FREEZE_LOGS_REBUILDER],
+  rebuilders: [REBUILDER],
   probes: PROBES,
   waivers: {
     unprobedTables: [
