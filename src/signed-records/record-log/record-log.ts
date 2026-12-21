@@ -3,10 +3,9 @@ import { deviceSignedWritesService } from '@/api/device-signing/device-signed-wr
 import { dropCreationService } from '@/api/drops/drop-creation.api.service';
 import { arweaveFileUploader } from '@/arweave';
 import { ipfsFileUploader } from '@/attachments/ipfs-file-uploader';
-import { deviceGrantProofSource } from '../record-grants';
 import { loadProviderKeys } from '../sealed-crypto';
 import { recordLogDb } from './record-log.db';
-import { RecordLogSegmenter, RecordLogWriter } from './record-log.service';
+import { RecordLogSegmenter } from './record-log.service';
 import { LocalRecordsWaveReader } from './records-wave-local-reader';
 import {
   loadServiceIdentity,
@@ -34,15 +33,7 @@ async function fetchFromIpfs(cid: string): Promise<Buffer> {
   return response.buffer();
 }
 
-/**
- * The writer the lanes append to, in their own transactions. Entries wait
- * in signed_record_log_entries until the loop closes a segment; with the
- * loop off they wait, and nothing is lost.
- */
-export const recordLog = new RecordLogWriter(
-  recordLogDb,
-  deviceGrantProofSource
-);
+export { recordLog } from './record-log-writer';
 
 /** The loop's segmenter, from config. Throws when the identity or keys are missing. */
 export function createRecordLogSegmenter(
