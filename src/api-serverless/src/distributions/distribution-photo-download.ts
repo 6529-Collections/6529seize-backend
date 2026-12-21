@@ -1,5 +1,4 @@
-import { Readable } from 'node:stream';
-import fetch from 'node-fetch';
+import { discardResponseBody } from '@/api/http-response';
 import { PDFDocument } from 'pdf-lib';
 import { withArweaveFallback } from '@/arweave-gateway-fallback';
 import { BadRequestException } from '@/exceptions';
@@ -39,7 +38,7 @@ export async function downloadDistributionPhoto(url: string): Promise<Buffer> {
         await embedDistributionPhoto(await PDFDocument.create(), bytes);
         return bytes;
       } finally {
-        (response.body as Readable | null)?.destroy?.();
+        await discardResponseBody(response);
       }
     },
     {
