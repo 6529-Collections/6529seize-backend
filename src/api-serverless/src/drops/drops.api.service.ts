@@ -57,7 +57,7 @@ import {
 } from '../identities/identity.fetcher';
 import { ApiLightDrop } from '../generated/models/ApiLightDrop';
 import { ApiDropMedia } from '../generated/models/ApiDropMedia';
-import { toApiDropMediaStatus } from '@/api/drops/drop-media.mapper';
+import { apiDropMediaStatusAndError } from '@/api/drops/drop-media.mapper';
 import { enums } from '@/enums';
 import { ApiCurationDrop } from '@/api/generated/models/ApiCurationDrop';
 import { ApiCurationDropsPage } from '@/api/generated/models/ApiCurationDropsPage';
@@ -108,13 +108,14 @@ import { Logger } from '@/logging';
 export const ONE_BY_ONE_DROP_MAPPING_BUDGET_MS = 3_000;
 
 /**
- * Part 1 media of a light drop, read from the stored JSON. The media status
- * goes through the same mapping as on the other drops routes.
+ * Part 1 media of a light drop, read from the stored JSON. Status and error
+ * text go through the same mapping as on the other drops routes; every other
+ * field goes out as stored.
  */
 function parseLightDropMedias(mediasJson: string | null): ApiDropMedia[] {
   return (JSON.parse(mediasJson ?? `[]`) as ApiDropMedia[]).map((media) => ({
     ...media,
-    media_status: toApiDropMediaStatus(media.media_status)
+    ...apiDropMediaStatusAndError(media)
   }));
 }
 
