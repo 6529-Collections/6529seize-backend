@@ -1,0 +1,145 @@
+name: Verify complete CLI input set
+on:
+  push:
+    branches: ['codex/verify-rebuild-http-20261221-b']
+    paths: ['.github/workflows/verify-rebuild-http.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Verify complete CLI input set on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-rebuild-http-20261221-b'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '9f99a4e34682eebad28734f3c799babb3b8a84d7'
+            tree: '5fa28d8658a1ab1d04510b5a1fd6fd468278dc1a'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the reviewed development tree
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '318815d4b18dcb2b236b83835e0f98257299dec9'
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Pin both trees and compare exact changed inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '318815d4b18dcb2b236b83835e0f98257299dec9'
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = 'd3690866bdbc0fefe4097e7f7feed4d0315f0d37'
+          test "$(git -C ../candidate rev-parse HEAD^2)" = '9f99a4e34682eebad28734f3c799babb3b8a84d7'
+          test "$(git -C ../candidate diff --name-only HEAD^2 HEAD | wc -l)" -eq 56
+          git -C ../candidate diff --binary HEAD^2 HEAD -- src scripts | git apply --index
+          test "$(git diff --cached --name-only | wc -l)" -eq 56
+          while read -r f; do
+            test "$(git rev-parse ":$f")" = "$(git -C ../candidate rev-parse "HEAD:$f")"
+          done < <(git diff --cached --name-only)
+      - name: Read the original two loopback test fixtures
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: fixtures
+          ref: 'eeba93beeb34ff8f692aef93c735e6a8e20a3bec'
+          persist-credentials: false
+      - name: Assemble all migration inputs
+        run: |
+          set -euo pipefail
+          test "$(git -C ../fixtures rev-parse HEAD)" = 'eeba93beeb34ff8f692aef93c735e6a8e20a3bec'
+          node <<'INPUTS'
+          const fs=require('node:fs'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+          const hash=p=>execFileSync('git',['hash-object',p],{encoding:'utf8'}).trim();
+          for(const [p,old,expected,d]of [["src/tests/fixtures/single-hop-response.ts","new","5d4a1ccc2b7c8ded135ea9194b57ab4263d0e0c7",[[0,0,["import { STATUS_CODES } from 'node:http';","import { Readable } from 'node:stream';","import type { SingleHopResponse } from '@/http/request-once';","","/** Response with the same Node stream boundary as the single-hop client. */","export class SingleHopFixture implements SingleHopResponse {","  readonly status: number;","  readonly statusText: string;","  readonly ok: boolean;","  readonly headers: Headers;","  readonly body: Readable;","  readonly url: string;","","  constructor(","    data: string | Buffer | Readable,","    init: {","      status?: number;","      headers?: Record<string, string>;","      url?: string;","    } = {}","  ) {","    this.status = init.status ?? 200;","    this.statusText = STATUS_CODES[this.status] ?? '';","    this.ok = this.status >= 200 && this.status < 300;","    this.url = init.url ?? '';","    this.headers = new Headers(init.headers);","    this.body =","      data instanceof Readable","        ? data","        : Readable.from([typeof data === 'string' ? Buffer.from(data) : data]);","  }","}"]]]],["src/arweave/nft-recovery.test.ts","a13d7f24de6c49aec1d7f5a37937940bcab05e79","8f13862640696ba3156f6de45f6027778beb3689",[[97,1,["      response: new SingleHopFixture('unavailable', { status: 503 }),"]],[81,1,["        response: new SingleHopFixture('{\"name\":\"Durga\",\"image\":\"ar://image\"}'),"]],[76,1,["        response: new SingleHopFixture(invalid),"]],[59,1,["      response: new SingleHopFixture(body),","      cancel","    } as never)","    .mockResolvedValueOnce({","      response: new SingleHopFixture(Readable.from([png])),"]],[57,1,[]],[33,1,["      response: new SingleHopFixture(Readable.from([png]), {"]],[27,1,["  const failed = new SingleHopFixture('missing', { status: 404 });"]],[3,1,["import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';"]]]],["src/nft-links/nft-preview-download.test.ts","4b76d9be199760a930d9c4de4e7ef608b10a8a21","8394c2886b18e80a75407ab69b2e2174d76d9552",[[110,4,["  const response = new SingleHopFixture(","    Readable.from([Buffer.from('123456789')]),","    {","      headers: { 'content-length': 'unknown' }","    }","  );","  const cancel = jest.fn(() => response.body.destroy());"]],[6,1,["import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';"]]]],["src/rememe-media-download.test.ts","d6d0092ec861f42cdd5b1eb8b2738ec8e38ab5d1","591c79a9c7b0216f06cd66804858f4eb52bc29ab",[[37,1,["    headers: new Headers()"]]]],["src/nft-links/adapters/manifold.test.ts","607cf1b57f456ca0dad95d9cc937c7c46845763a","e727597d4d6aa592d885afab7409ab828ec65d26",[[622,4,["        new SingleHopFixture(","          `<meta property=\"og:image\" content=\"${imageUrl}\">`,","          {","            status: 200,","            url: canonical.viewUrl","          }","        )"]],[613,1,["        new SingleHopFixture("]],[481,1,["          new SingleHopFixture("]],[475,1,["          new SingleHopFixture("]],[404,4,["        new SingleHopFixture(","          `<meta property=\"og:image\" content=\"${imageUrl}\">`,","          {","            status: 200,","            url: canonical.viewUrl","          }","        )"]],[392,1,["        new SingleHopFixture("]],[337,1,["          new SingleHopFixture("]],[324,1,["          new SingleHopFixture("]],[248,1,["                    new SingleHopFixture("]],[81,1,["      new SingleHopFixture("]],[46,7,["  jest.mocked(fetch).mockImplementation(async (url) => {","    if (String(url) !== apiUrl) {","      return new SingleHopFixture('', { status: 404, url: String(url) });","    }","    return new SingleHopFixture(JSON.stringify(data), {","      status: 200,","      url: apiUrl","    });","  });"]],[1,1,["import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';"]]]],["src/nft-links/lib/http-timeout.test.ts","773442eda960b0073b1bd925653446d53ee4924e","cbb29b8f622af56e1c2c4b98d6835f04cdf5eb25",[[152,1,["    fetchMock.mockResolvedValue(new SingleHopFixture('{}'));"]],[139,1,["      return new SingleHopFixture(body, { status: 200 });"]],[122,1,["    fetchMock.mockResolvedValue(new SingleHopFixture('', { status: 404, url }));"]],[67,1,["          setTimeout(() => resolve(new SingleHopFixture('{}')), 2500)"]],[1,1,["import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';"]]]],["src/nft-links/nft-link-required-page.test.ts","7f32342a9dca6efcd831ef26faf02ef4c253c5a2","04bcb8a0f2c1b9c114fd26dc07c010ad0283587b",[[92,1,["        new SingleHopFixture('', {"]],[20,1,["  new SingleHopFixture(body, { status, url });"]],[1,1,["import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';"]]]],["src/nft-links/transient-redirect-backoff.test.ts","8c73359f49325654de768b9c4ac0dddf97857ba6","cf2157a09eff3a5c948dd0c2170d20f147d4729b",[[55,1,["  new SingleHopFixture('', {","    status: 301,","    url: from,","    headers: { location: to }","  });"]],[52,1,["  new SingleHopFixture(body, { status, url });"]],[1,1,["import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';"]]]],["src/profile-cms/profile-cms-publication-storage.test.ts","89ce5f2abe804df41c2a6f3b2e8aa61821e13bc2","615c145de008b6e04710fca862e5c658bfd8186c",[[210,1,["        new SingleHopFixture('', {"]],[162,1,["      .mockImplementation(async () => new SingleHopFixture('different'));"]],[156,1,["    expect(pending.body.readableDidRead).toBe(false);"]],[148,1,["      .mockImplementation(async () => new SingleHopFixture(bytes));"]],[144,1,["    const pending = new SingleHopFixture('pending', { status: 202 });"]],[132,1,["      .mockResolvedValue(new SingleHopFixture('', { status: 404 }));"]],[111,1,["      .mockImplementation(async () => new SingleHopFixture(bytes));"]],[1,1,["import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';"]]]],["src/tests/fixtures/public-network-fixture.ts","bef264071efdd014ed6f70d67f63438f93973e1a","af16318a6181a799b357430fdc6a96349633682c",[[4,1,[" * (a mocked single-hop client or a loopback test server) without real DNS. It"]]]],["src/identity-content/provider-check.ts","d1da4cdfbb7df02a9d4603e4f99ae8d8c6476ee5","e8f551b273464c789d4c67adf93770bf03e82867",[[42,13,["      signal: AbortSignal.timeout(options.timeoutMs ?? ROUTING_TIMEOUT_MS)","    });","    if (!response.ok) {","      await response.body?.cancel();","      // The routing API answers 404 when it knows no provider.","      return response.status === 404","        ? { peers: [] }","        : { failure: String(response.status) };","    }","    const bytes = await readLimitedResponse(response, MAX_ROUTING_ANSWER_BYTES);","    const body = JSON.parse(bytes.toString('utf8')) as {","      Providers?: unknown;","    } | null;"]],[40,1,["    const response = await fetchImpl(`${base}/routing/v1/providers/${cid}`, {"]],[0,1,["import { readLimitedResponse } from '@/http/read-limited-response';"]]]],["src/identity-content/public-gateway-check.ts","557962ff6f70d56d5ca0d54b8a74123ff5cfb2c8","cd0df204bf2449fd8ad6e74b60d5d891def9dfd5",[[66,6,["        signal: AbortSignal.timeout(timeoutMs)","      }","    );","    if (!response.ok) {","      await response.body?.cancel();","      return { failure: String(response.status) };","    }","    return { bytes: await readLimitedResponse(response, MAX_BLOCK_BYTES + 1) };"]],[62,1,["    const response = await fetchImpl("]],[42,6,[]],[0,1,["import { readLimitedResponse } from '@/http/read-limited-response';"]]]],["src/mint-log/mint-log-rebuild.chain-clock.ts","a76bd11abf9484629e82548b08d31cbf1c3b92b9","3ded6657fb3e39390c2733351c944dea1fd87178",[[31,0,["    await response.body?.cancel();"]],[0,1,[]]]],["src/profile-cms/personal-log/profile-cms-rebuild.ts","c57cee2f88b8025c0a9e2a23bc8825c013ea9652","e4d1625f7fa302f0d67535bf4187c0e93d17d339",[[206,1,["    return Buffer.from(await response.arrayBuffer());"]],[202,0,["      await response.body?.cancel();"]],[0,1,[]]]],["src/subscriptions-identity/parity/public-api-client-transport.test.ts","4123a84cea0414a8e43f5f6a5fc3b536ee1e26e6","a2ef4ab5e4b045911814cf318682af984c6b7bb6",[[38,1,["  expect(cancel).toHaveBeenCalledTimes(1);"]],[16,1,["  const cancel = jest.fn();","  const redirect = new Response(new ReadableStream({ cancel }), {"]],[14,0,["  const transport = jest","    .spyOn(globalThis, 'fetch')","    .mockRejectedValue(new Error('Unexpected request'));"]],[11,1,["afterEach(() => jest.restoreAllMocks());"]],[5,4,[]],[0,2,[]]]],["src/subscriptions-identity/parity/public-api-client.ts","9d7b7584d789585ce24322d0bdcac9ffe83115ff","7f3940a1718a70941e79a37fc83c10854f8da57a",[[66,1,["    await response.body?.cancel();"]],[0,2,[]]]],["src/identity-content/provider-check.test.ts","f727b148a8233b58b8463daf5edb0e4df269e732","41c5efc0cb0915af59eae340d2c7e7bb289058df",[[40,1,["        fetchImpl"]],[14,1,["    const fetchImpl = jest.fn(async (input: Parameters<typeof fetch>[0]) => {","      const url = String(input);"]],[13,0,["  it('enforces the routing limit on actual body bytes', async () => {","    const payload = JSON.stringify({ Providers: [{ ID: PEER }] });","    const exact = new Response(payload.padEnd(1_048_576));","    const large = new Response(payload.padEnd(1_048_577));","    const fetchImpl = jest","      .fn()","      .mockResolvedValueOnce(exact)","      .mockResolvedValueOnce(large);","    const report = await checkProviders(['one', 'two'], {","      peerId: PEER,","      fetchImpl,","      concurrency: 1","    });","    expect(report).toMatchObject({ listed: 1, failures: { error: 1 } });","  });",""]],[6,5,["const answer = (status: number, body: unknown = null) =>","  new Response(JSON.stringify(body), { status });"]]]],["src/identity-content/public-gateway-check.test.ts","413d1e73ebd123b1e5f42d0103a34eb2486561c8","8ec1cb224c66999e1ed31d3d1be1b8a42d7f789a",[[99,1,["      fetchImpl"]],[96,1,["    const fetchImpl = jest.fn().mockImplementation(async () => respond(521));"]],[63,1,["      fetchImpl"]],[50,1,["      fetchImpl"]],[24,1,["      fetchImpl"]],[16,0,["  it('keeps the extra byte for mismatches and rejects larger responses', async () => {","    const gateway = 'https://one.example';","    const fetchImpl = jest","      .fn()","      .mockResolvedValueOnce(respond(200, Buffer.alloc(MAX_BLOCK_BYTES + 1)))","      .mockResolvedValueOnce(respond(200, Buffer.alloc(MAX_BLOCK_BYTES + 2)));","    const report = await checkThroughGateways([CID, OTHER], {","      gateways: [gateway],","      fetchImpl,","      concurrency: 1","    });","    expect(report).toMatchObject({","      verified: 0,","      mismatched: 1,","      unreachable: 1","    });","    expect(report.byGateway[gateway].failures).toEqual({ error: 1 });","  });",""]],[12,1,["  return new Response(new Uint8Array(bytes), { status });"]],[5,1,["import { MAX_BLOCK_BYTES, rawCidOf } from './raw-cid';"]]]]]){
+            assert.equal(fs.existsSync(p)?hash(p):'new',old);
+            const lines=old==='new'?[]:fs.readFileSync(p,'utf8').split('\n');
+            for(const [at,n,values]of d)lines.splice(at,n,...values);
+            fs.writeFileSync(p,lines.join('\n')+(old==='new'?'\n':''));
+            assert.equal(hash(p),expected);
+          }
+          const content=fs.readFileSync('../fixtures/.github/workflows/verify-rebuild-http.yml','utf8');
+          for(const p of ["src/profile-cms/personal-log/profile-cms-rebuild-files.test.ts","src/mint-log/mint-log-rebuild-rpc.test.ts"]){
+            assert(!fs.existsSync(p));
+            const test=content.split("cat > "+p+" <<'TEST'\n")[1].split('\n          TEST\n')[0].replace(/^          /gm,'')+'\n';
+            assert(test.includes('it('));
+            fs.writeFileSync(p,test);
+          }
+          INPUTS
+      - name: Generate the root lockfile with the project manager
+        run: |
+          set -euo pipefail
+          test "$(./bin/6529 npm:version)" = '10.9.8'
+          cp package.json "$RUNNER_TEMP/pkg"
+          cp package-lock.json "$RUNNER_TEMP/lock"
+          ./bin/6529 remove node-fetch @types/node-fetch --package-lock-only --no-audit --no-fund
+          node <<'LOCK'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          function read(p){return JSON.parse(fs.readFileSync(p,'utf8'))}
+          for(const [from,to] of [['pkg','package.json'],['lock','package-lock.json']]){
+            const was=read(process.env.RUNNER_TEMP+'/'+from);
+            const root=was.packages?.['']??was;
+            assert.equal(root.dependencies['node-fetch'],'2.7.0');
+            assert.equal(root.devDependencies['@types/node-fetch'],'^2.6.2');
+            delete root.dependencies['node-fetch'];
+            delete root.devDependencies['@types/node-fetch'];
+            if(was.packages)delete was.packages['node_modules/@types/node-fetch'];
+            const got=read(to);
+            if(was.packages){
+              for(const p of ['node-fetch','whatwg-url','tr46','webidl-conversions']){
+                const id='node_modules/'+p, old=was.packages[id], after=got.packages[id];
+                assert(old && after,'transitive package absent');
+                const fields=Object.keys({...old,...after}).filter(k=>JSON.stringify(old[k])!==JSON.stringify(after[k]));
+                console.log('Package classification',id,after.version,fields.join(','),after.devOptional===true);
+                assert(fields.join(',')==='devOptional' && after.devOptional===true && old.devOptional===undefined,'inspect dependency classification');
+                old.devOptional=true;
+              }
+            }
+            if(!require('node:util').isDeepStrictEqual(was,got)){
+              const left=was.packages||was,right=got.packages||got;
+              const changed=[...new Set([...Object.keys(left),...Object.keys(right)])].filter(k=>JSON.stringify(left[k])!==JSON.stringify(right[k]));
+              console.log('Unexpected package changes',changed.length,changed.slice(0,12));
+            }
+            assert(require('node:util').isDeepStrictEqual(was,got),'review lock delta');
+          }
+          LOCK
+          git diff --numstat -- package.json package-lock.json
+          for f in package.json package-lock.json; do echo "Checked input $f $(git hash-object "$f")"; done
+      - name: Verify native transport with the local rebuild sources
+        run: |
+          set -euo pipefail
+          ./bin/6529 ci --no-audit
+          (cd src/api-serverless && ../../bin/6529 ci --no-audit)
+          inputs=(src/profile-cms/personal-log/profile-cms-rebuild-files.test.ts src/mint-log/mint-log-rebuild-rpc.test.ts)
+          for f in "${inputs[@]}"; do cp "$f" "$RUNNER_TEMP/$(basename "$f").orig"; done
+          ./bin/6529 exec prettier --write "${inputs[@]}"
+          for f in "${inputs[@]}"; do
+            echo "Checked input $f $(git hash-object "$f")"
+            diff -u "$RUNNER_TEMP/$(basename "$f").orig" "$f" || test $? -eq 1
+          done
+          ./bin/6529 exec eslint --max-warnings=0 "${inputs[@]}"
+          ./bin/6529 run test -- --runInBand --runTestsByPath "${inputs[@]}" src/mint-log/mint-log-rebuild.chain-clock.test.ts src/profile-cms/personal-log/profile-cms-private-log.test.ts src/rebuild/sources/file-server.test.ts src/rebuild/sources/http-recording.test.ts src/signed-records/record-log/record-log.test.ts
+          ./bin/6529 exec tsc -p tsconfig.json --noEmit
