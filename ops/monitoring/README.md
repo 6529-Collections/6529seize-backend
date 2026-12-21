@@ -978,16 +978,18 @@ monitoring artifact; new operation labels require the matching receiver inventor
 No execution settings change. A late scheduled start retains the overdue baseline:
 starting a run is not business progress or recovery.
 
-- `delegationsLoop`: a scheduled run reports `indexing` pending when it starts and
-  complete only after all its steps finished (ENS discovery, the pending
-  identities sync and, when it is on, the identity mirror). The watermark is the
-  run's start time, so a run that took minutes still exposes its older watermark.
-  A run that fails leaves `indexing` pending, dated from the start of the last
-  run that finished in the same sandbox (a cold start has no such date).
-  Recovery is automatic: the next scheduled run takes each step up again from
-  its own saved position. It no longer reads the NFTDelegation block
-  checkpoint. Maintenance completion clears its optional recalculation
-  operation, while indexing remains pending until a scheduled run finishes.
+- `delegationsLoop`: a scheduled run reports `indexing` once, complete, after all
+  its steps finished (ENS discovery, the pending identities sync and, when it is
+  on, the identity mirror). The watermark is the run's start time, so a run that
+  took minutes still exposes its older watermark. A run reports nothing when it
+  starts or fails, and keeps nothing between runs: the monitor ages the last
+  finished run's watermark. When runs stop finishing, `indexing` is delayed
+  once that watermark is older than the delay budget and stalled once the last
+  finish is older than the stall budget, from a new sandbox as from a warm one.
+  It no longer reads the NFTDelegation block checkpoint. In an environment
+  whose loop has never finished a run, the monitor has no `indexing` report to
+  age; the Lambda's error alarm covers that case. Maintenance reports only its
+  optional recalculation operation and never `indexing`.
   A failed synchronous maintenance action reports recovery unavailable: scheduled
   runs do not replay that explicit action. Intermediate phases
   are progress, not proof that the whole non-transactional pipeline is complete.

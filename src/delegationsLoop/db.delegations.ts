@@ -150,9 +150,11 @@ export async function getHighestTdhWallet(wallets: string[]): Promise<string> {
 
 // About seven days of 12-second Ethereum slots. A primary-address delegation
 // must be at least this old, measured against the last NFTDelegation block the
-// delegations loop read, before it decides which part of a split consolidation
-// keeps the profile. The loop no longer reads the contract, so that block is
-// fixed: every delegation NFTDelegation left is older than this.
+// delegations loop read (the newest nftdelegation_blocks row), before it
+// decides which part of a split consolidation keeps the profile. The loop no
+// longer reads the contract, so that block no longer moves. With no such row
+// (a database the loop never read NFTDelegation into) no delegation counts as
+// this old. The rule runs only before identity switch-on.
 // A newly registered one still sets the primary address at once.
 export const PRIMARY_ADDRESS_RETENTION_MATURITY_BLOCKS = 50400;
 

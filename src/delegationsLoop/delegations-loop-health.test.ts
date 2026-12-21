@@ -1,16 +1,6 @@
 jest.mock('@/loop-health', () => ({ reportLoopHealth: jest.fn() }));
 import { reportLoopHealth } from '@/loop-health';
-
-type HealthModule = typeof import('./delegations-loop-health');
-
-/** A fresh copy of the module: a sandbox that has completed no run yet. */
-function coldSandbox(): HealthModule['DelegationsLoopHealth'] {
-  let isolated: HealthModule | undefined;
-  jest.isolateModules(() => {
-    isolated = require('./delegations-loop-health');
-  });
-  return isolated!.DelegationsLoopHealth;
-}
+import { DelegationsLoopHealth } from './delegations-loop-health';
 
 const reported = () =>
   jest.mocked(reportLoopHealth).mock.calls.map(([value]) => value);
@@ -34,114 +24,78 @@ afterEach(() => {
   clock.mockRestore();
 });
 
-it('reports a scheduled run pending at its start and complete, as of its start, once its steps finished', () => {
-  const health = coldSandbox().start(false);
-  expect(reported()).toEqual([
-    {
-      operation: 'indexing',
-      pending: true,
-      progressAt: undefined,
-      recovery: 'automatic'
-    }
-  ]);
+it('reports a scheduled run once, complete as of its start, when its steps have finished', () => {
+  const health = DelegationsLoopHealth.start(false);
+  expect(reportLoopHealth).not.toHaveBeenCalled();
 
   // The steps took four minutes: what is indexed is what the run started on.
   at(RUN_START + 240);
   health.completed();
+  expect(reported()).toEqual([
+    {
+      operation: 'indexing',
+      pending: false,
+      progressAt: RUN_START + 240,
+      watermarkAt: RUN_START,
+      recovery: 'automatic'
+    }
+  ]);
+});
+
+it('reports nothing for scheduled runs that keep failing, so the monitor goes on ageing the last finished run', () => {
+  // A new sandbox, then one failed run after another: none reaches
+  // completed(). A report here would look like new work to the monitor and
+  // reset the age of the watermark it holds.
+  for (let minute = 0; minute < 30; minute++) {
+    at(RUN_START + minute * 60);
+    DelegationsLoopHealth.start(false).failed();
+  }
+  expect(reportLoopHealth).not.toHaveBeenCalled();
+
+  at(RUN_START + 30 * 60);
+  const recovered = DelegationsLoopHealth.start(false);
+  at(RUN_START + 30 * 60 + 20);
+  recovered.completed();
+  expect(reported()).toEqual([
+    expect.objectContaining({
+      operation: 'indexing',
+      pending: false,
+      watermarkAt: RUN_START + 30 * 60
+    })
+  ]);
+});
+
+it('tracks the committed stages of maintenance and never reports indexing for it', () => {
+  const health = DelegationsLoopHealth.start(true);
   expect(reportLoopHealth).toHaveBeenLastCalledWith({
-    operation: 'indexing',
-    pending: false,
-    progressAt: RUN_START + 240,
-    watermarkAt: RUN_START,
+    operation: 'recalculation',
+    pending: true,
+    progressAt: undefined,
     recovery: 'automatic'
   });
-  expect(reported().every((value) => value.operation === 'indexing')).toBe(
+  at(RUN_START + 30);
+  health.committedStage();
+  expect(reportLoopHealth).toHaveBeenLastCalledWith({
+    operation: 'recalculation',
+    pending: true,
+    progressAt: RUN_START + 30,
+    recovery: 'automatic'
+  });
+  at(RUN_START + 45);
+  health.completed();
+  expect(reportLoopHealth).toHaveBeenLastCalledWith({
+    operation: 'recalculation',
+    pending: false,
+    progressAt: RUN_START + 45,
+    recovery: 'automatic'
+  });
+  expect(reported().every((value) => value.operation === 'recalculation')).toBe(
     true
   );
 });
 
-it('dates the pending work of a later run from the last run that finished', () => {
-  const Health = coldSandbox();
-  Health.start(false).completed();
-
-  // A run that fails reports nothing more: the next one still dates its
-  // pending work from the run that finished.
-  at(RUN_START + 60);
-  Health.start(false);
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      operation: 'indexing',
-      pending: true,
-      oldestPendingAt: RUN_START,
-      recovery: 'automatic'
-    })
-  );
-
-  at(RUN_START + 120);
-  const third = Health.start(false);
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({ pending: true, oldestPendingAt: RUN_START })
-  );
-  third.completed();
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({ pending: false, watermarkAt: RUN_START + 120 })
-  );
-  expect(reported().at(-1)).not.toHaveProperty('oldestPendingAt');
-
-  at(RUN_START + 180);
-  Health.start(false);
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({ pending: true, oldestPendingAt: RUN_START + 120 })
-  );
-});
-
-it('tracks committed stages and releases maintenance without claiming the scheduled run caught up', () => {
-  const health = coldSandbox().start(true);
-  expect(reportLoopHealth).toHaveBeenCalledWith(
-    expect.objectContaining({
-      operation: 'indexing',
-      pending: true,
-      progressAt: undefined
-    })
-  );
-  at(RUN_START + 30);
-  health.committedStage();
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      operation: 'recalculation',
-      pending: true,
-      progressAt: RUN_START + 30
-    })
-  );
-  health.completed();
-  expect(reported()).toContainEqual(
-    expect.objectContaining({ operation: 'recalculation', pending: false })
-  );
-  expect(
-    reported()
-      .filter((value) => value.operation === 'indexing')
-      .every((value) => value.pending && value.watermarkAt === undefined)
-  ).toBe(true);
-});
-
-it('leaves the last finished scheduled run in place when maintenance completes', () => {
-  const Health = coldSandbox();
-  Health.start(false).completed();
-  at(RUN_START + 60);
-  Health.start(true).completed();
-  at(RUN_START + 120);
-  Health.start(false);
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      operation: 'indexing',
-      pending: true,
-      oldestPendingAt: RUN_START
-    })
-  );
-});
-
 it('does not promise automatic replay after synchronous maintenance fails', () => {
-  const health = coldSandbox().start(true);
+  const health = DelegationsLoopHealth.start(true);
   health.failed();
   expect(reportLoopHealth).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -149,5 +103,8 @@ it('does not promise automatic replay after synchronous maintenance fails', () =
       pending: true,
       recovery: 'unavailable'
     })
+  );
+  expect(reported().every((value) => value.operation === 'recalculation')).toBe(
+    true
   );
 });
