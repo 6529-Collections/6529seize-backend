@@ -1,0 +1,77 @@
+name: Check the API package inputs
+on:
+  push:
+    branches: ['codex/verify-api-package-client-20261221']
+    paths: ['.github/workflows/verify-api-package-client.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check the API package lock against npm
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-api-package-client-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the current API source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '928e412749b88e59cd72f26e87a831cae1368002'
+          persist-credentials: false
+      - name: Select the API runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Compare the manifests and validate a clean install
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '928e412749b88e59cd72f26e87a831cae1368002'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'd94a574074d31fbd1f0366f3e384b31a0157fab0'
+          cd src/api-serverless
+          test "$(git hash-object package.json)" = '7ce894c148bbc003d1c1d055c691632aa240f9e9'
+          test "$(git hash-object package-lock.json)" = '865b0275f9fc1c09f24932c20628bf27f61ba60f'
+          test "$(../../bin/6529 npm:version)" = '10.9.8'
+          ../../bin/6529 remove node-fetch --package-lock-only --ignore-scripts --no-fund --no-audit
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const {execFileSync} = require('node:child_process');
+          const readFile = f => require('node:fs').readFileSync(f,'utf8');
+          const before = f => JSON.parse(execFileSync('git',['show','HEAD:src/api-serverless/'+f],{encoding:'utf8'}));
+          const manifest = before('package.json');
+          const lock = before('package-lock.json');
+          const isInstalled = JSON.parse(readFile('package-lock.json'));
+          assert.equal(manifest.dependencies['node-fetch'],'^2.7.0');
+          assert.equal(lock.packages['node_modules/node-fetch'].version,'2.7.0');
+          delete manifest.dependencies['node-fetch'];
+          delete lock.packages[''].dependencies['node-fetch'];
+          assert.deepEqual(JSON.parse(readFile('package.json')),manifest);
+          const original = lock.packages;
+          const updated = isInstalled.packages;
+          const changed = Array.from(new Set([...Object.keys(original),...Object.keys(updated)]))
+            .filter(key=>JSON.stringify(original[key])!==JSON.stringify(updated[key]));
+          for(const key of changed) {
+            assert.match(key,/^(node_modules\/serverless-offline\/)?node_modules\/(node-fetch|tr46|webidl-conversions|whatwg-url)$/);
+            console.log('Package change',key,original[key]?.version??'absent',updated[key]?.version??'removed');
+          }
+          const from = 'node_modules/serverless-offline/node_modules/node-fetch';
+          assert.equal(original[from].version,'3.3.2');
+          for (const name of ['tr46','whatwg-url','webidl-conversions','node-fetch']) delete original['node_modules/'+name];
+          if (updated['node_modules/node-fetch']) {
+            original['node_modules/node-fetch'] = original[from];
+            delete original[from];
+          }
+          assert.deepEqual(lock,isInstalled);
+          for(const f of ['package.json','package-lock.json']){
+            console.log('Expected git blob',f,execFileSync('git',['hash-object',f],{encoding:'utf8'}).trim());
+          }
+          console.log('Verified packages',Object.keys(updated).length);
+          NODE
+          ../../bin/6529 ci --ignore-scripts --no-fund --no-audit
+          ../../bin/6529 ls node-fetch --all
+          node -e "require('node:assert/strict').equal(typeof globalThis.fetch,'function')"
+          git diff --check
