@@ -1,0 +1,295 @@
+name: Verify the daily TDH package
+on:
+  push:
+    branches: ['codex/verify-tdh-calculator-packaging-20261221']
+    paths: ['.github/workflows/verify-tdh-calculator-package.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check daily TDH packaging on ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '10c38edcf4a182e52dbadf603ae26d7516669cd5'
+            tree: 'e099761c6da3a54751c59fa4050753d51fa8d29d'
+            deployed: 'cb04c3728cd3e739965aace30820ad0011336f67'
+            deployed_tree: '1a8ff70b7972934f2a6b74cc9e67ff30a22fbfa6'
+            manifest: '0a4e011e3c19387ac0abf945b2dfcfb9cb7303a2'
+            lockfile: '719fb490eeda2f717ecdae9a2ea1435d3b141ee5'
+          - label: staging
+            revision: 'eb9513f78ae4d626377ff1ac31774703aee23d4e'
+            tree: '6a99307427ffa4590873e75d1308e2f861f50948'
+            deployed: '3567c4f57920c1448202adbf1027832f78eb4c5a'
+            deployed_tree: '23043cd16dd729073c8079d3c8a2a0b7f05dacd7'
+            manifest: '567974078f6397fc1b71750cb6c52da543aaa32a'
+            lockfile: 'fe8cceff58aaaca6fefec8d5375e2f6fdebb4fb4'
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-tdh-calculator-packaging-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the reviewed backend revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Validate the reference checkout and install locked inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          (cd src/tdhLoop && ../../bin/6529 ci)
+          git diff --exit-code --stat
+      - name: Package the prior TDH calculator
+        run: |
+          set -euo pipefail
+          cd src/tdhLoop
+          ../../bin/6529 run build -- --metafile="$RUNNER_TEMP/current.json"
+          unzip -tq dist/index.zip
+          node <<'NODE'
+          const current=require(process.env.RUNNER_TEMP+'/current.json');
+          const before=current.outputs['dist/index.js'];
+          const linked=Object.keys(before.inputs).filter(k=>before.inputs[k].bytesInOutput>0);
+          const previous=linked.filter(k=>k.includes('/node_modules/node-fetch/'));
+          console.log('TDH build before',before.bytes,'linked client files',previous.length);
+          for(const file of linked) {
+            if(current.inputs[file].imports.some(item=>previous.includes(item.path)))console.log('Existing client import',file);
+          }
+          NODE
+          test "$(unzip -Z1 dist/index.zip | sort | paste -sd ',')" = index.js,index.js.map
+          folder="$(mktemp -d "$RUNNER_TEMP/worker.XXXXXXXX")"
+          unzip -q dist/index.zip -d "$folder"
+          cd "$folder"
+          cat > start.cjs <<'NODE'
+          const assert=require('node:assert/strict');
+          const entry=require('./index.js');
+          assert.equal(typeof entry.handler,'function');
+          console.log('Daily handler imported without invocation');
+          NODE
+          env -i PATH="$PATH" HOME="$folder" AWS_EC2_METADATA_DISABLED=true timeout 30s node ./start.cjs
+      - name: Test the AWS monitoring build with the cleaned calculation manifest
+        run: |
+          set -euo pipefail
+          cd src/tdhLoop
+          test "$(git hash-object package.json)" = '${{ matrix.manifest }}'
+          test "$(git hash-object package-lock.json)" = '${{ matrix.lockfile }}'
+          test "$(git hash-object ../../scripts/check-lambda-http-bundle.cjs)" = '06fedf52009a2126a706534dde66ec2e1341c645'
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const fs=require('node:fs');
+          const current=require('./package.json');
+          const next=JSON.parse("{\n  \"name\": \"tdhloop\",\n  \"version\": \"1.0.0\",\n  \"description\": \"\",\n  \"main\": \"index.ts\",\n  \"scripts\": {\n    \"preinstall\": \"node ../../scripts/require-6529-command.cjs\",\n    \"prebuild\": \"node ../../scripts/require-6529-command.cjs && rm -rf dist\",\n    \"build\": \"node ../../scripts/require-6529-command.cjs && esbuild --alias:@sentry/serverless=../../node_modules/@sentry/serverless/esm/index.js index.ts --bundle --sourcemap --platform=node --target=es2020 --outfile=dist/index.js --metafile=dist/esbuild-meta.json\",\n    \"postbuild\": \"node ../../scripts/require-6529-command.cjs && node ../../scripts/check-lambda-http-bundle.cjs && cd dist && zip index.zip index.js index.js.map\",\n    \"sls-deploy:prod\": \"node ../../scripts/require-6529-command.cjs && node ../../node_modules/serverless/bin/serverless.js deploy --stage=prod --region=us-east-1\",\n    \"sls-deploy:staging\": \"node ../../scripts/require-6529-command.cjs && node ../../node_modules/serverless/bin/serverless.js deploy --stage=staging --region=eu-west-1\"\n  },\n  \"author\": \"\",\n  \"license\": \"ISC\",\n  \"packageManager\": \"npm@10.9.8\"\n}\n");
+          const nextLock=JSON.parse("{\n  \"name\": \"tdhloop\",\n  \"version\": \"1.0.0\",\n  \"lockfileVersion\": 3,\n  \"requires\": true,\n  \"packages\": {\n    \"\": {\n      \"name\": \"tdhloop\",\n      \"version\": \"1.0.0\",\n      \"hasInstallScript\": true,\n      \"license\": \"ISC\"\n    }\n  }\n}\n");
+          const copy=structuredClone(current);
+          if (copy.dependencies) {
+            assert.deepEqual(copy.dependencies,{'node-fetch':'^3.3.0'});
+            delete copy.dependencies;
+          }
+          for (const key of ['build','postbuild']) copy.scripts[key]=next.scripts[key];
+          assert.deepEqual(next,copy);
+          const write=(path,data)=>fs.writeFileSync(path,JSON.stringify(data,null,2)+'\n');
+          write('package.json',next);
+          write('package-lock.json',nextLock);
+          NODE
+          test "$(git hash-object package-lock.json)" = '719fb490eeda2f717ecdae9a2ea1435d3b141ee5'
+          echo "Proposed input $(git hash-object package.json)"
+          ../../bin/6529 ci
+          test ! -d node_modules/node-fetch
+          cd ../..
+          git diff --check
+          ./bin/6529 exec prettier --check src/tdhLoop/package.json
+          tests=(src/sentry-context.test.ts src/sentry-context-provider-secrets.test.ts src/sentry-privacy.test.ts src/sentry-lambda-contract.test.ts)
+          for file in src/tdhLoop/*.test.ts; do
+            if [[ "$file" != *.db.test.ts ]]; then tests+=("$file"); fi
+          done
+          test "${#tests[@]}" -ge 18
+          ./bin/6529 run test -- --runInBand --runTestsByPath "${tests[@]}"
+      - name: Check the exact worker files before release
+        run: |
+          set -euo pipefail
+          cd src/tdhLoop
+          if ! ../../bin/6529 run build; then
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const data=require('./dist/esbuild-meta.json');
+          // Count direct importers of the linked client, and show their shortest entry path.
+          const inputNames=Object.keys(data.inputs);
+          const client=x=>x.includes('/node_modules/node-fetch/');
+          const linked=new Set(Object.keys(data.outputs['dist/index.js'].inputs));
+          const sources=new Set(inputNames.filter(x=>client(x)&&linked.has(x)));
+          const next=new Map([['index.ts',null]]);
+          const todo=['index.ts'];
+          for(let h=0;h<todo.length;h++){
+            const p=todo[h];
+            for(const i of data.inputs[p].imports){
+              if(i.external||next.has(i.path)||!Object.hasOwn(data.inputs,i.path))continue;
+              next.set(i.path,p);todo.push(i.path);
+            }
+          }
+          let count=0;
+          for(const file of inputNames.filter(x=>linked.has(x)&&!client(x))){
+            if(!data.inputs[file].imports.some(y=>sources.has(y.path)))continue;
+            const path=[];
+            for(let x=file;x&&path.length<100;x=next.get(x)){
+              assert.match(x,/^[a-z0-9@._/+~-]+$/i);path.push(x);
+            }
+            if(count++<32)console.log('Linked through',path.reverse().join(' > '));
+          }
+          console.log('Linked importers',count,'linked client files',sources.size);
+          assert.equal(sources.size>0,count>0);
+          NODE
+          exit 1
+          fi
+          unzip -tq dist/index.zip
+          test "$(unzip -Z1 dist/index.zip | sort | paste -sd ',')" = index.js,index.js.map
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const data=require('./dist/esbuild-meta.json');
+          const out=data.outputs['dist/index.js'];
+          const current=require(process.env.RUNNER_TEMP+'/current.json');
+          assert(Object.keys(current.outputs['dist/index.js'].inputs).some(k=>k.includes('/node_modules/node-fetch/')&&current.outputs['dist/index.js'].inputs[k].bytesInOutput>0));
+          const linked=Object.keys(out.inputs).filter(k=>out.inputs[k].bytesInOutput>0);
+          for(const k of ['index.ts','tdh.ts','tdh_consolidation.ts','../sentry.context.ts'])assert(linked.includes(k));
+          const sourceMap=JSON.parse(require('node:fs').readFileSync('dist/index.js.map','utf8'));
+          const unused=x=>x.includes('/node_modules/node-fetch/')||x.includes('/gcpfunction/');
+          const aws=linked.filter(x=>x.includes('/@sentry/serverless/esm/awslambda'));
+          assert(aws.length>0);
+          assert.equal(linked.filter(unused).length,0);
+          assert.equal(sourceMap.sources.filter(unused).length,0);
+          assert(out.bytes>0);
+          const prior=Object.entries(current.outputs['dist/index.js'].inputs).filter(([,x])=>x.bytesInOutput>0).map(([k])=>k);
+          const source=files=>files.filter(file=>!file.includes('node_modules/') && !file.includes('<')).sort();
+          assert.deepEqual(source(linked),source(prior));
+          console.log('Application file list unchanged',source(linked).length);
+          console.log('Worker build bytes',out.bytes,'emitted',linked.length,'map files',sourceMap.sources.length,'AWS files',aws.length,'unused clients',0);
+          NODE
+          test "$(unzip -Z1 dist/index.zip | sort | paste -sd ',')" = index.js,index.js.map
+          folder="$(mktemp -d "$RUNNER_TEMP/worker.XXXXXXXX")"
+          unzip -q dist/index.zip -d "$folder"
+          cd "$folder"
+          cat > start.cjs <<'NODE'
+          const assert=require('node:assert/strict');
+          const entry=require('./index.js');
+          assert.equal(typeof entry.handler,'function');
+          console.log('Daily handler imported without invocation');
+          NODE
+          env -i PATH="$PATH" HOME="$folder" AWS_EC2_METADATA_DISABLED=true timeout 30s node ./start.cjs
+      - name: Compare both monitoring builds with an in memory transport
+        run: |
+          set -euo pipefail
+          cat > verify-sentry-build.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import * as Sentry from '@sentry/serverless';
+          import type { Context } from 'aws-lambda';
+          import { sentryBeforeSend } from './src/sentry.context';
+          type Recorded = { message?: string; exception?: { values?: {value?: string}[] } };
+          const events: Recorded[] = [];
+          let flushed = 0;
+          const filter = sentryBeforeSend({
+            enrichEvent: event => ({ ...event, request: {
+              url: 'https://example.invalid/api/drops?private=sentinel',
+              data: 'private-sentinel'
+            }, user: { id: 'private-sentinel' } })
+          });
+          Sentry.init({
+            dsn: 'https://example@example.invalid/1',
+            defaultIntegrations: false,
+            sendDefaultPii: false,
+            beforeSend: filter,
+            transport: () => ({
+              send: async envelope => {
+                for (const [header, data] of envelope[1]) if (header.type === 'event') events.push(data as Recorded);
+                return { statusCode: 200 };
+              },
+              flush: async () => { flushed++; return true; }
+            })
+          });
+          const boom = new Error('fixture-unhandled');
+          const handle = Sentry.AWSLambda.wrapHandler(async (ev: string) => {
+            if (ev === 'rejection') throw boom;
+            Sentry.captureMessage('fixture-warning', 'warning');
+            return 'fixture-ok';
+          });
+          const context: Context = {
+            callbackWaitsForEmptyEventLoop: false,
+            functionName: 'test',
+            functionVersion: '1',
+            invokedFunctionArn: 'test',
+            memoryLimitInMB: '256',
+            awsRequestId: 'fixture',
+            logGroupName: 'fixture',
+            logStreamName: 'fixture',
+            getRemainingTimeInMillis: () => 30000,
+            done: () => undefined,
+            fail: () => undefined,
+            succeed: () => undefined
+          };
+          const dispatch = async (event: string) => await handle(event, {...context}, () => assert.fail('No callback expected'));
+          async function check() {
+            assert.equal(await dispatch('resolved'), 'fixture-ok');
+            assert.equal(events[0]?.message, 'fixture-warning');
+            assert.ok(flushed > 0);
+            const before = flushed;
+            await assert.rejects(dispatch('rejection'), (e: unknown) => e === boom);
+            assert.ok(flushed > before);
+            assert.equal(events.length, 2);
+            assert.equal(events[1]?.exception?.values?.at(-1)?.value, boom.message);
+            assert.equal(JSON.stringify(events).includes('private-sentinel'), false);
+            console.log('Monitor fixture passed', events.length, flushed);
+            await Sentry.close(2000);
+          }
+          check().catch(e => { console.error(e); process.exitCode = 1; });
+          TS
+          for variant in original aws; do
+            flags=()
+            if [[ "$variant" == aws ]]; then
+              flags+=(--alias:@sentry/serverless=./node_modules/@sentry/serverless/esm/index.js)
+            fi
+            ./bin/6529 exec esbuild verify-sentry-build.ts --platform=node --bundle --target=node24 "${flags[@]}" --outfile="$RUNNER_TEMP/$variant.cjs"
+            node "$RUNNER_TEMP/$variant.cjs"
+          done
+      - name: Check the prior source without installing or executing it
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '${{ matrix.deployed }}'
+          persist-credentials: false
+          path: deployed-source
+      - name: Compare the application sources used in the archive
+        run: |
+          set -euo pipefail
+          test "$(git -C deployed-source rev-parse HEAD)" = '${{ matrix.deployed }}'
+          test "$(git -C deployed-source rev-parse 'HEAD^{tree}')" = '${{ matrix.deployed_tree }}'
+          cmp deployed-source/src/tdhLoop/serverless.yaml src/tdhLoop/serverless.yaml
+          node <<'NODE'
+          const path=require('node:path');
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const src=require('./src/tdhLoop/dist/esbuild-meta.json').outputs['dist/index.js'].inputs;
+          let changed=0;
+          for (const [k,v] of Object.entries(src)) {
+            if (!v.bytesInOutput || k.includes('node_modules/') || k.includes('<')) continue;
+            const file=path.posix.normalize('src/tdhLoop/'+k);
+            assert.match(file,/^[a-zA-Z0-9._/+@~-]+$/);
+            assert(!file.startsWith('/')&&!file.startsWith('../'));
+            const prior='deployed-source/'+file;
+            if (!fs.existsSync(prior) || !fs.readFileSync(file).equals(fs.readFileSync(prior))) {
+              ++changed;
+              if(changed<=100) console.log('Application input for review',file);
+            }
+          }
+          console.log('Application inputs for review',changed);
+          NODE
