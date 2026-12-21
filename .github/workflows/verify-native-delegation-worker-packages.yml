@@ -1,0 +1,297 @@
+name: Verify the delegation index packages
+on:
+  push:
+    branches: ['codex/verify-native-delegation-archives-20261221']
+    paths: ['.github/workflows/verify-native-delegation-worker-packages.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check delegation index packages on ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '15317e7cb513eb8509c3de1a945f5c63ab5713ae'
+            tree: 'a8ade7f629cf3fbeb4f49a0f0b3535e760bcd3fb'
+            source0: '9009192af01fa87b0647b6dace564d99ff6e1b0b'
+            tree0: 'e497aebc46b75ee775940ab39249b586b0ef1991'
+          - label: staging
+            revision: '99c3764638c4af921bb6b5fd31b039d4fb29a64c'
+            tree: 'd43126fd2f1304b032f5b9171046c5863f0fcbff'
+            source0: '9c7e1e2eb49d66acc262034dad5593cca2097ab8'
+            tree0: '77178263b16f6743bb429b830e6b07ea5491348e'
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-native-delegation-archives-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the reviewed backend revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Validate the reference checkout and install locked inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          for svc in delegationsLoop; do
+            (cd "src/$svc" && ../../bin/6529 ci)
+          done
+          git diff --exit-code --stat
+          test "$(git hash-object src/tdhLoop/package.json)" = '0b2225e2c5587966a6fa13fef277c877f9e5a140'
+          test "$(git hash-object scripts/check-lambda-http-bundle.cjs)" = '06fedf52009a2126a706534dde66ec2e1341c645'
+      - name: Retrieve the reviewed client changes
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '19cffa970e7b735a285cb36683006f18de8115c9'
+          path: native-change
+          persist-credentials: false
+      - name: Check the source revision
+        run: |
+          set -euo pipefail
+          test "$(git -C native-change rev-parse HEAD)" = 19cffa970e7b735a285cb36683006f18de8115c9
+          test "$(git -C native-change rev-parse HEAD^{tree})" = 9d7b907a669b4cd319577602f77a4c52a3bdab00
+          mv native-change "$RUNNER_TEMP/native-change"
+      - name: Compare unchanged and native HTTP release archives
+        run: |
+          set -euo pipefail
+          check_zip() {
+            unzip -tq dist/index.zip
+            test "$(unzip -Z1 dist/index.zip | sort | paste -sd ',')" = index.js,index.js.map
+            local folder
+            folder="$(mktemp -d "$RUNNER_TEMP/worker.XXXXXXXX")"
+            unzip -q dist/index.zip -d "$folder"
+            cmp dist/index.js "$folder/index.js"
+            cmp dist/index.js.map "$folder/index.js.map"
+            cat > "$folder/start.cjs" <<'NODE'
+          const assert=require('node:assert/strict');
+          const entry=require('./index.js');
+          assert.equal(typeof entry.handler,'function');
+          const shape=Object.keys(entry).sort().map(k=>[k,typeof entry[k]]);
+          require('node:fs').writeFileSync('exports.json',JSON.stringify(shape));
+          console.log('Handler imported without invocation',Object.keys(entry).sort());
+          NODE
+            (cd "$folder" && env -i PATH="$PATH" HOME="$folder" AWS_EC2_METADATA_DISABLED=true timeout 30s node ./start.cjs)
+            cp "$folder/exports.json" "$RUNNER_TEMP/$svc-$1-exports.json"
+          }
+          for svc in delegationsLoop; do
+            echo "Checking $svc"
+            (
+              cd "src/$svc"
+              export BASELINE="$RUNNER_TEMP/$svc.json"
+              ../../bin/6529 run build -- --metafile="$BASELINE"
+              check_zip reference
+              mv dist "$RUNNER_TEMP/$svc-original"
+              test "$(git hash-object ../../src/identity-content/ipfs-add-pinner.ts)" = a0006dfbe423eb36506b5762b79b651702ea21cc
+              cp "$RUNNER_TEMP/native-change/src/identity-content/ipfs-add-pinner.ts" ../../src/identity-content/ipfs-add-pinner.ts
+              test "$(git hash-object ../../src/identity-content/ipfs-add-pinner.ts)" = 5a2a41c737e473c1bf55fd2357fbee1f731953b6
+              test "$(git hash-object ../../src/identity-content/ipfs-add-pinner.test.ts)" = 28096f1ae7b06acf4c07bdee3e6fc503f9261a20
+              cp "$RUNNER_TEMP/native-change/src/identity-content/ipfs-add-pinner.test.ts" ../../src/identity-content/ipfs-add-pinner.test.ts
+              test "$(git hash-object ../../src/identity-content/ipfs-add-pinner.test.ts)" = e807ff58d039c4ced97a656c216969da0bcb32db
+              test "$(git hash-object ../../src/notifier-discord.ts)" = 4c166666beb21ec03ad596f290f656ebff16bd57
+              cp "$RUNNER_TEMP/native-change/src/notifier-discord.ts" ../../src/notifier-discord.ts
+              test "$(git hash-object ../../src/notifier-discord.ts)" = 3f2fe017b999a6d00712d270f89a4d6622c8a766
+              test ! -e ../../src/notifier-discord.test.ts
+              cp "$RUNNER_TEMP/native-change/src/notifier-discord.test.ts" ../../src/notifier-discord.test.ts
+              test "$(git hash-object ../../src/notifier-discord.test.ts)" = 81d133630f37c027d3e072e9a57dd7200c1fc8ef
+              test "$(git hash-object ../../src/subscriptions-identity/opening/published-file.ts)" = 617d11b3a545cb48c9906e9df2cafcfd97bf3e83
+              cp "$RUNNER_TEMP/native-change/src/subscriptions-identity/opening/published-file.ts" ../../src/subscriptions-identity/opening/published-file.ts
+              test "$(git hash-object ../../src/subscriptions-identity/opening/published-file.ts)" = be5a6e5a53d6c3b2bc745572f1c2865637051f39
+              test "$(git hash-object ../../src/subscriptions-identity/opening/published-file.test.ts)" = e94f6dba05cdb72f85ca91a537f0ebce39b76c25
+              cp "$RUNNER_TEMP/native-change/src/subscriptions-identity/opening/published-file.test.ts" ../../src/subscriptions-identity/opening/published-file.test.ts
+              test "$(git hash-object ../../src/subscriptions-identity/opening/published-file.test.ts)" = de26d049dae3b593cff5e4bff05c20ce5e07634c
+              node <<'NODE'
+          const assert=require('node:assert/strict');
+          const fs=require('node:fs');
+          const pkg=require('./package.json');
+          const reference=require('../tdhLoop/package.json');
+          const installed=require('esbuild/package.json').version;
+          console.log('esbuild',installed);
+          const old=pkg.scripts;
+          const guard='node ../../scripts/require-6529-command.cjs && ';
+          assert.equal(old.build,guard+'esbuild index.ts --bundle --sourcemap --platform=node --target=es2020 --outfile=dist/index.js');
+          assert.equal(old.postbuild,guard+'cd dist && zip -r index.zip index.js*');
+          const before=require(process.env.BASELINE).outputs['dist/index.js'];
+          const linked=Object.entries(before.inputs).filter(([,v])=>v.bytesInOutput>0).map(([k])=>k);
+          const legacy=linked.filter(k=>k.includes('/node_modules/node-fetch/'));
+          console.log('Original bytes',before.bytes,'legacy client files',legacy.length);
+          assert(legacy.length>0);
+          const prior=fs.readFileSync('package.json','utf8');
+          assert.equal(prior,JSON.stringify(pkg,null,2)+'\n');
+          for(const k of ['build','postbuild']) old[k]=reference.scripts[k];
+          fs.writeFileSync('package.json',JSON.stringify(pkg,null,2)+'\n');
+          NODE
+              echo "Candidate $svc $(git hash-object package.json)"
+              cmp package.json "$RUNNER_TEMP/native-change/src/delegationsLoop/package.json"
+              ../../bin/6529 run build
+              check_zip changed
+              cmp "$RUNNER_TEMP/$svc-reference-exports.json" "$RUNNER_TEMP/$svc-changed-exports.json"
+              node <<'NODE'
+          const assert=require('node:assert/strict');
+          const out=require('./dist/esbuild-meta.json').outputs['dist/index.js'];
+          const orig=require(process.env.BASELINE).outputs['dist/index.js'];
+          assert.deepEqual(Object.keys(require('./dist/esbuild-meta.json').outputs).sort(),['dist/index.js','dist/index.js.map']);
+          const files=output=>Object.entries(output.inputs).filter(([,v])=>v.bytesInOutput>0).map(([k])=>k);
+          const app=out=>files(out).filter(k=>!k.includes('node_modules/')&&!k.includes('<')).sort();
+          const after=app(out);
+          assert(after.includes('index.ts')&&after.includes('../sentry.context.ts'));
+          console.log('Source delta',JSON.stringify({removed:app(orig).filter(k=>!after.includes(k)),added:after.filter(k=>!app(orig).includes(k))}));
+          assert.deepEqual(after,app(orig));
+          const vendor=files(out).filter(k=>k.includes('/@sentry/serverless/esm/awslambda'));
+          assert(vendor.length>0 && out.bytes>0);
+          console.log('Confirmed package',process.cwd().split('/').at(-1),'source files',after.length,'bytes',out.bytes,'AWS files',vendor.length);
+          NODE
+            )
+          done
+          git diff --check
+          git diff --exit-code -- . ':!src/delegationsLoop/package.json' ':!src/identity-content/ipfs-add-pinner.ts' ':!src/identity-content/ipfs-add-pinner.test.ts' ':!src/notifier-discord.ts' ':!src/notifier-discord.test.ts' ':!src/subscriptions-identity/opening/published-file.ts' ':!src/subscriptions-identity/opening/published-file.test.ts'
+          git diff --stat
+      - name: Test service behavior and monitoring
+        if: success() || failure()
+        run: |
+          set -euo pipefail
+          tests=(src/sentry-context.test.ts src/sentry-context-provider-secrets.test.ts src/sentry-privacy.test.ts src/sentry-lambda-contract.test.ts src/http/public-network-address.test.ts src/http/safe-fetch.test.ts src/ens-lookup-ccip.test.ts src/ens-lookup.test.ts src/ens-refresh.test.ts src/find-delegation-transactions.test.ts src/refreshEnsLoop/ens-refresh-public-network.test.ts)
+          for svc in delegationsLoop; do
+            ./bin/6529 exec prettier --check "src/$svc/package.json"
+            for file in "src/$svc"/*.test.ts; do
+              if [[ -f "$file" && "$file" != *.db.test.ts ]]; then tests+=("$file"); fi
+            done
+          done
+          tests+=(src/identity-content/ipfs-add-pinner.test.ts src/identity-content/identity-content-watcher.test.ts src/identity-content/identity-content-intake.test.ts src/identity-content/pin-profile-docs.cli.test.ts src/identity-content/pin-profile-docs.test.ts src/identity-content/content-services.test.ts src/api-serverless/src/identity-content/identity-content.handlers.test.ts src/notifier-discord.test.ts src/subscriptions-identity/opening/published-file.test.ts src/subscriptions-identity/opening/rebuild.test.ts src/subscriptions-identity/opening/cli.test.ts src/subscriptionsDaily/consolidate-subscriptions.test.ts src/subscriptionsDaily/subscriptions.test.ts src/subscriptionsTopUpLoop/persist-top-ups.test.ts src/arweave/recovery.test.ts)
+          test "${#tests[@]}" -eq 38
+          if [[ "${{ matrix.label }}" == "staging" ]]; then
+            tests+=(src/db/mysql-driver-compat.test.ts src/db-driver-login.test.ts)
+            test "${#tests[@]}" -eq 40
+          fi
+          for p in src/identity-content/ipfs-add-pinner.ts src/identity-content/ipfs-add-pinner.test.ts src/notifier-discord.ts src/notifier-discord.test.ts src/subscriptions-identity/opening/published-file.ts src/subscriptions-identity/opening/published-file.test.ts; do cmp "$p" "$RUNNER_TEMP/native-change/$p"; done
+          ./bin/6529 run test -- --runInBand --runTestsByPath "${tests[@]}"
+      - name: Compare both monitoring builds with an in memory transport
+        run: |
+          set -euo pipefail
+          cat > verify-sentry-build.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import * as Sentry from '@sentry/serverless';
+          import type { Context } from 'aws-lambda';
+          import { sentryBeforeSend } from './src/sentry.context';
+          type Recorded = { message?: string; exception?: { values?: {value?: string}[] } };
+          const events: Recorded[] = [];
+          let flushed = 0;
+          const filter = sentryBeforeSend({
+            enrichEvent: event => ({ ...event, request: {
+              url: 'https://example.invalid/api/drops?private=sentinel',
+              data: 'private-sentinel'
+            }, user: { id: 'private-sentinel' } })
+          });
+          Sentry.init({
+            dsn: 'https://example@example.invalid/1',
+            defaultIntegrations: false,
+            sendDefaultPii: false,
+            beforeSend: filter,
+            transport: () => ({
+              send: async envelope => {
+                for (const [header, data] of envelope[1]) if (header.type === 'event') events.push(data as Recorded);
+                return { statusCode: 200 };
+              },
+              flush: async () => { flushed++; return true; }
+            })
+          });
+          const boom = new Error('fixture-unhandled');
+          const handle = Sentry.AWSLambda.wrapHandler(async (ev: string) => {
+            if (ev === 'rejection') throw boom;
+            Sentry.captureMessage('fixture-warning', 'warning');
+            return 'fixture-ok';
+          });
+          const context: Context = {
+            callbackWaitsForEmptyEventLoop: false,
+            functionName: 'test',
+            functionVersion: '1',
+            invokedFunctionArn: 'test',
+            memoryLimitInMB: '256',
+            awsRequestId: 'fixture',
+            logGroupName: 'fixture',
+            logStreamName: 'fixture',
+            getRemainingTimeInMillis: () => 30000,
+            done: () => undefined,
+            fail: () => undefined,
+            succeed: () => undefined
+          };
+          const dispatch = async (event: string) => await handle(event, {...context}, () => assert.fail('No callback expected'));
+          async function check() {
+            assert.equal(await dispatch('resolved'), 'fixture-ok');
+            assert.equal(events[0]?.message, 'fixture-warning');
+            assert.ok(flushed > 0);
+            const before = flushed;
+            await assert.rejects(dispatch('rejection'), (e: unknown) => e === boom);
+            assert.ok(flushed > before);
+            assert.equal(events.length, 2);
+            assert.equal(events[1]?.exception?.values?.at(-1)?.value, boom.message);
+            assert.equal(JSON.stringify(events).includes('private-sentinel'), false);
+            console.log('Monitor fixture passed', events.length, flushed);
+            await Sentry.close(2000);
+          }
+          check().catch(e => { console.error(e); process.exitCode = 1; });
+          TS
+          for variant in original aws; do
+            flags=()
+            if [[ "$variant" == aws ]]; then
+              flags+=(--alias:@sentry/serverless=./node_modules/@sentry/serverless/esm/index.js)
+            fi
+            ./bin/6529 exec esbuild verify-sentry-build.ts --platform=node --bundle --target=node24 "${flags[@]}" --outfile="$RUNNER_TEMP/$variant.cjs"
+            node "$RUNNER_TEMP/$variant.cjs"
+          done
+      - name: Check TypeScript and formatting on the reviewed files
+        if: success() || failure()
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          set -euo pipefail
+          ok=0
+          ./bin/6529 exec prettier --check src/identity-content/ipfs-add-pinner.ts src/identity-content/ipfs-add-pinner.test.ts src/notifier-discord.ts src/notifier-discord.test.ts src/subscriptions-identity/opening/published-file.ts src/subscriptions-identity/opening/published-file.test.ts || ok=1
+          ./bin/6529 exec eslint --max-warnings=0 src/identity-content/ipfs-add-pinner.ts src/identity-content/ipfs-add-pinner.test.ts src/notifier-discord.ts src/notifier-discord.test.ts src/subscriptions-identity/opening/published-file.ts src/subscriptions-identity/opening/published-file.test.ts || ok=1
+          ./bin/6529 run tsc -- --noEmit --pretty false || ok=1
+          exit "$ok"
+      - name: Read the released delegationsLoop revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '${{ matrix.source0 }}'
+          persist-credentials: false
+          path: prior-0
+      - name: Check delegationsLoop against the released sources
+        run: |
+          set -euo pipefail
+          test "$(git -C prior-0 rev-parse HEAD)" = '${{ matrix.source0 }}'
+          test "$(git -C prior-0 rev-parse 'HEAD^{tree}')" = '${{ matrix.tree0 }}'
+          cmp prior-0/src/delegationsLoop/serverless.yaml src/delegationsLoop/serverless.yaml
+          node <<'NODE'
+          const path=require('node:path');
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const src=require('./src/delegationsLoop/dist/esbuild-meta.json').outputs['dist/index.js'].inputs;
+          let changed=0;
+          for (const [k,v] of Object.entries(src)) {
+            if (!v.bytesInOutput || k.includes('node_modules/') || k.includes('<')) continue;
+            const file=path.posix.normalize('src/delegationsLoop/'+k);
+            assert.match(file,/^[a-zA-Z0-9._/+@~-]+$/);
+            assert(!file.startsWith('/')&&!file.startsWith('../'));
+            const prior='prior-0/'+file;
+            if (!fs.existsSync(prior) || !fs.readFileSync(file).equals(fs.readFileSync(prior))) {
+              ++changed;
+              if(changed<=100) console.log('Application input for review',file);
+            }
+          }
+          console.log('Application inputs for review',changed);
+          NODE
