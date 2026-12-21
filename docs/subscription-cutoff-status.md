@@ -50,9 +50,8 @@ subscription phase is assigned. An API failure is not evidence of no allocation.
 The cutoff and status handling keeps the existing response fields. Season
 rollover adds optional eligibility forecasts and an error code for quantity
 requests over the limit. The frontend help corpus documents these states.
-Deploy `api` and `subscriptionsTopUpLoop` (which bundles the shared mode updater)
-before the companion frontend change. No entity synchronization or migration is
-required.
+Follow the [rollout order](#rollout) for the backend and companion frontend.
+No entity synchronization or migration is required.
 
 ## Season rollover eligibility
 
