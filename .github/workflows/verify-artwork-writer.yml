@@ -1,0 +1,138 @@
+name: Compare artwork worker imports
+on:
+  push:
+    branches: ['codex/verify-artwork-writer-20261221']
+    paths: ['.github/workflows/verify-artwork-writer.yml']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    name: Compare processor builds with a separate log writer
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-artwork-writer-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the installer update
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '9cfdc5fc0d65759db0476a59d5a3b2fcb6ac09a5'
+          persist-credentials: false
+      - name: Use the media runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Lint the exact installer commit and build its worker
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '9cfdc5fc0d65759db0476a59d5a3b2fcb6ac09a5'
+          test "$(git rev-parse 'HEAD^{tree}')" = '4e67be1d22157b2570cfd31733e16191fbfd963f'
+          test "$(git show -s --format=%P)" = 'a87b37be07896b7d7fe1cbdba25c835655d13f59'
+          ./bin/6529 ci
+          python3 scripts/build-c2pa-package.py --check
+          ./bin/6529 run lint
+          git diff --exit-code --stat
+          (cd src/artworkDocumentationProcessor && ../../bin/6529 run build)
+          git diff --exit-code --stat
+      - name: Read esbuild and ZIP metadata
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/compare-worker.py" <<'PY'
+          from collections import deque
+          from pathlib import Path
+          import json,sys,zipfile,hashlib
+          tag=sys.argv[1]
+          folder=Path('src/artworkDocumentationProcessor/dist')
+          meta=json.loads((folder/'esbuild-meta.json').read_bytes())
+          out={}
+          def client(x):
+              return '/node_modules/node-fetch/' in '/'+x
+          def chain(entry):
+              paths=deque([[entry]])
+              seen=set()
+              while paths:
+                  path=paths.popleft()
+                  if client(path[-1]):return path
+                  if path[-1] in seen:continue
+                  seen.add(path[-1])
+                  for edge in meta['inputs'].get(path[-1],{}).get('imports',[]):
+                      if not edge.get('external'):paths.append(path+[edge['path']])
+              return []
+          with zipfile.ZipFile(folder/'index.zip') as z:
+              files=[s for s in z.namelist() if not s.endswith('/')]
+              assert not any(k.endswith('/node-fetch/package.json') for k in files)
+              for filename in ('index.js','pdf-validation-worker.js'):
+                  keys=[k for k in meta['outputs'] if k=='dist/'+filename or k.endswith('/'+filename)]
+                  assert len(keys)==1,keys
+                  desc=meta['outputs'][keys[0]]
+                  src=json.loads(z.read(filename+'.map'))['sources']
+                  used=[x for x in desc['inputs'] if client(x)]
+                  mapped=[x for x in src if client(x)]
+                  route=chain(desc['entryPoint'])
+                  print(tag,filename,'inline',len(used),'mapped',len(mapped),'bytes',len(z.read(filename)))
+                  print('First import path',route)
+                  print('Direct imports',sorted(s for s,v in meta['inputs'].items() if not client(s) and any(client(e['path']) for e in v.get('imports',[])))[:25])
+                  out[filename]=[len(used),len(mapped),len(route)]
+                  if filename=='index.js' and tag=='original':assert used and mapped
+              out['sha']={s:hashlib.sha256(z.read(s)).hexdigest() for s in files}
+          target=Path(sys.argv[2])
+          (target/(tag+'.json')).write_text(json.dumps(out))
+          if tag=='writer':
+              prev=json.loads((target/'original.json').read_bytes())['sha']
+              assert prev.keys()==out['sha'].keys()
+              changed=sorted(x for x in prev if prev[x]!=out['sha'][x])
+              print('Rebuilt ZIP changed files',changed[:12])
+              assert set(changed)<=set(['index.js','index.js.map'])
+              print('Client removed from worker',all(out[x]==[0,0,0] for x in ('index.js','pdf-validation-worker.js')))
+          PY
+          python3 "$RUNNER_TEMP/compare-worker.py" original "$RUNNER_TEMP"
+      - name: Separate the log writer and compare both entry points
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('src/signed-records/record-log')
+          old=root/'record-log.ts'
+          new=root/'record-log-writer.ts'
+          assert not new.exists()
+          s=old.read_text()
+          i=s.index("/**\n * The writer the lanes")
+          j=s.index("/** The loop's segmenter",i)
+          writer=s[i:j]
+          assert writer.count('new RecordLogWriter(')==1 and writer.count('export const')==1
+          imports="""import { deviceGrantProofSource } from '../record-grants';
+          import { recordLogDb } from './record-log.db';
+          import { RecordLogWriter } from './record-log.service';
+
+          """
+          new.write_text(imports+writer.rstrip()+'\n')
+          s=s[:i]+"export { recordLog } from './record-log-writer';\n\n"+s[j:]
+          s=s.replace("import { deviceGrantProofSource } from '../record-grants';\n",'')
+          s=s.replace('{ RecordLogSegmenter, RecordLogWriter }','{ RecordLogSegmenter }')
+          assert 'deviceGrantProofSource' not in s and 'RecordLogWriter' not in s
+          old.write_text(s)
+          mint=Path('src/mint-log/mint-log-signed-records.ts')
+          t=mint.read_text()
+          line="import { recordLog } from '@/signed-records/record-log/record-log';"
+          assert t.count(line)==1
+          mint.write_text(t.replace(line,line.replace("log';","log-writer';")))
+          PY
+          git diff --check
+          (cd src/artworkDocumentationProcessor && ../../bin/6529 run build)
+          python3 "$RUNNER_TEMP/compare-worker.py" writer "$RUNNER_TEMP"
+      - name: Verify mint log and record log behavior
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath \
+            src/mint-log/mint-log-signed-records.test.ts \
+            src/mint-log/mint-log-recorder.test.ts \
+            src/signed-records/record-log/record-log.test.ts \
+            src/signed-records/record-log/records-wave-poster.test.ts \
+            src/signedRecordLogLoop/signed-record-log-loop.test.ts
+          ./bin/6529 run lint:check
+          ./bin/6529 run build:ci
