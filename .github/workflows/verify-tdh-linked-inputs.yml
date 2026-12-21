@@ -1,0 +1,79 @@
+name: Verify TDH linked inputs
+on:
+  push:
+    branches: ['codex/verify-tdh-linked-inputs-20261221']
+    paths: ['.github/workflows/verify-tdh-linked-inputs.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check TDH snapshot packaging inputs
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-tdh-linked-inputs-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the reviewed backend revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 'f5e825db820cbbba6b3319aaadb071708ee17f22'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Validate the reference checkout and install locked inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f5e825db820cbbba6b3319aaadb071708ee17f22'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'de1556818af5aaf171ceda341ae85cf03c48137a'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          (cd src/tdhHistoryLoop && ../../bin/6529 ci)
+          git diff --exit-code --stat
+      - name: Verify the packaged snapshot reader
+        run: |
+          set -euo pipefail
+          cd src/tdhHistoryLoop
+          ../../bin/6529 run build -- --metafile="$RUNNER_TEMP/worker.json"
+          unzip -tq dist/index.zip
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const fs=require('node:fs');
+          const data=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+'/worker.json','utf8'));
+          assert(data.outputs['dist/index.js'].bytes>0);
+          // Count direct importers of the linked client, and show their shortest entry path.
+          const inputNames=Object.keys(data.inputs);
+          const client=x=>x.includes('/node_modules/node-fetch/');
+          const linked=new Set(Object.keys(data.outputs['dist/index.js'].inputs));
+          const sources=new Set(inputNames.filter(x=>client(x)&&linked.has(x)));
+          const next=new Map([['index.ts',null]]);
+          const todo=['index.ts'];
+          for(let h=0;h<todo.length;h++){
+            const p=todo[h];
+            for(const i of data.inputs[p].imports){
+              if(i.external||next.has(i.path)||!Object.hasOwn(data.inputs,i.path))continue;
+              next.set(i.path,p);todo.push(i.path);
+            }
+          }
+          let count=0;
+          for(const file of inputNames.filter(x=>linked.has(x)&&!client(x))){
+            if(!data.inputs[file].imports.some(y=>sources.has(y.path)))continue;
+            const path=[];
+            for(let x=file;x&&path.length<100;x=next.get(x)){
+              assert.match(x,/^[a-z0-9@._/+~-]+$/i);path.push(x);
+            }
+            if(count++<32)console.log('Linked through',path.reverse().join(' > '));
+          }
+          console.log('Linked importers',count,'linked client files',sources.size);
+          assert.equal(sources.size>0,count>0);
+          for (const p of ['index.ts','tdh-history-csv.ts']) {
+            assert(linked.has(p));
+            assert(!data.inputs[p].imports.some(x=>client(x.path)));
+          }
+          NODE
