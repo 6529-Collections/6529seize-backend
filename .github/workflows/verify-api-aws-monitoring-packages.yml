@@ -1,0 +1,351 @@
+name: Verify the updated API archives
+on:
+  push:
+    branches: ['codex/verify-api-transport-20261221-b']
+    paths: ['.github/workflows/verify-api-aws-monitoring-packages.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check API HTTP contracts on ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: 'b51216acfc6154fe394347b3055498ee08f38c25'
+            tree: '0d4f2816b5ed7e448823f42afdd77ce4e46180a9'
+          - label: staging
+            revision: '1a3d0e304e7342b872dbfdb32ea9eb378cfa9159'
+            tree: '8f3d8a667d0fe46f43d72265b74810259c21ed88'
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-api-transport-20261221-b'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the reviewed backend revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify both source and configuration
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git hash-object src/api-serverless/esbuild.config.mjs)" = '19df810d7065c9ff654decbfedd6894597403e4c'
+          test "$(git hash-object src/api-serverless/src/sentry-express-error-handler.test.ts)" = '6766258c5240981d134b55ab945e19d7310e7bc2'
+          ./bin/6529 run package-manager:check
+      - name: Install dependencies
+        run: ./bin/6529 ci && pushd src/api-serverless && ../../bin/6529 ci && popd
+      # Before any generator command, openapi-jar.cjs checks the OpenAPI
+      # generator jar's size and SHA-256, and downloads and checks it when it
+      # is missing. Keep the checked jar between runs, and retry the download
+      # with growing waits when Maven Central rate-limits the runner or times
+      # out. The cache key follows openapi-jar.cjs, which holds the pin.
+      - name: Locate the OpenAPI generator jar
+        id: openapi_generator_jar
+        working-directory: src/api-serverless
+        env:
+          JAR_CHECK_HASH: ${{ hashFiles('src/api-serverless/openapi-jar.cjs') }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
+          [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
+          [[ "$JAR_CHECK_HASH" =~ ^[0-9a-f]{64}$ ]]
+          if [[ "${{ matrix.label }}" == staging ]]; then
+            jar_dir="$(node -p 'const path = require("path"); path.relative(process.env.GITHUB_WORKSPACE, path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions"))')"
+            echo "path=$jar_dir" >> "$GITHUB_OUTPUT"
+            echo "jar=$jar_dir/$version.jar" >> "$GITHUB_OUTPUT"
+          else
+            echo "jar=src/api-serverless/node_modules/.openapi-generator/$version.jar" >> "$GITHUB_OUTPUT"
+            echo "path=src/api-serverless/node_modules/.openapi-generator/$version.jar" >> "$GITHUB_OUTPUT"
+          fi
+          echo "key=$RUNNER_OS-openapi-generator-cli-$version-$JAR_CHECK_HASH" >> "$GITHUB_OUTPUT"
+      - name: Cache the OpenAPI generator jar
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ steps.openapi_generator_jar.outputs.path }}
+          key: ${{ steps.openapi_generator_jar.outputs.key }}
+      - name: Verify or fetch the OpenAPI generator jar
+        working-directory: src/api-serverless
+        env:
+          JAR: ${{ steps.openapi_generator_jar.outputs.jar }}
+          CACHE_KEY: ${{ steps.openapi_generator_jar.outputs.key }}
+        run: |
+          set -euo pipefail
+          jar="$GITHUB_WORKSPACE/$JAR"
+          if [ -f "$jar" ]; then
+            echo "Checking the OpenAPI generator jar restored from the cache."
+          else
+            echo "No OpenAPI generator jar yet. Downloading it from Maven Central."
+          fi
+          attempt=1
+          until timeout 120 node openapi-jar.cjs; do
+            if [ -f "$jar" ]; then
+              echo "::error::openapi-jar.cjs rejected the jar on disk (see its error above). That is not a download failure, so it is not retried. If the jar came from the Actions cache, delete the cache entry $CACHE_KEY (Settings, Actions, Caches) and rerun."
+              exit 1
+            fi
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::Could not download the OpenAPI generator jar after $attempt attempts."
+              exit 1
+            fi
+            delay=$((attempt * 30))
+            echo "::warning::OpenAPI generator jar download failed on attempt $attempt of 5. Retrying in $delay seconds."
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
+          echo "OpenAPI generator jar $JAR passed its size and SHA-256 check."
+      - name: Verify generated files are committed
+        run: |
+          ./bin/6529 run generate:deploy-config
+          if [[ -n "$(git status --porcelain -- .github/workflows/deploy.yml)" ]]; then
+            echo "::error::.github/workflows/deploy.yml is generated. Edit config/deploy-services.json, rerun 6529 run generate:deploy-config, and commit the result."
+            git diff --stat -- .github/workflows/deploy.yml
+            exit 1
+          fi
+
+          pushd src/api-serverless
+          ../../bin/6529 run generate
+          popd
+
+          if [[ -n "$(git status --porcelain -- src/api-serverless/src/generated)" ]]; then
+            echo "::error::src/api-serverless/src/generated is generated from openapi.yaml. From src/api-serverless, rerun 6529 run generate:openapi and commit the result."
+            git diff --stat -- src/api-serverless/src/generated
+            exit 1
+          fi
+      - name: Check documented service responses
+        if: matrix.label == 'main'
+        working-directory: src/api-serverless
+        run: ../../bin/6529 run check:designed-503s
+      - name: Check out the transport changes
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 'f645d6128b73cbeabc2cfe5d8d78df3f9ee28567'
+          fetch-depth: 2
+          path: verified-transport
+          persist-credentials: false
+      - name: Match the verification branch to its reviewed revision
+        run: |
+          set -euo pipefail
+          test "$(git -C verified-transport rev-parse HEAD)" = 'f645d6128b73cbeabc2cfe5d8d78df3f9ee28567'
+          test "$(git -C verified-transport rev-parse HEAD^)" = 'b51216acfc6154fe394347b3055498ee08f38c25'
+          mv verified-transport "$RUNNER_TEMP/verified-transport"
+      - name: Compare production package layouts and application files
+        working-directory: src/api-serverless
+        run: |
+          set -euo pipefail
+          inventory() {
+            unzip -tq dist/index.zip
+            cmp dist/index.js <(unzip -p dist/index.zip index.js)
+            cmp dist/index.js.map <(unzip -p dist/index.zip index.js.map)
+            test -s dist/openapi.yaml && test -s dist/openapi.oracle.yaml
+            test -d dist/openapi-validators && test -s dist/swagger-ui.css
+            test -d dist/node_modules/@img/sharp-linux-arm64
+            test -d dist/node_modules/@img/sharp-libvips-linux-arm64
+            test "$(stat -c%s dist/index.zip)" -lt 52428800
+            echo "Package bytes $1 $(stat -c%s dist/index.zip)"
+            cd dist
+            unzip -Z1 index.zip | LC_ALL=C sort > "$RUNNER_TEMP/$1-files"
+            find . -type f ! -path './index.js' ! -path './index.js.map' ! -path './index.zip' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/$1-blobs"
+            cd ..
+          }
+          entries() {
+            node - "$1" <<'NODE'
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const variant=process.argv[2];
+          const key=process.env.RUNNER_TEMP+'/'+variant;
+          const src=fs.readFileSync('esbuild.config.mjs','utf8')
+            .replace('await esbuild.build({\n  entryPoints:', 'const { metafile } = await esbuild.build({\n  metafile: true,\n  entryPoints:')
+            .replace("outfile: 'dist/index.js',","write: false,\n  outfile: 'dist/index.js',");
+          assert(src.includes('write: false,')&&src.includes('const { metafile }'));
+          fs.writeFileSync('review-build.mjs',src+'\nexport default metafile;\n');
+          import('./review-build.mjs').then(mod=>{
+            const results=mod.default.outputs['dist/index.js'];
+            const keys=Object.keys(results.inputs).filter(k=>results.inputs[k].bytesInOutput>0);
+            const usesHttp=path=>('/'+path).includes('/node_modules/node-fetch/');
+            const historical=keys.filter(usesHttp);
+            const importers=keys.filter(k=>mod.default.inputs[k]?.imports?.some(l=>usesHttp(l.path)));
+            const labels=Array.from(new Set(importers.map(k=>k.includes('node_modules/')?k.split('node_modules/').at(-1).split('/').slice(0,2).join('/'):k))).sort();
+            console.log('HTTP module counts',variant,'outputs',historical.length,'imports',importers.length);
+            for(const label of labels)console.log('Direct HTTP parent',variant,label);
+            const app=keys.filter(k=>!k.includes('node_modules/')&&!k.startsWith('<')).sort();
+            assert(app.length>100&&app.includes('src/handler.ts'));
+            assert.equal(results.bytes,fs.statSync('dist/index.js').size);
+            const sources=JSON.parse(fs.readFileSync('dist/index.js.map')).sources;
+            const aws=keys.filter(k=>k.includes('/@sentry/serverless/esm/awslambda'));
+            const others=keys.concat(sources).filter(k=>k.includes('/@sentry/serverless/')&&k.includes('/gcpfunction'));
+            console.log('Bundle inventory',variant,'inputs',app.length,'bytes',results.bytes,'AWS',aws.length,'GCP',others.length);
+            if(variant==='aws'){
+              assert(aws.length>0);
+              assert.equal(others.length,0);
+              assert.equal(historical.length,0);
+              assert.equal(sources.filter(usesHttp).length,0);
+            }
+            fs.writeFileSync(key+'-app',app.join('\n'));
+          }).catch(err=>{ console.error(err); process.exitCode=1; });
+          NODE
+          }
+          ../../bin/6529 run build
+          inventory original
+          entries original
+          (
+            cd ../..
+            src="$RUNNER_TEMP/verified-transport"
+            mapfile -t f < <(git -C "$src" diff --name-only --no-renames HEAD^ HEAD -- src)
+            test "${#f[@]}" = 28
+            for p in "${f[@]}"; do
+              [[ "$p" =~ ^src/([[:alnum:]-]+/)+[[:alnum:].-]+\.ts$ ]]
+              test -f "$src/$p" && test ! -L "$src/$p"
+              if git -C "$src" cat-file -e "HEAD^:$p" 2>/dev/null; then
+                test "$(git hash-object "$p")" = "$(git -C "$src" rev-parse "HEAD^:$p")"
+              else
+                test ! -e "$p"
+              fi
+              cp "$src/$p" "$p"
+              test "$(git hash-object "$p")" = "$(git -C "$src" rev-parse "HEAD:$p")"
+            done
+            ./bin/6529 exec prettier --write "${f[@]}"
+            for p in "${f[@]}"; do echo "Formatted blob $(git hash-object "$p") $p"; done
+          )
+          cat > esbuild.config.mjs <<'MJS'
+          import * as esbuild from 'esbuild';
+          import path from 'node:path';
+          import { fileURLToPath } from 'node:url';
+
+          const __dirname = path.dirname(fileURLToPath(import.meta.url));
+          const repoSrc = path.resolve(__dirname, '..');
+
+          const { metafile } = await esbuild.build({
+            metafile: true,
+            entryPoints: ['src/handler.ts'],
+            bundle: true,
+            external: ['sharp'],
+            sourcemap: true,
+            platform: 'node',
+            target: 'es2020',
+            outfile: 'dist/index.js',
+            alias: {
+              // Match the AWS workers and let esbuild omit other providers.
+              '@sentry/serverless': path.resolve(
+                repoSrc,
+                '../node_modules/@sentry/serverless/esm/index.js'
+              ),
+              '@/constants': path.join(repoSrc, 'constants'),
+              '@/minting-claims': path.join(repoSrc, 'minting-claims'),
+              '@/entities': path.join(repoSrc, 'entities'),
+              '@/numbers': path.join(repoSrc, 'numbers'),
+              '@/strings': path.join(repoSrc, 'strings')
+            }
+          });
+
+          const emitted = Object.entries(metafile.outputs['dist/index.js'].inputs)
+            .filter(([, input]) => input.bytesInOutput > 0)
+            .map(([name]) => name.replaceAll('\\', '/'));
+          if (
+            !emitted.some((file) => file.includes('/@sentry/serverless/esm/awslambda')) ||
+            emitted.some((file) => file.includes('/@sentry/serverless/cjs/')) ||
+            emitted.some((file) => file.includes('/@sentry/serverless/esm/gcpfunction/'))
+          ) {
+            throw new Error('Expected the AWS monitoring entry point in the API bundle');
+          }
+          if (emitted.some((file) => `/${file}`.includes('/node_modules/node-fetch/'))) {
+            throw new Error('Unexpected HTTP client in the API handler');
+          }
+          MJS
+          echo "Candidate api $(git hash-object esbuild.config.mjs)"
+          ../../bin/6529 run build
+          inventory aws
+          entries aws
+          node <<'NODE'
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const inputs=name=>fs.readFileSync(process.env.RUNNER_TEMP+'/'+name+'-app','utf8').split('\n');
+          const original=inputs('original'), next=inputs('aws');
+          const added=next.filter(s=>!original.includes(s));
+          const removed=original.filter(s=>!next.includes(s));
+          console.log('Removed application inputs',JSON.stringify(removed));
+          console.log('Added application inputs',JSON.stringify(added));
+          assert.deepEqual(removed,[]);
+          assert.deepEqual(added,["../http/read-limited-response.ts","../http/request-once.ts"]);
+          NODE
+          for part in files blobs; do
+            cmp "$RUNNER_TEMP/original-$part" "$RUNNER_TEMP/aws-$part"
+          done
+          git diff --check
+          test "$(git diff --name-only -- .)" = src/api-serverless/esbuild.config.mjs
+          test -z "$(git status --porcelain -- src/generated)"
+          echo "Verified API source changes, package paths and other assets"
+      - name: Check Lambda imports, error handling, privacy and uploads
+        run: |
+          set -euo pipefail
+          tests=(scripts/lambda-handler-arity.test.ts src/api-serverless/src/alerts/sentry-alert-webhook.test.ts src/api-serverless/src/api-error-middleware.test.ts src/api-serverless/src/openapi-validation/openapi-drift-sentry.test.ts src/api-serverless/src/openapi-validation/openapi-request-coercion.test.ts src/api-serverless/src/sentry-alerts/sentry-alert-notification-recipients.test.ts src/api-serverless/src/sentry-express-error-handler.test.ts src/api-serverless/src/subscriptions/subscription-request-validation.test.ts src/identity-content/ipfs-add-pinner.test.ts src/sentry-context-provider-secrets.test.ts src/sentry-context.test.ts src/sentry-lambda-contract.test.ts src/sentry-privacy.test.ts)
+          ./bin/6529 run test -- --runInBand --runTestsByPath "${tests[@]}"
+      - name: Verify the response contract in both bundled monitoring variants
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs=require('node:fs');
+          const root='src/api-serverless/src/';
+          const src=fs.readFileSync(root+'sentry-express-error-handler.test.ts','utf8');
+          const part=(a,b)=>{
+            const s=src.indexOf(a),e=src.indexOf(b,s+1);
+            if(s<0||e<=s)throw Error('review the transport fixture');
+            return src.slice(s,e);
+          }
+          fs.writeFileSync(root+'verify-aws.ts',[
+            "import assert from 'node:assert/strict';",
+            part("import type { AddressInfo }","/**"),
+            part("const THROWN:","describe('the API error chain").replace("app.listen(0)",'app.listen(0, "127.0.0.1")'),
+            'async function verify(){const processed:string[]=[]; const sent:string[]=[];',
+            part("    process.env.SENTRY_DSN =", "    const [a, aBase]"),
+            part("  async function answer","  it.each([")
+          ].join('\n'));
+          NODE
+          cat >> src/api-serverless/src/verify-aws.ts <<'TS'
+            const [a, yes]=await listen(errorChainApp(true));
+            const [b, no]=await listen(errorChainApp(false));
+            try {
+              for (const name of Object.keys(THROWN)) {
+                processed.length=sent.length=0;
+                const data=await answer(yes,name);
+                assert(await Sentry.flush(2000));
+                assert.deepEqual(data,await answer(no,name));
+                const expected=name==='unexpected'?['TypeError']:name==='server500'?['CustomApiCompliantException']:[];
+                assert.deepEqual(sent,expected);
+                assert.deepEqual(processed,expected);
+                if (name==='writeBusy') assert.equal(data.status,503);
+                if (expected.length) assert.equal(data.status,500);
+              }
+              assert.equal(Object.keys(THROWN).length,8);
+              processed.length=sent.length=0;
+              Sentry.captureMessage('fixture-warning','warning');
+              assert(await Sentry.flush(2000));
+              assert.equal(sent.length,1);
+              assert.equal(processed.length,1);
+              console.log('Express monitoring verified',Object.keys(THROWN).length);
+            } finally {
+              for (const server of [a,b]) server.close();
+              await Sentry.close(2000);
+            }
+          }
+          verify().catch(e=>{ console.error(e); process.exitCode=1; });
+          TS
+          for variant in original aws; do
+            flags=()
+            if [[ "$variant" == aws ]]; then
+              flags+=(--alias:@sentry/serverless=./node_modules/@sentry/serverless/esm/index.js)
+            fi
+            ./bin/6529 exec esbuild src/api-serverless/src/verify-aws.ts --platform=node --bundle --target=es2020 --external:sharp "${flags[@]}" --outfile="verify-$variant.cjs"
+            AWS_EC2_METADATA_DISABLED=true timeout 90s node "verify-$variant.cjs"
+          done
