@@ -1,7 +1,10 @@
 import { promises as dns } from 'node:dns';
 import type { LookupOptions } from 'node:dns';
 import { BlockList, isIP, LookupFunction } from 'node:net';
-import { isPrivateIp, parseAndValidatePublicHttpUrl } from '@/http/safe-fetch';
+import {
+  isPrivateIp,
+  parseAndValidatePublicHttpUrl
+} from '@/http/public-http-url';
 
 const nonPublicIpv6 = new BlockList();
 nonPublicIpv6.addAddress('::', 'ipv6');
