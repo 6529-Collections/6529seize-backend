@@ -1,0 +1,158 @@
+name: Verify worker release packages
+on:
+  push:
+    branches: ['codex/verify-http-aws-bundles-20261221-a']
+    paths: ['.github/workflows/verify-http-aws-bundles.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check handler packages on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-http-aws-bundles-20261221-a'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '2b3d6b27addf5ead6f32fd2b993a410dd6dab36d'
+            tree: 'bb10b5b872384d43bb64b6c47bab57e1695853a0'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the isolated changes
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+      - name: Read tested HTTP clients
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: clients
+          ref: '8b8fb5a2104234b8c23399ef53783e9f1f305215'
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify both inputs and install locked packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '${{ github.sha }}'
+          ./bin/6529 ci
+          git diff --exit-code --stat
+          test "$(git -C ../clients rev-parse HEAD)" = '8b8fb5a2104234b8c23399ef53783e9f1f305215'
+          test "$(git -C ../clients rev-parse HEAD^)" = '2b3d6b27addf5ead6f32fd2b993a410dd6dab36d'
+          mapfile -t selected < <(git -C ../clients diff --name-only HEAD^ HEAD -- src)
+          test "${#selected[@]}" = 34
+          for f in "${selected[@]}"; do
+            [[ "$f" =~ ^src/([[:alnum:]-]+/)+[[:alnum:].-]+\.ts$ ]]
+            test ! -L "../clients/$f" && test -f "../clients/$f"
+            if git -C ../clients cat-file -e "HEAD^:$f" 2>/dev/null; then
+              test "$(git hash-object "$f")" = "$(git -C ../clients rev-parse "HEAD^:$f")"
+            else
+              test ! -e "$f"
+            fi
+            cp "../clients/$f" "$f"
+            test "$(git hash-object "$f")" = "$(git -C ../clients rev-parse "HEAD:$f")"
+          done
+          while read -r before after file; do
+            test "$(git hash-object "$file")" = "$before"
+            test -f "../candidate/$file" && test ! -L "../candidate/$file"
+            cp "../candidate/$file" "$file"
+            test "$(git hash-object "$file")" = "$after"
+          done <<'INPUTS'
+          1536be35a0b70412f62c743a3e1013bb06ca9021 eaefa8ff06cb758facfeff1badcf7da62d080900 src/attachmentsProcessor/package.json
+          6c350756ac0dc4aeb5d03a11cfff0b13bcc09c26 eac010b6c2ffb635900a0b82acb6ec62bea69a98 src/claimsBuilder/package.json
+          b7c44d1efcd9cf367d422fbdd71ce06fc5e29f7c 04c5ac28aa19cd52d7398a24ff4e4873ad160d25 src/claimsMediaArweaveUploader/package.json
+          3e3cd4e6019c16216480b363cb23a3396942aa3c 2757053bb45cd460325ee9bb9bcfe16fd6db074e src/dbDumpsDaily/package.json
+          2538387bfd32c1591f42c9fde4d2b50b8ff0d7a0 a67c7eaa413932efe2cff698a77cfb4ce6dfac4c src/dropMediaSanitizer/package.json
+          3528c3fd54a586ffcd06ae82c69fa875c76b0241 0f15d87a174fa452078613f49dd1e5d26a657cc7 src/helpBotReplyLoop/package.json
+          bcb2d41a3ca0dcd34830fd0dba707c5d2a576c8d 9672e2f43c78ac43e5c809b66760640adf30e8d8 src/nftLinkRefresherLoop/package.json
+          fd742587a198ec7c113c2ddf8eb9d1b25e4604ba 1ee065c3de7ab1194b5f6f61bfcb29d9f7823772 src/nftLinkMediaPreviewLoop/package.json
+          9d2f445eabe6a598f05fbb6c8ae0c813d025a500 5d3d5c2d9aaca74dd0234dc84ff691c4e5296a8a src/releaseDigestLoop/package.json
+          0d4bac5f6df5f212a2c1dea86b2e1011f418b568 676019fdabb1b41aa86aa2d2c37ce0041854aead src/releaseNotesGenerationLoop/package.json
+          0c6e73d785f660b1f17fa9110d61df0eb583be3d 4ec797b516f8cd8a65ce15b0dfc104658d1ca4ce src/rememesLoop/package.json
+          127bc00c5548e3964c26fc150113276e005bc7e9 e32350732be0f3c285f80be1af604e27c44824c2 src/signedRecordLogLoop/package.json
+          f5c2a86926ef24c3c785befcb91a04498bc141ce caaf4f72debb817611fd847908e9daed26e4adfe src/waveDecisionExecutionLoop/package.json
+          595a3a750dcc461403be29a5f5ba439fd554bc6a 4935bae39990f64ed167c6bbb9fa6fc6525f78b8 src/webSocketDeliveryLoop/package.json
+          e91f1cb114ab9c0b78dc130d409f71cc2a31ada1 d1877f7716dc56406d731f4975a4462f7d688dfb src/waveFanoutWorker/package.json
+          5c1057e26f0b0a7645e9427a49fa63bcc6e50116 b6e67c393076b3c4f26f7adff92c5cd09cd1f358 src/dbDumpsDaily/build.cjs
+          19df810d7065c9ff654decbfedd6894597403e4c 8cca2b49808e0778b1717b0cbb86e27629c9137a src/api-serverless/esbuild.config.mjs
+          INPUTS
+          git diff --check
+          ./bin/6529 exec prettier --check src/dbDumpsDaily/build.cjs src/api-serverless/esbuild.config.mjs
+      - name: Verify workers using their actual package scripts
+        run: |
+          set -euo pipefail
+          export AWS_EC2_METADATA_DISABLED=true
+          for svc in attachmentsProcessor claimsBuilder claimsMediaArweaveUploader dbDumpsDaily dropMediaSanitizer helpBotReplyLoop nftLinkRefresherLoop nftLinkMediaPreviewLoop releaseDigestLoop releaseNotesGenerationLoop rememesLoop signedRecordLogLoop waveDecisionExecutionLoop webSocketDeliveryLoop waveFanoutWorker; do
+            (
+              cd "src/$svc"
+              echo "Start worker $svc"
+              ../../bin/6529 ci
+              ../../bin/6529 run build
+              git diff --exit-code --stat -- package-lock.json
+              unzip -tq dist/index.zip
+              cmp dist/index.js <(unzip -p dist/index.zip index.js)
+              cmp dist/index.js.map <(unzip -p dist/index.zip index.js.map)
+              unzip -Z1 dist/index.zip > "$RUNNER_TEMP/archive"
+              node - "$svc" "$RUNNER_TEMP/archive" <<'ARCHIVE'
+          const fs=require('node:fs');
+          const assert=require('node:assert/strict');
+          const path=require('node:path');
+          const [svc,list]=process.argv.slice(2);
+          const entries=fs.readFileSync(list,'utf8').trimEnd().split('\n');
+          const meta=JSON.parse(fs.readFileSync('dist/esbuild-meta.json','utf8'));
+          const packed=entries.filter(n=>!n.startsWith('node_modules/')).sort();
+          const expected=['index.js','index.js.map'];
+          const native=['nftLinkMediaPreviewLoop','dropMediaSanitizer','rememesLoop'].includes(svc);
+          if(svc==='attachmentsProcessor')expected.push('pdf-validation-worker.js','pdf-validation-worker.js.map');
+          if(svc==='rememesLoop')expected.push('rememes.csv');
+          if(native)expected.push('package.json');
+          assert.deepEqual(packed,expected.sort());
+          assert.equal(entries.length,new Set(entries).size);
+          assert(!entries.some(n=>('/'+n).includes('/node_modules/node-fetch/')));
+          assert.equal(native,entries.some(n=>n.startsWith('node_modules/')));
+          const modules=new Set();
+          for(const name of expected.filter(x=>x.endsWith('.js'))){
+            const out=meta.outputs['dist/'+name];
+            assert.equal(fs.statSync('dist/'+name).size,out.bytes);
+            const files=Object.keys(out.inputs).filter(k=>out.inputs[k].bytesInOutput>0);
+            const map=JSON.parse(fs.readFileSync('dist/'+name+'.map','utf8'));
+            assert(![...files,...map.sources].some(n=>('/'+n).includes('/node_modules/node-fetch/')));
+            for (const f of files.filter(n=>!n.includes('node_modules/'))){
+              const file=path.relative(path.resolve('../..'),path.resolve(f));
+              if(file.startsWith('src/'))modules.add(file);
+            }
+          }
+          for(const f of [...modules].sort())console.log('Module',svc,f);
+          console.log('Archive',svc,entries.length,fs.statSync('dist/index.zip').size,modules.size);
+          ARCHIVE
+            )
+          done
+      - name: Confirm worker helper contracts
+        run: |
+          set -euo pipefail
+          (cd src/api-serverless && ../../bin/6529 ci)
+          ./bin/6529 run test -- --runInBand --runTestsByPath src/attachments/pdf-validation-runner.test.ts src/dbDumpsDaily/build.test.ts src/sentry-lambda-contract.test.ts src/sentry-privacy.test.ts
