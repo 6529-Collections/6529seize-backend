@@ -1,0 +1,192 @@
+name: Verify the artwork installation package
+on:
+  push:
+    branches: ['codex/verify-artwork-package-20261221']
+    paths: ['.github/workflows/verify-artwork-package.yml']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    name: Reproduce the SDK and compare both artwork bundles
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-artwork-package-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the unchanged source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 'a87b37be07896b7d7fe1cbdba25c835655d13f59'
+          persist-credentials: false
+      - name: Use the media runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify the current SDK archive
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'a87b37be07896b7d7fe1cbdba25c835655d13f59'
+          test "$(git rev-parse 'HEAD^{tree}')" = '9914f956924f055bf086694d52ff6226ed7e501c'
+          test "$(node --version)" = 'v24.24.0'
+          test "$(./bin/6529 npm:version)" = '10.9.8'
+          python3 scripts/build-c2pa-package.py --check
+          git diff --exit-code --quiet
+      - name: Generate the next installation revision and lock files
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          change=json.loads(r'''{"scripts/build-c2pa-package.py":[[76,76,[],["    require(","        manifest[\"dependencies\"].pop(\"node-fetch\", None) == \"^3.3.2\",","        \"Upstream node-fetch dependency changed. Review the installer patch.\",","    )"]],[81,82,["        \"scope\": \"Installer only: yauzl extraction and pinned native assets\","],["        \"scope\": \"Installer only, using Node fetch, yauzl and pinned native assets\","]]],"vendor/c2pa-node/README.md":[[6,7,["archive filename identify packaging revision `0.9.5-6529.1`. Adobe's licence and"],["archive filename identify packaging revision `0.9.5-6529.2`. Adobe's licence and"]],[14,14,[],["- Omit the upstream installer's `node-fetch` dependency. The patched installer","  already uses `globalThis.fetch` on Node.js 24. The worker does not need to","  ship a separate HTTP client for installation."]],[59,60,["worker ZIP in the Lambda Node 22 image. Linux ARM64 has a pinned upstream asset;"],["worker ZIP in the Lambda Node 24 image. Linux ARM64 has a pinned upstream asset;"]]],"vendor/c2pa-node/upstream.json":[[3,4,["  \"patched_version\": \"0.9.5-6529.1\","],["  \"patched_version\": \"0.9.5-6529.2\","]]]}''')
+          for path, chunks in change.items():
+              p=Path(path)
+              data=p.read_bytes().decode().split("\n")
+              for i,j,old,new in reversed(chunks):
+                  assert data[i:j]==old
+                  data[i:j]=new
+              p.write_bytes("\n".join(data).encode())
+          PY
+          python3 scripts/build-c2pa-package.py
+          ./bin/6529 add --package-lock-only --ignore-scripts --no-audit --no-fund './vendor/c2pa-node/c2pa-node-0.9.5-6529.2.tgz'
+          (cd src/artworkDocumentationProcessor && ../../bin/6529 add --package-lock-only --ignore-scripts --no-audit --no-fund '../../vendor/c2pa-node/c2pa-node-0.9.5-6529.2.tgz')
+          python3 scripts/build-c2pa-package.py --check
+          node scripts/check-package-lock.mjs
+          git diff --check
+      - name: Compare the SDK and both dependency graphs
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib,subprocess,tarfile
+          from pathlib import Path
+          def old(f):return subprocess.check_output(['git','show','HEAD:'+f])
+          def src(pkg):
+              with tarfile.open(pkg,'r:gz') as t:
+                  assert all(e.isfile() for e in t)
+                  return {e.name:t.extractfile(e).read() for e in t}
+          a=src('vendor/c2pa-node/c2pa-node-0.9.5-6529.1.tgz')
+          b=src('vendor/c2pa-node/c2pa-node-0.9.5-6529.2.tgz')
+          assert set(a)==set(b)
+          changed={k for k in b if a[k]!=b[k]}
+          assert changed=={'package/package.json','package/6529-PATCH.md'}, changed
+          m=json.loads(a['package/package.json'])
+          n=json.loads(b['package/package.json'])
+          assert m['dependencies'].pop('node-fetch')=='^3.3.2'
+          assert n['x-6529-patch']['revision']=='0.9.5-6529.2'
+          m['x-6529-patch']=n['x-6529-patch']
+          assert m==n
+          print("SDK members unchanged",len(a)-2,"installer and native asset pins identical")
+          for d in ('', 'src/artworkDocumentationProcessor/'):
+              def data(name):
+                  return json.loads(old(d+name)),json.loads(Path(d+name).read_bytes())
+              pre,post=data('package.json')
+              key='@contentauth/c2pa-node'
+              ref=pre['dependencies'][key].replace('6529.1.tgz','6529.2.tgz')
+              pre['dependencies'][key]=ref
+              assert pre==post,(d,'manifest drift')
+              z,y=data('package-lock.json')
+              before=z['packages'];after=y['packages']
+              removed=sorted(set(before)-set(after))
+              added=sorted(set(after)-set(before))
+              diff=sorted(k for k in after if k in before and before[k]!=after[k])
+              print(d or "Root","removed",removed,"added",added,"changed",diff)
+              assert after['']['dependencies'][key]==ref
+              sdk='node_modules/'+key
+              assert 'node-fetch' not in after[sdk]['dependencies']
+              if d:
+                  assert not [k for k in after if k.endswith('/node-fetch')]
+              print('New lock records',len(after))
+          for f in ["scripts/build-c2pa-package.py","vendor/c2pa-node/README.md","vendor/c2pa-node/upstream.json","vendor/c2pa-node/c2pa-node-0.9.5-6529.2.tgz","vendor/c2pa-node/contents.json","package.json","package-lock.json","src/artworkDocumentationProcessor/package.json","src/artworkDocumentationProcessor/package-lock.json"]:
+              raw=Path(f).read_bytes()
+              print("Output",hashlib.sha256(raw).hexdigest(),len(raw),f)
+          PY
+      - name: Save only the reviewed package inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: artwork-package-inputs-a87b37be
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            scripts/build-c2pa-package.py
+            vendor/c2pa-node/README.md
+            vendor/c2pa-node/upstream.json
+            vendor/c2pa-node/c2pa-node-0.9.5-6529.2.tgz
+            vendor/c2pa-node/contents.json
+            package.json
+            package-lock.json
+            src/artworkDocumentationProcessor/package.json
+            src/artworkDocumentationProcessor/package-lock.json
+      - name: Check out the reference package in isolation
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 'a87b37be07896b7d7fe1cbdba25c835655d13f59'
+          path: reference-copy
+          persist-credentials: false
+      - name: Check the worker archive and both JavaScript outputs
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,os
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          assert not (root/'reference-copy').exists()
+          PY
+          mv reference-copy "$RUNNER_TEMP/reference-copy"
+          cat > "$RUNNER_TEMP/check-zip.py" <<'PY'
+          import zipfile,json,hashlib,sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          label=sys.argv[2]
+          folder=root/'src/artworkDocumentationProcessor/dist'
+          meta=json.loads((folder/'esbuild-meta.json').read_text())
+          with zipfile.ZipFile(folder/'index.zip') as z:
+              names=z.namelist()
+              assert len(names)==len(set(names))
+              files={k:hashlib.sha256(z.read(k)).hexdigest() for k in names if not k.endswith('/')}
+              assert 'node_modules/@contentauth/c2pa-node/dist/index.node' in files
+              for file in ('index.js','pdf-validation-worker.js'):
+                  assert file in files and file+'.map' in files
+                  keys=[k for k in meta['outputs'] if k=='dist/'+file or k.endswith('/'+file)]
+                  assert len(keys)==1,keys
+                  sources=json.loads(z.read(file+'.map'))['sources']
+                  def uses(x):return '/node_modules/node-fetch/' in '/'+x
+                  inline=[x for x in meta['outputs'][keys[0]]['inputs'] if uses(x)]
+                  mapped=[x for x in sources if uses(x)]
+                  print(label,file,'inline count',len(inline),'map sources',len(mapped))
+              sdk=json.loads(z.read('node_modules/@contentauth/c2pa-node/package.json'))
+              assert ('node-fetch' in sdk['dependencies'])==(label=='prior')
+              standalone=[x for x in files if x.endswith('/node-fetch/package.json')]
+              print(label,'archive members',len(files),'standalone copies',len(standalone))
+              assert len(standalone)==(1 if label=='prior' else 0)
+              Path(sys.argv[3],label+'.json').write_text(json.dumps(files))
+          PY
+          for variant in prior revised; do
+            root="$PWD"
+            if [[ "$variant" == 'prior' ]]; then
+              root="$RUNNER_TEMP/reference-copy"
+            fi
+            (
+              cd "$root"
+              ./bin/6529 ci
+              (cd src/artworkDocumentationProcessor && ../../bin/6529 run build)
+              python3 "$RUNNER_TEMP/check-zip.py" "$root" "$variant" "$RUNNER_TEMP"
+            )
+          done
+          python3 - "$RUNNER_TEMP" <<'PY'
+          from pathlib import Path
+          import sys,json
+          root=Path(sys.argv[1])
+          a=json.loads((root/'prior.json').read_bytes())
+          b=json.loads((root/'revised.json').read_bytes())
+          added=sorted(b.keys()-a.keys())
+          changed=sorted(k for k in b.keys()&a.keys() if a[k]!=b[k])
+          removed=sorted(set(k.split('/')[1] for k in a.keys()-b.keys() if k.startswith('node_modules/')))
+          print('Removed package groups',removed)
+          print('Changed paths',len(changed),changed[:15],'added paths',len(added))
+          for k in ['index.js','index.js.map','pdf-validation-worker.js','pdf-validation-worker.js.map','node_modules/@contentauth/c2pa-node/dist/index.node']:
+              assert a[k]==b[k],k
+          print('Both JavaScript outputs, both source maps and the native binary match.')
+          PY
