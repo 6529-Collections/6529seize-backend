@@ -1,6 +1,12 @@
 import 'reflect-metadata';
+import { buildTransaction } from '@/tests/test.transactions.helpers';
+import { TransactionsDiscoveryDb } from '@/transactions/transactions.discovery.db';
 import {
   ADDRESS_CONSOLIDATION_KEY,
+  CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE,
+  MEMES_SEASONS_TABLE,
+  NFT_OWNERS_CONSOLIDATION_TABLE,
+  NFT_OWNERS_SYNC_STATE_TABLE,
   DISTRIBUTION_NORMALIZED_TABLE,
   DISTRIBUTION_TABLE,
   DROP_FORGE_JOBS_TABLE,
@@ -8,6 +14,7 @@ import {
   IDENTITIES_TABLE,
   SUBSCRIPTIONS_ID_KEY_MAP_TABLE,
   SUBSCRIPTION_DEFERRED_WRITES_TABLE,
+  MEMELAB_CONTRACT,
   MEMES_CONTRACT,
   MINT_LOG_CARD_HEADS_TABLE,
   MINT_LOG_HEAD_TABLE,
@@ -36,6 +43,7 @@ import {
   TRANSACTIONS_TABLE
 } from '@/constants';
 import { connect, disconnect } from '@/db';
+import * as nftsDb from '@/nftsLoop/db.nfts';
 import { Logger } from '@/logging';
 import * as Entities from '@/entities/entities';
 import { sqlExecutor } from '@/sql-executor';
@@ -54,6 +62,7 @@ import { updateSubscriptions } from '@/subscriptionsDaily/subscriptions';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { redeemSubscriptions } from '@/transactionsProcessingLoop/subscriptions';
 import { mirrorIdentityDirectory } from '../identity/identity-directory';
+import { makeChoice } from '../identity/identity-choices';
 import {
   claimSubscriptionWrites,
   closeSubscriptionWrites,
@@ -103,6 +112,12 @@ import {
 import { creditIdentityTopUps } from './identity-top-ups';
 import {
   fetchDetailsForConsolidationKey,
+  fetchMemeSubscriptionCount,
+  fetchUpcomingMemeSubscriptions,
+  fetchUpcomingMemeSubscriptionStatusForConsolidationKey,
+  fetchUpcomingMemeSubscriptionCounts,
+  updateSubscription,
+  updateSubscriptionCount,
   fetchFinalSubscription,
   fetchLogsForConsolidationKey,
   fetchRankedFinalSubscriptions,
@@ -448,6 +463,504 @@ describeWithSeed('identity writers after the switch', [], () => {
     delete process.env[SHADOW_ENV];
     subscriptionsIdentitySwitch.invalidate();
   });
+
+  it.each(['legacy', 'identity'])(
+    'honors One edition despite an older automatic quantity in the %s path',
+    async (path) => {
+      await seedLegacy();
+      await execute(
+        `INSERT INTO ${SUBSCRIPTIONS_NFTS_TABLE}
+          (consolidation_key, contract, token_id, subscribed, subscribed_count, automatic_subscription, created_at, updated_at)
+          VALUES (:a, :c, 590, true, 5, true, :time, :time)`,
+        { a: A, c: MEMES_CONTRACT, time: NOV_21 }
+      );
+      if (path === 'identity') await cutAndLoad(true);
+      await execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id, start_index, end_index, \`count\`, name, display, boost)
+         VALUES (17,556,589,34,'S17','S17',1)`
+      );
+      await execute(
+        `INSERT INTO ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} (consolidation_key, season, balance, \`unique\`, sets)
+         VALUES (:a,17,170,34,5)`,
+        { a: A }
+      );
+      const max = jest.spyOn(nftsDb, 'getMaxMemeId').mockResolvedValue(589);
+      try {
+        expect(
+          (await fetchUpcomingMemeSubscriptions(A, 1))[0].subscribed_count
+        ).toBe(1);
+        await expect(
+          fetchUpcomingMemeSubscriptionStatusForConsolidationKey(A, 590)
+        ).resolves.toMatchObject({ eligibility: 5, count: 1 });
+        await expect(fetchMemeSubscriptionCount(590)).resolves.toMatchObject({
+          count: 1
+        });
+        await updateSubscriptions();
+        await expect(
+          fetchFinalSubscription(A, MEMES_CONTRACT, 590)
+        ).resolves.toMatchObject({ subscribed_count: 1 });
+      } finally {
+        max.mockRestore();
+      }
+    }
+  );
+
+  it.each(['manual', 'automatic'])(
+    'waits before publishing when only the legacy %s subscriber has stale totals',
+    async (source) => {
+      await seedLegacy();
+      await cutAndLoad(true);
+      // Introduce a subscriber only on the rollback side after the identity snapshot.
+      if (source === 'manual') {
+        await execute(
+          `INSERT INTO ${SUBSCRIPTIONS_NFTS_TABLE}
+           (consolidation_key, contract, token_id, subscribed, subscribed_count, automatic_subscription, created_at, updated_at)
+           VALUES (:key, :contract, 595, true, 5, false, :time, :time)`,
+          { key: C, contract: MEMES_CONTRACT, time: NOV_21 }
+        );
+      } else {
+        await execute(
+          `INSERT INTO ${SUBSCRIPTIONS_MODE_TABLE}
+           (consolidation_key, automatic, subscribe_all_editions, created_at, updated_at)
+           VALUES (:key, true, true, :time, :time)`,
+          { key: C, time: NOV_21 }
+        );
+      }
+      await execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id, start_index, end_index, \`count\`, name, display, boost)
+         VALUES (17, 556, 594, 39, 'S17', 'S17', 1)`
+      );
+      await execute(
+        `INSERT INTO ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
+         (consolidation_key, season, balance, \`unique\`, sets) VALUES (:key, 17, 190, 38, 5)`,
+        { key: C }
+      );
+      const max = jest.spyOn(nftsDb, 'getMaxMemeId').mockResolvedValue(594);
+      try {
+        await expect(updateSubscriptions()).rejects.toThrow(
+          'ownership index is not ready for subscription list #595'
+        );
+        expect(uploadFile).not.toHaveBeenCalled();
+        expect(
+          await execute(
+            `SELECT id FROM ${SUBSCRIPTIONS_ID_NFTS_FINAL_TABLE} WHERE token_id = 595`
+          )
+        ).toEqual([]);
+      } finally {
+        max.mockRestore();
+      }
+    }
+  );
+
+  it.each(['legacy', 'identity'])(
+    'verifies incomplete season totals before publishing in the %s path without lowering the saved request',
+    async (path) => {
+      await seedLegacy();
+      await execute(
+        `UPDATE ${SUBSCRIPTIONS_BALANCES_TABLE} SET balance = 1 WHERE consolidation_key = :a`,
+        { a: A }
+      );
+      await execute(
+        `INSERT INTO ${SUBSCRIPTIONS_NFTS_TABLE}
+          (consolidation_key, contract, token_id, subscribed, subscribed_count, automatic_subscription, created_at, updated_at)
+         VALUES (:a, :c, 595, true, 10, false, :time, :time)`,
+        { a: A, c: MEMES_CONTRACT, time: NOV_21 }
+      );
+      if (path === 'identity') await cutAndLoad(true);
+      await execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id, start_index, end_index, \`count\`, name, display, boost)
+         VALUES (17, 556, 594, 39, 'S17', 'S17', 1)`
+      );
+      await execute(
+        `INSERT INTO ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} (consolidation_key, season, balance, \`unique\`, sets)
+         VALUES (:a, 17, 380, 38, 10)`,
+        { a: A }
+      );
+      const holdings = Array.from({ length: 38 }, (_, i) => ({
+        consolidation_key: A,
+        contract: MEMES_CONTRACT,
+        token_id: 556 + i,
+        balance: 10
+      }));
+      await sqlExecutor.bulkInsert(
+        NFT_OWNERS_CONSOLIDATION_TABLE,
+        holdings,
+        Object.keys(holdings[0])
+      );
+      const maxMemeId = jest
+        .spyOn(nftsDb, 'getMaxMemeId')
+        .mockResolvedValue(594);
+      try {
+        // A missing card in the owner's holdings cannot be trusted until
+        // the index has processed the mint, even if somebody else minted it.
+        await execute(
+          `INSERT INTO ${TRANSACTIONS_TABLE}
+            (transaction, block, created_at, transaction_date, from_address, to_address, contract, token_id, token_count,
+             value, primary_proceeds, royalties, gas_gwei, gas_price, gas_price_gwei, gas)
+           VALUES ('closing-mint', 500, :time, :time, :zeroAddress, :recipient, :c, 594, 5, 0, 0, 0, 0, 0, 0, 0)`,
+          {
+            recipient: C,
+            c: MEMES_CONTRACT,
+            zeroAddress: NULL_ADDRESS,
+            time: NOV_21
+          }
+        );
+        await execute(
+          `INSERT INTO ${NFT_OWNERS_SYNC_STATE_TABLE} (id, block_reference) VALUES (1, 499)`
+        );
+        await expect(updateSubscriptions()).rejects.toThrow(
+          'ownership index is not ready for subscription list #595'
+        );
+        expect(uploadFile).not.toHaveBeenCalled();
+        for (const table of [
+          SUBSCRIPTIONS_NFTS_FINAL_TABLE,
+          SUBSCRIPTIONS_ID_NFTS_FINAL_TABLE
+        ]) {
+          expect(
+            await execute(`SELECT id FROM ${table} WHERE token_id = 595`)
+          ).toEqual([]);
+        }
+        await execute(
+          `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 500 WHERE id = 1`
+        );
+        const checkList = async (expected: number) => {
+          const details = await fetchDetailsForConsolidationKey(A);
+          expect(details.subscription_eligibility_count).toBe(expected);
+          const upcoming = await fetchUpcomingMemeSubscriptions(A, 3);
+          expect(upcoming.map((row) => row.eligibility_count)).toEqual([
+            expected,
+            expected,
+            expected
+          ]);
+          expect(upcoming[0].subscribed_count).toBe(10);
+          const count = expected + 1;
+          const edit =
+            path === 'identity'
+              ? makeChoice(
+                  {
+                    identityKey: P1,
+                    consolidationKey: A,
+                    atText: NOV_21,
+                    options: {},
+                    rules: true
+                  },
+                  {
+                    type: 'subs.count',
+                    contract: MEMES_CONTRACT,
+                    tokenId: 595,
+                    count
+                  }
+                )
+              : updateSubscriptionCount(A, MEMES_CONTRACT, 595, count);
+          await expect(edit).rejects.toMatchObject({
+            code: 'OVER_ELIGIBILITY'
+          });
+          await updateSubscriptions();
+          const [final] = await execute(
+            `SELECT subscribed_count FROM ${SUBSCRIPTIONS_NFTS_FINAL_TABLE} WHERE token_id = 595 AND consolidation_key = :a`,
+            { a: A }
+          );
+          expect(Number(final?.subscribed_count)).toBe(expected);
+          const [manual] = await execute(
+            `SELECT subscribed_count FROM ${SUBSCRIPTIONS_NFTS_TABLE} WHERE token_id = 595 AND consolidation_key = :a`,
+            { a: A }
+          );
+          expect(Number(manual?.subscribed_count)).toBe(10);
+          if (path === 'identity') {
+            const [identityFinal] = await execute(
+              `SELECT subscribed_count FROM ${SUBSCRIPTIONS_ID_NFTS_FINAL_TABLE} WHERE token_id = 595 AND identity_key = :identityKey`,
+              { identityKey: P1 }
+            );
+            expect(Number(identityFinal?.subscribed_count)).toBe(expected);
+          }
+        };
+        await checkList(1);
+        await execute(
+          `INSERT INTO ${NFT_OWNERS_CONSOLIDATION_TABLE} (consolidation_key, contract, token_id, balance)
+           VALUES (:a, :c, 594, 5)`,
+          { a: A, c: MEMES_CONTRACT }
+        );
+        await checkList(5);
+      } finally {
+        maxMemeId.mockRestore();
+      }
+    }
+  );
+
+  it.each(['legacy', 'identity'])(
+    'caps public estimates without changing manual requests during rollover in the %s path',
+    async (path) => {
+      await seedLegacy();
+      await execute(
+        `UPDATE ${SUBSCRIPTIONS_MODE_TABLE} SET subscribe_all_editions = true WHERE consolidation_key = :a`,
+        { a: A }
+      );
+      await execute(
+        `UPDATE ${SUBSCRIPTIONS_BALANCES_TABLE} SET balance = 1 WHERE consolidation_key = :a`,
+        { a: A }
+      );
+      await execute(
+        `INSERT INTO ${SUBSCRIPTIONS_NFTS_TABLE}
+          (consolidation_key, contract, token_id, subscribed, subscribed_count, automatic_subscription, created_at, updated_at)
+         VALUES (:a, :c, 596, true, 3, true, :time, :time),
+                (:a, :c, 598, true, 10, true, :time, :time),
+                (:a, :c, 600, false, 1, false, :time, :time),
+                (:a, :c, 601, true, 4, false, :time, :time),
+                (:a, :c, 602, true, 7, false, :time, :time)`,
+        { a: A, c: MEMES_CONTRACT, time: NOV_21 }
+      );
+      if (path === 'identity') await cutAndLoad(true);
+      await execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id, start_index, end_index, \`count\`, name, display, boost)
+         VALUES (17,556,594,39,'S17','S17',1), (18,595,595,1,'S18','S18',1)`
+      );
+      await execute(
+        `INSERT INTO ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} (consolidation_key, season, balance, \`unique\`, sets)
+         VALUES (:a,17,390,39,10)`,
+        { a: A }
+      );
+      await execute(
+        `INSERT INTO ${TRANSACTIONS_TABLE}
+          (transaction, block, created_at, transaction_date, from_address, to_address, contract, token_id, token_count,
+           value, primary_proceeds, royalties, gas_gwei, gas_price, gas_price_gwei, gas)
+         VALUES ('opening-mint',500,:time,:time,:zeroAddress,:recipient,:c,595,5,0,0,0,0,0,0,0)`,
+        {
+          recipient: C,
+          c: MEMES_CONTRACT,
+          zeroAddress: NULL_ADDRESS,
+          time: NOV_21
+        }
+      );
+      await execute(
+        `INSERT INTO ${NFT_OWNERS_SYNC_STATE_TABLE} (id, block_reference) VALUES (1,500)`
+      );
+      await execute(
+        `INSERT INTO ${NFT_OWNERS_CONSOLIDATION_TABLE} (consolidation_key, contract, token_id, balance)
+         VALUES (:a,:c,595,5)`,
+        { a: A, c: MEMES_CONTRACT }
+      );
+      const maxMemeId = jest
+        .spyOn(nftsDb, 'getMaxMemeId')
+        .mockResolvedValue(595);
+      try {
+        const check = async (quantity: number) => {
+          const report = await fetchUpcomingMemeSubscriptionCounts(7);
+          const rows = await fetchUpcomingMemeSubscriptions(A, 7);
+          const expected = [10, 10, quantity, quantity, 0, 4];
+          expect(report.map((row) => row.count)).toEqual([
+            ...expected,
+            Math.min(7, quantity)
+          ]);
+          expect(
+            rows.map((row) => (row.subscribed ? row.subscribed_count : 0))
+          ).toEqual([...expected, 7]);
+        };
+        await check(5);
+        await execute(
+          `UPDATE ${NFT_OWNERS_CONSOLIDATION_TABLE} SET balance = 12 WHERE token_id = 595 AND consolidation_key = :a`,
+          { a: A }
+        );
+        await check(12);
+        await execute(
+          `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 499 WHERE id = 1`
+        );
+        await check(10);
+        const balances =
+          path === 'identity'
+            ? SUBSCRIPTIONS_ID_BALANCES_TABLE
+            : SUBSCRIPTIONS_BALANCES_TABLE;
+        await execute(`UPDATE ${balances} SET balance = 0.14`);
+        const capped = await fetchUpcomingMemeSubscriptionCounts(7);
+        expect(capped.map((row) => row.count)).toEqual([2, 2, 2, 2, 0, 2, 2]);
+      } finally {
+        maxMemeId.mockRestore();
+      }
+    }
+  );
+
+  it.each(['legacy', 'identity'])(
+    'keeps the card 4 opt-in and final count when another minter trades a Meme Lab token (%s)',
+    async (path) => {
+      await seedLegacy();
+      await execute(
+        `UPDATE ${SUBSCRIPTIONS_MODE_TABLE} SET subscribe_all_editions=true WHERE consolidation_key=:a`,
+        { a: A }
+      );
+      if (path === 'identity') await cutAndLoad(true);
+      await execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id,start_index,end_index,\`count\`,name,display,boost)
+         VALUES (17,556,594,39,'S17','S17',1),(18,595,597,3,'S18','S18',1)`
+      );
+      const mints = [595, 596, 597].map((id) => ({
+        ...buildTransaction(NULL_ADDRESS, C, MEMES_CONTRACT, id, 5),
+        block: id
+      }));
+      await sqlExecutor.bulkInsert(
+        TRANSACTIONS_TABLE,
+        mints,
+        Object.keys(mints[0])
+      );
+      await execute(
+        `INSERT INTO ${NFT_OWNERS_SYNC_STATE_TABLE} (id,block_reference) VALUES (1,597)`
+      );
+      await execute(
+        `INSERT INTO ${NFT_OWNERS_CONSOLIDATION_TABLE} (consolidation_key,contract,token_id,balance)
+        VALUES (:a,:c,595,5),(:a,:c,596,5),(:a,:c,597,2)`,
+        { a: A, c: MEMES_CONTRACT }
+      );
+      const toggle = (subscribed: boolean) =>
+        path === 'legacy'
+          ? updateSubscription(A, MEMES_CONTRACT, 598, subscribed)
+          : sqlExecutor.executeNativeQueriesInTransaction(
+              async (wrappedConnection) =>
+                makeChoice(
+                  {
+                    identityKey: P1,
+                    consolidationKey: A,
+                    atText: NOV_21,
+                    options: { wrappedConnection },
+                    rules: true
+                  },
+                  {
+                    type: 'subs.card',
+                    contract: MEMES_CONTRACT,
+                    tokenId: 598,
+                    subscribed
+                  }
+                )
+            );
+      const max = jest.spyOn(nftsDb, 'getMaxMemeId').mockResolvedValue(597);
+      try {
+        await toggle(false);
+        // No indexed holdings is different from owning no sets. Keep the opt-out.
+        await execute(
+          `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference=594 WHERE id=1`
+        );
+        await expect(toggle(true)).rejects.toThrow(
+          'Eligibility is still updating'
+        );
+        expect(
+          (await fetchUpcomingMemeSubscriptions(A, 1))[0].subscribed
+        ).toBeFalsy();
+        await execute(
+          `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference=597 WHERE id=1`
+        );
+        await new TransactionsDiscoveryDb(
+          () => sqlExecutor
+        ).batchUpsertTransactions([
+          {
+            ...buildTransaction(C, wallet(11), MEMELAB_CONTRACT, 71),
+            block: 598
+          }
+        ]);
+        expect(
+          (await fetchDetailsForConsolidationKey(A))
+            .subscription_eligibility_count
+        ).toBe(2);
+        await toggle(true);
+        expect(
+          (await fetchUpcomingMemeSubscriptions(A, 1))[0].subscribed_count
+        ).toBe(2);
+        await updateSubscriptions();
+        expect(uploadFile).toHaveBeenCalledTimes(1);
+        const [final] =
+          path === 'legacy'
+            ? await execute(
+                `SELECT subscribed_count FROM ${SUBSCRIPTIONS_NFTS_FINAL_TABLE} WHERE token_id = 598 AND consolidation_key=:key`,
+                { key: A }
+              )
+            : await execute(
+                `SELECT subscribed_count FROM ${SUBSCRIPTIONS_ID_NFTS_FINAL_TABLE} WHERE token_id = 598 AND identity_key=:key`,
+                { key: P1 }
+              );
+        expect(Number(final?.subscribed_count)).toBe(2);
+      } finally {
+        max.mockRestore();
+      }
+    }
+  );
+
+  it.each(['legacy', 'identity'])(
+    'publishes card 4 with the new set count in the %s path and preserves manual intent',
+    async (path) => {
+      await seedLegacy();
+      await execute(
+        `UPDATE ${SUBSCRIPTIONS_BALANCES_TABLE} SET balance = 1 WHERE consolidation_key = :a`,
+        { a: A }
+      );
+      await execute(
+        `INSERT INTO ${SUBSCRIPTIONS_NFTS_TABLE}
+          (consolidation_key, contract, token_id, subscribed, subscribed_count, automatic_subscription, created_at, updated_at)
+         VALUES (:a, :c, 104, true, 12, false, :time, :time)`,
+        { a: A, c: MEMES_CONTRACT, time: NOV_21 }
+      );
+      if (path === 'identity') await cutAndLoad(true);
+      await execute(
+        `INSERT INTO ${MEMES_SEASONS_TABLE} (id, start_index, end_index, \`count\`, name, display, boost)
+         VALUES (17, 101, 103, 3, 'S17', 'S17', 1)`
+      );
+      await execute(
+        `INSERT INTO ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} (consolidation_key, season, balance, \`unique\`, sets)
+         VALUES (:a, 17, 24, 2, 12)`,
+        { a: A }
+      );
+      await execute(
+        `INSERT INTO ${NFT_OWNERS_CONSOLIDATION_TABLE} (consolidation_key, contract, token_id, balance)
+         VALUES (:a, :c, 101, 12), (:a, :c, 102, 12), (:a, :c, 103, 8)`,
+        { a: A, c: MEMES_CONTRACT }
+      );
+      await execute(
+        `INSERT INTO ${TRANSACTIONS_TABLE}
+          (transaction, block, created_at, transaction_date, from_address, to_address, contract, token_id, token_count,
+           value, primary_proceeds, royalties, gas_gwei, gas_price, gas_price_gwei, gas)
+         VALUES ('rollover-mint-1', 100, :time, :time, :zeroAddress, :a, :c, 101, 12, 0, 0, 0, 0, 0, 0, 0),
+                ('rollover-mint-2', 200, :time, :time, :zeroAddress, :a, :c, 102, 12, 0, 0, 0, 0, 0, 0, 0),
+                ('rollover-mint-3', 300, :time, :time, :zeroAddress, :a, :c, 103, 8, 0, 0, 0, 0, 0, 0, 0)`,
+        { a: A, c: MEMES_CONTRACT, zeroAddress: NULL_ADDRESS, time: NOV_21 }
+      );
+      await execute(
+        `INSERT INTO ${NFT_OWNERS_SYNC_STATE_TABLE} (id, block_reference) VALUES (1, 299)`
+      );
+
+      const maxMemeId = jest
+        .spyOn(nftsDb, 'getMaxMemeId')
+        .mockResolvedValue(103);
+      try {
+        await expect(updateSubscriptions()).rejects.toThrow(
+          'ownership index is not ready'
+        );
+        expect(uploadFile).not.toHaveBeenCalled();
+        await execute(
+          `UPDATE ${NFT_OWNERS_SYNC_STATE_TABLE} SET block_reference = 300 WHERE id = 1`
+        );
+        await expect(fetchMemeSubscriptionCount(104)).resolves.toMatchObject({
+          count: 8
+        });
+        await updateSubscriptions();
+        expect(uploadFile).toHaveBeenCalledTimes(1);
+        const [final] = await execute(
+          `SELECT subscribed_count FROM ${SUBSCRIPTIONS_NFTS_FINAL_TABLE} WHERE token_id = 104 AND consolidation_key = :a`,
+          { a: A }
+        );
+        const [manual] = await execute(
+          `SELECT subscribed_count, automatic_subscription FROM ${SUBSCRIPTIONS_NFTS_TABLE} WHERE token_id = 104 AND consolidation_key = :a`,
+          { a: A }
+        );
+        expect(Number(final?.subscribed_count)).toBe(8);
+        expect(Number(manual?.subscribed_count)).toBe(12);
+        expect(Number(manual?.automatic_subscription)).toBe(0);
+        if (path === 'identity') {
+          const [identityFinal] = await execute(
+            `SELECT subscribed_count FROM ${SUBSCRIPTIONS_ID_NFTS_FINAL_TABLE} WHERE token_id = 104 AND identity_key = :identityKey`,
+            { identityKey: P1 }
+          );
+          expect(Number(identityFinal?.subscribed_count)).toBe(8);
+        }
+      } finally {
+        maxMemeId.mockRestore();
+      }
+    }
+  );
 
   it('builds and publishes the list from the identity tables, with the same row ids in both tables', async () => {
     await seed();
@@ -2148,6 +2661,7 @@ describeWithSeed('identity writers after the switch', [], () => {
     );
     const first = await buildIdentityList({
       tokenId: CARD,
+      eligibilityBasis: { seasonId: null },
       buildAtMs: Date.parse('2026-11-25T00:01:00Z'),
       idOf: (identity) =>
         identity === P1 ? 1 : identity === LONE ? 2 : undefined
@@ -2155,6 +2669,7 @@ describeWithSeed('identity writers after the switch', [], () => {
     // The legacy table hands the next card ids 3 and 4.
     const second = await buildIdentityList({
       tokenId: CARD + 1,
+      eligibilityBasis: { seasonId: null },
       buildAtMs: Date.parse('2026-11-27T00:01:00Z'),
       idOf: (identity) => (identity === P1 ? 3 : undefined)
     });

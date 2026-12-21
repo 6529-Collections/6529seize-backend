@@ -1,3 +1,5 @@
+import type { SubscriptionRolloverForecast } from '@/subscriptionsDaily/subscription-eligibility';
+
 export enum SubscriptionCoverageStatus {
   NotSetUp = 'NOT_SET_UP',
   NoCurrentEligibility = 'NO_CURRENT_ELIGIBILITY',
@@ -68,6 +70,7 @@ export interface SubscriptionCoverageForecastInput {
   readonly mode: SubscriptionCoverageMode | null;
   readonly subscribeAllEditions: boolean;
   readonly eligibilityCount: number | null;
+  readonly rollover?: SubscriptionRolloverForecast;
   readonly balanceWei: bigint;
   readonly balanceValid?: boolean;
   readonly mintPriceWei: bigint;

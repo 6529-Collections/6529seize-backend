@@ -7,7 +7,10 @@ import {
 } from '@/constants';
 import { getMaxMemeId } from '@/nftsLoop/db.nfts';
 import { sqlExecutor } from '@/sql-executor';
+import { makeChoice } from '@/subscriptions-identity/identity/identity-choices';
+import { fetchSubscriptionEligibilityForecast } from '@/subscriptionsDaily/subscription-eligibility.db';
 import {
+  fetchDetailsForConsolidationKey,
   fetchUpcomingMemeSubscriptions,
   fetchUpcomingMemeSubscriptionStatusForConsolidationKey,
   fetchMemeSubscriptionCount,
@@ -27,11 +30,17 @@ jest.mock('@/sql-executor', () => ({
   }
 }));
 jest.mock('@/subscriptionsDaily/db.subscriptions', () => ({
-  fetchSubscriptionEligibility: jest.fn().mockResolvedValue(3),
   fetchSubscriptionEligibilityForKeys: jest.fn().mockResolvedValue(new Map())
+}));
+jest.mock('@/subscriptionsDaily/subscription-eligibility.db', () => ({
+  ...jest.requireActual('@/subscriptionsDaily/subscription-eligibility.db'),
+  fetchSubscriptionEligibilityForecast: jest.fn()
 }));
 jest.mock('@/subscription-coverage/subscription-coverage-dirty', () => ({
   markSubscriptionCoverageDirty: jest.fn()
+}));
+jest.mock('@/subscriptions-identity/timeline/journal', () => ({
+  insertIdentityLog: jest.fn()
 }));
 
 const profileKey = '0xsubscriber';
@@ -43,6 +52,7 @@ let savedSubscriptions: Array<{
   token_id: number;
   subscribed: boolean;
   subscribed_count: number;
+  automatic_subscription?: boolean;
 }>;
 
 beforeEach(() => {
@@ -58,8 +68,10 @@ beforeEach(() => {
     mint_timestamp: Date.parse('2026-09-11T15:40:00Z') / 1000
   });
   const eligibility = jest.requireMock('@/subscriptionsDaily/db.subscriptions');
-  eligibility.fetchSubscriptionEligibility.mockResolvedValue(3);
   eligibility.fetchSubscriptionEligibilityForKeys.mockResolvedValue(new Map());
+  jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+    nextEligibility: 3
+  });
   execute.mockImplementation(async (sql, params) => {
     if (
       sql.startsWith('SELECT') &&
@@ -85,6 +97,12 @@ beforeEach(() => {
     ) {
       return [{ count: 7 }];
     }
+    if (sql.startsWith('SELECT subscription.id')) {
+      // Only automatic rows participate in the joined quantity sync.
+      return savedSubscriptions
+        .filter((sub) => sub.automatic_subscription && sub.subscribed)
+        .map((sub) => ({ ...sub, subscribe_all_editions: true }));
+    }
     if (
       sql.trimStart().startsWith('SELECT') &&
       sql.includes(SUBSCRIPTIONS_NFTS_TABLE)
@@ -101,6 +119,211 @@ beforeEach(() => {
     .mockImplementation(async (fn) => fn({ connection: {} }));
 });
 afterEach(() => jest.useRealTimers());
+
+it('previews the next season in Upcoming while settings still describe the closing mint', async () => {
+  jest.setSystemTime(new Date('2026-12-30T00:00:00Z'));
+  jest.mocked(getMaxMemeId).mockResolvedValue(593);
+  jest.mocked(sqlExecutor.oneOrNull).mockResolvedValue({
+    id: 593,
+    mint_timestamp: Date.parse('2026-12-28T15:40:00Z') / 1000
+  });
+  jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+    nextEligibility: 10,
+    rollover: {
+      firstTokenId: 595,
+      lastTokenId: 633,
+      nextCardPosition: 0,
+      previousSeasonEligibility: 10,
+      currentSeasonEligibility: null
+    }
+  });
+  const details = await fetchDetailsForConsolidationKey(profileKey);
+  expect(details.subscription_eligibility_count).toBe(10);
+  expect(details).not.toHaveProperty('eligibility_rollover');
+  const rows = await fetchUpcomingMemeSubscriptions(profileKey, 40);
+  expect(rows[0]).not.toHaveProperty('eligibility_count');
+  expect(rows[0].token_id).toBe(594);
+  for (const row of rows.slice(1)) {
+    expect(row.eligibility_count).toBe(row.token_id <= 597 ? 10 : null);
+    expect(row.eligibility_is_estimate).toBe(true);
+  }
+  expect(rows.at(-1)?.token_id).toBe(633);
+});
+
+it.each([5, 15])(
+  'presents the projected %i for an open automatic row while keeping closed and manual counts',
+  async (estimate) => {
+    jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+      nextEligibility: 10,
+      rollover: {
+        firstTokenId: 547,
+        lastTokenId: 586,
+        nextCardPosition: 2,
+        previousSeasonEligibility: 10,
+        currentSeasonEligibility: estimate
+      }
+    });
+    savedSubscriptions = [548, 550, 551].map((token_id) => ({
+      consolidation_key: profileKey,
+      contract: MEMES_CONTRACT,
+      token_id,
+      subscribed: true,
+      subscribed_count: 7,
+      automatic_subscription: token_id !== 551
+    }));
+    const rows = await fetchUpcomingMemeSubscriptions(profileKey, 4);
+    expect(rows.map((row) => row.subscribed_count)).toEqual([
+      7,
+      10,
+      estimate,
+      7
+    ]);
+    await expect(
+      fetchUpcomingMemeSubscriptionStatusForConsolidationKey(profileKey, 550)
+    ).resolves.toMatchObject({ count: estimate, source: 'automatic' });
+    await expect(
+      fetchUpcomingMemeSubscriptionStatusForConsolidationKey(profileKey, 551)
+    ).resolves.toMatchObject({ count: 7, source: 'manual' });
+  }
+);
+
+it('returns card-specific rollover estimates without replacing a saved request', async () => {
+  jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+    nextEligibility: 10,
+    rollover: {
+      firstTokenId: 547,
+      lastTokenId: 586,
+      nextCardPosition: 2,
+      previousSeasonEligibility: 10,
+      currentSeasonEligibility: 5
+    }
+  });
+  savedSubscriptions = [
+    {
+      consolidation_key: profileKey,
+      contract: MEMES_CONTRACT,
+      token_id: 550,
+      subscribed: true,
+      subscribed_count: 10
+    }
+  ];
+  const rows = await fetchUpcomingMemeSubscriptions(profileKey, 4);
+  expect(
+    rows.map((row) => [
+      row.token_id,
+      row.eligibility_count,
+      row.eligibility_is_estimate,
+      row.subscribed_count
+    ])
+  ).toEqual([
+    [548, 10, false, 10],
+    [549, 10, false, 10],
+    [550, 5, true, 10],
+    [551, 5, true, 5]
+  ]);
+  await expect(
+    fetchUpcomingMemeSubscriptionStatusForConsolidationKey(profileKey, 550)
+  ).resolves.toEqual({
+    subscribed: true,
+    eligibility: 5,
+    count: 10,
+    source: 'manual'
+  });
+  await expect(
+    fetchUpcomingMemeSubscriptionStatusForConsolidationKey(profileKey, 551)
+  ).resolves.toEqual({
+    subscribed: true,
+    eligibility: 5,
+    count: 5,
+    source: 'automatic'
+  });
+  await expect(
+    fetchDetailsForConsolidationKey(profileKey)
+  ).resolves.toMatchObject({
+    subscription_eligibility_count: 10,
+    eligibility_rollover: {
+      next_card_position: 2,
+      current_season_eligibility: 5
+    }
+  });
+});
+
+it.each([
+  [10, 5, 10],
+  [2, 5, 5]
+])(
+  'uses the card estimate for opt-in and accepts a request up to the higher of %i and %i',
+  async (previous, forecast, limit) => {
+    jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+      nextEligibility: previous,
+      rollover: {
+        firstTokenId: 547,
+        lastTokenId: 586,
+        nextCardPosition: 2,
+        previousSeasonEligibility: previous,
+        currentSeasonEligibility: forecast
+      }
+    });
+    await expect(
+      updateSubscription(profileKey, MEMES_CONTRACT, 550, true)
+    ).resolves.toMatchObject({ subscribed_count: forecast });
+    await expect(
+      updateSubscriptionCount(profileKey, MEMES_CONTRACT, 550, limit)
+    ).resolves.toMatchObject({ count: limit });
+    await expect(
+      updateSubscriptionCount(profileKey, MEMES_CONTRACT, 550, limit + 1)
+    ).rejects.toMatchObject({
+      code: 'OVER_ELIGIBILITY',
+      message: expect.stringContaining(
+        `Eligibility count for Meme #550 is ${limit}`
+      )
+    });
+  }
+);
+
+it('revalidates eligibility in both write paths and preserves a saved request', async () => {
+  savedSubscriptions = [
+    {
+      consolidation_key: profileKey,
+      contract: MEMES_CONTRACT,
+      token_id: 550,
+      subscribed: true,
+      subscribed_count: 7
+    }
+  ];
+  jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+    nextEligibility: 10
+  });
+  await expect(
+    fetchDetailsForConsolidationKey(profileKey)
+  ).resolves.toMatchObject({ subscription_eligibility_count: 10 });
+  jest.mocked(fetchSubscriptionEligibilityForecast).mockResolvedValue({
+    nextEligibility: 5
+  });
+
+  await expect(
+    updateSubscriptionCount(profileKey, MEMES_CONTRACT, 550, 9)
+  ).rejects.toMatchObject({ code: 'OVER_ELIGIBILITY' });
+  await expect(
+    makeChoice(
+      {
+        identityKey: profileKey,
+        consolidationKey: profileKey,
+        atText: '2026-09-14 08:00:00',
+        options: {},
+        rules: true
+      },
+      { type: 'subs.count', contract: MEMES_CONTRACT, tokenId: 550, count: 9 }
+    )
+  ).rejects.toMatchObject({ code: 'OVER_ELIGIBILITY' });
+  expect(sqlExecutor.executeNativeQueriesInTransaction).not.toHaveBeenCalled();
+  expect(
+    execute.mock.calls.some(([sql]) => /^\s*(INSERT|UPDATE|DELETE)/i.test(sql))
+  ).toBe(false);
+  await expect(
+    fetchUpcomingMemeSubscriptionStatusForConsolidationKey(profileKey, 550)
+  ).resolves.toMatchObject({ eligibility: 5, count: 7, source: 'manual' });
+});
 
 it.each([
   '2026-09-14T00:00:00Z',
@@ -233,6 +456,11 @@ it.each([
     ).resolves.toMatchObject({ automatic: automaticMode });
     expect(new Date().toISOString()).toBe('2026-09-14T00:00:01.000Z');
     expect(savedSubscriptions[0].subscribed).toBe(automaticMode);
+    expect(execute).toHaveBeenCalledWith(
+      expect.stringContaining('subscription.token_id > :cutoff'),
+      expect.objectContaining({ cutoff: 547 }),
+      { wrappedConnection }
+    );
     expect(execute).toHaveBeenCalledWith(
       expect.stringContaining('token_id > :maxMemeId'),
       expect.objectContaining({ maxMemeId: 547 }),
