@@ -1,0 +1,280 @@
+name: Verify delivery settings with isolated fixtures
+on:
+  push:
+    branches: ['codex/verify-delivery-settings-20261221-a']
+    paths: ['.github/workflows/verify-delivery-settings.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check the delivery worker on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-delivery-settings-20261221-a'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+            tree: '7600274d1c73948c7ee9cafa68615d2ae284c003'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the reviewed development tree
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '8c3592d5f5418cb016bd4fe3121153491e9c11d9'
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Pin both trees and compare exact changed inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '8c3592d5f5418cb016bd4fe3121153491e9c11d9'
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = '68be1b31b9a497eb06cd471290987d2030342a1e'
+          test "$(git -C ../candidate rev-parse HEAD^)" = '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+          test "$(git -C ../candidate diff --name-only HEAD^ HEAD | wc -l)" -eq 51
+          git -C ../candidate diff --binary HEAD^ HEAD -- src | git apply --index
+          test "$(git diff --cached --name-only | wc -l)" -eq 51
+          while read -r f; do
+            test "$(git rev-parse ":$f")" = "$(git -C ../candidate rev-parse "HEAD:$f")"
+          done < <(git diff --cached --name-only)
+          cd src/webSocketDeliveryLoop
+          test "$(git hash-object serverless.yaml)" = '63fc6bf23b9151f2913be3e22e57931d02196e58'
+          test ! -e poll-environment.js && test ! -e poll-environment.test.ts
+          sed -i '/^  name: aws$/a\  environment: ${file(./poll-environment.js)}' serverless.yaml
+          cat > poll-environment.js <<'CONTENT'
+          const { execFileSync } = require('node:child_process');
+
+          const flag = 'FEATURE_WAVES_CHAIN_POLLS';
+          const name = 'webSocketDeliveryLoop';
+
+          // Poll activation is managed independently of release builds. Keep the
+          // current Lambda setting when CloudFormation replaces its environment.
+          module.exports = ({ options }) => {
+            const { stage, region } = options;
+            if (stage !== 'prod' && stage !== 'staging') return {};
+            const expected = stage === 'prod' ? 'us-east-1' : 'eu-west-1';
+            if (region !== expected) {
+              throw new Error('Check the WebSocket deployment region');
+            }
+
+            const raw = execFileSync(
+              'aws',
+              [
+                'lambda',
+                'get-function-configuration',
+                '--function-name',
+                name,
+                '--region',
+                region,
+                '--query',
+                `{name:FunctionName,error:Environment.Error.ErrorCode,value:Environment.Variables.${flag}}`,
+                '--output',
+                'json',
+                '--no-cli-pager'
+              ],
+              {
+                encoding: 'utf8',
+                stdio: ['ignore', 'pipe', 'pipe'],
+                windowsHide: true,
+                timeout: 30000
+              }
+            );
+            const current = JSON.parse(raw);
+            if (current.name !== name || current.error !== null) {
+              throw new Error('Unable to verify the WebSocket poll setting');
+            }
+            if (current.value === null) return {};
+            if (current.value !== 'true' && current.value !== 'false') {
+              throw new Error('Unexpected WebSocket poll setting');
+            }
+            return { [flag]: current.value };
+          };
+          CONTENT
+          cat > poll-environment.test.ts <<'CONTENT'
+          import { execFileSync } from 'node:child_process';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import YAML from 'yaml';
+
+          jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }));
+
+          type ResolveEnvironment = (input: {
+            options: { stage: string; region: string };
+          }) => Record<string, string>;
+          const resolveEnvironment =
+            require('./poll-environment.js') as ResolveEnvironment;
+
+          const read = jest.mocked(execFileSync);
+          const prod = { options: { stage: 'prod', region: 'us-east-1' } };
+          const staging = { options: { stage: 'staging', region: 'eu-west-1' } };
+          const name = 'webSocketDeliveryLoop';
+
+          afterEach(() => {
+            read.mockReset();
+          });
+
+          describe('WebSocket deployment poll setting', () => {
+            it('adds settings only to the delivery worker', () => {
+              const config = YAML.parse(
+                readFileSync(join(__dirname, 'serverless.yaml'), 'utf8')
+              );
+              expect(Object.keys(config.functions)).toEqual([name]);
+              expect(config.provider.environment).toBe('${file(./poll-environment.js)}');
+              expect(config.functions[name].environment).not.toHaveProperty(
+                'FEATURE_WAVES_CHAIN_POLLS'
+              );
+            });
+
+            it.each([prod, staging])('preserves the current value for %o', (config) => {
+              for (const value of ['true', 'false', null]) {
+                read.mockReturnValueOnce(JSON.stringify({ name, error: null, value }));
+                expect(resolveEnvironment(config)).toEqual(
+                  value === null ? {} : { FEATURE_WAVES_CHAIN_POLLS: value }
+                );
+              }
+              expect(read).toHaveBeenCalledWith(
+                'aws',
+                [
+                  'lambda',
+                  'get-function-configuration',
+                  '--function-name',
+                  name,
+                  '--region',
+                  config.options.region,
+                  '--query',
+                  '{name:FunctionName,error:Environment.Error.ErrorCode,value:Environment.Variables.FEATURE_WAVES_CHAIN_POLLS}',
+                  '--output',
+                  'json',
+                  '--no-cli-pager'
+                ],
+                expect.objectContaining({ timeout: 30000, windowsHide: true })
+              );
+            });
+
+            it('leaves local runs alone and rejects mismatched targets', () => {
+              expect(
+                resolveEnvironment({ options: { stage: 'dev', region: 'local' } })
+              ).toEqual({});
+              expect(() =>
+                resolveEnvironment({ options: { stage: 'prod', region: 'eu-west-1' } })
+              ).toThrow('region');
+              expect(read).not.toHaveBeenCalled();
+            });
+
+            it.each([
+              { name, error: null, value: 'unexpected' },
+              { name, error: 'Unavailable', value: null },
+              { name, error: null },
+              { name: 'other', error: null, value: 'true' }
+            ])('refuses to guess for %o', (result) => {
+              read.mockReturnValueOnce(JSON.stringify(result));
+              expect(() => resolveEnvironment(prod)).toThrow();
+            });
+
+            it('stops a deployment when the existing setting cannot be read', () => {
+              read.mockImplementationOnce(() => {
+                throw new Error('Unavailable');
+              });
+              expect(() => resolveEnvironment(prod)).toThrow('Unavailable');
+            });
+          });
+          CONTENT
+          cd ../..
+          git diff --check
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          cd src/webSocketDeliveryLoop
+          inputs=(poll-environment.js poll-environment.test.ts)
+          for f in "${inputs[@]}"; do cp "$f" "$RUNNER_TEMP/$f.orig"; done
+          ../../bin/6529 exec prettier --write "${inputs[@]}"
+          for f in "${inputs[@]}" serverless.yaml; do
+            echo "Checked input src/webSocketDeliveryLoop/$f $(git hash-object "$f")"
+            if [[ "$f" != "serverless.yaml" ]]; then diff -u "$RUNNER_TEMP/$f.orig" "$f" || test $? -eq 1; fi
+          done
+          cd ../..
+      - name: Verify service unit and environment contracts
+        run: |
+          set -euo pipefail
+          ./bin/6529 exec eslint --max-warnings=0 src/webSocketDeliveryLoop/poll-environment.test.ts
+          ./bin/6529 run test -- --runInBand --runTestsByPath src/webSocketDeliveryLoop/poll-environment.test.ts src/webSocketDeliveryLoop/recovery-redis.test.ts
+      - name: Verify both isolated CloudFormation packages
+        run: |
+          set -euo pipefail
+          export SLS_TELEMETRY_DISABLED=1 AWS_EC2_METADATA_DISABLED=true
+          test ! -e local-poll-sample.js && test ! -e poll-sample.yml
+          cat > local-poll-sample.js <<'FIXTURE'
+          const assert = require('node:assert/strict');
+          const child = require('node:child_process');
+          const original = child.execFileSync;
+          try {
+            child.execFileSync = (cmd, args) => {
+              assert.equal(cmd,'aws');
+              assert.deepEqual(args.slice(0,4),['lambda','get-function-configuration','--function-name','webSocketDeliveryLoop']);
+              assert.equal(args[5],process.env.TEST_REGION);
+              const value = JSON.parse(process.env.TEST_JSON_VALUE);
+              return JSON.stringify({name:'webSocketDeliveryLoop',error:null,value});
+            };
+            module.exports = require('./src/webSocketDeliveryLoop/poll-environment.js');
+          } finally {
+            child.execFileSync = original;
+          }
+          FIXTURE
+          node <<'SAMPLE'
+          const yaml = require('yaml'), fs = require('node:fs'), assert = require('node:assert/strict');
+          const original = yaml.parse(fs.readFileSync('src/webSocketDeliveryLoop/serverless.yaml','utf8'));
+          const {provider:p, functions:{webSocketDeliveryLoop:f}}=original;
+          assert.equal(p.environment,'${file(./poll-environment.js)}');
+          const sample = {
+            service: 'poll-setting-contract',
+            configValidationMode:'error',
+            package:{artifact:'poll-sample.zip'},
+            provider:{name:p.name,runtime:p.runtime,architecture:p.architecture,environment:p.environment.replace('poll-environment.js','local-poll-sample.js')},
+            functions: {webSocketDeliveryLoop:{handler:f.handler,environment:{EXAMPLE:'same',WS_DELIVERY_REDIS_CLUSTER:f.environment.WS_DELIVERY_REDIS_CLUSTER}}}
+          };
+          fs.writeFileSync('poll-sample.yml',yaml.stringify(sample),{flag:'wx'});
+          SAMPLE
+          zip -q poll-sample.zip local-poll-sample.js
+          tier='${{ matrix.label }}'
+          if [[ "$tier" = main ]]; then tier=prod; export TEST_REGION=us-east-1; else export TEST_REGION=eu-west-1; fi
+          for TEST_JSON_VALUE in '"true"' '"false"' 'null'; do
+            export TEST_JSON_VALUE
+            dir=$(mktemp -d)
+            ./bin/6529 exec serverless package --config poll-sample.yml --package "$dir" --stage="$tier" --region="$TEST_REGION"
+            node - "$dir" <<'CHECK'
+          const fs = require('node:fs'), assert = require('node:assert/strict');
+          const app=JSON.parse(fs.readFileSync(process.argv[2]+'/cloudformation-template-update-stack.json','utf8'));
+          const observed=Object.values(app.Resources).filter(r=>r.Type==='AWS::Lambda::Function');
+          assert.equal(observed.length,1);
+          const expected={ EXAMPLE:'same', WS_DELIVERY_REDIS_CLUSTER:'true' };
+          const setting=JSON.parse(process.env.TEST_JSON_VALUE);
+          if(setting!==null)expected.FEATURE_WAVES_CHAIN_POLLS=setting;
+          assert.deepEqual(observed[0].Properties.Environment.Variables,expected);
+          console.log('Verified fixture output',process.env.TEST_REGION,setting);
+          CHECK
+          done
+      - name: Verify types after the stage and production contracts
+        run: ./bin/6529 exec tsc -p tsconfig.json --noEmit
