@@ -12,6 +12,7 @@ import {
   DropMediaUploadPurpose,
   DropMediaUploadStatus
 } from '@/entities/IDropMediaUpload';
+import { DropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
 import { Logger } from '@/logging';
 import * as pixelVerifiedStrip from '@/media/metadata-strip/pixel-verified-metadata-strip';
 import { minimalOrientationTiff } from '@/media/metadata-strip/exif-orientation';
@@ -1573,6 +1574,85 @@ describe('image format validation before publication', () => {
     );
     expect(errorLog).toHaveBeenCalledTimes(1);
     expect(p.publicSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('error text a failed image leaves in the database', () => {
+  const PLANTED_KEY = 'PlantedDropMediaKey0123456789abc';
+
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** The reason the real uploads DB writes when sanitizing throws `error`. */
+  async function reasonStoredFor(error: unknown): Promise<unknown> {
+    const execute = jest.fn(async (sql: string) =>
+      sql.startsWith('select')
+        ? [
+            {
+              id: 'upload',
+              declared_mime_type: 'image/jpeg',
+              status: DropMediaUploadStatus.PROCESSING
+            }
+          ]
+        : { affectedRows: 1 }
+    );
+    const uploadsDb = new DropMediaUploadsDb(
+      () => ({ execute, getAffectedRows: () => 1 }) as any
+    );
+    const service = new DropMediaSanitizerService(
+      uploadsDb,
+      jest.fn() as any,
+      jest.fn() as any,
+      { notifyStatusTransition: jest.fn().mockResolvedValue(undefined) } as any
+    );
+    jest.spyOn(service as any, 'sanitizeAndPublish').mockRejectedValue(error);
+
+    await service.processUpload({
+      mediaUploadId: 'upload',
+      approximateReceiveCount: 3
+    });
+
+    const [, params] = execute.mock.lastCall as unknown as [
+      string,
+      { status: DropMediaUploadStatus; error_reason: unknown }
+    ];
+    expect(params.status).toBe(DropMediaUploadStatus.FAILED);
+    return params.error_reason;
+  }
+
+  it('redacts a credential in an error it does not classify', async () => {
+    await expect(
+      reasonStoredFor(
+        new Error(
+          `failed: https://user:${PLANTED_KEY}@storage.example.test/upload`
+        )
+      )
+    ).resolves.toBe('failed: https://[redacted]@storage.example.test/upload');
+  });
+
+  it.each([
+    [
+      'an unclassified error without a credential',
+      new Error('socket hang up'),
+      'socket hang up'
+    ],
+    [
+      'a permanent input error',
+      new PermanentMediaSanitizationError('Unsupported image format tiff'),
+      'Unsupported image format tiff'
+    ],
+    [
+      'a preview worker failure',
+      new Error('PNG_PREVIEW_MEMORY_BUDGET_EXCEEDED'),
+      'Preview processing is temporarily unavailable. Please try uploading again later.'
+    ]
+  ])('stores the same text as before for %s', async (_name, error, text) => {
+    await expect(reasonStoredFor(error)).resolves.toBe(text);
   });
 });
 

@@ -1446,6 +1446,77 @@ describe('mandatory image validation gate', () => {
   );
 });
 
+describe('error text a failed image completion leaves in the database', () => {
+  const PLANTED_KEY = 'PlantedDropMediaKey0123456789abc';
+
+  /** Completes an image upload whose S3 completion throws `error`. */
+  async function failCompletion(error: Error) {
+    const execute = jest.fn(async (sql: string) =>
+      sql.startsWith('select')
+        ? [
+            {
+              id: 'upload',
+              profile_id: 'author',
+              public_key: 'drops/author_author/upload/image.jpg',
+              ingest_bucket: 'ingest-bucket',
+              ingest_key: 'drops/image.jpg',
+              s3_upload_id: 'session',
+              declared_mime_type: 'image/jpeg',
+              status: 'uploading'
+            }
+          ]
+        : { affectedRows: 1 }
+    );
+    const service = new UploadMediaService(
+      () => ({ send: jest.fn() }) as any,
+      () => ({ send: jest.fn().mockRejectedValue(error) }) as any,
+      new DropMediaUploadsDb(
+        () => ({ execute, getAffectedRows: () => 1 }) as any
+      ),
+      jest.fn()
+    );
+    const thrown = await service
+      .completeMultipartUpload({
+        key: 'drops/author_author/upload/image.jpg',
+        upload_id: 'session',
+        parts: [{ part_no: 1, etag: 'etag' }],
+        authenticatedProfileId: 'author'
+      })
+      .then(
+        () => undefined,
+        (e: unknown) => e
+      );
+    const [, params] = execute.mock.lastCall as unknown as [
+      string,
+      { status: string; error_reason: unknown }
+    ];
+    return { thrown, params };
+  }
+
+  it('redacts a credential in the S3 error it stores, and throws that error as before', async () => {
+    const message = `failed: https://user:${PLANTED_KEY}@storage.example.test/upload`;
+    const error = new Error(message);
+
+    const { thrown, params } = await failCompletion(error);
+
+    expect(params).toMatchObject({
+      status: 'failed',
+      error_reason: 'failed: https://[redacted]@storage.example.test/upload'
+    });
+    expect(thrown).toBe(error);
+    expect(error.message).toBe(message);
+  });
+
+  it('stores an S3 error without a credential as it is', async () => {
+    const message =
+      'One or more of the specified parts could not be found.  The part may not have been uploaded.';
+
+    const { params } = await failCompletion(new Error(message));
+
+    expect(params).toMatchObject({ status: 'failed', error_reason: message });
+  });
+});
+
 describe('directly published multipart media size', () => {
   const env = { ...process.env };
   const LIMIT = 500 * 1024 * 1024;
