@@ -1,6 +1,6 @@
 import { routePublicNetworkToFixtures } from '@/tests/fixtures/public-network-fixture';
 import { Response } from 'node-fetch';
-import fetch from 'node-fetch';
+import fetch from '@/http/request-once';
 import {
   ArweaveFileUploader,
   ArweaveUploadHooks,
