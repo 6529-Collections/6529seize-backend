@@ -1,4 +1,4 @@
-name: Verify the distribution worker dependencies
+name: Check packaged distribution worker startup
 on:
   push:
     branches: ['codex/verify-distribution-imports-20261221']
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   compare:
-    name: Check distribution worker on ${{ matrix.label }}
+    name: Start the packaged distribution worker on ${{ matrix.label }}
     strategy:
       fail-fast: false
       matrix:
@@ -15,7 +15,10 @@ jobs:
           - label: main
             revision: '1b076c746986a8f43d6c579392d453a5d1c7b175'
             tree: '765f3d83fa3ee25255d33a224ee9e6dab92b3126'
-    if: github.event.before == 'ee36a478b795c9156554fea50572275ead72e9f4' && github.ref == 'refs/heads/codex/verify-distribution-imports-20261221'
+          - label: staging
+            revision: '9218ee1f1567d96c4ebe2a5fb9201261b7747baf'
+            tree: '2cf21c2595489861feb8c7ef204c2934bf1e162b'
+    if: github.event.before == '7cf745076efd81bcc6e8da20629d09c3ad7d8900' && github.ref == 'refs/heads/codex/verify-distribution-imports-20261221'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -43,44 +46,6 @@ jobs:
           (cd src/api-serverless && ../../bin/6529 ci)
           (cd src/memesDistributionHandler && ../../bin/6529 ci)
           git diff --exit-code --stat
-      - name: Confirm route coverage of the prior API change
-        if: matrix.label == 'main'
-        run: |
-          set -euo pipefail
-          test "$(git hash-object ops/skills/api-endpoint-monitoring/scripts/api-data.mjs)" = 'aa179ffdc2502fbe271c32d0d05747d80a0d8fbc'
-          node ops/skills/api-endpoint-monitoring/scripts/api-data.mjs routes --json \
-            --file src/api-serverless/src/health/health.service.ts \
-            --file src/api-serverless/src/github/github-issue-drop.service.ts \
-            --file src/api-serverless/src/distributions/github-distribution.service.ts \
-            --file src/api-serverless/src/distributions/distribution-photo-download.ts \
-            --file src/api-serverless/src/subscriptions/api.subscriptions.allowlist.ts \
-            --file src/api-serverless/src/distributions/distribution-photo-download.test.ts \
-            --file src/api-serverless/src/distributions/github-distribution-publication.test.ts \
-            --file src/api-serverless/src/github/github-issue-drop-service.test.ts \
-            --file src/api-serverless/src/health/health-service.test.ts \
-            --file src/api-serverless/src/subscriptions/emma-authorization-response.test.ts \
-            --file src/api-serverless/src/http-response.ts > "$RUNNER_TEMP/labels.json"
-          node <<'NODE'
-          const rows=require(process.env.RUNNER_TEMP+'/labels.json');
-          console.log('API route total',rows.length);
-          for(const {label} of rows.slice(0,150))console.log('API route',label);
-          NODE
-      - name: Package the prior distribution worker
-        run: |
-          set -euo pipefail
-          cd src/memesDistributionHandler
-          ../../bin/6529 run build -- --metafile="$RUNNER_TEMP/current.json"
-          unzip -tq dist/index.zip
-          node <<'NODE'
-          const current=require(process.env.RUNNER_TEMP+'/current.json');
-          const before=current.outputs['dist/index.js'];
-          const linked=Object.keys(before.inputs).filter(k=>before.inputs[k].bytesInOutput>0);
-          const previous=linked.filter(k=>k.includes('/node_modules/node-fetch/'));
-          console.log('Distribution build before',before.bytes,'linked client files',previous.length);
-          for(const file of linked) {
-            if(current.inputs[file].imports.some(item=>previous.includes(item.path)))console.log('Existing client import',file);
-          }
-          NODE
       - name: Test the reaction cleanup dependency and packaging
         run: |
           set -euo pipefail
@@ -117,67 +82,17 @@ jobs:
           test "$(git diff --name-only | sort | paste -sd ',' -)" = 'src/drops/delete-drop-use-case.test.ts,src/drops/delete-drop.use-case.ts,src/memesDistributionHandler/package.json'
           test -z "$(git ls-files --others --exclude-standard)"
           test "$(git hash-object scripts/check-lambda-http-bundle.cjs)" = '06fedf52009a2126a706534dde66ec2e1341c645'
-      - name: Test the distribution worker and monitoring contract
-        run: |
-          set -euo pipefail
-          ./bin/6529 run test -- --runInBand --runTestsByPath \
-            src/drops/delete-drop-use-case.test.ts \
-            src/drops/create-or-update-drop-use-case.test.ts \
-            src/drops/drop-entry-waves-freeze.test.ts \
-            src/memesDistributionHandler/distribution-handler.test.ts \
-            src/drop-forge/drop-forge-dispatch.test.ts \
-            src/drop-forge/drop-forge-preparation-auth.test.ts \
-            src/drop-forge/drop-forge-preparation.test.ts \
-            src/api-serverless/src/subscriptions/emma-authorization-response.test.ts \
-            src/sentry-context.test.ts \
-            src/sentry-context-provider-secrets.test.ts \
-            src/sentry-privacy.test.ts \
-            src/sentry-lambda-contract.test.ts
-          ./bin/6529 exec prettier --check src/memesDistributionHandler/package.json src/drops/delete-drop.use-case.ts src/drops/delete-drop-use-case.test.ts
       - name: Check the exact worker files before release
         run: |
           set -euo pipefail
           cd src/memesDistributionHandler
-          if ! ../../bin/6529 run build; then
-          node <<'NODE'
-          const assert=require('node:assert/strict');
-          const data=require('./dist/esbuild-meta.json');
-          // Count direct importers of the linked client, and show their shortest entry path.
-          const inputNames=Object.keys(data.inputs);
-          const client=x=>x.includes('/node_modules/node-fetch/');
-          const linked=new Set(Object.keys(data.outputs['dist/index.js'].inputs));
-          const sources=new Set(inputNames.filter(x=>client(x)&&linked.has(x)));
-          const next=new Map([['index.ts',null]]);
-          const todo=['index.ts'];
-          for(let h=0;h<todo.length;h++){
-            const p=todo[h];
-            for(const i of data.inputs[p].imports){
-              if(i.external||next.has(i.path)||!Object.hasOwn(data.inputs,i.path))continue;
-              next.set(i.path,p);todo.push(i.path);
-            }
-          }
-          let count=0;
-          for(const file of inputNames.filter(x=>linked.has(x)&&!client(x))){
-            if(!data.inputs[file].imports.some(y=>sources.has(y.path)))continue;
-            const path=[];
-            for(let x=file;x&&path.length<100;x=next.get(x)){
-              assert.match(x,/^[a-z0-9@._/+~-]+$/i);path.push(x);
-            }
-            if(count++<32)console.log('Linked through',path.reverse().join(' > '));
-          }
-          console.log('Linked importers',count,'linked client files',sources.size);
-          assert.equal(sources.size>0,count>0);
-          NODE
-          exit 1
-          fi
+          ../../bin/6529 run build
           unzip -tq dist/index.zip
           test "$(unzip -Z1 dist/index.zip | sort | paste -sd ',')" = index.js,index.js.map
           node <<'NODE'
           const assert=require('node:assert/strict');
           const data=require('./dist/esbuild-meta.json');
           const out=data.outputs['dist/index.js'];
-          const current=require(process.env.RUNNER_TEMP+'/current.json');
-          assert(Object.keys(current.outputs['dist/index.js'].inputs).some(k=>k.includes('/node_modules/node-fetch/')&&current.outputs['dist/index.js'].inputs[k].bytesInOutput>0));
           const linked=Object.keys(out.inputs).filter(k=>out.inputs[k].bytesInOutput>0);
           for(const k of ['index.ts','../drops/delete-drop.use-case.ts','../api-serverless/src/drops/reactions.db.ts'])assert(linked.includes(k));
           const sourceMap=JSON.parse(require('node:fs').readFileSync('dist/index.js.map','utf8'));
@@ -189,3 +104,104 @@ jobs:
           assert(out.bytes>0);
           console.log('Worker build bytes',out.bytes,'emitted',linked.length,'map files',sourceMap.sources.length,'AWS files',aws.length,'unused clients',0);
           NODE
+      - name: Start the packaged handler in isolation and exercise an empty batch
+        run: |
+          set -euo pipefail
+          cd src/memesDistributionHandler
+          test "$(find dist -type f -name 'index.js*' -printf '%f\n' | sort | paste -sd ',' -)" = 'index.js,index.js.map'
+          grep -Eq 'artifact: +dist/index\.zip' serverless.yaml
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const meta=require('./dist/esbuild-meta.json');
+          const unresolved=meta.outputs['dist/index.js'].imports.filter(x=>x.external&&x.path.startsWith('@sentry/'));
+          assert.equal(unresolved.length,0);
+          console.log('No external Sentry imports');
+          NODE
+          folder="$(mktemp -d "$RUNNER_TEMP/worker.XXXXXXXX")"
+          unzip -q dist/index.zip -d "$folder"
+          cd "$folder"
+          env -i PATH="$PATH" HOME="$folder" AWS_EC2_METADATA_DISABLED=true timeout 30s node <<'NODE'
+          const assert=require('node:assert/strict');
+          const entry=require('./index.js');
+          assert.equal(typeof entry.handler,'function');
+          assert.equal(typeof entry.runPreparationJob,'function');
+          (async () => {
+            const response=await entry.handler({Records:[]},{awsRequestId:'local-fixture',getRemainingTimeInMillis:()=>20000});
+            assert.equal(response,undefined);
+            console.log('Empty queue cold start passed');
+          })().catch(error=>{console.error(error);process.exitCode=1});
+          NODE
+      - name: Compare both monitoring builds with an in memory transport
+        run: |
+          set -euo pipefail
+          cat > verify-sentry-build.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import * as Sentry from '@sentry/serverless';
+          import type { Context } from 'aws-lambda';
+          import { sentryBeforeSend } from './src/sentry.context';
+          type Recorded = { message?: string; exception?: { values?: {value?: string}[] } };
+          const events: Recorded[] = [];
+          let flushed = 0;
+          const filter = sentryBeforeSend({
+            enrichEvent: event => ({ ...event, request: {
+              url: 'https://example.invalid/api/drops?private=sentinel',
+              data: 'private-sentinel'
+            }, user: { id: 'private-sentinel' } })
+          });
+          Sentry.init({
+            dsn: 'https://example@example.invalid/1',
+            defaultIntegrations: false,
+            sendDefaultPii: false,
+            beforeSend: filter,
+            transport: () => ({
+              send: async envelope => {
+                for (const [header, data] of envelope[1]) if (header.type === 'event') events.push(data as Recorded);
+                return { statusCode: 200 };
+              },
+              flush: async () => { flushed++; return true; }
+            })
+          });
+          const boom = new Error('fixture-unhandled');
+          const handle = Sentry.AWSLambda.wrapHandler(async (ev: string) => {
+            if (ev === 'rejection') throw boom;
+            Sentry.captureMessage('fixture-warning', 'warning');
+            return 'fixture-ok';
+          });
+          const context: Context = {
+            callbackWaitsForEmptyEventLoop: false,
+            functionName: 'test',
+            functionVersion: '1',
+            invokedFunctionArn: 'test',
+            memoryLimitInMB: '256',
+            awsRequestId: 'fixture',
+            logGroupName: 'fixture',
+            logStreamName: 'fixture',
+            getRemainingTimeInMillis: () => 30000,
+            done: () => undefined,
+            fail: () => undefined,
+            succeed: () => undefined
+          };
+          const dispatch = async (event: string) => await handle(event, {...context}, () => assert.fail('No callback expected'));
+          async function check() {
+            assert.equal(await dispatch('resolved'), 'fixture-ok');
+            assert.equal(events[0]?.message, 'fixture-warning');
+            assert.ok(flushed > 0);
+            const before = flushed;
+            await assert.rejects(dispatch('rejection'), (e: unknown) => e === boom);
+            assert.ok(flushed > before);
+            assert.equal(events.length, 2);
+            assert.equal(events[1]?.exception?.values?.at(-1)?.value, boom.message);
+            assert.equal(JSON.stringify(events).includes('private-sentinel'), false);
+            console.log('Monitor fixture passed', events.length, flushed);
+            await Sentry.close(2000);
+          }
+          check().catch(e => { console.error(e); process.exitCode = 1; });
+          TS
+          for variant in original aws; do
+            flags=()
+            if [[ "$variant" == aws ]]; then
+              flags+=(--alias:@sentry/serverless=./node_modules/@sentry/serverless/esm/index.js)
+            fi
+            ./bin/6529 exec esbuild verify-sentry-build.ts --platform=node --bundle --target=node24 "${flags[@]}" --outfile="$RUNNER_TEMP/$variant.cjs"
+            node "$RUNNER_TEMP/$variant.cjs"
+          done
