@@ -7,8 +7,8 @@ const {
 const flag = 'FEATURE_WAVES_CHAIN_POLLS';
 const name = 'webSocketDeliveryLoop';
 
-async function currentPollValue(region) {
-  const client = new LambdaClient({ region, maxAttempts: 2 });
+async function currentPollValue(region, profile) {
+  const client = new LambdaClient({ region, profile, maxAttempts: 2 });
   try {
     const command = new GetFunctionConfigurationCommand({ FunctionName: name });
     const config = await client.send(command, {
@@ -51,7 +51,15 @@ module.exports = async function resolvePollEnvironment({
     throw new Error('Check the WebSocket deployment region');
   }
 
-  const value = await currentPollValue(region);
+  // Use the same explicit profile as Serverless when one is supplied.
+  const profile = options['aws-profile'] ?? undefined;
+  if (
+    profile !== undefined &&
+    (typeof profile !== 'string' || !profile.trim())
+  ) {
+    throw new Error('Check the WebSocket deployment profile');
+  }
+  const value = await currentPollValue(region, profile);
   if (value === undefined) return {};
   if (value !== 'true' && value !== 'false') {
     throw new Error('Unexpected WebSocket poll setting');

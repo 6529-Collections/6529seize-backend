@@ -18,7 +18,7 @@ jest.mock('@aws-sdk/client-lambda', () => ({
 }));
 
 type ResolveEnvironment = (input: {
-  options: { stage: string; region: string };
+  options: { stage: string; region: string; 'aws-profile'?: string | null };
   resolveVariable: (key: string) => Promise<string>;
 }) => Promise<Record<string, string>>;
 const resolveEnvironment =
@@ -84,6 +84,7 @@ describe('WebSocket deployment poll setting', () => {
       }
       expect(LambdaClient).toHaveBeenCalledWith({
         region: config.options.region,
+        profile: undefined,
         maxAttempts: 2
       });
       expect(mockSend).toHaveBeenCalledTimes(3);
@@ -95,6 +96,34 @@ describe('WebSocket deployment poll setting', () => {
       expect(mockDestroy).toHaveBeenCalledTimes(3);
     }
   );
+
+  it('passes an explicit Serverless profile to the SDK', async () => {
+    mockSend.mockResolvedValueOnce({
+      FunctionName: name,
+      Environment: { Variables: {} }
+    });
+    await expect(
+      resolveEnvironment({
+        ...staging,
+        options: { ...staging.options, 'aws-profile': 'delivery-fixture' }
+      })
+    ).resolves.toEqual({});
+    expect(LambdaClient).toHaveBeenCalledWith({
+      region: staging.options.region,
+      profile: 'delivery-fixture',
+      maxAttempts: 2
+    });
+  });
+
+  it('rejects a blank profile', async () => {
+    await expect(
+      resolveEnvironment({
+        ...prod,
+        options: { ...prod.options, 'aws-profile': '  ' }
+      })
+    ).rejects.toThrow('profile');
+    expect(LambdaClient).not.toHaveBeenCalled();
+  });
 
   it('keeps ordinary package and info commands offline', async () => {
     await expect(
