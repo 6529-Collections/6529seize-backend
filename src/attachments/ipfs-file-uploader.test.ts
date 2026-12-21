@@ -303,6 +303,60 @@ describe('IpfsFileUploader', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps configured authentication on the original origin only', async () => {
+    const user = 'test name';
+    const part = 'file:part/@';
+    const host = 'ipfs.example.test';
+    process.env.IPFS_API_ENDPOINT = `https://${encodeURIComponent(user)}:${encodeURIComponent(part)}@${host}/`;
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(null, { status: 307, headers: { location: '/next' } })
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 308,
+          headers: { location: 'https://other.example.test/final' }
+        })
+      );
+
+    await expect(
+      new IpfsFileUploader().uploadFile({
+        fileName: 'one.txt',
+        fileBuffer: Buffer.from('one'),
+        contentType: 'text/plain'
+      })
+    ).rejects.toThrow('IPFS upload redirected to a different origin');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const authorization = Buffer.from(`${user}:${part}`).toString('base64');
+    for (const [url, init] of fetchMock.mock.calls) {
+      const target = new URL(String(url));
+      expect(target.host).toBe(host);
+      expect(target.username).toBe('');
+      expect(target.password).toBe('');
+      expect(new Headers(init?.headers).get('authorization')).toBe(
+        `Basic ${authorization}`
+      );
+    }
+  });
+
+  it('rejects userinfo supplied by a redirect', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 307,
+        headers: { location: 'https://other@ipfs-api.example.test/next' }
+      })
+    );
+    await expect(
+      new IpfsFileUploader().uploadFile({
+        fileName: 'one.txt',
+        fileBuffer: Buffer.from('one'),
+        contentType: 'text/plain'
+      })
+    ).rejects.toThrow('Unexpected IPFS redirect userinfo');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][1]?.headers).toBeUndefined();
+  });
+
   it('limits the number of same-origin redirects', async () => {
     fetchMock.mockImplementation(
       async () =>

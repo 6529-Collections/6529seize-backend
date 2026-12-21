@@ -53,6 +53,35 @@ function getFixedCidProfileUploadPath(): string {
   return `${path}?${params.toString()}`;
 }
 
+function uploadUrl(value: string, base?: URL): URL {
+  try {
+    const target = new URL(value, base);
+    if (target.protocol === 'http:' || target.protocol === 'https:') {
+      return target;
+    }
+  } catch {
+    // Do not include an endpoint or Location with userinfo in the error.
+  }
+  throw new Error('Invalid IPFS upload URL');
+}
+
+// Native fetch rejects URL credentials. Accept them from the configured
+// endpoint only, then keep the header within that exact origin.
+function uploadHeaders(url: URL): Headers | undefined {
+  if (!url.username && !url.password) return undefined;
+  try {
+    const user = decodeURIComponent(url.username);
+    const password = decodeURIComponent(url.password);
+    const basic = Buffer.from(`${user}:${password}`).toString('base64');
+    return new Headers({ Authorization: `Basic ${basic}` });
+  } catch {
+    throw new Error('Invalid IPFS endpoint encoding');
+  } finally {
+    url.username = '';
+    url.password = '';
+  }
+}
+
 // Reissue a redirected POST so fetch generates a matching boundary for each
 // form. Keep one deadline for the whole add, including the response body.
 async function postMultipart(
@@ -60,10 +89,12 @@ async function postMultipart(
   form: FormData,
   signal: AbortSignal
 ): Promise<Response> {
-  let url = endpoint;
+  let url = uploadUrl(endpoint);
+  const headers = uploadHeaders(url);
   let post = true;
   for (let redirects = 0; ; redirects++) {
-    const response = await fetch(url, {
+    const response = await fetch(url.href, {
+      headers,
       method: post ? 'POST' : 'GET',
       body: post ? form : undefined,
       redirect: 'manual',
@@ -77,14 +108,17 @@ async function postMultipart(
     if (redirects >= 20) {
       throw new Error('Too many IPFS upload redirects');
     }
-    const target = new URL(location, url);
-    if (target.origin !== new URL(url).origin) {
+    const target = uploadUrl(location, url);
+    if (target.username || target.password) {
+      throw new Error('Unexpected IPFS redirect userinfo');
+    }
+    if (target.origin !== url.origin) {
       throw new Error('IPFS upload redirected to a different origin');
     }
     if ([301, 302, 303].includes(response.status)) {
       post = false;
     }
-    url = target.href;
+    url = target;
   }
 }
 

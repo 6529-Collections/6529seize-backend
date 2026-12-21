@@ -7,13 +7,24 @@ jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }));
 
 type ResolveEnvironment = (input: {
   options: { stage: string; region: string };
-}) => Record<string, string>;
+  resolveVariable: (key: string) => Promise<string>;
+}) => Promise<Record<string, string>>;
 const resolveEnvironment =
   require('./poll-environment.js') as ResolveEnvironment;
 
 const read = jest.mocked(execFileSync);
-const prod = { options: { stage: 'prod', region: 'us-east-1' } };
-const staging = { options: { stage: 'staging', region: 'eu-west-1' } };
+const resolveVariable = async (key: string) => {
+  expect(key).toBe('param:retainPolls, "off"');
+  return 'on';
+};
+const prod = {
+  options: { stage: 'prod', region: 'us-east-1' },
+  resolveVariable
+};
+const staging = {
+  options: { stage: 'staging', region: 'eu-west-1' },
+  resolveVariable
+};
 const name = 'webSocketDeliveryLoop';
 
 afterEach(() => {
@@ -31,46 +42,75 @@ describe('WebSocket deployment poll setting', () => {
     }
     const config = document.toJS();
     expect(Object.keys(config.functions)).toEqual([name]);
+    expect(config.functions[name].name).toBe(name);
+    const { scripts } = JSON.parse(
+      readFileSync(join(__dirname, 'package.json'), 'utf8')
+    );
+    for (const { options } of [prod, staging]) {
+      expect(scripts[`sls-deploy:${options.stage}`]).toContain(
+        `--stage=${options.stage} --region=${options.region} --param=retainPolls=on`
+      );
+    }
     expect(config.provider.environment).toBe('${file(./poll-environment.js)}');
     expect(config.functions[name].environment).not.toHaveProperty(
       'FEATURE_WAVES_CHAIN_POLLS'
     );
   });
 
-  it.each([prod, staging])('preserves the current value for %o', (config) => {
-    for (const value of ['true', 'false', null]) {
-      read.mockReturnValueOnce(JSON.stringify({ name, error: null, value }));
-      expect(resolveEnvironment(config)).toEqual(
-        value === null ? {} : { FEATURE_WAVES_CHAIN_POLLS: value }
+  it.each([prod, staging])(
+    'preserves the current value for %o',
+    async (config) => {
+      for (const value of ['true', 'false', null]) {
+        read.mockReturnValueOnce(JSON.stringify({ name, error: null, value }));
+        await expect(resolveEnvironment(config)).resolves.toEqual(
+          value === null ? {} : { FEATURE_WAVES_CHAIN_POLLS: value }
+        );
+      }
+      expect(read).toHaveBeenCalledWith(
+        'aws',
+        [
+          'lambda',
+          'get-function-configuration',
+          '--function-name',
+          name,
+          '--region',
+          config.options.region,
+          '--query',
+          '{name:FunctionName,error:Environment.Error.ErrorCode,value:Environment.Variables.FEATURE_WAVES_CHAIN_POLLS}',
+          '--output',
+          'json',
+          '--no-cli-pager'
+        ],
+        expect.objectContaining({ timeout: 30000, windowsHide: true })
       );
     }
-    expect(read).toHaveBeenCalledWith(
-      'aws',
-      [
-        'lambda',
-        'get-function-configuration',
-        '--function-name',
-        name,
-        '--region',
-        config.options.region,
-        '--query',
-        '{name:FunctionName,error:Environment.Error.ErrorCode,value:Environment.Variables.FEATURE_WAVES_CHAIN_POLLS}',
-        '--output',
-        'json',
-        '--no-cli-pager'
-      ],
-      expect.objectContaining({ timeout: 30000, windowsHide: true })
-    );
+  );
+
+  it('keeps ordinary package and info commands offline', async () => {
+    await expect(
+      resolveEnvironment({ ...prod, resolveVariable: async () => 'off' })
+    ).resolves.toEqual({});
+    expect(read).not.toHaveBeenCalled();
   });
 
-  it('leaves local runs alone and rejects mismatched targets', () => {
-    expect(
-      resolveEnvironment({ options: { stage: 'dev', region: 'local' } })
-    ).toEqual({});
-    expect(() =>
-      resolveEnvironment({ options: { stage: 'prod', region: 'eu-west-1' } })
-    ).toThrow('region');
+  it('rejects mismatched targets', async () => {
+    await expect(
+      resolveEnvironment({
+        options: { stage: 'prod', region: 'eu-west-1' },
+        resolveVariable
+      })
+    ).rejects.toThrow('region');
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('allows the first deployment when the function does not exist', async () => {
+    read.mockImplementationOnce(() => {
+      throw Object.assign(new Error('Function not found'), {
+        stderr:
+          'An error occurred (ResourceNotFoundException) when calling the GetFunctionConfiguration operation'
+      });
+    });
+    await expect(resolveEnvironment(prod)).resolves.toEqual({});
   });
 
   it.each([
@@ -78,15 +118,15 @@ describe('WebSocket deployment poll setting', () => {
     { name, error: 'Unavailable', value: null },
     { name, error: null },
     { name: 'other', error: null, value: 'true' }
-  ])('refuses to guess for %o', (result) => {
+  ])('refuses to guess for %o', async (result) => {
     read.mockReturnValueOnce(JSON.stringify(result));
-    expect(() => resolveEnvironment(prod)).toThrow();
+    await expect(resolveEnvironment(prod)).rejects.toThrow();
   });
 
-  it('stops a deployment when the existing setting cannot be read', () => {
+  it('stops a deployment when the existing setting cannot be read', async () => {
     read.mockImplementationOnce(() => {
       throw new Error('Unavailable');
     });
-    expect(() => resolveEnvironment(prod)).toThrow('Unavailable');
+    await expect(resolveEnvironment(prod)).rejects.toThrow('Unable to read');
   });
 });
