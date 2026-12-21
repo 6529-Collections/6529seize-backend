@@ -57,6 +57,7 @@ import {
 } from '../identities/identity.fetcher';
 import { ApiLightDrop } from '../generated/models/ApiLightDrop';
 import { ApiDropMedia } from '../generated/models/ApiDropMedia';
+import { toApiDropMediaStatus } from '@/api/drops/drop-media.mapper';
 import { enums } from '@/enums';
 import { ApiCurationDrop } from '@/api/generated/models/ApiCurationDrop';
 import { ApiCurationDropsPage } from '@/api/generated/models/ApiCurationDropsPage';
@@ -105,6 +106,17 @@ import { Logger } from '@/logging';
  * the mapper cannot handle.
  */
 export const ONE_BY_ONE_DROP_MAPPING_BUDGET_MS = 3_000;
+
+/**
+ * Part 1 media of a light drop, read from the stored JSON. The media status
+ * goes through the same mapping as on the other drops routes.
+ */
+function parseLightDropMedias(mediasJson: string | null): ApiDropMedia[] {
+  return (JSON.parse(mediasJson ?? `[]`) as ApiDropMedia[]).map((media) => ({
+    ...media,
+    media_status: toApiDropMediaStatus(media.media_status)
+  }));
+}
 
 export class DropsApiService {
   private readonly logger = Logger.get(this.constructor.name);
@@ -355,9 +367,7 @@ export class DropsApiService {
                 : enums.resolveOrThrow(ApiDropType, it.drop_type.toString()),
             title: canView ? it.title : null,
             is_reply_drop: !!it.reply_to_drop_id,
-            part_1_medias: canView
-              ? (JSON.parse(it.medias_json ?? `[]`) as ApiDropMedia[])
-              : [],
+            part_1_medias: canView ? parseLightDropMedias(it.medias_json) : [],
             part_1_text: canView ? it.part_content : null,
             viewer_context: presentation?.viewer ?? {
               author_blocked: false,

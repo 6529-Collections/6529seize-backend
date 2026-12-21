@@ -5,7 +5,13 @@ import { DropMediaUploadStatus } from '@/entities/IDropMediaUpload';
 import { dropMediaLayoutHints } from './drop-media-layout-hints';
 import { redactStoredText } from '@/provider-secret-redaction';
 
-function mapStatus(status: string | null | undefined): ApiDropMediaStatus {
+/**
+ * The media status every drops route sends. The stored `completing` and
+ * `sanitizing` states are not in the contract and go out as `processing`.
+ */
+export function toApiDropMediaStatus(
+  status: string | null | undefined
+): ApiDropMediaStatus {
   switch (status) {
     case ApiDropMediaStatus.Uploading:
       return ApiDropMediaStatus.Uploading;
@@ -26,7 +32,7 @@ export function mapDropMedia(media: DropMediaEntity): ApiDropMedia {
     url: media.url,
     mime_type: media.mime_type,
     media_upload_id: media.media_upload_id,
-    media_status: mapStatus(media.media_status),
+    media_status: toApiDropMediaStatus(media.media_status),
     media_error: redactStoredText(media.media_error),
     ...dropMediaLayoutHints(media)
   };
