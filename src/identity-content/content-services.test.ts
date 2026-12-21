@@ -1,4 +1,3 @@
-import fetch from 'node-fetch';
 import sharp from 'sharp';
 import { encodeTestProfileDoc } from '@/tests/fixtures/profile-cms-chain.fixture';
 import { abusivenessCheckService } from '@/profiles/abusiveness-check.service';
@@ -13,10 +12,9 @@ import {
   screeningGate,
   uploadCapabilities
 } from './content-services';
-import { rawCidOf } from './raw-cid';
+import { MAX_IMAGE_BYTES, rawCidOf } from './raw-cid';
 
-jest.mock('node-fetch', () => jest.fn());
-const http = jest.mocked(fetch);
+let http: jest.SpiedFunction<typeof fetch>;
 const endpoint = 'https://store.example.test';
 const bytes = Buffer.from('test-image');
 const request = {
@@ -29,7 +27,7 @@ const request = {
 const original = process.env;
 
 beforeEach(() => {
-  http.mockReset();
+  http = jest.spyOn(globalThis, 'fetch').mockReset();
   process.env = {
     ...original,
     FEATURE_IDENTITY_CONTENT_API: 'true',
@@ -39,6 +37,7 @@ beforeEach(() => {
   };
 });
 afterEach(() => {
+  http.mockRestore();
   process.env = original;
 });
 
@@ -106,14 +105,51 @@ it('checks the bio of the signed profile against existing moderation', async () 
 });
 
 it('only returns bytes matching the requested raw CID', async () => {
-  http.mockResolvedValue({
-    status: 200,
-    buffer: async () => bytes
-  } as import('node-fetch').Response);
+  http.mockImplementation(async () => new Response(Uint8Array.from(bytes)));
   expect(await readPinnedImage(endpoint, request.cid)).toEqual(bytes);
   expect(await readPinnedImage(endpoint, request.cid)).toEqual(bytes);
   expect(http).toHaveBeenCalledTimes(1);
   expect(
     await readPinnedImage(endpoint, rawCidOf(Buffer.from('other')))
   ).toBeNull();
+});
+
+it('accepts the full limit and refuses excess bytes', async () => {
+  const allowed = new Uint8Array(MAX_IMAGE_BYTES);
+  const tooLarge = new Uint8Array(MAX_IMAGE_BYTES + 1);
+  http.mockResolvedValueOnce(new Response(allowed));
+  const result = await readPinnedImage(endpoint, rawCidOf(allowed));
+  expect(result?.equals(allowed)).toBe(true);
+  http.mockResolvedValueOnce(new Response(tooLarge));
+  await expect(
+    readPinnedImage(endpoint, rawCidOf(tooLarge))
+  ).resolves.toBeNull();
+});
+
+it('disposes of errors without caching them and keeps the existing request contract', async () => {
+  const raw = Buffer.from('unavailable thumbnail');
+  const cid = rawCidOf(raw);
+  const response = new Response('busy', { status: 503 });
+  http
+    .mockResolvedValueOnce(response)
+    .mockResolvedValueOnce(new Response(Uint8Array.from(raw)));
+  const timeout = jest.spyOn(AbortSignal, 'timeout');
+  try {
+    await expect(readPinnedImage(endpoint, cid)).resolves.toBeNull();
+    expect(response.bodyUsed).toBe(true);
+    expect(timeout).toHaveBeenCalledWith(5000);
+    expect(http).toHaveBeenCalledWith(
+      endpoint + '/ipfs/' + cid + '?format=raw',
+      {
+        method: 'GET',
+        headers: { Accept: 'application/vnd.ipld.raw' },
+        redirect: 'error',
+        signal: expect.any(AbortSignal)
+      }
+    );
+    await expect(readPinnedImage(endpoint, cid)).resolves.toEqual(raw);
+    expect(http).toHaveBeenCalledTimes(2);
+  } finally {
+    timeout.mockRestore();
+  }
 });

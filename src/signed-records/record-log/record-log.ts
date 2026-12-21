@@ -1,4 +1,4 @@
-import fetch from 'node-fetch';
+import { fetchFromIpfs } from './ipfs-reader';
 import { deviceSignedWritesService } from '@/api/device-signing/device-signed-writes.service';
 import { dropCreationService } from '@/api/drops/drop-creation.api.service';
 import { arweaveFileUploader } from '@/arweave';
@@ -13,25 +13,6 @@ import {
 } from './records-wave-poster';
 
 const SEGMENT_CONTENT_TYPE = 'application/x-ndjson';
-const IPFS_READ_TIMEOUT_MS = 60_000;
-
-/** Reads a pinned file back through the IPFS node uploads go to. */
-async function fetchFromIpfs(cid: string): Promise<Buffer> {
-  const apiEndpoint = process.env.IPFS_API_ENDPOINT;
-  if (!apiEndpoint) {
-    throw new Error('IPFS_API_ENDPOINT not configured');
-  }
-  const response = await fetch(
-    `${apiEndpoint.replace(/\/$/, '')}/api/v0/cat?arg=${encodeURIComponent(cid)}`,
-    { method: 'POST', timeout: IPFS_READ_TIMEOUT_MS }
-  );
-  if (!response.ok) {
-    throw new Error(
-      `IPFS read of ${cid} failed with status ${response.status}`
-    );
-  }
-  return response.buffer();
-}
 
 export { recordLog } from './record-log-writer';
 

@@ -511,7 +511,14 @@ describe('AttachmentsProcessingService deliveries', () => {
         async (_sql: string, _params?: Record<string, unknown>) => undefined
       );
       const db = new AttachmentsDb(
-        () => ({ execute, getAffectedRows: () => 1 }) as never
+        () =>
+          ({
+            execute,
+            executeNativeQueriesInTransaction: (
+              run: (connection: object) => Promise<unknown>
+            ) => run({}),
+            getAffectedRows: () => 1
+          }) as never
       );
       h.db.transitionAttachmentStatus.mockImplementation((transition) =>
         db.transitionAttachmentStatus(transition as never)
@@ -522,7 +529,11 @@ describe('AttachmentsProcessingService deliveries', () => {
       await expect(h.deliver(10)).rejects.toBe(failure);
 
       expect(failure.message).toBe(message);
-      expect(execute.mock.calls.at(-1)?.[1]).toMatchObject({
+      // A WebSocket outbox insert can follow the attachment update.
+      const failed = execute.mock.calls.find(
+        ([, params]) => params?.status === AttachmentStatus.FAILED
+      );
+      expect(failed?.[1]).toMatchObject({
         status: AttachmentStatus.FAILED,
         error_reason: stored
       });
