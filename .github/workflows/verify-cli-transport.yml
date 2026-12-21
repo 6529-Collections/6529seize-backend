@@ -1,0 +1,249 @@
+name: Check project HTTP client cleanup
+on:
+  push:
+    branches: ['codex/verify-cli-transport-20261221-b']
+    paths: ['.github/workflows/verify-cli-transport.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check project HTTP client cleanup on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-cli-transport-20261221-b'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+            tree: '7600274d1c73948c7ee9cafa68615d2ae284c003'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the reviewed development tree
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: 'd15b6536d5a7d7392f14ddcf36411343d0d10e52'
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Pin both trees and compare exact changed inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = 'd15b6536d5a7d7392f14ddcf36411343d0d10e52'
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = '7d6debf0700ee9badb994144c52a9d515cc33f86'
+          test "$(git -C ../candidate rev-parse HEAD^^^)" = '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+          test "$(git -C ../candidate diff --name-only HEAD^^^ HEAD | wc -l)" -eq 56
+          git -C ../candidate diff --binary HEAD^^^ HEAD -- src scripts | git apply --index
+          test "$(git diff --cached --name-only | wc -l)" -eq 56
+          while read -r f; do
+            test "$(git rev-parse ":$f")" = "$(git -C ../candidate rev-parse "HEAD:$f")"
+          done < <(git diff --cached --name-only)
+          node <<'EDITS'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          const orig=Object.fromEntries(["src/arweave/nft-recovery.test.ts","src/nft-links/nft-preview-download.test.ts","src/rememe-media-download.test.ts","src/nft-links/adapters/manifold.test.ts","src/nft-links/lib/http-timeout.test.ts","src/nft-links/nft-link-required-page.test.ts","src/nft-links/transient-redirect-backoff.test.ts","src/profile-cms/profile-cms-publication-storage.test.ts","src/tests/fixtures/public-network-fixture.ts","src/identity-content/provider-check.ts","src/identity-content/public-gateway-check.ts","src/mint-log/mint-log-rebuild.chain-clock.ts","src/profile-cms/personal-log/profile-cms-rebuild.ts","src/subscriptions-identity/parity/public-api-client-transport.test.ts","src/subscriptions-identity/parity/public-api-client.ts","src/identity-content/provider-check.test.ts","src/identity-content/public-gateway-check.test.ts"].map(p=>[p,fs.readFileSync(p,'utf8')]));
+          const files={...(function htFixtures(input){
+          const data={},fixture='src/tests/fixtures/single-hop-response.ts'
+          data[fixture]=`import { STATUS_CODES } from 'node:http';
+          import { Readable } from 'node:stream';
+          import type { SingleHopResponse } from '@/http/request-once';
+
+          /** Response with the same Node stream boundary as the single-hop client. */
+          export class SingleHopFixture implements SingleHopResponse {
+            readonly status: number;
+            readonly statusText: string;
+            readonly ok: boolean;
+            readonly headers: Headers;
+            readonly body: Readable;
+            readonly url: string;
+
+            constructor(
+              data: string | Buffer | Readable,
+              init: {
+                status?: number;
+                headers?: Record<string, string>;
+                url?: string;
+              } = {}
+            ) {
+              this.status = init.status ?? 200;
+              this.statusText = STATUS_CODES[this.status] ?? '';
+              this.ok = this.status >= 200 && this.status < 300;
+              this.url = init.url ?? '';
+              this.headers = new Headers(init.headers);
+              this.body =
+                data instanceof Readable ? data : Readable.from([typeof data === 'string' ? Buffer.from(data) : data]);
+            }
+          }
+          `
+          for(const [k,v] of Object.entries(input)){
+          let f=v
+          if(f.includes("import { Response } from 'node-fetch';")){
+           f=f.replace("import { Response } from 'node-fetch';","import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';").replaceAll('new Response(', 'new SingleHopFixture(').replace('expect(pending.bodyUsed)','expect(pending.body.readableDidRead)').replace('(response.body as Readable).destroy()','response.body.destroy()')
+          }
+          if(k.endsWith('rememe-media-download.test.ts'))f=f.replace("new (require('node-fetch').Headers)()","new Headers()")
+          if(k.endsWith('public-network-fixture.ts'))f=f.replace('a mocked node-fetch','a mocked single-hop client')
+          if(f!==v)data[k]=f
+          }
+          if(Object.keys(data).length!==10)throw Error("Check fixture inputs")
+          return data
+          })(orig),...(function htCLI(input){
+          const out={}
+          for(const [p,v] of Object.entries(input)){
+           const path=p.split('/').pop()
+           let f=v
+           if(['provider-check.ts','public-gateway-check.ts'].includes(path)){
+            f=f.replace("import fetch from 'node-fetch';","import { readLimitedResponse } from '@/http/read-limited-response';").replace('const response = (await fetchImpl(', 'const response = await fetchImpl(')
+            if(path==='provider-check.ts'){
+             f=f.replace(/      size: MAX_ROUTING_ANSWER_BYTES,[\s\S]*?    const providers = body/,`      signal: AbortSignal.timeout(options.timeoutMs ?? ROUTING_TIMEOUT_MS)
+              });
+              if (!response.ok) {
+                await response.body?.cancel();
+                // The routing API answers 404 when it knows no provider.
+                return response.status === 404 ? { peers: [] } : { failure: String(response.status) };
+              }
+              const bytes = await readLimitedResponse(response, MAX_ROUTING_ANSWER_BYTES);
+              const body = JSON.parse(bytes.toString('utf8')) as { Providers?: unknown } | null;
+              const providers = body`)
+            } else {
+             f=f.replace(/type FetchResponse = \{[\s\S]*?\};\n\n/,'').replace(/        size: MAX_BLOCK_BYTES \+ 1,[\s\S]*?    return \{ bytes: await response.buffer\(\) \};/,`        signal: AbortSignal.timeout(timeoutMs)
+                }
+              );
+              if (!response.ok) {
+                await response.body?.cancel();
+                return { failure: String(response.status) };
+              }
+              return { bytes: await readLimitedResponse(response, MAX_BLOCK_BYTES + 1) };`)
+            }
+           }
+           if(path==='provider-check.test.ts'){
+           f=f.replace(/const answer = [\s\S]*?\n\}\);/,`const answer = (status: number, body: unknown = null) =>
+            new Response(JSON.stringify(body), { status });`).replace("jest.fn(async (url: string) => {","jest.fn(async (input: Parameters<typeof fetch>[0]) => {\n      const url = String(input);").replace('fetchImpl: fetchImpl as any','fetchImpl')
+           f=f.replace("  it('counts the CIDs",`  it('enforces the routing limit on actual body bytes', async () => {
+              const payload = JSON.stringify({ Providers: [{ ID: PEER }] });
+              const exact = new Response(payload.padEnd(1_048_576));
+              const large = new Response(payload.padEnd(1_048_577));
+              const fetchImpl = jest.fn().mockResolvedValueOnce(exact).mockResolvedValueOnce(large);
+              const report = await checkProviders(['one', 'two'], { peerId: PEER, fetchImpl, concurrency: 1 });
+              expect(report).toMatchObject({ listed: 1, failures: { error: 1 } });
+            });
+
+            it('counts the CIDs`)
+           }
+           if(path==='public-gateway-check.test.ts'){
+           f=f.replace('import { rawCidOf }', 'import { MAX_BLOCK_BYTES, rawCidOf }').replace("return { ok: status === 200, status, buffer: async () => bytes };","return new Response(new Uint8Array(bytes), { status });").replaceAll('fetchImpl: fetchImpl as any','fetchImpl').replaceAll('.mockResolvedValue(respond(521))','.mockImplementation(async () => respond(521))')
+           f=f.replace("  it('asks each gateway",`  it('keeps the extra byte for mismatches and rejects larger responses', async () => {
+              const gateway = 'https://one.example';
+              const fetchImpl = jest.fn()
+                .mockResolvedValueOnce(respond(200, Buffer.alloc(MAX_BLOCK_BYTES + 1)))
+                .mockResolvedValueOnce(respond(200, Buffer.alloc(MAX_BLOCK_BYTES + 2)));
+              const report = await checkThroughGateways([CID, OTHER], { gateways: [gateway], fetchImpl, concurrency: 1 });
+              expect(report).toMatchObject({ verified: 0, mismatched: 1, unreachable: 1 });
+              expect(report.byGateway[gateway].failures).toEqual({ error: 1 });
+            });
+
+            it('asks each gateway`)
+           }
+           if(path==='mint-log-rebuild.chain-clock.ts'||path==='profile-cms-rebuild.ts'){
+           f=f.replace("import fetch from 'node-fetch';\n","").replace(/( *)if \(!response.ok\) \{\n/,(_,indent)=>indent+"if (!response.ok) {\n"+indent+"  await response.body?.cancel();\n").replace("return response.buffer();","return Buffer.from(await response.arrayBuffer());")
+           }
+           if(path==='public-api-client.ts'){
+           f=f.replace("import fetch from 'node-fetch';\nimport type { Readable } from 'node:stream';\n","").replace("(response.body as Readable | null)?.destroy();","await response.body?.cancel();")
+           }
+           if(path==='public-api-client-transport.test.ts'){
+           f=f.replace("import fetch from 'node-fetch';\nimport { Readable } from 'node:stream';\n","").replace(/jest.mock\('node-fetch'[\s\S]*?const uri =/,"const uri =").replace("afterEach(() => jest.resetAllMocks());","afterEach(() => jest.restoreAllMocks());").replace("  const alternate =", "  const transport = jest.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'));\n  const alternate =").replace("  const redirect = new Response(Readable.from(['redirect body']), {","  const cancel = jest.fn();\n  const redirect = new Response(new ReadableStream({ cancel }), {").replace("expect((redirect.body as Readable).destroyed).toBe(true);","expect(cancel).toHaveBeenCalledTimes(1);")
+           }
+           if(f!==v){if(f.includes('node-fetch'))throw Error("review "+p);out[p]=f}
+          }
+          if(Object.keys(out).length!==8)throw Error('checks')
+          return out
+          })(orig)};
+          assert.equal(Object.keys(files).length,18);
+          assert(!fs.existsSync('src/tests/fixtures/single-hop-response.ts'));
+          for(const [f,v] of Object.entries(files)){
+            assert(!v.includes('node-fetch'));
+            fs.writeFileSync(f,v);
+            fs.writeFileSync(process.env.RUNNER_TEMP+'/'+f.split('/').pop()+'.orig',v);
+            console.log('Candidate input', f);
+          }
+          fs.writeFileSync(process.env.RUNNER_TEMP+'/inputs',Object.keys(files).join('\n')+'\n');
+          EDITS
+          if git grep -l -F -e "'node-fetch'" -e '"node-fetch"' -- 'src/*.ts'; then exit 1; else test $? -eq 1; fi
+          git diff --check
+      - name: Generate the root lockfile with the project manager
+        run: |
+          set -euo pipefail
+          test "$(./bin/6529 npm:version)" = '10.9.8'
+          cp package.json "$RUNNER_TEMP/pkg"
+          cp package-lock.json "$RUNNER_TEMP/lock"
+          ./bin/6529 remove node-fetch @types/node-fetch --package-lock-only --no-audit --no-fund
+          node <<'LOCK'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          function read(p){return JSON.parse(fs.readFileSync(p,'utf8'))}
+          for(const [from,to] of [['pkg','package.json'],['lock','package-lock.json']]){
+            const was=read(process.env.RUNNER_TEMP+'/'+from);
+            const root=was.packages?.['']??was;
+            assert.equal(root.dependencies['node-fetch'],'2.7.0');
+            assert.equal(root.devDependencies['@types/node-fetch'],'^2.6.2');
+            delete root.dependencies['node-fetch'];
+            delete root.devDependencies['@types/node-fetch'];
+            if(was.packages)delete was.packages['node_modules/@types/node-fetch'];
+            const got=read(to);
+            if(was.packages){
+              for(const p of ['node-fetch','whatwg-url','tr46','webidl-conversions']){
+                const id='node_modules/'+p, old=was.packages[id], after=got.packages[id];
+                assert(old && after,'transitive package absent');
+                const fields=Object.keys({...old,...after}).filter(k=>JSON.stringify(old[k])!==JSON.stringify(after[k]));
+                console.log('Package classification',id,after.version,fields.join(','),after.devOptional===true);
+                assert(fields.join(',')==='devOptional' && after.devOptional===true && old.devOptional===undefined,'inspect dependency classification');
+                old.devOptional=true;
+              }
+            }
+            if(!require('node:util').isDeepStrictEqual(was,got)){
+              const left=was.packages||was,right=got.packages||got;
+              const changed=[...new Set([...Object.keys(left),...Object.keys(right)])].filter(k=>JSON.stringify(left[k])!==JSON.stringify(right[k]));
+              console.log('Unexpected package changes',changed.length,changed.slice(0,12));
+            }
+            assert(require('node:util').isDeepStrictEqual(was,got),'review lock delta');
+          }
+          LOCK
+          for f in package.json package-lock.json; do echo "Checked input $f $(git hash-object "$f")"; done
+      - name: Check source and types
+        run: |
+          set -euo pipefail
+          ./bin/6529 ci --no-audit
+          (cd src/api-serverless && ../../bin/6529 ci --no-audit)
+          mapfile -t files < "$RUNNER_TEMP/inputs"
+          ./bin/6529 exec prettier --write "${files[@]}"
+          for f in "${files[@]}"; do
+            echo "Checked input $f $(git hash-object "$f")"
+            diff -u "$RUNNER_TEMP/$(basename "$f").orig" "$f" || test $? -eq 1
+          done
+          ./bin/6529 exec eslint --max-warnings=0 "${files[@]}"
+          ./bin/6529 run build:ci
+      - name: Exercise the consumers
+        run: |
+          set -euo pipefail
+          mapfile -t tests < <(grep -F '.test.ts' "$RUNNER_TEMP/inputs")
+          ./bin/6529 run test -- --runInBand --runTestsByPath "${tests[@]}" src/mint-log/mint-log-rebuild.chain-clock.test.ts src/subscriptions-identity/parity/public-api-client.test.ts src/http/read-limited-response.test.ts src/http/public-fetch.test.ts
