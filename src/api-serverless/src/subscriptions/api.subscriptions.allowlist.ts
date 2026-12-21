@@ -222,9 +222,12 @@ async function fetchEmma<T>(
     if (response.status !== 200) {
       const message =
         json && typeof json === 'object' && 'message' in json
-          ? String(json.message)
-          : response.statusText;
-      throw new CustomApiCompliantException(response.status, message);
+          ? json.message
+          : undefined;
+      throw new CustomApiCompliantException(
+        response.status,
+        typeof message === 'string' ? message : response.statusText
+      );
     }
     return json as T;
   } finally {
