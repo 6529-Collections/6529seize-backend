@@ -396,7 +396,7 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   for a sample and checks the bytes.
 - With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
   same work as a watcher after its identity steps (with the identity mirror
-  on, also after a failed NFTDelegation step). Its budget is at most 2
+  on, also after a failed earlier step). Its budget is at most 2
   minutes, and never more than the run's time left less 1 minute; under 30
   seconds it waits for the next run. Reading the feed may use half the
   budget. Pinning starts only with 40 seconds left; document reads stop 20
@@ -841,7 +841,7 @@ flowchart TD
 | `transactionsLoop`                       | Index MEMES, Gradients, and Meme Lab transfers.                                                                                                                     |
 | `nftOwnersLoop`                          | Maintain current owner balance snapshots.                                                                                                                           |
 | `nftHistoryLoop`                         | Maintain NFT metadata history.                                                                                                                                      |
-| `delegationsLoop`                        | Sync delegation.cash and consolidation data.                                                                                                                        |
+| `delegationsLoop`                        | Discover ENS names for delegation and consolidation wallets, finish pending identities syncs and mirror identities from the 6529 chain.                             |
 | `nextgenContractLoop`                    | Index NextGen contract events.                                                                                                                                      |
 | `nextgenMetadataLoop`                    | Refresh NextGen metadata.                                                                                                                                           |
 | `transactionsProcessingLoop`             | Normalize raw transactions into processed state.                                                                                                                    |
@@ -1243,14 +1243,16 @@ sent one is never shown as withdrawn; a cancel also drops the signatures it
 held, and is tried once more when MySQL rolls it back to break a deadlock
 with a post of the same wallet.
 
-From switch-on the delegations loop also runs the identity mirror
-(`src/identity-chain-mirror`, `FEATURE_IDENTITY_CHAIN_MIRROR`) after its
-NFTDelegation work, also when that work failed (the failure still fails the
-run). From switch-on, with the flag on, NFTDelegation's events are read so
-the checkpoint moves on but not applied, before the freeze block as after it (on the freeze
-path too, which records the logs past the freeze block as before):
-consolidations, delegations, re-keying and primary addresses come from the
-chain; ENS still runs. Each step's
+A scheduled run of the delegations loop first discovers ENS names for the
+wallets in `delegations` and `consolidations`, then finishes any identities
+sync left pending. From switch-on it also runs the identity mirror
+(`src/identity-chain-mirror`, `FEATURE_IDENTITY_CHAIN_MIRROR`) after those
+steps, also when one of them failed (the failure still fails the run).
+Consolidations, delegations, re-keying and primary addresses come from the
+chain. The loop does not read Ethereum's NFTDelegation contract: nothing
+moves `nftdelegation_blocks` or writes `nftdelegation_logs_after_freeze`
+(the logs it recorded after the freeze block, which were never applied).
+Both tables stay as that reading left them. Each step's
 time comes from what the Lambda has left: the mirror (at most six minutes),
 the re-keying (as many wallets as the time left allows, at 50 ms each, and
 half the last batch when that one didn't finish, the marks counting the last
@@ -2608,10 +2610,10 @@ A consolidated-TDH run (`persistConsolidatedTDH`, from `delegationsLoop` and
 
 `tdhLoop` runs only A and leaves B to E to `delegationsLoop`, which syncs
 after its own partial writes (a scoped C; a full walk waits) and resumes
-pending generations after its delegations work, also when that work fails. Each
+pending generations after its ENS discovery, also when that step fails. Each
 `delegationsLoop` invocation spends at most five minutes on the sync, except
 that the resume always gets at least 150 s (never past 12 minutes into the
-invocation), so long delegations work cannot starve a full walk: it stops
+invocation), so a long earlier step cannot starve a full walk: it stops
 cleanly between chunks or steps and the next invocation resumes, skipping B
 when it already committed for that generation and continuing after the last
 committed chunk. B to E run under a renewed lease row, one run at a time; a
@@ -3476,10 +3478,10 @@ committed after its read snapshot.
 `delegationsLoop` also supports the explicit maintenance payload in staging and production
 `{"action":"reconsolidate","wallets":["<Ethereum address>"]}`. It expands
 requested seeds through old persisted and current confirmed groups, runs the
-same partial reconsolidation pipeline as chain-event handling, then updates
-affected primary addresses. It does not scan chain events or advance the
-delegation-indexing checkpoint. Scheduled indexing remains unchanged; there is
-no persistent action flag or new public API. From identity switch-on the action
+same partial reconsolidation pipeline as the identity mirror's re-keying, then
+updates affected primary addresses. It runs none of a scheduled run's steps.
+Scheduled runs remain unchanged; there is no persistent action flag or new
+public API. From identity switch-on the action
 is refused, whatever the identity mirror's flag says: it writes nothing and
 returns `status=refused` with a `reason`, because primary addresses then come
 from the 6529 chain. After switch-on there is no manual way to rebuild a
@@ -3489,7 +3491,7 @@ completion semantics and AWS IAM invocation permissions. This action does not
 depend on mutable Sentry environment labels, including when AWS reuses a runtime
 that has already loaded regional secrets.
 
-An invocation that reconsolidated (by chain events or by this action), or that
+An invocation that reconsolidated (by re-keying or by this action), or that
 resumed an identities sync (the nightly full walk among them), ends with a full
 garbage collection (`heap-release.ts`; `NODE_OPTIONS=--expose-gc` in its
 `serverless.yaml`), logged as `[GC AFTER RECONSOLIDATION]` or

@@ -211,7 +211,7 @@ The backend consists of independent "loop" services that run as AWS Lambda funct
 - `nftHistoryLoop` - Maintains NFT ownership history
 - `transactionsProcessingLoop` - Processes blockchain transactions
 - `tdhHistoryLoop` - Calculates TDH (Total Days Held) scores
-- `delegationsLoop` - Processes delegation.cash delegations
+- `delegationsLoop` - Discovers ENS names for delegation wallets, finishes pending identities syncs and mirrors identities from the 6529 chain
 - `marketStatsLoop` - Aggregates NFT market statistics
 - `aggregatedActivityLoop` - Calculates aggregated activity metrics
 - `ownersBalancesLoop` - Maintains owner balance snapshots
