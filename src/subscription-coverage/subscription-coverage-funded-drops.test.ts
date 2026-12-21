@@ -61,6 +61,87 @@ function input(
 }
 
 describe('funded drops at current settings', () => {
+  const rollover = {
+    firstTokenId: FIRST_TOKEN_ID - 2,
+    lastTokenId: LAST_TOKEN_ID + 10,
+    nextCardPosition: 3,
+    previousSeasonEligibility: 10,
+    currentSeasonEligibility: 5
+  };
+
+  it.each([
+    [null, 10, 1],
+    [5, 5, 2],
+    [12, 12, 1]
+  ] as const)(
+    'uses the projected quantity %s for stored automatic rows and falls back while pending',
+    (currentSeasonEligibility, requestedMints, funded) => {
+      const result = forecastSubscriptionCoverage(
+        input({
+          eligibilityCount: 10,
+          subscribeAllEditions: true,
+          balanceWei: mints(15),
+          rollover: { ...rollover, currentSeasonEligibility },
+          selections: [
+            selection(FIRST_TOKEN_ID + 1, {
+              automaticSubscription: true,
+              subscribedCount: 3
+            })
+          ]
+        })
+      );
+      expect(result.fullyFundedDrops).toBe(funded);
+      expect(result.nextUnfunded?.requestedMints).toBe(requestedMints);
+    }
+  );
+
+  it('caps manual requests per card without rewriting the selection or counting opted-out cards', () => {
+    const saved = selection(FIRST_TOKEN_ID + 1, { subscribedCount: 7 });
+    const result = forecastSubscriptionCoverage(
+      input({
+        eligibilityCount: 10,
+        rollover,
+        subscribeAllEditions: true,
+        balanceWei: mints(4),
+        selections: [selection(FIRST_TOKEN_ID, { subscribed: false }), saved]
+      })
+    );
+    expect(result.nextUnfunded).toMatchObject({
+      tokenId: FIRST_TOKEN_ID + 1,
+      requestedMints: 5,
+      missingMints: 1
+    });
+    expect(saved.subscribedCount).toBe(7);
+  });
+
+  it('uses card 4 projections beyond the schedule and keeps one-edition mode at one', () => {
+    const options = {
+      eligibilityCount: 10,
+      rollover,
+      balanceWei: mints(10 + 5 * HORIZON)
+    };
+    const all = forecastSubscriptionCoverage(
+      input({ ...options, subscribeAllEditions: true })
+    );
+    expect(all.fundedDropsAtCurrentSettings?.count).toBe(HORIZON + 1);
+    const single = forecastSubscriptionCoverage(
+      input({
+        ...options,
+        balanceWei: mints(3),
+        selections: [
+          selection(FIRST_TOKEN_ID, {
+            subscribedCount: 10,
+            automaticSubscription: true
+          }),
+          selection(FIRST_TOKEN_ID + 1, { subscribedCount: 2 })
+        ]
+      })
+    );
+    // One automatic edition followed by a manual override of two.
+    expect(single.fullyFundedDrops).toBe(2);
+    expect(single.fundedDropsAtCurrentSettings?.count).toBe(2);
+  });
+
   it('equals the in-horizon count when fewer than 24 drops are funded', () => {
     const result = forecastSubscriptionCoverage(
       input({ balanceWei: mints(10) })
