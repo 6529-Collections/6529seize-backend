@@ -1590,19 +1590,27 @@ describe('error text a failed image leaves in the database', () => {
 
   /** The reason the real uploads DB writes when sanitizing throws `error`. */
   async function reasonStoredFor(error: unknown): Promise<unknown> {
-    const execute = jest.fn(async (sql: string) =>
-      sql.startsWith('select')
-        ? [
-            {
-              id: 'upload',
-              declared_mime_type: 'image/jpeg',
-              status: DropMediaUploadStatus.PROCESSING
-            }
-          ]
-        : { affectedRows: 1 }
+    const execute = jest.fn(
+      async (sql: string, _params?: Record<string, unknown>) =>
+        sql.startsWith('select')
+          ? [
+              {
+                id: 'upload',
+                declared_mime_type: 'image/jpeg',
+                status: DropMediaUploadStatus.PROCESSING
+              }
+            ]
+          : { affectedRows: 1 }
     );
     const uploadsDb = new DropMediaUploadsDb(
-      () => ({ execute, getAffectedRows: () => 1 }) as any
+      () =>
+        ({
+          execute,
+          executeNativeQueriesInTransaction: (
+            run: (connection: object) => Promise<unknown>
+          ) => run({}),
+          getAffectedRows: () => 1
+        }) as never
     );
     const service = new DropMediaSanitizerService(
       uploadsDb,
@@ -1617,10 +1625,14 @@ describe('error text a failed image leaves in the database', () => {
       approximateReceiveCount: 3
     });
 
-    const [, params] = execute.mock.lastCall as unknown as [
-      string,
-      { status: DropMediaUploadStatus; error_reason: unknown }
-    ];
+    // A WebSocket outbox insert can follow the upload update.
+    const updates = execute.mock.calls.filter(
+      ([sql, values]) =>
+        sql.startsWith('update ') && values?.status === DropMediaUploadStatus.FAILED
+    );
+    expect(updates).toHaveLength(1);
+    const params = updates[0]?.[1];
+    if (!params) throw new Error('Missing failed upload update');
     expect(params.status).toBe(DropMediaUploadStatus.FAILED);
     return params.error_reason;
   }
