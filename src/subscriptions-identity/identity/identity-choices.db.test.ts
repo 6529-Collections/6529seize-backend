@@ -9,7 +9,10 @@ import {
   CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE,
   MEMES_CONTRACT,
   MEMES_SEASONS_TABLE,
+  NFT_OWNERS_CONSOLIDATION_TABLE,
+  NFT_OWNERS_SYNC_STATE_TABLE,
   NFTS_TABLE,
+  NULL_ADDRESS,
   SUBSCRIPTIONS_BALANCES_TABLE,
   SUBSCRIPTIONS_ID_BALANCES_TABLE,
   SUBSCRIPTIONS_ID_LOGS_TABLE,
@@ -17,7 +20,8 @@ import {
   SUBSCRIPTIONS_ID_NFTS_TABLE,
   SUBSCRIPTIONS_LOGS_TABLE,
   SUBSCRIPTIONS_MODE_TABLE,
-  SUBSCRIPTIONS_NFTS_TABLE
+  SUBSCRIPTIONS_NFTS_TABLE,
+  TRANSACTIONS_TABLE
 } from '@/constants';
 import { connect, disconnect } from '@/db';
 import * as Entities from '@/entities/entities';
@@ -264,6 +268,34 @@ const count = (token: number, n: number): SubscriptionChange => ({
   count: n
 });
 
+async function seedOpeningCard() {
+  await insertFilled(MEMES_SEASONS_TABLE, {
+    id: 2,
+    start_index: 100,
+    end_index: 100,
+    count: 1
+  });
+  await insertFilled(NFT_OWNERS_CONSOLIDATION_TABLE, {
+    consolidation_key: W,
+    contract: MEMES_CONTRACT,
+    token_id: 100,
+    balance: 5
+  });
+  await insertFilled(TRANSACTIONS_TABLE, {
+    transaction: 'opening-mint',
+    from_address: NULL_ADDRESS,
+    to_address: W,
+    contract: MEMES_CONTRACT,
+    token_id: 100,
+    token_count: 5,
+    block: 1
+  });
+  await insertFilled(NFT_OWNERS_SYNC_STATE_TABLE, {
+    id: 1,
+    block_reference: 1
+  });
+}
+
 const upcoming: CardSeed[] = [
   { token: 102, subscribed: false, count: 1, automatic: false },
   { token: 103, subscribed: true, count: 1, automatic: true },
@@ -410,6 +442,118 @@ describeWithSeed('identity choices against the legacy writes', [], () => {
     const identity = await outcome(identityChange(change));
     expect(identity).toEqual(legacy);
     expect(await stateOf('identity')).toEqual(await stateOf('legacy'));
+  });
+
+  it.each([
+    { type: 'subs.mode' as const, automatic: true },
+    { type: 'subs.all-editions' as const, all: true }
+  ])(
+    'keeps the closed card at 10 and syncs the next card to 5 on $type',
+    async (change) => {
+      await seedBoth({
+        balance: 1,
+        mode: {
+          automatic: change.type !== 'subs.mode',
+          all: change.type !== 'subs.all-editions'
+        },
+        cards: [597, 598].map((token) => ({
+          token,
+          subscribed: true,
+          count: 10,
+          automatic: true
+        })),
+        eligibility: 5
+      });
+      await execute(
+        `UPDATE ${NFTS_TABLE} SET id = 597, mint_date = UTC_TIMESTAMP() WHERE contract = :contract AND id = :id`,
+        { contract: MEMES_CONTRACT, id: RELEASED }
+      );
+      await legacyChange(change);
+      await identityChange(change);
+      const legacy = await stateOf('legacy');
+      expect(legacy.cards).toEqual([
+        [597, 1, 10, 1, 'kept'],
+        [598, 1, 5, 1, 'kept']
+      ]);
+      expect(await stateOf('identity')).toEqual(legacy);
+    }
+  );
+
+  it.each([
+    { type: 'subs.mode' as const, automatic: true },
+    { type: 'subs.all-editions' as const, all: true }
+  ])(
+    'syncs both open groups on $type and preserves overrides and priority',
+    async (change) => {
+      await seedBoth({
+        balance: 1,
+        mode: {
+          automatic: change.type !== 'subs.mode',
+          all: change.type !== 'subs.all-editions'
+        },
+        eligibility: 10,
+        cards: [
+          { token: 102, subscribed: true, count: 1, automatic: true },
+          { token: 103, subscribed: true, count: 1, automatic: true },
+          { token: 104, subscribed: true, count: 7, automatic: false }
+        ]
+      });
+      await seedOpeningCard();
+      await legacyChange(change);
+      await identityChange(change);
+      const legacy = await stateOf('legacy');
+      expect(legacy.cards).toEqual([
+        [102, 1, 10, 1, 'kept'],
+        [103, 1, 5, 1, 'kept'],
+        [104, 1, 7, 0, 'kept']
+      ]);
+      expect(await stateOf('identity')).toEqual(legacy);
+
+      const one = { type: 'subs.all-editions' as const, all: false };
+      await legacyChange(one);
+      await identityChange(one);
+      const single = await stateOf('legacy');
+      expect(single.cards).toEqual([
+        [102, 1, 1, 1, 'kept'],
+        [103, 1, 1, 1, 'kept'],
+        [104, 1, 7, 0, 'kept']
+      ]);
+      expect(await stateOf('identity')).toEqual(single);
+    }
+  );
+
+  it('uses the same card-4 opt-in default and request limit as the legacy writer', async () => {
+    await seedBoth({
+      balance: 1,
+      mode: { automatic: true, all: true },
+      cards: [],
+      eligibility: 2
+    });
+    await seedOpeningCard();
+
+    const card = {
+      type: 'subs.card',
+      contract: MEMES_CONTRACT,
+      tokenId: 103,
+      subscribed: true
+    } as const;
+    await legacyChange(card);
+    await identityChange(card);
+    expect(await stateOf('identity')).toEqual(await stateOf('legacy'));
+    expect((await stateOf('identity')).cards[0]?.[2]).toBe(5);
+
+    const count = {
+      type: 'subs.count',
+      contract: MEMES_CONTRACT,
+      tokenId: 103,
+      count: 5
+    } as const;
+    await legacyChange(count);
+    await identityChange(count);
+    expect(await stateOf('identity')).toEqual(await stateOf('legacy'));
+    await expect(identityChange({ ...count, count: 6 })).rejects.toThrow(
+      'Eligibility count for Meme #103 is 5'
+    );
   });
 
   it('turns automatic mode on for a first top-up as the legacy mode change does, all editions on', async () => {

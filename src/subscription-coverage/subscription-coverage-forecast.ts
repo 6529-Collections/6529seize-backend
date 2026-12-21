@@ -1,3 +1,4 @@
+import { getSubscriptionCardCounts } from '@/subscriptionsDaily/subscription-eligibility';
 import { ceilingDivide, exactEthToWei } from './subscription-coverage-money';
 import {
   statusForConsecutiveFullyFundedDrops,
@@ -124,19 +125,15 @@ function requestedMintsForSelection(
   readonly requestedMints: number;
   readonly source: SubscriptionCoverageIntentSource;
 } {
-  if (mode === SubscriptionCoverageMode.Manual) {
+  if (
+    mode === SubscriptionCoverageMode.Automatic &&
+    selection.automaticSubscription
+  ) {
     return {
-      requestedMints: Math.min(selection.subscribedCount, eligibilityCount),
-      source: SubscriptionCoverageIntentSource.Manual
-    };
-  }
-
-  if (selection.automaticSubscription) {
-    const requestedMints = subscribeAllEditions
-      ? eligibilityCount
-      : Math.min(selection.subscribedCount, eligibilityCount);
-    return {
-      requestedMints,
+      requestedMints: implicitAutomaticRequestedMints(
+        subscribeAllEditions,
+        eligibilityCount
+      ),
       source: SubscriptionCoverageIntentSource.Automatic
     };
   }
@@ -230,6 +227,17 @@ function sortedSchedule(
   );
 }
 
+function cardEligibility(
+  tokenId: number,
+  input: SubscriptionCoverageForecastInput,
+  nextEligibility: number
+): number {
+  return getSubscriptionCardCounts(tokenId, {
+    nextEligibility,
+    rollover: input.rollover
+  }).defaultCount;
+}
+
 function buildIntendedDrops(
   input: SubscriptionCoverageForecastInput,
   eligibilityCount: number
@@ -264,7 +272,7 @@ function buildIntendedDrops(
       selection,
       mode,
       input.subscribeAllEditions,
-      eligibilityCount
+      cardEligibility(schedule.tokenId, input, eligibilityCount)
     );
     if (drop) {
       drops.push(drop);
@@ -388,17 +396,15 @@ function fundedDropsAtCurrentSettings(
     if (selection && !selection.subscribed) {
       continue;
     }
+    const eligible = cardEligibility(tokenId, input, eligibilityCount);
     const requestedMints = selection
       ? requestedMintsForSelection(
           selection,
           input.mode,
           input.subscribeAllEditions,
-          eligibilityCount
+          eligible
         ).requestedMints
-      : implicitAutomaticRequestedMints(
-          input.subscribeAllEditions,
-          eligibilityCount
-        );
+      : implicitAutomaticRequestedMints(input.subscribeAllEditions, eligible);
     const requestedWei = BigInt(requestedMints) * input.mintPriceWei;
     if (requestedMints <= 0 || remainingWei < requestedWei) {
       return { count, capped: false };

@@ -45,15 +45,18 @@ describe('subscriptionsDaily', () => {
       expect(result).toBe(1);
     });
 
-    it('does not expand one-edition auto subscriptions', () => {
-      const result = resolveRequestedSubscriptionCount(
-        buildSubscription(1, true),
-        buildMode(false),
-        3
-      );
+    it.each([1, 5])(
+      'uses one edition for an automatic row previously set to %s',
+      (count) => {
+        const result = resolveRequestedSubscriptionCount(
+          buildSubscription(count, true),
+          buildMode(false),
+          3
+        );
 
-      expect(result).toBe(1);
-    });
+        expect(result).toBe(1);
+      }
+    );
 
     it('defaults to the stored subscription count for manual rows', () => {
       const result = resolveRequestedSubscriptionCount(
