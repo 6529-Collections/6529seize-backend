@@ -24,6 +24,8 @@ import { DropType } from '@/entities/IDrop';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import { ApiLightDrop } from '@/api/generated/models/ApiLightDrop';
 import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
+import { mapDropMedia } from '@/api/drops/drop-media.mapper';
+import { DropMediaUploadStatus } from '@/entities/IDropMediaUpload';
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -343,14 +345,78 @@ describe('DropsApiService', () => {
         'failed',
         'ready'
       ]);
-      // Every other field, and every other status, goes out byte for byte as
-      // stored, keys in the same order.
+      // Every other field and status, and error text that holds no
+      // credential, go out byte for byte as stored, keys in the same order.
       const expected = [...storedMedias, mediaWithoutUpload].map((media) =>
         ['completing', 'sanitizing'].includes(media.media_status)
           ? { ...media, media_status: 'processing' }
           : media
       );
       expect(JSON.stringify(drop.part_1_medias)).toBe(JSON.stringify(expected));
+    });
+
+    it('redacts stored media error text as the full drop does', async () => {
+      const { service, dropsDb, ctx } = createService();
+      const key = 'PlantedDropMediaKey0123456789abc';
+      const storedError = `failed: https://user:${key}@storage.example.test/upload`;
+      const storedMedia = {
+        url: 'https://example.com/media.png',
+        mime_type: 'image/png',
+        media_upload_id: 'upload-1',
+        media_status: 'failed',
+        media_error: storedError
+      };
+      dropsDb.findLightDropIdsByWave.mockResolvedValue([{ id: 'drop-1' }]);
+      dropsDb.findLightDropsByIds.mockResolvedValue([
+        {
+          id: 'drop-1',
+          wave_id: 'wave-1',
+          wave_name: 'Wave 1',
+          author: 'Artist',
+          created_at: 1,
+          serial_no: 1,
+          drop_type: DropType.CHAT,
+          title: null,
+          part_content: 'Media',
+          medias_json: JSON.stringify([storedMedia])
+        }
+      ]);
+      jest
+        .spyOn(competitionAnonymityService, 'hiddenDropIds')
+        .mockResolvedValue(new Set());
+
+      const [drop] = await service.findLightDrops(
+        {
+          waveId: 'wave-1',
+          limit: 10,
+          max_serial_no: null,
+          min_serial_no: null,
+          older_first: false
+        },
+        ctx
+      );
+
+      const fullDropMedia = mapDropMedia({
+        id: 'media-1',
+        drop_id: 'drop-1',
+        drop_part_id: 1,
+        wave_id: 'wave-1',
+        url: storedMedia.url,
+        mime_type: storedMedia.mime_type,
+        media_upload_id: storedMedia.media_upload_id,
+        media_status: DropMediaUploadStatus.FAILED,
+        media_error: storedError
+      });
+      expect(drop.part_1_medias[0].media_error).toBe(
+        'failed: https://[redacted]@storage.example.test/upload'
+      );
+      expect(drop.part_1_medias[0].media_error).toBe(fullDropMedia.media_error);
+      expect(JSON.stringify(drop.part_1_medias)).toBe(
+        JSON.stringify([
+          { ...storedMedia, media_error: fullDropMedia.media_error }
+        ])
+      );
+      expect(JSON.stringify(drop)).not.toContain(key);
     });
   });
 
