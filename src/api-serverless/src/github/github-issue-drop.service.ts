@@ -1,7 +1,7 @@
 import { AiPrompter } from '@/abusiveness/ai-prompter';
 import { openAiPrompter } from '@/abusiveness/open-ai.prompter';
 import { Wallet } from 'ethers';
-import fetch from 'node-fetch';
+import { discardResponseBody } from '@/api/http-response';
 import { env } from '../../../env';
 import { Logger } from '../../../logging';
 import { sliceWholeCodePoints } from '../../../strings';
@@ -145,6 +145,7 @@ export class GitHubIssueDropService {
     });
 
     if (!nonceResp.ok) {
+      await discardResponseBody(nonceResp);
       throw new Error(
         `Failed to get session nonce: ${nonceResp.status} ${nonceResp.statusText}`
       );
@@ -176,6 +177,7 @@ export class GitHubIssueDropService {
     });
 
     if (!loginResp.ok) {
+      await discardResponseBody(loginResp);
       throw new Error(
         `Failed to login: ${loginResp.status} ${loginResp.statusText}`
       );
@@ -426,6 +428,7 @@ export class GitHubIssueDropService {
         `Create drop failed: ${resp.status} ${resp.statusText} - ${errorText}`
       );
     }
+    await discardResponseBody(resp);
   }
 
   /**
@@ -467,6 +470,7 @@ export class GitHubIssueDropService {
         }
       );
       if (!resp.ok) {
+        await discardResponseBody(resp);
         throw new Error(`${resp.status} ${resp.statusText}`);
       }
       grants = await resp.json();
