@@ -978,14 +978,18 @@ monitoring artifact; new operation labels require the matching receiver inventor
 No execution settings change. A late scheduled start retains the overdue baseline:
 starting a run is not business progress or recovery.
 
-- `delegationsLoop`: reads the saved block timestamp best effort, records completed
-  persistence/recalculation stages, and reports the actual scanned block timestamp
-  only after saving its checkpoint. A scan that took minutes still exposes its
-  older watermark. Maintenance completion clears its optional recalculation
-  operation, while indexing remains pending until a scheduled scan commits.
+- `delegationsLoop`: a scheduled run reports `indexing` pending when it starts and
+  complete only after all its steps finished (ENS discovery, the pending
+  identities sync and, when it is on, the identity mirror). The watermark is the
+  run's start time, so a run that took minutes still exposes its older watermark.
+  A run that fails leaves `indexing` pending, dated from the start of the last
+  run that finished in the same sandbox (a cold start has no such date).
+  Recovery is automatic: the next scheduled run takes each step up again from
+  its own saved position. It no longer reads the NFTDelegation block
+  checkpoint. Maintenance completion clears its optional recalculation
+  operation, while indexing remains pending until a scheduled run finishes.
   A failed synchronous maintenance action reports recovery unavailable: scheduled
-  scans do not replay that explicit action. Backfill mode does not claim ordinary
-  indexing recovery. Intermediate phases
+  runs do not replay that explicit action. Intermediate phases
   are progress, not proof that the whole non-transactional pipeline is complete.
 - `waveDecisionExecutionLoop`: surveys persisted active native scheduled RANK decisions
   (including transferred original-primary competitions) and the durable native

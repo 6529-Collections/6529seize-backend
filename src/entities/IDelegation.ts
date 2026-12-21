@@ -74,38 +74,20 @@ export class Delegation {
   token_id!: number;
 }
 
-export enum EventType {
-  REGISTER,
-  REVOKE
-}
-
-export interface Event {
-  block: number;
-  type: EventType;
-  wallet1: string;
-  wallet2: string;
-  // Block timestamp in Unix seconds. Populated for consolidation events.
-  timestamp?: number;
-}
-
-export type ConsolidationEvent = Event;
-
-export interface DelegationEvent extends ConsolidationEvent {
-  collection: string;
-  use_case: number;
-  expiry?: number;
-  all_tokens?: boolean;
-  token_id?: number;
-}
-
+/**
+ * The last NFTDelegation block the delegations loop read. The loop no longer
+ * reads the contract, so nothing moves it; the daily dump still publishes
+ * its newest row.
+ */
 @Entity(NFTDELEGATION_BLOCKS_TABLE)
 export class NFTDelegationBlock extends BlockEntity {}
 
 /**
  * An NFTDelegation log after the identity freeze block (B_T). From the
- * freeze, consolidations and delegations live on the 6529 chain: these are
- * kept for the record (and so the site can tell people which of their
- * NFTDelegation changes did not count), never applied.
+ * freeze, consolidations and delegations live on the 6529 chain: these
+ * were kept for the record, never applied. The delegations loop recorded
+ * them until it stopped reading the contract; nothing writes or reads the
+ * table now.
  */
 @Entity(NFTDELEGATION_LOGS_AFTER_FREEZE_TABLE)
 @Index('idx_nftdelegation_logs_after_freeze_delegator', ['delegator'])
@@ -161,9 +143,3 @@ export interface WalletConsolidationKey {
   address: string;
   consolidation_key: string;
 }
-
-/** An NFTDelegation log after the freeze block, as the scan decodes it. */
-export type NftDelegationLogRecord = Omit<
-  NFTDelegationLogAfterFreeze,
-  'freeze_block' | 'created_at'
->;

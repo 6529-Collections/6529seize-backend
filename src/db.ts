@@ -15,7 +15,6 @@ import {
   DataSource,
   EntityManager,
   IsNull,
-  MoreThanOrEqual,
   Brackets,
   QueryRunner,
   Repository,
@@ -23,11 +22,6 @@ import {
 } from 'typeorm';
 import { consolidationTools } from './consolidation-tools';
 import { formatConsolidationDisplay } from './consolidation-display';
-import {
-  ConsolidationRowPlan,
-  planConsolidationEvent,
-  planConsolidationRewind
-} from './consolidation-row-plan';
 import {
   ADDRESS_CONSOLIDATION_KEY,
   ARTISTS_TABLE,
@@ -59,18 +53,8 @@ import {
   resolveDbConnectionTargets,
   sslOptionsFor
 } from './db-iam-auth';
-import { writeDelegations } from '@/delegation-row';
 import { Artist } from './entities/IArtist';
-import {
-  Consolidation,
-  ConsolidationEvent,
-  Delegation,
-  DelegationEvent,
-  NFTDelegationBlock,
-  NFTDelegationLogAfterFreeze,
-  NftDelegationLogRecord,
-  WalletConsolidationKey
-} from './entities/IDelegation';
+import { Consolidation, WalletConsolidationKey } from './entities/IDelegation';
 import { ENS } from './entities/IENS';
 import { NextGenTokenTDH } from './entities/INextGen';
 import {
@@ -594,45 +578,6 @@ export async function fetchLatestConsolidationsBlockNumber() {
     .select('MAX(block)', 'maxBlock')
     .getRawOne();
   return block.maxBlock;
-}
-
-export async function fetchLatestNftDelegationBlock(): Promise<number> {
-  const repo = AppDataSource.getRepository(NFTDelegationBlock);
-  const block = await repo
-    .createQueryBuilder()
-    .select('MAX(block)', 'maxBlock')
-    .getRawOne();
-  return block.maxBlock ?? 0;
-}
-
-/**
- * Keeps NFTDelegation logs after the identity freeze block for the record.
- * A log already kept (same block and log index) is left as it is, so a scan
- * that reads a block twice stores it once.
- */
-export async function persistNftDelegationLogsAfterFreeze(
-  logs: NftDelegationLogRecord[],
-  freezeBlock: number
-) {
-  if (!logs.length) {
-    return;
-  }
-  await AppDataSource.getRepository(NFTDelegationLogAfterFreeze)
-    .createQueryBuilder()
-    .insert()
-    .values(logs.map((log) => ({ ...log, freeze_block: freezeBlock })))
-    .orIgnore()
-    .execute();
-}
-
-export async function persistNftDelegationBlock(
-  blockNo: number,
-  timestamp: number
-) {
-  const block = new NFTDelegationBlock();
-  block.block = blockNo;
-  block.timestamp = timestamp;
-  await AppDataSource.getRepository(NFTDelegationBlock).save(block);
 }
 
 export async function fetchLatestTDHBDate(): Promise<{
@@ -1886,117 +1831,6 @@ export async function fetchRoyalties(startDate: Date, endDate: Date) {
     end_date: endDate
   });
   return results;
-}
-
-export async function persistConsolidations(
-  startBlock: number | undefined,
-  consolidations: ConsolidationEvent[],
-  resetBlockTimestamp?: number
-) {
-  logger.info(
-    `[CONSOLIDATIONS] [START_BLOCK ${startBlock}] [PERSISTING ${consolidations.length} RESULTS]`
-  );
-
-  // One transaction, so a failure part-way through a batch cannot leave a
-  // pair with its old row removed and its new row unsaved.
-  await AppDataSource.transaction(async (manager) => {
-    const repo = manager.getRepository(Consolidation);
-
-    if (startBlock) {
-      await rewindConsolidationsForReplay(
-        repo,
-        startBlock,
-        resetBlockTimestamp
-      );
-    }
-
-    for (const consolidation of consolidations) {
-      const sameDirection = await repo.findOne({
-        where: {
-          wallet1: consolidation.wallet1,
-          wallet2: consolidation.wallet2
-        }
-      });
-      const reverseDirection = sameDirection
-        ? null
-        : await repo.findOne({
-            where: {
-              wallet1: consolidation.wallet2,
-              wallet2: consolidation.wallet1
-            }
-          });
-      await applyConsolidationRowPlan(
-        repo,
-        planConsolidationEvent(consolidation, sameDirection, reverseDirection)
-      );
-    }
-  });
-
-  logger.info(
-    `[CONSOLIDATIONS] [ALL ${consolidations.length} RESULTS PERSISTED]`
-  );
-}
-
-async function applyConsolidationRowPlan(
-  repo: Repository<Consolidation>,
-  plan: ConsolidationRowPlan
-) {
-  if (plan.remove.length) {
-    await repo.remove(plan.remove);
-  }
-  if (plan.save.length) {
-    await repo.save(plan.save);
-  }
-}
-
-// Before replaying from a reset block, drop only the directions registered at
-// or after that block's time instead of whole rows, so directions registered
-// earlier (and their times) survive the replay. Without the block's time, rows
-// changed at or after the reset block are deleted as before.
-async function rewindConsolidationsForReplay(
-  repo: Repository<Consolidation>,
-  startBlock: number,
-  resetBlockTimestamp: number | undefined
-) {
-  if (resetBlockTimestamp === undefined) {
-    await repo.delete({ block: MoreThanOrEqual(startBlock) });
-    return;
-  }
-  const rows = await repo.find({
-    where: { block: MoreThanOrEqual(startBlock) }
-  });
-  for (const row of rows) {
-    await applyConsolidationRowPlan(
-      repo,
-      planConsolidationRewind(row, resetBlockTimestamp)
-    );
-  }
-}
-
-export async function persistDelegations(
-  startBlock: number | undefined,
-  registrations: DelegationEvent[],
-  revocations: DelegationEvent[]
-) {
-  logger.info(
-    `[DELEGATIONS] [START_BLOCK ${startBlock}] [PERSISTING ${registrations.length} REGISTRATIONS] [PERSISTING ${revocations.length} REVOCATIONS]`
-  );
-
-  // One transaction, so a failure part-way through cannot leave the replay
-  // delete or some registrations applied without the rest, and readers never
-  // see a replay half-written.
-  await AppDataSource.transaction((manager) =>
-    writeDelegations(
-      manager.getRepository(Delegation),
-      startBlock,
-      registrations,
-      revocations
-    )
-  );
-
-  logger.info(
-    `[DELEGATIONS] [${registrations.length} REGISTRATIONS PERSISTED] [${revocations.length} REVOCATIONS PERSISTED]`
-  );
 }
 
 export async function persistNftHistory(nftHistory: NFTHistory[]) {

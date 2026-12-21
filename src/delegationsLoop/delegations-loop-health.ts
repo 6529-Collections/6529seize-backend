@@ -1,28 +1,28 @@
-import { NFTDELEGATION_BLOCKS_TABLE } from '@/constants';
-import { readLoopHealthRows } from '@/loop-health-read';
 import { LoopHealthObservation, reportLoopHealth } from '@/loop-health';
 
+/**
+ * The start (Unix seconds) of the last scheduled run in this sandbox whose
+ * steps all finished: what the loop had indexed up to. A cold start has none.
+ */
+let lastIndexedAt: number | undefined;
+
+/**
+ * The delegations loop's health observations. A scheduled run reports
+ * `indexing` pending when it starts and complete once its steps have
+ * finished (ENS discovery, the pending identities sync, the identity mirror
+ * when it is on), with the run's start as the watermark: what the sources
+ * held when the run started is indexed. Maintenance (a requested
+ * reconsolidation, the re-keying of regrouped wallets) reports
+ * `recalculation` and leaves `indexing` to the next scheduled run.
+ */
 export class DelegationsLoopHealth {
   private progressAt: number | undefined;
-  private constructor(
-    private readonly checkpointAt: number | undefined,
-    private readonly maintenance: boolean
-  ) {}
+  private readonly startedAt = Math.floor(Date.now() / 1000);
 
-  static async start(maintenance: boolean): Promise<DelegationsLoopHealth> {
-    let checkpointAt: number | undefined;
-    try {
-      const [checkpoint] = await readLoopHealthRows<{
-        timestamp: number | string;
-      }>(
-        `select timestamp from ${NFTDELEGATION_BLOCKS_TABLE} order by block desc limit 1`
-      );
-      const value = Number(checkpoint?.timestamp);
-      if (Number.isSafeInteger(value) && value > 0) checkpointAt = value;
-    } catch {
-      // An unavailable monitoring read cannot prevent indexing or maintenance.
-    }
-    const health = new DelegationsLoopHealth(checkpointAt, maintenance);
+  private constructor(private readonly maintenance: boolean) {}
+
+  static start(maintenance: boolean): DelegationsLoopHealth {
+    const health = new DelegationsLoopHealth(maintenance);
     health.emit('indexing', true);
     if (maintenance) health.emit('recalculation', true);
     return health;
@@ -34,37 +34,41 @@ export class DelegationsLoopHealth {
     if (this.maintenance) this.emit('recalculation', true);
   }
 
-  completed(blockTimestamp?: number): void {
+  completed(): void {
     this.progressAt = Math.floor(Date.now() / 1000);
     if (this.maintenance) {
       this.emit('recalculation', false);
       // Completing maintenance does not establish scheduled indexing recovery.
       this.emit('indexing', true);
-    } else this.emit('indexing', false, blockTimestamp);
+      return;
+    }
+    lastIndexedAt = this.startedAt;
+    this.emit('indexing', false, this.startedAt);
   }
 
   failed(): void {
-    // Synchronous maintenance is not replayed by ordinary scheduled scans.
+    // Synchronous maintenance is not replayed by ordinary scheduled runs.
     if (this.maintenance)
       this.emit('recalculation', true, undefined, 'unavailable');
   }
 
+  /**
+   * Recovery is automatic unless said otherwise: the next scheduled run
+   * takes each step up again from its own saved position.
+   */
   private emit(
     operation: LoopHealthObservation['operation'],
     pending: boolean,
     watermarkAt?: number,
-    recovery?: LoopHealthObservation['recovery']
+    recovery: LoopHealthObservation['recovery'] = 'automatic'
   ): void {
     reportLoopHealth({
       operation,
       pending,
       progressAt: this.progressAt,
-      ...(pending && this.checkpointAt
-        ? { oldestPendingAt: this.checkpointAt }
-        : {}),
+      ...(pending && lastIndexedAt ? { oldestPendingAt: lastIndexedAt } : {}),
       ...(watermarkAt ? { watermarkAt } : {}),
-      recovery:
-        recovery ?? (this.checkpointAt || !pending ? 'automatic' : 'unknown')
+      recovery
     });
   }
 }

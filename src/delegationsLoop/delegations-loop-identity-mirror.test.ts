@@ -1,5 +1,5 @@
-// The delegations loop runs the identity mirror after its NFTDelegation work
-// and re-keys the consolidated tables for wallets the chain regrouped. Every
+// The delegations loop runs the identity mirror after its earlier steps and
+// re-keys the consolidated tables for wallets the chain regrouped. Every
 // side effect is mocked.
 jest.mock('../sentry.context', () => ({
   wrapLambdaHandler: (fn: unknown) => fn
@@ -8,18 +8,7 @@ jest.mock('../secrets', () => ({
   doInDbContext: jest.fn(async (work: () => Promise<void>) => work())
 }));
 jest.mock('../db', () => ({
-  fetchAllConsolidatedTdh: jest.fn(),
-  fetchLatestNftDelegationBlock: jest.fn(),
-  persistConsolidations: jest.fn(),
-  persistDelegations: jest.fn(),
-  persistNftDelegationBlock: jest.fn(),
-  getDataSource: jest.fn()
-}));
-jest.mock('../delegations', () => ({
-  findDelegationTransactions: jest.fn(),
-  scanDelegationLogs: jest.fn(),
-  fetchBlockTimestamp: jest.fn(),
-  fetchDelegationTransaction: jest.fn()
+  fetchAllConsolidatedTdh: jest.fn()
 }));
 jest.mock('../ens', () => ({
   discoverEnsConsolidations: jest.fn(),
@@ -45,12 +34,12 @@ jest.mock('../tdhLoop/tdh_consolidation', () => ({
   consolidateAndPersistTDH: jest.fn()
 }));
 jest.mock('./reconsolidation', () => ({
-  getAffectedWallets: jest.fn(),
   getAffectedWalletsForAddresses: jest.fn()
 }));
 jest.mock('./delegations-loop-health', () => ({
   DelegationsLoopHealth: {
-    start: jest.fn(async () => ({
+    start: jest.fn((maintenance: boolean) => ({
+      maintenance,
       committedStage: jest.fn(),
       completed: jest.fn(),
       failed: jest.fn()
@@ -73,15 +62,13 @@ jest.mock('../identity-chain-mirror/identity-chain-mirror.service', () => ({
 }));
 
 import * as db from '../db';
-import * as delegations from '../delegations';
+import * as ens from '../ens';
+import { resumePendingIdentityTdhSync } from '../identity-tdh-sync';
 import { consolidateSubscriptions } from '../subscriptionsDaily/subscriptions';
 import { updateTDH } from '../tdhLoop/tdh';
 import { identityChainMirror } from '../identity-chain-mirror/identity-chain-mirror.service';
-import {
-  getAffectedWallets,
-  getAffectedWalletsForAddresses
-} from './reconsolidation';
-import { identitiesService } from '../api-serverless/src/identities/identities.service';
+import { getAffectedWalletsForAddresses } from './reconsolidation';
+import { DelegationsLoopHealth } from './delegations-loop-health';
 import { handler } from './index';
 
 const A = '0x' + '01'.repeat(20);
@@ -98,6 +85,19 @@ const invoke = (msLeft?: number) =>
       ? undefined
       : { getRemainingTimeInMillis: () => msLeft }
   );
+
+/** The scheduled run's health (not the re-keying's): `completed` says it ended well. */
+const scheduledHealth = () =>
+  jest
+    .mocked(DelegationsLoopHealth.start)
+    .mock.results.map(
+      (result) =>
+        result.value as unknown as {
+          maintenance: boolean;
+          completed: jest.Mock;
+        }
+    )
+    .find((health) => !health.maintenance)!;
 
 function report(regroupedWallets: string[]) {
   return {
@@ -121,22 +121,10 @@ describe('delegations loop and the identity mirror', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env = { ...env };
-    delete process.env.DELEGATIONS_EXPIRY_TOKEN_SCOPE_BACKFILL;
-    // The freeze tests' settings: this file runs the loop unfrozen.
-    delete process.env.NFTDELEGATION_FREEZE_BLOCK;
     delete process.env.IDENTITY_FREEZE_AT;
-    delete process.env.DELEGATIONS_RESET_BLOCK;
     // Identities are on the chain: the mirror's flag alone decides here.
     process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
     delete process.env.IDENTITY_SWITCH_ON_AT;
-    jest.mocked(db.fetchLatestNftDelegationBlock).mockResolvedValue(90);
-    jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-      latestBlock: 100,
-      latestBlockTimestamp: 1,
-      consolidations: [],
-      registrations: [],
-      revocation: []
-    });
     jest.mocked(db.fetchAllConsolidatedTdh).mockResolvedValue([]);
     jest.mocked(identityChainMirror.pendingRegroups).mockResolvedValue([]);
     jest.mocked(identityChainMirror.unfinishedRegroups).mockResolvedValue(0);
@@ -157,27 +145,18 @@ describe('delegations loop and the identity mirror', () => {
     delete process.env.FEATURE_IDENTITY_CHAIN_MIRROR;
     await invoke();
     expect(identityChainMirror.run).not.toHaveBeenCalled();
-    expect(db.persistNftDelegationBlock).toHaveBeenCalledWith(100, 1);
+    expect(ens.discoverEnsDelegations).toHaveBeenCalledTimes(1);
+    expect(resumePendingIdentityTdhSync).toHaveBeenCalledTimes(1);
+    expect(scheduledHealth().completed).toHaveBeenCalledTimes(1);
   });
 
   it('does not run the mirror before switch-on, with its flag set ahead', async () => {
     process.env.FEATURE_IDENTITY_CHAIN_MIRROR = 'true';
     delete process.env.FEATURE_IDENTITY_ON_CHAIN;
     process.env.IDENTITY_SWITCH_ON_AT = '2099-01-01T00:00:00Z';
-    jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-      latestBlock: 100,
-      latestBlockTimestamp: 1,
-      consolidations: [{ block: 99, wallet1: A, wallet2: C } as never],
-      registrations: [{ use_case: 1, wallet1: A } as never],
-      revocation: []
-    });
-    jest.mocked(getAffectedWallets).mockResolvedValue(new Set<string>());
     await invoke();
     expect(identityChainMirror.run).not.toHaveBeenCalled();
-    // Before switch-on NFTDelegation's events still apply.
-    expect(db.persistConsolidations).toHaveBeenCalled();
-    expect(db.persistDelegations).toHaveBeenCalled();
-    expect(db.persistNftDelegationBlock).toHaveBeenCalledWith(100, 1);
+    expect(scheduledHealth().completed).toHaveBeenCalledTimes(1);
   });
 
   it('runs the mirror once identities are on the chain and its flag is on', async () => {
@@ -186,16 +165,19 @@ describe('delegations loop and the identity mirror', () => {
     expect(identityChainMirror.run).toHaveBeenCalledTimes(1);
   });
 
-  it('runs the mirror after the delegations work', async () => {
+  it('runs the mirror after ENS discovery and the pending identities sync, then reports indexing complete', async () => {
     process.env.FEATURE_IDENTITY_CHAIN_MIRROR = 'true';
     jest.mocked(identityChainMirror.run).mockResolvedValue(report([]) as never);
     await invoke();
     expect(identityChainMirror.run).toHaveBeenCalledTimes(1);
-    expect(
-      jest.mocked(identityChainMirror.run).mock.invocationCallOrder[0]
-    ).toBeGreaterThan(
-      jest.mocked(db.persistNftDelegationBlock).mock.invocationCallOrder[0]
-    );
+    const order = [
+      jest.mocked(ens.discoverEnsDelegations),
+      jest.mocked(resumePendingIdentityTdhSync),
+      jest.mocked(identityChainMirror.run),
+      scheduledHealth().completed
+    ].map((fn) => fn.mock.invocationCallOrder[0]);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(scheduledHealth().completed).toHaveBeenCalledTimes(1);
     expect(updateTDH).not.toHaveBeenCalled();
   });
 
@@ -219,6 +201,8 @@ describe('delegations loop and the identity mirror', () => {
       expect.any(Number)
     );
     expect(identityChainMirror.followProfileSites).not.toHaveBeenCalled();
+    // A failed mirror leaves the run's indexing pending.
+    expect(scheduledHealth().completed).not.toHaveBeenCalled();
   });
 
   it('runs the profile site followers before a stuck rating events follower fails the run', async () => {
@@ -338,40 +322,23 @@ describe('delegations loop and the identity mirror', () => {
     expect(identityChainMirror.pendingRegroups).not.toHaveBeenCalled();
   });
 
-  it('applies no NFTDelegation event once identities are on the chain', async () => {
-    process.env.FEATURE_IDENTITY_CHAIN_MIRROR = 'true';
-    jest.mocked(identityChainMirror.run).mockResolvedValue(report([]) as never);
-    jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-      latestBlock: 100,
-      latestBlockTimestamp: 1,
-      consolidations: [{ block: 99, wallet1: A, wallet2: C } as never],
-      registrations: [{ use_case: 1, wallet1: A } as never],
-      revocation: []
-    });
-    await invoke();
-    expect(db.persistConsolidations).not.toHaveBeenCalled();
-    expect(db.persistDelegations).not.toHaveBeenCalled();
-    expect(getAffectedWallets).not.toHaveBeenCalled();
-    expect(identitiesService.updatePrimaryAddresses).not.toHaveBeenCalled();
-    // The checkpoint still moves on.
-    expect(db.persistNftDelegationBlock).toHaveBeenCalledWith(100, 1);
-  });
-
-  it('runs the mirror when the NFTDelegation work fails, then fails the run', async () => {
+  it('runs the mirror when an earlier step fails, then fails the run', async () => {
     process.env.FEATURE_IDENTITY_CHAIN_MIRROR = 'true';
     jest.mocked(identityChainMirror.run).mockResolvedValue(report([]) as never);
     jest
-      .mocked(db.persistNftDelegationBlock)
-      .mockRejectedValueOnce(new Error('checkpoint write failed'));
-    await expect(invoke()).rejects.toThrow('checkpoint write failed');
+      .mocked(ens.discoverEnsDelegations)
+      .mockRejectedValueOnce(new Error('ens lookup failed'));
+    await expect(invoke()).rejects.toThrow('ens lookup failed');
     expect(identityChainMirror.run).toHaveBeenCalledTimes(1);
+    expect(scheduledHealth().completed).not.toHaveBeenCalled();
     delete process.env.FEATURE_IDENTITY_CHAIN_MIRROR;
     jest.clearAllMocks();
     jest
-      .mocked(db.persistNftDelegationBlock)
-      .mockRejectedValueOnce(new Error('checkpoint write failed'));
-    await expect(invoke()).rejects.toThrow('checkpoint write failed');
+      .mocked(ens.discoverEnsDelegations)
+      .mockRejectedValueOnce(new Error('ens lookup failed'));
+    await expect(invoke()).rejects.toThrow('ens lookup failed');
     expect(identityChainMirror.run).not.toHaveBeenCalled();
+    expect(scheduledHealth().completed).not.toHaveBeenCalled();
   });
 
   it('re-keys the consolidated tables for regrouped wallets', async () => {
