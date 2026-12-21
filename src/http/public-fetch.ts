@@ -2,8 +2,10 @@ import * as http from 'node:http';
 import * as https from 'node:https';
 import { isIP } from 'node:net';
 import type { Readable } from 'node:stream';
-import fetch, { FetchError, Response } from 'node-fetch';
-import type { AbortSignal as NodeFetchAbortSignal } from 'node-fetch/externals';
+import requestOnce, {
+  FetchError,
+  type SingleHopResponse as Response
+} from '@/http/request-once';
 import { resolveHostAddresses } from '@/http/public-dns';
 import { isPublicIpAddress } from '@/http/public-network-address';
 
@@ -160,11 +162,11 @@ async function resolveAddresses(hostname: string, signal?: AbortSignal) {
     return await resolveHostAddresses(hostname, signal);
   } catch (error) {
     if (signal?.aborted) throw error;
-    // Same shape as a node-fetch connection failure so callers that classify
+    // Same shape as a connection failure so callers that classify
     // network errors keep treating DNS failures as network failures.
     throw new FetchError(`DNS lookup failed for ${hostname}`, 'system', {
       code: dnsFailureCode(error)
-    } as never);
+    });
   }
 }
 
@@ -181,7 +183,7 @@ export async function resolvePublicTarget(
   if (!records.length) {
     throw new FetchError(`DNS lookup failed for ${hostname}`, 'system', {
       code: 'ENOTFOUND'
-    } as never);
+    });
   }
   for (const record of records) {
     if (!isPublicIpAddress(record.address)) {
@@ -303,19 +305,17 @@ export async function sendPinnedRequest(
   const timeout =
     timeoutMs === undefined ? undefined : setTimeout(abort, timeoutMs);
   try {
-    const response = await fetch(url, {
+    const response = await requestOnce(url, {
       method,
       redirect: 'manual',
       headers,
       agent: createPinnedAgent(url, pinned),
-      // node-fetch v2 uses its own AbortSignal type definition.
-      signal: controller.signal as unknown as NodeFetchAbortSignal
+      signal: controller.signal
     });
     return {
       response,
       cancel: () => {
-        // node-fetch v2 pipes through a PassThrough: destroy alone need not
-        // abort the owning request. Keep its AbortController until disposal.
+        // Abort the owning request as well as any active decoder.
         signal?.removeEventListener('abort', abort);
         controller.abort();
         destroyBody(response);

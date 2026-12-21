@@ -1,6 +1,6 @@
 import { FetchRequest, JsonRpcProvider, type FetchGetUrlFunc } from 'ethers';
-import fetch from 'node-fetch';
-import type { AbortSignal as NodeFetchAbortSignal } from 'node-fetch/externals';
+import requestOnce from '@/http/request-once';
+import { readPublicResponseBody } from '@/http/public-fetch';
 import { env } from '@/env';
 import {
   NftLinkResolutionBudget,
@@ -55,13 +55,13 @@ export function createResolutionRpcTransport(
     let httpFailureStatus: number | undefined;
     try {
       return await nftLinkResolutionStage('rpc', async () => {
-        const response = await fetch(request.url, {
+        const response = await requestOnce(request.url, {
+          agent: false,
           method: request.method,
           headers: request.headers,
-          body: request.body ? Buffer.from(request.body) : undefined,
+          body: request.body ?? undefined,
           redirect: 'manual',
-          size: 2_000_000,
-          signal: controller.signal as unknown as NodeFetchAbortSignal
+          signal: controller.signal
         });
         // Ethers redirects create a new request without this bounded transport.
         // RPC endpoints must respond directly; the resolver owns all retries.
@@ -73,7 +73,10 @@ export function createResolutionRpcTransport(
           statusCode: response.status,
           statusMessage: response.statusText,
           headers: Object.fromEntries(response.headers.entries()),
-          body: new Uint8Array(await response.arrayBuffer())
+          body: await readPublicResponseBody(response, {
+            maxBytes: 2_000_000,
+            signal: controller.signal
+          })
         };
       });
     } catch {

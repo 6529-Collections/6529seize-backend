@@ -1,14 +1,12 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import fetch from 'node-fetch';
 import {
   IPFS_UPLOAD_TIMEOUT_MS,
   IpfsFileUploader
 } from '@/attachments/ipfs-file-uploader';
 
-jest.mock('node-fetch', () => jest.fn());
-
-const fetchMock = fetch as unknown as jest.Mock;
+const realFetch = globalThis.fetch;
+let fetchMock: jest.SpiedFunction<typeof fetch>;
 const originalEndpoint = process.env.IPFS_API_ENDPOINT;
 const originalUploadPath = process.env.IPFS_API_UPLOAD_PATH;
 
@@ -21,19 +19,17 @@ function restoreEnv(name: string, value: string | undefined) {
 }
 
 function respond(body: string, status = 200) {
-  fetchMock.mockResolvedValue({
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => body
-  });
+  fetchMock.mockResolvedValue(new Response(body, { status }));
 }
 
 describe('IpfsFileUploader', () => {
   beforeEach(() => {
-    fetchMock.mockReset();
+    fetchMock = jest.spyOn(globalThis, 'fetch').mockReset();
     process.env.IPFS_API_ENDPOINT = 'https://ipfs-api.example.test/';
     delete process.env.IPFS_API_UPLOAD_PATH;
   });
+
+  afterEach(() => fetchMock.mockRestore());
 
   afterAll(() => {
     restoreEnv('IPFS_API_ENDPOINT', originalEndpoint);
@@ -190,6 +186,141 @@ describe('IpfsFileUploader', () => {
     }
   });
 
+  it('sends repeated binary file parts across a 307 redirect', async () => {
+    const calls: { url?: string; method?: string; multipart: Response }[] = [];
+    const server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (data: Buffer) => chunks.push(data));
+      request.on('end', () => {
+        calls.push({
+          url: request.url,
+          method: request.method,
+          multipart: new Response(Uint8Array.from(Buffer.concat(chunks)), {
+            headers: { 'content-type': request.headers['content-type'] ?? '' }
+          })
+        });
+        if (request.url === '/upload') {
+          response.writeHead(307, { location: '/target' });
+          response.end();
+        } else {
+          response.end('{"Name":"","Hash":"QmRoot"}');
+        }
+      });
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve)
+    );
+    try {
+      const { port } = server.address() as AddressInfo;
+      process.env.IPFS_API_ENDPOINT = `http://127.0.0.1:${port}`;
+      process.env.IPFS_API_UPLOAD_PATH = '/upload';
+      fetchMock.mockImplementation(realFetch);
+      const files = [
+        {
+          fileName: 'one.png',
+          fileBuffer: Buffer.from([0, 128, 255]),
+          contentType: 'image/png'
+        },
+        {
+          fileName: 'two.txt',
+          fileBuffer: Buffer.from('file two'),
+          contentType: 'text/plain'
+        }
+      ];
+      const result = await new IpfsFileUploader().uploadDirectory({ files });
+      expect(result.cid).toBe('QmRoot');
+      expect(calls.map((call) => call.url)).toEqual(['/upload', '/target']);
+      for (const call of calls) {
+        expect(call.method).toBe('POST');
+        const parts = (await call.multipart.formData()).getAll('file');
+        expect(parts).toHaveLength(2);
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i];
+          if (typeof part === 'string') throw new Error('Expected a file');
+          expect(part.name).toBe(files[i].fileName);
+          expect(part.type).toBe(files[i].contentType);
+          expect(Buffer.from(await part.arrayBuffer())).toEqual(
+            files[i].fileBuffer
+          );
+        }
+      }
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  }, 10_000);
+
+  it('shares a deadline and preserves GET after a POST becomes a read', async () => {
+    const redirect = new Response('moved', {
+      status: 303,
+      headers: { location: '/result' }
+    });
+    fetchMock
+      .mockResolvedValueOnce(redirect)
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 308,
+          headers: { location: 'moved' }
+        })
+      )
+      .mockResolvedValueOnce(new Response('{"Hash":"QmRoot"}'));
+
+    await expect(
+      new IpfsFileUploader().uploadFile({
+        fileName: 'ipfs.txt',
+        fileBuffer: Buffer.from('payload'),
+        contentType: 'text/plain'
+      })
+    ).resolves.toMatchObject({ cid: 'QmRoot' });
+    const calls = fetchMock.mock.calls;
+    expect(calls.map(([, options]) => options?.method)).toEqual([
+      'POST',
+      'GET',
+      'GET'
+    ]);
+    expect(redirect.bodyUsed).toBe(true);
+    for (const [, options] of calls.slice(1)) {
+      expect(options?.signal).toBe(calls[0][1]?.signal);
+      expect(options?.body).toBeUndefined();
+    }
+    expect(calls[2][0]).toBe('https://ipfs-api.example.test/moved');
+  });
+
+  it('does not forward file contents to a different origin', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, {
+        status: 308,
+        headers: { location: 'https://other.example.test/add' }
+      })
+    );
+    await expect(
+      new IpfsFileUploader().uploadFile({
+        fileName: 'ipfs.txt',
+        fileBuffer: Buffer.from('payload'),
+        contentType: 'text/plain'
+      })
+    ).rejects.toThrow('IPFS upload redirected to a different origin');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('limits the number of same-origin redirects', async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(null, {
+          status: 307,
+          headers: { location: '/another-add' }
+        })
+    );
+    await expect(
+      new IpfsFileUploader().uploadFile({
+        fileName: 'ipfs.txt',
+        fileBuffer: Buffer.from('payload'),
+        contentType: 'text/plain'
+      })
+    ).rejects.toThrow('Too many IPFS upload redirects');
+    expect(fetchMock).toHaveBeenCalledTimes(21);
+  });
+
   it('aborts a response whose body stalls after its headers arrive', async () => {
     const server = createServer((request, response) => {
       request.resume();
@@ -204,8 +335,7 @@ describe('IpfsFileUploader', () => {
     );
     const { port } = server.address() as AddressInfo;
     process.env.IPFS_API_ENDPOINT = `http://127.0.0.1:${port}`;
-    const realFetch = jest.requireActual('node-fetch');
-    fetchMock.mockImplementation(realFetch.default ?? realFetch);
+    fetchMock.mockImplementation(realFetch);
     const realTimeout = AbortSignal.timeout.bind(AbortSignal);
     // The 120 s timeout, shortened: the same signal reaches the body read.
     const timeout = jest
@@ -218,7 +348,9 @@ describe('IpfsFileUploader', () => {
           fileBuffer: Buffer.from('png'),
           contentType: 'image/png'
         })
-      ).rejects.toThrow(/abort/i);
+      ).rejects.toMatchObject({
+        name: expect.stringMatching(/^(AbortError|TimeoutError)$/)
+      });
       expect(timeout).toHaveBeenCalledWith(IPFS_UPLOAD_TIMEOUT_MS);
     } finally {
       timeout.mockRestore();
@@ -233,9 +365,9 @@ describe('IpfsFileUploader', () => {
       .spyOn(AbortSignal, 'timeout')
       .mockReturnValue(controller.signal);
     fetchMock.mockImplementation(
-      (_url: string, { signal }: { signal: AbortSignal }) =>
-        new Promise((_resolve, reject) => {
-          signal.addEventListener('abort', () =>
+      (_url, options) =>
+        new Promise<Response>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () =>
             reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
           );
         })

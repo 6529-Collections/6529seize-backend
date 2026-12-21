@@ -6,7 +6,10 @@ import {
   readPublicResponseBody
 } from '@/http/public-fetch';
 import { createHash } from 'node:crypto';
-import fetch from 'node-fetch';
+import requestOnce, {
+  type SingleHopOptions,
+  type SingleHopResponse
+} from '@/http/request-once';
 import { ArweaveFileUploader, arweaveFileUploader } from '@/arweave';
 import { CustomApiCompliantException } from '@/exceptions';
 import { CmsPackageV1 } from '@/profile-cms/protocol/v1';
@@ -42,7 +45,10 @@ export class ProfileCmsPublicationStorage {
   constructor(
     private readonly uploads: ProfileCmsUploadsDb = profileCmsUploadsDb,
     private readonly uploader: ArweaveFileUploader = arweaveFileUploader,
-    private readonly download = fetch
+    private readonly download: (
+      url: string,
+      options: SingleHopOptions & { size: number }
+    ) => Promise<SingleHopResponse> = requestOnce
   ) {}
 
   async verify(receipt: Receipt): Promise<Buffer> {

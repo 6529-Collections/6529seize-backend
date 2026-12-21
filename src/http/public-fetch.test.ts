@@ -1,4 +1,10 @@
 import * as http from 'node:http';
+import {
+  brotliCompressSync,
+  deflateRawSync,
+  deflateSync,
+  gzipSync
+} from 'node:zlib';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import { Resolver } from 'node:dns/promises';
@@ -282,6 +288,97 @@ describe('publicFetch', () => {
     });
     expect(missing).toMatchObject({ status: 404, ok: false });
     expect(missing.body.length).toBe(0);
+  });
+
+  it.each([
+    ['gzip', gzipSync],
+    ['deflate', deflateSync],
+    ['deflate', deflateRawSync],
+    ['br', brotliCompressSync]
+  ] as const)(
+    'limits decoded %s bytes while retaining the wire length',
+    async (encoding, compress) => {
+      const payload = Buffer.alloc(16_384, 97);
+      const encoded = compress(payload);
+      const port = await serve((_request, response) => {
+        response.writeHead(200, {
+          'Content-Encoding': encoding,
+          'Content-Length': String(encoded.length)
+        });
+        response.end(encoded);
+      });
+      pinFixtureHosts('fixture.test');
+      const url = `http://fixture.test:${port}/compressed`;
+      const result = await publicFetch(url, {
+        maxBytes: payload.length,
+        maxRedirects: 0
+      });
+      expect(result.body).toEqual(payload);
+      expect(result.headers.get('Content-Length')).toBe(String(encoded.length));
+      await expect(
+        publicFetch(url, {
+          maxBytes: payload.length - 1,
+          maxRedirects: 0
+        })
+      ).rejects.toMatchObject({
+        limitBytes: payload.length - 1,
+        observedBytes: payload.length,
+        mode: 'stream'
+      });
+    }
+  );
+
+  it('aborts the owning request when a compressed body stalls', async () => {
+    let reportClosed!: () => void;
+    const closed = new Promise<void>((resolve) => (reportClosed = resolve));
+    let reportStarted!: () => void;
+    const started = new Promise<void>((resolve) => (reportStarted = resolve));
+    const port = await serve((request, response) => {
+      request.socket.once('close', reportClosed);
+      response.writeHead(200, { 'Content-Encoding': 'gzip' });
+      response.write(gzipSync('body').subarray(0, 6));
+      reportStarted();
+    });
+    pinFixtureHosts('fixture.test');
+    const controller = new AbortController();
+    const observed = publicFetch(`http://fixture.test:${port}/incomplete`, {
+      maxBytes: 100,
+      maxRedirects: 0,
+      signal: controller.signal
+    });
+    await started;
+    controller.abort();
+    await expect(observed).rejects.toMatchObject({ name: 'AbortError' });
+    await closed;
+  });
+
+  it('returns empty bytes for an empty encoded body', async () => {
+    const port = await serve((_request, response) => {
+      response.writeHead(200, { 'Content-Encoding': 'gzip' });
+      response.end();
+    });
+    pinFixtureHosts('fixture.test');
+    const result = await publicFetch(`http://fixture.test:${port}/empty`, {
+      maxBytes: 100,
+      maxRedirects: 0,
+      timeoutMs: 1000
+    });
+    expect(result.body).toHaveLength(0);
+  });
+
+  it('rejects invalid encoded bytes instead of returning them as content', async () => {
+    const port = await serve((_request, response) => {
+      response.writeHead(200, { 'Content-Encoding': 'gzip' });
+      response.end('not compressed');
+    });
+    pinFixtureHosts('fixture.test');
+    await expect(
+      publicFetch(`http://fixture.test:${port}/invalid`, {
+        maxBytes: 100,
+        maxRedirects: 0,
+        timeoutMs: 1000
+      })
+    ).rejects.toMatchObject({ code: 'Z_DATA_ERROR' });
   });
 
   it('applies the overall deadline to a stalled body', async () => {
