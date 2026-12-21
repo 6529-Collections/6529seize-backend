@@ -17901,6 +17901,8 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/ApiIdentityContentBlock"
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed.
         "503":
@@ -17938,6 +17940,8 @@ paths:
                 $ref: "#/components/schemas/ApiIdentityContentBlock"
         "400":
           description: Not a raw CID, or the reason or note is invalid.
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed.
         "409":
@@ -17979,6 +17983,8 @@ paths:
                 $ref: "#/components/schemas/ApiIdentityContentBlock"
         "400":
           description: Not a raw CID.
+        "401":
+          description: Authentication required
         "403":
           description: Developer access required; proxies are not allowed.
         "404":
@@ -18030,6 +18036,8 @@ paths:
                 $ref: "#/components/schemas/ApiIdentityContentUploadResult"
         "400":
           description: Not base64, empty, or not a profile document.
+        "401":
+          description: Authentication required
         "403":
           description: A profile is required; proxies are not allowed.
         "413":
@@ -18093,6 +18101,8 @@ paths:
           description: >-
             Not base64, empty, not the type it says, unreadable, or still
             carrying metadata (METADATA, with the blocks found).
+        "401":
+          description: Authentication required
         "403":
           description: A profile is required; proxies are not allowed.
         "413":
@@ -44084,6 +44094,11 @@ components:
           maxLength: 8000
     ApiCreateWaveOutcome:
       type: object
+      description: >-
+        A wave or competition outcome. subtype is required for AUTOMATIC
+        outcomes, credit and amount for CREDIT_DISTRIBUTION, and rep_category
+        for REP credit. A field that does not apply may be left out or null,
+        and a stored configuration can return it as null.
       required:
         - type
         - description
@@ -44091,16 +44106,22 @@ components:
         type:
           $ref: "#/components/schemas/ApiWaveOutcomeType"
         subtype:
-          $ref: "#/components/schemas/ApiWaveOutcomeSubType"
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ApiWaveOutcomeSubType"
         description:
           type: string
         credit:
-          $ref: "#/components/schemas/ApiWaveOutcomeCredit"
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/ApiWaveOutcomeCredit"
         rep_category:
           type: string
+          nullable: true
         amount:
           type: number
           format: int64
+          nullable: true
         distribution:
           type: array
           items:
@@ -63455,7 +63476,10 @@ components:
           format: int64
         average_vote:
           type: number
-          format: int64
+          format: double
+          description: >-
+            The mean of the voter's non-zero votes in scope, which need not be
+            a whole number.
     ApiWaveVotersPage:
       type: object
       required:
