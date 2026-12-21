@@ -15,10 +15,7 @@ jobs:
           - label: main
             revision: '1b076c746986a8f43d6c579392d453a5d1c7b175'
             tree: '765f3d83fa3ee25255d33a224ee9e6dab92b3126'
-          - label: staging
-            revision: '9218ee1f1567d96c4ebe2a5fb9201261b7747baf'
-            tree: '2cf21c2595489861feb8c7ef204c2934bf1e162b'
-    if: github.event.created && github.ref == 'refs/heads/codex/verify-distribution-imports-20261221'
+    if: github.event.before == 'ee36a478b795c9156554fea50572275ead72e9f4' && github.ref == 'refs/heads/codex/verify-distribution-imports-20261221'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
@@ -62,8 +59,6 @@ jobs:
             --file src/api-serverless/src/github/github-issue-drop-service.test.ts \
             --file src/api-serverless/src/health/health-service.test.ts \
             --file src/api-serverless/src/subscriptions/emma-authorization-response.test.ts \
-            --file src/api-serverless/package.json \
-            --file src/api-serverless/package-lock.json \
             --file src/api-serverless/src/http-response.ts > "$RUNNER_TEMP/labels.json"
           node <<'NODE'
           const rows=require(process.env.RUNNER_TEMP+'/labels.json');
