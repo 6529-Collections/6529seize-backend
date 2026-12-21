@@ -1,0 +1,128 @@
+name: Check reproducible command line dependency changes
+on:
+  push:
+    branches: ['codex/verify-root-package-delta-20261221-a']
+    paths: ['.github/workflows/verify-root-package-delta.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check reproducible command line dependency changes on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-root-package-delta-20261221-a'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+            tree: '7600274d1c73948c7ee9cafa68615d2ae284c003'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the reviewed development tree
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: 'd15b6536d5a7d7392f14ddcf36411343d0d10e52'
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Pin both trees and compare exact changed inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = 'd15b6536d5a7d7392f14ddcf36411343d0d10e52'
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = '7d6debf0700ee9badb994144c52a9d515cc33f86'
+          test "$(git -C ../candidate rev-parse HEAD^^^)" = '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+          test "$(git -C ../candidate diff --name-only HEAD^^^ HEAD | wc -l)" -eq 56
+          git -C ../candidate diff --binary HEAD^^^ HEAD -- src scripts | git apply --index
+          test "$(git diff --cached --name-only | wc -l)" -eq 56
+          while read -r f; do
+            test "$(git rev-parse ":$f")" = "$(git -C ../candidate rev-parse "HEAD:$f")"
+          done < <(git diff --cached --name-only)
+      - name: Generate the root lockfile with the project manager
+        run: |
+          set -euo pipefail
+          test "$(./bin/6529 npm:version)" = '10.9.8'
+          cp package.json "$RUNNER_TEMP/pkg"
+          cp package-lock.json "$RUNNER_TEMP/lock"
+          ./bin/6529 remove node-fetch @types/node-fetch --package-lock-only --no-audit --no-fund
+          node <<'LOCK'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          function read(p){return JSON.parse(fs.readFileSync(p,'utf8'))}
+          for(const [from,to] of [['pkg','package.json'],['lock','package-lock.json']]){
+            const was=read(process.env.RUNNER_TEMP+'/'+from);
+            const root=was.packages?.['']??was;
+            assert.equal(root.dependencies['node-fetch'],'2.7.0');
+            assert.equal(root.devDependencies['@types/node-fetch'],'^2.6.2');
+            delete root.dependencies['node-fetch'];
+            delete root.devDependencies['@types/node-fetch'];
+            if(was.packages)delete was.packages['node_modules/@types/node-fetch'];
+            const got=read(to);
+            if(was.packages){
+              for(const p of ['node-fetch','whatwg-url','tr46','webidl-conversions']){
+                const id='node_modules/'+p, old=was.packages[id], after=got.packages[id];
+                assert(old && after,'transitive package absent');
+                const fields=Object.keys({...old,...after}).filter(k=>JSON.stringify(old[k])!==JSON.stringify(after[k]));
+                console.log('Package classification',id,after.version,fields.join(','),after.devOptional===true);
+                assert(fields.join(',')==='devOptional' && after.devOptional===true && old.devOptional===undefined,'inspect dependency classification');
+                old.devOptional=true;
+              }
+            }
+            if(!require('node:util').isDeepStrictEqual(was,got)){
+              const left=was.packages||was,right=got.packages||got;
+              const changed=[...new Set([...Object.keys(left),...Object.keys(right)])].filter(k=>JSON.stringify(left[k])!==JSON.stringify(right[k]));
+              console.log('Unexpected package changes',changed.length,changed.slice(0,12));
+            }
+            assert(require('node:util').isDeepStrictEqual(was,got),'review lock delta');
+          }
+          LOCK
+          git diff --numstat -- package.json package-lock.json
+          for f in package.json package-lock.json; do echo "Checked input $f $(git hash-object "$f")"; done
+          node <<'RECEIPT'
+          const fs = require('node:fs');
+          const {execFileSync}=require('node:child_process');
+          const assert=require('node:assert/strict');
+          for (const [file,orig] of [['package.json','pkg'],['package-lock.json','lock']]) {
+            const diff=execFileSync('git',['diff','--unified=0','--no-color','--',file],{encoding:'utf8'});
+            const offset=[], lines=diff.split('\n');
+            let h;
+            for (const line of lines) {
+              if (line.startsWith('@@')) {
+                const m=line.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+                assert(m);
+                const count=Number(m[2]??1);
+                h=[Number(m[1])-(count?1:0),count,[]];
+                offset.push(h);
+              } else if (h&&line.startsWith('+')) {
+                assert(/^\+\s+"devOptional": true,$/.test(line));
+                h[2].push(line.slice(1));
+              }
+            }
+            const before=fs.readFileSync(process.env.RUNNER_TEMP+'/'+orig,'utf8').split('\n');
+            for(const [at,n,rows] of offset.reverse()) before.splice(at,n,...rows);
+            assert(before.join('\n')===fs.readFileSync(file,'utf8'));
+            console.log('Verified npm edits',file,JSON.stringify(offset));
+          }
+          RECEIPT
