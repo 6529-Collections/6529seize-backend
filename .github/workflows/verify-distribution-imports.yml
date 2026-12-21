@@ -1,0 +1,196 @@
+name: Verify the distribution worker dependencies
+on:
+  push:
+    branches: ['codex/verify-distribution-imports-20261221']
+    paths: ['.github/workflows/verify-distribution-imports.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check distribution worker on ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '1b076c746986a8f43d6c579392d453a5d1c7b175'
+            tree: '765f3d83fa3ee25255d33a224ee9e6dab92b3126'
+          - label: staging
+            revision: '9218ee1f1567d96c4ebe2a5fb9201261b7747baf'
+            tree: '2cf21c2595489861feb8c7ef204c2934bf1e162b'
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-distribution-imports-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the reviewed backend revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Validate the reference checkout and install locked inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          (cd src/memesDistributionHandler && ../../bin/6529 ci)
+          git diff --exit-code --stat
+      - name: Confirm route coverage of the prior API change
+        if: matrix.label == 'main'
+        run: |
+          set -euo pipefail
+          test "$(git hash-object ops/skills/api-endpoint-monitoring/scripts/api-data.mjs)" = 'aa179ffdc2502fbe271c32d0d05747d80a0d8fbc'
+          node ops/skills/api-endpoint-monitoring/scripts/api-data.mjs routes --json \
+            --file src/api-serverless/src/health/health.service.ts \
+            --file src/api-serverless/src/github/github-issue-drop.service.ts \
+            --file src/api-serverless/src/distributions/github-distribution.service.ts \
+            --file src/api-serverless/src/distributions/distribution-photo-download.ts \
+            --file src/api-serverless/src/subscriptions/api.subscriptions.allowlist.ts \
+            --file src/api-serverless/src/distributions/distribution-photo-download.test.ts \
+            --file src/api-serverless/src/distributions/github-distribution-publication.test.ts \
+            --file src/api-serverless/src/github/github-issue-drop-service.test.ts \
+            --file src/api-serverless/src/health/health-service.test.ts \
+            --file src/api-serverless/src/subscriptions/emma-authorization-response.test.ts \
+            --file src/api-serverless/package.json \
+            --file src/api-serverless/package-lock.json \
+            --file src/api-serverless/src/http-response.ts > "$RUNNER_TEMP/labels.json"
+          node <<'NODE'
+          const rows=require(process.env.RUNNER_TEMP+'/labels.json');
+          console.log('API route total',rows.length);
+          for(const {label} of rows.slice(0,150))console.log('API route',label);
+          NODE
+      - name: Package the prior distribution worker
+        run: |
+          set -euo pipefail
+          cd src/memesDistributionHandler
+          ../../bin/6529 run build -- --metafile="$RUNNER_TEMP/current.json"
+          unzip -tq dist/index.zip
+          node <<'NODE'
+          const current=require(process.env.RUNNER_TEMP+'/current.json');
+          const before=current.outputs['dist/index.js'];
+          const linked=Object.keys(before.inputs).filter(k=>before.inputs[k].bytesInOutput>0);
+          const previous=linked.filter(k=>k.includes('/node_modules/node-fetch/'));
+          console.log('Distribution build before',before.bytes,'linked client files',previous.length);
+          for(const file of linked) {
+            if(current.inputs[file].imports.some(item=>previous.includes(item.path)))console.log('Existing client import',file);
+          }
+          NODE
+      - name: Test the reaction cleanup dependency and packaging
+        run: |
+          set -euo pipefail
+          python3 -I -B - <<'PY'
+          from pathlib import Path
+          import hashlib,json
+          spec=json.loads(r'''{"files":["src/memesDistributionHandler/package.json","src/drops/delete-drop.use-case.ts","src/drops/delete-drop-use-case.test.ts"],"prev":[["c4c7e3d79c11d2f78addcd5a49f9bdb8bc35fdb7","968f05ce1b9cf1e0df86fd60e92fe2cb55ba4454","c0d511921edeb3afe395d3b1a5d35e39068cd322"],["c4c7e3d79c11d2f78addcd5a49f9bdb8bc35fdb7","60cd12bce39fd7df4a5a97e708780c9c54e761c3","df58c619000bebe7273cbeea15c560546fdeef5f"]],"edits":[[["    \"build\": \"node ../../scripts/require-6529-command.cjs && esbuild --alias:@sentry/serverless=../../node_modules/@sentry/serverless/esm/index.js index.ts --bundle --sourcemap --platform=node --target=es2020 --outfile=dist/index.js --metafile=dist/esbuild-meta.json\",","    \"postbuild\": \"node ../../scripts/require-6529-command.cjs && node ../../scripts/check-lambda-http-bundle.cjs && cd dist && zip index.zip index.js index.js.map\","]],[["  reactionsDb,","  ReactionsDb","} from '../api-serverless/src/drops/reactions.db';"],["    private readonly reactionsDb: Pick<ReactionsDb, 'deleteReactionsByDrop'>,"],["            this.reactionsDb.deleteReactionsByDrop(dropId, {"],["  reactionsDb,"]],[["import { Timer } from '@/time';"],["    const reactionsDb = {"],["        reactionsDb,"],["      reactionsDb,"],["  it('stops edit cleanup when deleting reactions in the transaction fails', async () => {","    const { useCase, reactionsDb, dropsDb, dropPollsDb } = createUseCase({","      drop: {","        id: 'drop-1',","        wave_id: 'wave-1',","        author_id: 'author-1',","        serial_no: 7,","        drop_type: DropType.CHAT","      },","      wave: { description_drop_id: 'description-drop' }","    });","    const connection = {} as ConnectionWrapper<unknown>;","    const timer = new Timer('edit');","    const failure = new Error('Could not delete reactions');","    reactionsDb.deleteReactionsByDrop.mockRejectedValueOnce(failure);","","    await expect(","      useCase.execute(","        {","          drop_id: 'drop-1',","          deleter_id: 'author-1',","          deletion_purpose: 'UPDATE'","        },","        { timer, connection }","      )","    ).rejects.toBe(failure);","","    expect(dropsDb.deleteDropEntity).toHaveBeenCalledTimes(1);","    expect(reactionsDb.deleteReactionsByDrop).toHaveBeenCalledTimes(1);","    const [dropId, ctx] = reactionsDb.deleteReactionsByDrop.mock.calls[0];","    expect(dropId).toBe('drop-1');","    expect(ctx.connection).toBe(connection);","    expect(ctx.timer).toBe(timer);","    expect(dropPollsDb.deleteByDropId).not.toHaveBeenCalled();","  });",""],["      reactionsDb,"],["    expect(reactionsDb.deleteReactionsByDrop).toHaveBeenCalledWith('drop-1', {"],["    expect(attachmentsDb.deleteDropAttachments).toHaveBeenCalledWith('drop-1', {"],["    expect(dropPollsDb.deleteByDropId).toHaveBeenCalledWith('drop-1', {"],["    expect(dropsDb.applyDeletedDropMetricsDelta).toHaveBeenCalledWith(drop, {","      timer: undefined,","      connection","    });"]]],"spans":[[[[8,10]],[[25,28],[81,82],[381,382],[511,512]],[[13,13],[53,54],[83,84],[94,94],[102,102],[264,264],[306,307],[310,311],[314,315],[318,318]]],[[[8,10]],[[30,33],[93,94],[413,414],[561,562]],[[14,14],[65,66],[95,96],[106,106],[140,140],[357,357],[399,400],[403,404],[407,408],[411,411]]]]}''')
+          rev=0 if "${{ matrix.label }}"=="main" else 1
+          root=Path.cwd().resolve()
+          def blob(b):
+              return hashlib.sha1(b"blob "+str(len(b)).encode("ascii")+b"\0"+b).hexdigest()
+          def verified(ok):
+              if not ok:raise RuntimeError('Check the distribution worker inputs')
+          for i,name in enumerate(spec['files']):
+              file=root/name
+              verified(file.resolve()==file and not file.is_symlink() and file.is_file())
+              src=file.read_bytes()
+              verified(src.endswith(b"\n") and b"\r" not in src and blob(src)==spec['prev'][rev][i])
+              lines=src.decode('utf8').split('\n')
+              for (start,end),repl in reversed(list(zip(spec['spans'][rev][i],spec['edits'][i],strict=True))):
+                  verified(0<=start<=end<=len(lines))
+                  lines[start:end]=repl
+              out="\n".join(lines).encode('utf8')
+              verified(out!=src and out.endswith(b'\n') and b'\r' not in out)
+              with file.open("r+b") as f:
+                  verified(f.read()==src)
+                  f.seek(0)
+                  f.write(out)
+                  f.truncate()
+              verified(file.read_bytes()==out)
+              print('Input',name,blob(out))
+          PY
+          git diff --check
+          test "$(git diff --name-only | sort | paste -sd ',' -)" = 'src/drops/delete-drop-use-case.test.ts,src/drops/delete-drop.use-case.ts,src/memesDistributionHandler/package.json'
+          test -z "$(git ls-files --others --exclude-standard)"
+          test "$(git hash-object scripts/check-lambda-http-bundle.cjs)" = '06fedf52009a2126a706534dde66ec2e1341c645'
+      - name: Test the distribution worker and monitoring contract
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath \
+            src/drops/delete-drop-use-case.test.ts \
+            src/drops/create-or-update-drop-use-case.test.ts \
+            src/drops/drop-entry-waves-freeze.test.ts \
+            src/memesDistributionHandler/distribution-handler.test.ts \
+            src/drop-forge/drop-forge-dispatch.test.ts \
+            src/drop-forge/drop-forge-preparation-auth.test.ts \
+            src/drop-forge/drop-forge-preparation.test.ts \
+            src/api-serverless/src/subscriptions/emma-authorization-response.test.ts \
+            src/sentry-context.test.ts \
+            src/sentry-context-provider-secrets.test.ts \
+            src/sentry-privacy.test.ts \
+            src/sentry-lambda-contract.test.ts
+          ./bin/6529 exec prettier --check src/memesDistributionHandler/package.json src/drops/delete-drop.use-case.ts src/drops/delete-drop-use-case.test.ts
+      - name: Check the exact worker files before release
+        run: |
+          set -euo pipefail
+          cd src/memesDistributionHandler
+          if ! ../../bin/6529 run build; then
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const data=require('./dist/esbuild-meta.json');
+          // Count direct importers of the linked client, and show their shortest entry path.
+          const inputNames=Object.keys(data.inputs);
+          const client=x=>x.includes('/node_modules/node-fetch/');
+          const linked=new Set(Object.keys(data.outputs['dist/index.js'].inputs));
+          const sources=new Set(inputNames.filter(x=>client(x)&&linked.has(x)));
+          const next=new Map([['index.ts',null]]);
+          const todo=['index.ts'];
+          for(let h=0;h<todo.length;h++){
+            const p=todo[h];
+            for(const i of data.inputs[p].imports){
+              if(i.external||next.has(i.path)||!Object.hasOwn(data.inputs,i.path))continue;
+              next.set(i.path,p);todo.push(i.path);
+            }
+          }
+          let count=0;
+          for(const file of inputNames.filter(x=>linked.has(x)&&!client(x))){
+            if(!data.inputs[file].imports.some(y=>sources.has(y.path)))continue;
+            const path=[];
+            for(let x=file;x&&path.length<100;x=next.get(x)){
+              assert.match(x,/^[a-z0-9@._/+~-]+$/i);path.push(x);
+            }
+            if(count++<32)console.log('Linked through',path.reverse().join(' > '));
+          }
+          console.log('Linked importers',count,'linked client files',sources.size);
+          assert.equal(sources.size>0,count>0);
+          NODE
+          exit 1
+          fi
+          unzip -tq dist/index.zip
+          test "$(unzip -Z1 dist/index.zip | sort | paste -sd ',')" = index.js,index.js.map
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const data=require('./dist/esbuild-meta.json');
+          const out=data.outputs['dist/index.js'];
+          const current=require(process.env.RUNNER_TEMP+'/current.json');
+          assert(Object.keys(current.outputs['dist/index.js'].inputs).some(k=>k.includes('/node_modules/node-fetch/')&&current.outputs['dist/index.js'].inputs[k].bytesInOutput>0));
+          const linked=Object.keys(out.inputs).filter(k=>out.inputs[k].bytesInOutput>0);
+          for(const k of ['index.ts','../drops/delete-drop.use-case.ts','../api-serverless/src/drops/reactions.db.ts'])assert(linked.includes(k));
+          const sourceMap=JSON.parse(require('node:fs').readFileSync('dist/index.js.map','utf8'));
+          const unused=x=>x.includes('/node_modules/node-fetch/')||x.includes('/gcpfunction/');
+          const aws=linked.filter(x=>x.includes('/@sentry/serverless/esm/awslambda'));
+          assert(aws.length>0);
+          assert.equal(linked.filter(unused).length,0);
+          assert.equal(sourceMap.sources.filter(unused).length,0);
+          assert(out.bytes>0);
+          console.log('Worker build bytes',out.bytes,'emitted',linked.length,'map files',sourceMap.sources.length,'AWS files',aws.length,'unused clients',0);
+          NODE
