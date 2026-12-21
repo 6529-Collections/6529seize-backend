@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { HttpError } from './lib/http';
 import { isInlineDataUri, readInlineRasterImage } from './lib/inline-data';
 import type { Readable } from 'node:stream';
-import type { Response } from 'node-fetch';
+import type { SingleHopResponse as Response } from '@/http/request-once';
 import {
   openPublicResponse,
   PinnedAddress,
