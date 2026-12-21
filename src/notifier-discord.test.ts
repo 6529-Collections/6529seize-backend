@@ -52,3 +52,14 @@ it('skips delivery when disabled or missing an endpoint', async () => {
   await sendDiscordUpdate('', 'skip', 'test');
   expect(send).not.toHaveBeenCalled();
 });
+
+it('keeps a failed delivery from rejecting the caller', async () => {
+  const send = jest
+    .spyOn(globalThis, 'fetch')
+    .mockRejectedValue(new Error('Delivery unavailable'));
+  process.env.DISABLE_DISCORD_NOTIFICATIONS = 'false';
+  await expect(
+    sendDiscordUpdate(endpoint, 'ready', 'test')
+  ).resolves.toBeUndefined();
+  expect(send).toHaveBeenCalledTimes(1);
+});

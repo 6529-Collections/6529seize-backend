@@ -46,6 +46,20 @@ it('rejects a wrong HTTP-200 body inside the attempt and accepts hash-matching b
   expect(transport).toHaveBeenCalledTimes(2);
 });
 
+it('keeps the byte order mark when validating the published text', async () => {
+  const marked = '\uFEFF' + text;
+  transport
+    .mockResolvedValueOnce(new Response(marked))
+    .mockResolvedValueOnce(new Response(text));
+  await expect(
+    fetchVerifiedPublishedFile(uri, expectedHash, publicFetcher)
+  ).resolves.toBe(text);
+  expect(transport.mock.calls.map(([url]) => url)).toEqual([
+    uri,
+    getArweaveFallbackUrls(uri)[0]
+  ]);
+});
+
 it('cancels a stalled body and recovers within the shared deadline', async () => {
   jest.useFakeTimers();
   try {
@@ -53,7 +67,7 @@ it('cancels a stalled body and recovers within the shared deadline', async () =>
     transport.mockImplementationOnce(async (_url, options) => {
       firstSignal = options?.signal as AbortSignal;
       const response = new Response('');
-      jest.spyOn(response, 'text').mockImplementation(
+      jest.spyOn(response, 'arrayBuffer').mockImplementation(
         () =>
           new Promise((_resolve, reject) => {
             firstSignal!.addEventListener(

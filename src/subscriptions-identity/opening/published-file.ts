@@ -14,7 +14,8 @@ export const publicFetcher: Fetcher = (uri, validate) =>
       await response.body?.cancel();
       throw new Error(`GET ${candidate} answered ${response.status}`);
     }
-    const text = await response.text();
+    // Preserve a leading UTF-8 BOM when checking the exact published text.
+    const text = Buffer.from(await response.arrayBuffer()).toString('utf8');
     validate?.(text);
     return text;
   });
