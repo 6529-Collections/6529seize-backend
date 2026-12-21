@@ -1,0 +1,128 @@
+name: Verify HTTP client contracts
+on:
+  push:
+    branches: ['codex/verify-http-direct-20261221-g']
+    paths: ['.github/workflows/verify-http-contracts.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check runtime contracts on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-http-direct-20261221-g'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '2b3d6b27addf5ead6f32fd2b993a410dd6dab36d'
+            tree: 'bb10b5b872384d43bb64b6c47bab57e1695853a0'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the isolated changes
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify both inputs and install locked packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '${{ github.sha }}'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          git diff --exit-code --stat
+          while read -r before after file; do
+            if [[ "$before" == new ]]; then
+              test ! -e "$file"
+            else
+              test "$(git hash-object "$file")" = "$before"
+            fi
+            test -f "../candidate/$file"
+            test "$(git hash-object "../candidate/$file")" = "$after"
+            cp "../candidate/$file" "$file"
+            git add -- "$file"
+          done <<'INPUTS'
+          new 2194be4c9d573f6bb1498950184db6474303c898 src/http/read-limited-response.ts
+          new 44b535761ac7b3bc4075201118d2a43e48a141ca src/http/read-limited-response.test.ts
+          new 3f68d6b98567f2ed71b86b9f2cf2972eab61c707 src/signed-records/record-log/ipfs-reader.ts
+          new 3b13f66738f7803ffed3da1d6c7a861839d70ba7 src/signed-records/record-log/ipfs-reader.test.ts
+          adaea0b9e8fbb49ba9eb0a22ac9e59593e3a4755 f9ab05c9c2569d44d0c3289fecdecbc2f223b208 src/signed-records/record-log/record-log.ts
+          11ac537633cd257b8f886986f0686a0a382f0c4d f57897d61d8ec024cab597f7afcedc5604a56eab src/attachments/ipfs-file-uploader.ts
+          3057fb7fc69db3738e7356f170b0d95211560549 9f87b2fefe96dd78f292304a16cf2e7d17a01315 src/identity-content/content-services.ts
+          ef96aaf311fb4711e0d2195f5f377277d400715e 7dd2d6103cef3d233692bf3f06ec35d673bdc46c src/nft-links/lib/resolution-rpc.ts
+          f35df007b9e246688fee5b6cc9ba3cdc2fd179a0 1881e32df159eaaf58d7260ba40f7ee79cc3a5e9 src/attachments/ipfs-file-uploader.test.ts
+          e2b08db84d57871d28e4f7fadc513fad23379dca c4332f505270d90884136618abd108023cabcaca src/identity-content/content-services.test.ts
+          c7df0c93ada1a47b9284ecd34e725b8b8cd2e0b5 ccc8c6e31cd74ceb2b1345010a177899e21dcbe1 src/nft-links/lib/resolution-rpc.test.ts
+          new 5e12ad0255e5c94f860f233fc216d483bf5156f7 src/http/request-once.ts
+          bad1bde8e51ae2f93c7871f8c36e4c426b0f272e 3afda087b74575e065621b3d85eab9427788ed40 src/http/public-fetch.ts
+          ed12a241b96490cc098689cbd2a7aeb5167a2ed2 03df1f56999e3f0e5494a7ea54e210115d3a131d src/nft-links/nft-link-error-category.ts
+          566fadfc81e91bd9ccd5f274838bfa0b611df101 a5052998bd47c3f159c90dc42a41181c4d5bf08f src/nft-links/nft-link-error-category.test.ts
+          f1a20485e2116ea4135b6529590de6e6098b1f3a b1c6bc7d21ce61cb59aaa19ed7dc5c92f4fe81f6 src/nftLinkRefresherLoop/refresh-outcome.ts
+          ab0fbfabc909d9b58db5a5033367bc994352675a d748607eed94060cbc32c5672368d3c92334bc04 src/nftLinkRefresherLoop/refresh-outcome.test.ts
+          bf0462daf90ac094b0225bb12e39a210b4eb8e9f 34e3e275b982e040cca34f276c6cd7b33eea3892 src/nft-links/nft-link-media-preview.service.ts
+          86c3fc14ff639f30060328549128711e6536774f 8d0936ff29f38c55ed8a2dc1c59fb3a8adbc48cc src/profile-cms/profile-cms-publication-storage.ts
+          980f0d05642c5e49b9e9c7a5d97081bedd1dabec 607cf1b57f456ca0dad95d9cc937c7c46845763a src/nft-links/adapters/manifold.test.ts
+          e5c97eecff44a104c00aa7c3aafe91ce456ce49d 773442eda960b0073b1bd925653446d53ee4924e src/nft-links/lib/http-timeout.test.ts
+          de6e08424c2b2f54e55f423b108d8100b43ef4d8 7f32342a9dca6efcd831ef26faf02ef4c253c5a2 src/nft-links/nft-link-required-page.test.ts
+          36666278b46b8e561eaee8718b737c5e5ada4c42 8c73359f49325654de768b9c4ac0dddf97857ba6 src/nft-links/transient-redirect-backoff.test.ts
+          9eb9d456f097955fd6d471c7f8ce05b0bcd4a654 89ce5f2abe804df41c2a6f3b2e8aa61821e13bc2 src/profile-cms/profile-cms-publication-storage.test.ts
+          a8e6dd41a13d8420fa4cc586a4fbc1b8bbc8a284 e80b7942f5872fa6601c93b76392a940e49004b9 src/http/public-fetch.test.ts
+          ba6530db5e39c41da8b3749b5cdde04da5533458 85e97a4a0ffb935084131e43d825f18d6999dd97 src/attachments/attachments-processing-service.test.ts
+          291c2139be742a0ae793c34e3add345f91db66c2 7ccf7a02fc6ff91972772249c4915a826124317b src/api-serverless/src/media/upload-media-service.test.ts
+          0e6e993696cbbb1ebaf5b3ecdbcff0d91f2d8d4c 52deaff8e8c55066d6c9f45eb373141e31dcb183 src/drops/drop-media-sanitizer-service.test.ts
+          6d87042773e630cb0e5d19b6b7d7ba2ac5aecbeb aef67088db26172d7a087a4cf75c6999f4184c1a src/release-notes/release-note-github.service.ts
+          1b998c9ea3e5f7e839077f506b46a546e6422de0 1dea4c6126da89dee55fc0b8c99a7c042825bae8 src/release-notes/release-note-github.service.test.ts
+          new c9601f294a8125e779610f08ce90f2866bdf55ee src/release-notes/fetch-github.ts
+          new 89c5ab822f3fd36a346dc66ad5fc104245f61115 src/release-notes/fetch-github.test.ts
+          2847f47552b59616779636e2febc810821ffa970 a8f1e1df8c0ea508a27384d136ae598a36fc1394 src/profile-cms/chain/profile-cms-export.run.ts
+          new 1d2989f7f9f2f7147c3ce93e6d40b361a8f70626 src/profile-cms/chain/profile-cms-export.http.test.ts
+          INPUTS
+          git diff --cached --check
+          test "$(git diff --cached --name-only | wc -l)" = "34"
+      - name: Format and compare selected inputs
+        id: formatted
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git diff --cached --name-only)
+          ./bin/6529 exec prettier --write "${files[@]}"
+          git diff --check
+          git diff --unified=2 -- "${files[@]}"
+          for f in "${files[@]}"; do echo "Formatted blob $(git hash-object "$f") $f"; done
+      - name: Verify offline client behavior
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath src/http/read-limited-response.test.ts src/signed-records/record-log/ipfs-reader.test.ts src/attachments/ipfs-file-uploader.test.ts src/identity-content/content-services.test.ts src/nft-links/lib/resolution-rpc.test.ts src/api-serverless/src/identity-content/identity-content.handlers.test.ts src/api-serverless/src/profiles/profile-picture-ipfs-upload-routes.test.ts src/signedRecordLogLoop/signed-record-log-loop.test.ts src/attachments/attachments-processing-service.test.ts src/arweave/nft-recovery.test.ts src/nft-links/adapters/manifold.test.ts src/nft-links/lib/http-timeout.test.ts src/nft-links/nft-link-error-category.test.ts src/nft-links/nft-link-required-page.test.ts src/nft-links/nft-preview-download.test.ts src/nft-links/transient-redirect-backoff.test.ts src/nftLinkRefresherLoop/refresh-outcome.test.ts src/profile-cms/profile-cms-publication-storage.test.ts src/rememe-media-download.test.ts src/subscriptions-identity/parity/public-api-client-transport.test.ts src/arweave/recovery.test.ts src/http/fetch-public-url-to-buffer.test.ts src/media-checker.test.ts src/nft-links/nft-link-media-preview.test.ts src/s3-rememes.test.ts src/http/public-fetch.test.ts src/http/safe-fetch.test.ts src/nft-links/lib/http.test.ts src/api-serverless/src/profile-cms/profile-cms-api-service.test.ts src/api-serverless/src/profile-cms/profile-cms-freeze-at-commit.test.ts src/attachments/attachments-error-reason.db.test.ts src/drops/drop-media-uploads-error-reason.db.test.ts src/drops/drop-media-sanitizer-service.test.ts src/api-serverless/src/media/upload-media-service.test.ts src/profile-cms/chain/profile-cms-export.http.test.ts src/profile-cms/chain/profile-cms-export.run.test.ts src/dbDumpsDaily/profile-site-export.handler.test.ts src/release-notes/fetch-github.test.ts src/release-notes/release-note-github.service.test.ts src/release-notes/release-note-generation.service.test.ts src/release-notes/release-note-publication.service.test.ts
+      - name: Compile the application
+        if: (success() || failure()) && steps.formatted.outcome == 'success'
+        run: ./bin/6529 exec tsc -p tsconfig.json --noEmit
+      - name: Check the changed files
+        if: (success() || failure()) && steps.formatted.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git diff --cached --name-only)
+          test "${#files[@]}" = "34"
+          ./bin/6529 exec eslint --max-warnings=0 "${files[@]}"

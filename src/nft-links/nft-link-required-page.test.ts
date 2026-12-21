@@ -1,4 +1,5 @@
-import fetch, { Response } from 'node-fetch';
+import fetch from '@/http/request-once';
+import { Response } from 'node-fetch';
 import { NftLinkResolver } from './nft-link-resolver';
 import { ManifoldAdapter } from './adapters/manifold';
 import { getAdapterFor } from './adapters/registry';
@@ -7,8 +8,8 @@ import { RequiredNftPageNotFoundError } from './nft-link-page-retry';
 import { HttpError } from './lib/http';
 import { routePublicNetworkToFixtures } from '@/tests/fixtures/public-network-fixture';
 
-jest.mock('node-fetch', () => ({
-  ...jest.requireActual('node-fetch'),
+jest.mock('@/http/request-once', () => ({
+  ...jest.requireActual('@/http/request-once'),
   __esModule: true,
   default: jest.fn()
 }));

@@ -1,8 +1,5 @@
-import fetch from 'node-fetch';
 import { IPFS_FIXED_PROFILE_CHUNK_BYTES } from '@/decentralized-media/ipfs-fixed-profile-cid';
 import { Logger } from '@/logging';
-
-const FormData = require('form-data');
 
 type IpfsDirectoryFile = {
   fileName: string;
@@ -54,6 +51,41 @@ function getFixedCidProfileUploadPath(): string {
   params.set('raw-leaves', 'true');
   params.set('chunker', `size-${IPFS_FIXED_PROFILE_CHUNK_BYTES}`);
   return `${path}?${params.toString()}`;
+}
+
+// Reissue a redirected POST so fetch generates a matching boundary for each
+// form. Keep one deadline for the whole add, including the response body.
+async function postMultipart(
+  endpoint: string,
+  form: FormData,
+  signal: AbortSignal
+): Promise<Response> {
+  let url = endpoint;
+  let post = true;
+  for (let redirects = 0; ; redirects++) {
+    const response = await fetch(url, {
+      method: post ? 'POST' : 'GET',
+      body: post ? form : undefined,
+      redirect: 'manual',
+      signal
+    });
+    const location = response.headers.get('location');
+    if (!location || ![301, 302, 303, 307, 308].includes(response.status)) {
+      return response;
+    }
+    await response.body?.cancel();
+    if (redirects >= 20) {
+      throw new Error('Too many IPFS upload redirects');
+    }
+    const target = new URL(location, url);
+    if (target.origin !== new URL(url).origin) {
+      throw new Error('IPFS upload redirected to a different origin');
+    }
+    if ([301, 302, 303].includes(response.status)) {
+      post = false;
+    }
+    url = target.href;
+  }
 }
 
 export class IpfsFileUploader {
@@ -126,21 +158,20 @@ export class IpfsFileUploader {
 
     const form = new FormData();
     for (const file of files) {
-      form.append('file', file.fileBuffer, {
-        filename: file.fileName,
-        contentType: file.contentType
-      });
+      // Blob already snapshots the bytes. Do not copy a large upload twice.
+      const bytes = file.fileBuffer;
+      const view =
+        bytes.buffer instanceof ArrayBuffer
+          ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : Uint8Array.from(bytes);
+      const part = new Blob([view], { type: file.contentType });
+      form.append('file', part, file.fileName);
     }
 
-    const response = await fetch(
+    const response = await postMultipart(
       `${apiEndpoint.replace(/\/$/, '')}${uploadPath}`,
-      {
-        method: 'POST',
-        body: form as any,
-        headers: typeof form.getHeaders === 'function' ? form.getHeaders() : {},
-        // node-fetch also aborts reading the body when this signal fires.
-        signal: AbortSignal.timeout(IPFS_UPLOAD_TIMEOUT_MS) as any
-      }
+      form,
+      AbortSignal.timeout(IPFS_UPLOAD_TIMEOUT_MS)
     );
 
     const body = await response.text();
