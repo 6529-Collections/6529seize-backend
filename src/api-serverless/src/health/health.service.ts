@@ -1,6 +1,6 @@
 import type { JWKInterface } from 'arweave/node/lib/wallet';
 import { createArweaveClient } from '@/arweave/client';
-import fetch from 'node-fetch';
+import { discardResponseBody } from '@/api/http-response';
 import { Logger } from '../../../logging';
 import { getRedisClient } from '../../../redis';
 import { sqlExecutor } from '../../../sql-executor';
@@ -222,6 +222,7 @@ async function fetchIpfsHealth(
     },
     signal
   });
+  await discardResponseBody(response);
   if (!response.ok) {
     throw new Error(`IPFS health check returned status ${response.status}`);
   }

@@ -1,4 +1,3 @@
-import fetch, { Response } from 'node-fetch';
 import { fetchDistributionOverview } from './api.distributions.db';
 import { GitHubDistributionService } from './github-distribution.service';
 import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
@@ -7,11 +6,8 @@ const mockSqlExecute = jest.fn();
 const mockSqlOneOrNull = jest.fn();
 const mockSqlTransaction = jest.fn();
 
-jest.mock('node-fetch', () => ({
-  __esModule: true,
-  ...jest.requireActual('node-fetch'),
-  default: jest.fn()
-}));
+const transport = jest.spyOn(globalThis, 'fetch').mockReset();
+afterAll(() => transport.mockRestore());
 jest.mock('@/sql-executor', () => ({
   sqlExecutor: {
     execute: (...args: unknown[]) => mockSqlExecute(...args),
