@@ -1,8 +1,5 @@
-import fetch from 'node-fetch';
 import { IPFS_FIXED_PROFILE_CHUNK_BYTES } from '@/decentralized-media/ipfs-fixed-profile-cid';
 import { Logger } from '@/logging';
-
-const FormData = require('form-data');
 
 type IpfsDirectoryFile = {
   fileName: string;
@@ -126,20 +123,20 @@ export class IpfsFileUploader {
 
     const form = new FormData();
     for (const file of files) {
-      form.append('file', file.fileBuffer, {
-        filename: file.fileName,
-        contentType: file.contentType
+      const part = new Blob([Uint8Array.from(file.fileBuffer)], {
+        type: file.contentType
       });
+      form.append('file', part, file.fileName);
     }
 
     const response = await fetch(
       `${apiEndpoint.replace(/\/$/, '')}${uploadPath}`,
       {
         method: 'POST',
-        body: form as any,
-        headers: typeof form.getHeaders === 'function' ? form.getHeaders() : {},
-        // node-fetch also aborts reading the body when this signal fires.
-        signal: AbortSignal.timeout(IPFS_UPLOAD_TIMEOUT_MS) as any
+        // Fetch supplies the matching multipart boundary and the signal
+        // also covers reading the response after the headers arrive.
+        body: form,
+        signal: AbortSignal.timeout(IPFS_UPLOAD_TIMEOUT_MS)
       }
     );
 

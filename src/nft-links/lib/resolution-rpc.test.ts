@@ -31,6 +31,11 @@ describe('NFT link network cancellation', () => {
         request.socket.destroy();
         return;
       }
+      if (request.url === '/large' || request.url === '/at-limit') {
+        response.writeHead(200, { 'content-type': 'application/octet-stream' });
+        response.end(Buffer.alloc(request.url === '/large' ? 2_000_001 : 2_000_000, 97));
+        return;
+      }
       const errorStatus: Record<string, number> = {
         '/http-error': 500,
         '/redirect': 302,
@@ -65,6 +70,28 @@ describe('NFT link network cancellation', () => {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve()))
     );
+  });
+
+  it('accepts a full RPC response at the byte limit', async () => {
+    await withNftLinkResolutionBudget(5000, async () => {
+      const request = new FetchRequest(url + '/at-limit');
+      request.getUrlFunc = createResolutionRpcTransport(
+        getNftLinkResolutionBudget()!
+      );
+      const response = await request.send();
+      expect(response.body?.length).toBe(2_000_000);
+      expect(response.body?.[0]).toBe(97);
+    });
+  });
+
+  it('rejects excess RPC bytes through the existing transport error', async () => {
+    await withNftLinkResolutionBudget(5000, async () => {
+      const request = new FetchRequest(url + '/large');
+      request.getUrlFunc = createResolutionRpcTransport(
+        getNftLinkResolutionBudget()!
+      );
+      await expect(request.send()).rejects.toThrow('NFT link RPC transport failed');
+    });
   });
 
   it.each(['/headers', '/body'])(

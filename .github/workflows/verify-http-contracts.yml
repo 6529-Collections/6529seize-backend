@@ -1,0 +1,105 @@
+name: Verify HTTP client contracts
+on:
+  push:
+    branches: ['codex/verify-http-ipfs-20261221-a']
+    paths: ['.github/workflows/verify-http-contracts.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check runtime contracts on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-http-ipfs-20261221-a'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '89f1111ad75bb23de51aa6949a96da9c92480bb8'
+            tree: '45e2a6bd02398c6e9ac46529c95be5488eb3b93f'
+          - label: staging
+            revision: 'beb32f15d5cdf6290b41c52b1b1f1ef63bef4b2d'
+            tree: 'd275df94a9366eca3ba2ad8649b61457dcdb5005'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the isolated changes
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '${{ github.sha }}'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify both inputs and install locked packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '${{ github.sha }}'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          git diff --exit-code --stat
+          while read -r before after file; do
+            if [[ "$before" == new ]]; then
+              test ! -e "$file"
+            else
+              test "$(git hash-object "$file")" = "$before"
+            fi
+            test -f "../candidate/$file"
+            test "$(git hash-object "../candidate/$file")" = "$after"
+            cp "../candidate/$file" "$file"
+            git add -- "$file"
+          done <<'INPUTS'
+          new 2194be4c9d573f6bb1498950184db6474303c898 src/http/read-limited-response.ts
+          new d52061c5b5cfbdc053d571e2684499bb35be65e5 src/http/read-limited-response.test.ts
+          new 3f68d6b98567f2ed71b86b9f2cf2972eab61c707 src/signed-records/record-log/ipfs-reader.ts
+          new bb7d54c8eb86d7f82c89fb2bd01e87b775224523 src/signed-records/record-log/ipfs-reader.test.ts
+          adaea0b9e8fbb49ba9eb0a22ac9e59593e3a4755 f9ab05c9c2569d44d0c3289fecdecbc2f223b208 src/signed-records/record-log/record-log.ts
+          11ac537633cd257b8f886986f0686a0a382f0c4d 980512fb7843fde360e4ab6f0ee4210c952d21b3 src/attachments/ipfs-file-uploader.ts
+          3057fb7fc69db3738e7356f170b0d95211560549 9f87b2fefe96dd78f292304a16cf2e7d17a01315 src/identity-content/content-services.ts
+          ef96aaf311fb4711e0d2195f5f377277d400715e 31351ff62d3d8ea48c9a82b275d170dedc2411d4 src/nft-links/lib/resolution-rpc.ts
+          f35df007b9e246688fee5b6cc9ba3cdc2fd179a0 fea78cad21d780af198c0637ae6683234c8735cd src/attachments/ipfs-file-uploader.test.ts
+          e2b08db84d57871d28e4f7fadc513fad23379dca 3e40923c7981887afca7f3aa0683fa5b1ae027f5 src/identity-content/content-services.test.ts
+          c7df0c93ada1a47b9284ecd34e725b8b8cd2e0b5 7f8bc182cd4ff19a42331a763fdf1beaec460018 src/nft-links/lib/resolution-rpc.test.ts
+          INPUTS
+          git diff --cached --check
+          test "$(git diff --cached --name-only | wc -l)" = "11"
+      - name: Format and compare selected inputs
+        id: formatted
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git diff --cached --name-only)
+          ./bin/6529 exec prettier --write "${files[@]}"
+          git diff --check
+          git diff --unified=2 -- "${files[@]}"
+          for f in "${files[@]}"; do echo "Formatted blob $(git hash-object "$f") $f"; done
+      - name: Verify offline client behavior
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath src/http/read-limited-response.test.ts src/signed-records/record-log/ipfs-reader.test.ts src/attachments/ipfs-file-uploader.test.ts src/identity-content/content-services.test.ts src/nft-links/lib/resolution-rpc.test.ts src/api-serverless/src/identity-content/identity-content.handlers.test.ts src/api-serverless/src/profiles/profile-picture-ipfs-upload-routes.test.ts src/signedRecordLogLoop/signed-record-log-loop.test.ts src/attachments/attachments-processing-service.test.ts
+      - name: Compile the application
+        if: (success() || failure()) && steps.formatted.outcome == 'success'
+        run: ./bin/6529 exec tsc -p tsconfig.json --noEmit
+      - name: Check the changed files
+        if: (success() || failure()) && steps.formatted.outcome == 'success'
+        run: |
+          set -euo pipefail
+          mapfile -t files < <(git diff --cached --name-only)
+          test "${#files[@]}" = "11"
+          ./bin/6529 exec eslint --max-warnings=0 "${files[@]}"
