@@ -1,4 +1,3 @@
-import fetch from 'node-fetch';
 import { Readable } from 'node:stream';
 import csvParser from 'csv-parser';
 import { withArweaveFallback } from '@/arweave-gateway-fallback';
@@ -15,6 +14,50 @@ const REQUIRED_COLUMNS = [
   'tdh'
 ] as const;
 
+async function requireTdhResponse(
+  response: Response,
+  message: string
+): Promise<void> {
+  if (response.ok) return;
+  await response.body?.cancel().catch(() => undefined);
+  throw new Error(message);
+}
+
+export async function fetchConsolidatedTdhUrl(block: number): Promise<string> {
+  const response = await fetch(
+    `https://api.6529.io/api/consolidated_uploads?block=${block}&page_size=1`
+  );
+  await requireTdhResponse(
+    response,
+    `Failed to fetch consolidated uploads: ${response.status} ${response.statusText}`
+  );
+  const result: unknown = await response.json();
+  const data =
+    result && typeof result === 'object' && 'data' in result
+      ? result.data
+      : undefined;
+  const entry: unknown = Array.isArray(data) ? data[0] : undefined;
+  if (!entry || typeof entry !== 'object') {
+    throw new Error(
+      `No consolidated uploads found for block ${block} in API response`
+    );
+  }
+  if (!('block' in entry) || typeof entry.block !== 'number') {
+    throw new Error(`Invalid upload record for block ${block}`);
+  }
+  if (entry.block !== block) {
+    throw new Error(
+      `Block mismatch: requested ${block}, but API returned block ${entry.block}`
+    );
+  }
+  if (!('url' in entry) || typeof entry.url !== 'string' || !entry.url) {
+    throw new Error(
+      `No URL found in consolidated uploads response for block ${block}`
+    );
+  }
+  return entry.url;
+}
+
 /** Accept a gateway only after the complete historical snapshot is usable. */
 export async function fetchConsolidatedTdhCsv(
   url: string,
@@ -22,9 +65,10 @@ export async function fetchConsolidatedTdhCsv(
 ): Promise<ConsolidatedTDH[]> {
   return withArweaveFallback(url, async (candidate, signal) => {
     const response = await fetch(candidate, { signal });
-    if (!response.ok) {
-      throw new Error(`Failed to fetch CSV from arweave: ${response.status}`);
-    }
+    await requireTdhResponse(
+      response,
+      `Failed to fetch CSV from arweave: ${response.status}`
+    );
     const rows = await parseCsv(await response.text());
     // An empty/error document cannot establish a historical TDH snapshot.
     if (!rows.length) throw new Error('TDH CSV contains no snapshot rows');
