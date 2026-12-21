@@ -62,7 +62,7 @@ async function ask(
       }
     );
     if (!response.ok) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
       return { failure: String(response.status) };
     }
     return { bytes: await readLimitedResponse(response, MAX_BLOCK_BYTES + 1) };

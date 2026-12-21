@@ -43,7 +43,7 @@ async function providersOf(
       signal: AbortSignal.timeout(options.timeoutMs ?? ROUTING_TIMEOUT_MS)
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
       // The routing API answers 404 when it knows no provider.
       return response.status === 404
         ? { peers: [] }

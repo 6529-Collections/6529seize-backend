@@ -199,7 +199,7 @@ function filesSourceFetcher(base: string): SegmentFetcher {
   const get = async (path: string): Promise<Buffer> => {
     const response = await fetch(`${root}${path}`);
     if (!response.ok) {
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
       throw new Error(
         `The files source answered ${response.status} for ${path}`
       );

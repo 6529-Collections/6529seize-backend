@@ -11,7 +11,7 @@ it('passes cancellation through the default transport across failover and sandbo
     .mockRejectedValue(new Error('Unexpected request'));
   const alternate = getArweaveFallbackUrls(uri)[0];
   const sandbox = `https://${'a'.repeat(52)}.ardrive.net/${'a'.repeat(43)}`;
-  const cancel = jest.fn();
+  const cancel = jest.fn().mockRejectedValue(new Error('stream failed'));
   const redirect = new Response(new ReadableStream({ cancel }), {
     status: 302,
     headers: { location: sandbox }

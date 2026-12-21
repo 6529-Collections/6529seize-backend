@@ -14,6 +14,18 @@ function respond(status: number, bytes = Buffer.alloc(0)) {
 }
 
 describe('checkThroughGateways', () => {
+  it('keeps the gateway status when discarding the body fails', async () => {
+    const cancel = jest.fn().mockRejectedValue(new Error('stream failed'));
+    const reply = new Response(new ReadableStream({ cancel }), { status: 521 });
+    const gateway = 'https://one.example';
+    const report = await checkThroughGateways([CID], {
+      gateways: [gateway],
+      fetchImpl: jest.fn().mockResolvedValue(reply)
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(report.byGateway[gateway].failures).toEqual({ '521': 1 });
+  });
+
   it('keeps the extra byte for mismatches and rejects larger responses', async () => {
     const gateway = 'https://one.example';
     const fetchImpl = jest

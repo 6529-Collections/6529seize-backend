@@ -8,6 +8,18 @@ const answer = (status: number, body: unknown = null) =>
   new Response(JSON.stringify(body), { status });
 
 describe('checkProviders', () => {
+  it('keeps a 404 as not listed when discarding the body fails', async () => {
+    const cancel = jest.fn().mockRejectedValue(new Error('stream failed'));
+    const reply = new Response(new ReadableStream({ cancel }), { status: 404 });
+    const report = await checkProviders(['missing'], {
+      peerId: PEER,
+      fetchImpl: jest.fn().mockResolvedValue(reply)
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(report.notListedCids).toEqual(['missing']);
+    expect(report.failures).toEqual({});
+  });
+
   it('enforces the routing limit on actual body bytes', async () => {
     const payload = JSON.stringify({ Providers: [{ ID: PEER }] });
     const exact = new Response(payload.padEnd(1_048_576));

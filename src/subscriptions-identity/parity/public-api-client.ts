@@ -62,7 +62,7 @@ async function defaultHttpGet(request: HttpRequest): Promise<HttpResponse> {
   });
   const location = response.headers.get('location');
   if (response.status >= 300 && response.status < 400) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     return { status: response.status, body: '', location };
   }
   return { status: response.status, body: await response.text() };
