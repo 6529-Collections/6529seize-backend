@@ -1,0 +1,195 @@
+name: Compare emitted application files for command line maintenance
+on:
+  push:
+    branches: ['codex/verify-cli-output-20261221-b']
+    paths: ['.github/workflows/verify-cli-output.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Compare runtime archives and resolved inputs
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-cli-output-20261221-b'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    env:
+      AWS_EC2_METADATA_DISABLED: 'true'
+      SLS_TELEMETRY_DISABLED: '1'
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Read the deployed revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: base
+          ref: '98073432f71fa6cc0972a0b91ac1da0327b6d9b5'
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Read the command line revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: next
+          ref: 'dca42bf6e30d62dc49742eca0143d1e2e0a07dc1'
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Select the production runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Check revisions and the root dependency edit
+        run: |
+          set -euo pipefail
+          test "$(git -C base rev-parse HEAD)" = '98073432f71fa6cc0972a0b91ac1da0327b6d9b5'
+          test "$(git -C next rev-parse HEAD)" = 'dca42bf6e30d62dc49742eca0143d1e2e0a07dc1'
+          # Staging alignment for this production comparison was recorded at 1e8fe5b6935c73dc472d688279d64a96387486ff, tree eff454821ad194bc820240233f338ba62a2012a7.
+          test "$(git -C next rev-parse HEAD^)" = 'b24e8f3021a290d9e4b5d572faf6dc4945d7aac2'
+          test "$(git -C next rev-parse HEAD~2)" = '98073432f71fa6cc0972a0b91ac1da0327b6d9b5'
+          test "$(git -C base rev-parse 'HEAD^{tree}')" = 'f6cd65e8f2192a0306a47f8e79a88b50febb9987'
+          test "$(git -C next rev-parse 'HEAD^{tree}')" = 'eee5152aeda8e094eff226d50468351478193499'
+          git -C next diff --check HEAD~2 HEAD
+          test "$(git -C next diff --name-only HEAD~2 HEAD | wc -l)" -eq 22
+          node <<'LOCK'
+          const fs = require('node:fs'), assert = require('node:assert/strict');
+          const exec = (args) => require('node:child_process').execFileSync('git', args, {encoding:'utf8'}).trim();
+          for (const [file,hash] of [["src/tests/fixtures/single-hop-response.ts","5d4a1ccc2b7c8ded135ea9194b57ab4263d0e0c7"],["src/arweave/nft-recovery.test.ts","8f13862640696ba3156f6de45f6027778beb3689"],["src/nft-links/nft-preview-download.test.ts","8394c2886b18e80a75407ab69b2e2174d76d9552"],["src/rememe-media-download.test.ts","591c79a9c7b0216f06cd66804858f4eb52bc29ab"],["src/nft-links/adapters/manifold.test.ts","e727597d4d6aa592d885afab7409ab828ec65d26"],["src/nft-links/lib/http-timeout.test.ts","cbb29b8f622af56e1c2c4b98d6835f04cdf5eb25"],["src/nft-links/nft-link-required-page.test.ts","04bcb8a0f2c1b9c114fd26dc07c010ad0283587b"],["src/nft-links/transient-redirect-backoff.test.ts","cf2157a09eff3a5c948dd0c2170d20f147d4729b"],["src/profile-cms/profile-cms-publication-storage.test.ts","615c145de008b6e04710fca862e5c658bfd8186c"],["src/tests/fixtures/public-network-fixture.ts","af16318a6181a799b357430fdc6a96349633682c"],["src/identity-content/provider-check.ts","511987c8c3a98ab6fc9c22ad7ad920543b9719cc"],["src/identity-content/public-gateway-check.ts","5178d4e2aad578dbcabc1f3210ddb6119c707a3d"],["src/mint-log/mint-log-rebuild.chain-clock.ts","d274d21229cf88a9585adeac4d7bd13fd101f28a"],["src/profile-cms/personal-log/profile-cms-rebuild.ts","fae8a4f6b3ff7229f4ba044dc45ce073ca43f844"],["src/subscriptions-identity/parity/public-api-client-transport.test.ts","0faa04448f15ddd39b3c82cea1f46a7157f9e6be"],["src/subscriptions-identity/parity/public-api-client.ts","789b2abb3850d0fd64e6e57789fe3fa292863e27"],["src/identity-content/provider-check.test.ts","35bb7c13c331cea441de6cc87d9c0d4dcde73348"],["src/identity-content/public-gateway-check.test.ts","33d8fbd50c14f2116a0246b740a81d7e40cf4e9b"],["src/profile-cms/personal-log/profile-cms-rebuild-files.test.ts","eaf3ca906c89faceec822ba09fd31392fc76c979"],["src/mint-log/mint-log-rebuild-rpc.test.ts","cf2e7555144d1839d31f1260a1b48a81d3e1fb15"],["package.json","1b2d7c85e40c38df9320b3c39730ab767608e8a8"],["package-lock.json","ef1098c3dcabb1c4708a5d3e485df5b39ea4d279"]]) {
+            assert.equal(exec(['-C','next','rev-parse','HEAD:'+file]),hash);
+          }
+          const prev = require('./base/package-lock.json');
+          const after = require('./next/package-lock.json');
+          const pkg = require('./base/package.json');
+          for (const doc of [prev.packages[''],pkg]){
+            assert.equal(doc.dependencies['node-fetch'],'2.7.0');
+            assert.equal(doc.devDependencies['@types/node-fetch'],'^2.6.2');
+            delete doc.dependencies['node-fetch'];
+            delete doc.devDependencies['@types/node-fetch'];
+          }
+          assert.deepEqual(pkg,require('./next/package.json'));
+          assert(prev.packages['node_modules/@types/node-fetch']);
+          delete prev.packages['node_modules/@types/node-fetch'];
+          for (const name of ['node-fetch','tr46','webidl-conversions','whatwg-url']) {
+            const path='node_modules/'+name;
+            assert.equal(prev.packages[path].devOptional,undefined);
+            prev.packages[path].devOptional=true;
+          }
+          assert.deepEqual(prev,after);
+          console.log('Retained all locked runtime versions and integrity values');
+          LOCK
+      - name: Check route imports on each revision
+        run: |
+          set -euo pipefail
+          test "$(git -C base rev-parse HEAD^1)" = '9f99a4e34682eebad28734f3c799babb3b8a84d7'
+          test "$(git -C base diff --name-only HEAD^1 HEAD | wc -l)" -eq 56
+          for work in base next; do
+            (
+              cd "$work"
+              test "$(git rev-parse HEAD:ops/skills/api-endpoint-monitoring/scripts/api-data.mjs)" = 'aa179ffdc2502fbe271c32d0d05747d80a0d8fbc'
+              test "$(git rev-parse HEAD:ops/monitoring/package-lock.json)" = '0dc14e3dace9d7272bf2ea06f167c9472549dcc9'
+              (cd ops/monitoring && ../../bin/6529 ci --no-audit)
+              files=()
+              parent=HEAD^1
+              if [[ "$work" == next ]]; then parent=98073432f71fa6cc0972a0b91ac1da0327b6d9b5; fi
+              while IFS= read -r file; do files+=(--file "$file"); done < <(git diff --name-only "$parent" HEAD -- 'src/*.ts')
+              test "${#files[@]}" -gt 0
+              echo "Changed TypeScript inputs for $work"
+              file="$RUNNER_TEMP/$work-route-labels.json"
+              node ops/skills/api-endpoint-monitoring/scripts/api-data.mjs routes "${files[@]}" --json > "$file"
+              node - "$work" "$file" <<'ROUTES'
+          const fs = require("node:fs");
+          const [work, path] = process.argv.slice(2);
+          const rows = JSON.parse(fs.readFileSync(path, "utf8"));
+          if (!Array.isArray(rows)) throw new Error("Inspect route summary");
+          for (const r of rows) {
+            if (typeof r.label !== "string" || /[\n\r]/.test(r.label)) throw new Error("Check route output");
+          }
+          const unique = [...new Set(rows.map(r => r.label))].sort();
+          console.log("Trace count",work,rows.length,unique.length);
+          for (const name of unique) console.log("Trace label",work,name);
+          ROUTES
+              git diff --exit-code --stat
+            )
+          done
+      - name: Install the two root graphs separately
+        run: |
+          set -euo pipefail
+          for work in base next; do
+            (
+              cd "$work"
+              ./bin/6529 ci --no-audit
+              git diff --exit-code --stat -- package-lock.json
+            )
+          done
+      - name: Build and compare the API and HTTP migration workers
+        run: |
+          set -euo pipefail
+          for unit in api-serverless attachmentsProcessor claimsBuilder claimsMediaArweaveUploader dbDumpsDaily dropMediaSanitizer helpBotReplyLoop nftLinkRefresherLoop nftLinkMediaPreviewLoop releaseDigestLoop releaseNotesGenerationLoop rememesLoop signedRecordLogLoop waveDecisionExecutionLoop webSocketDeliveryLoop waveFanoutWorker; do
+            for work in base next; do
+              (
+                cd "$work/src/$unit"
+                ../../bin/6529 ci --no-audit
+                ../../bin/6529 run build
+                git diff --exit-code --stat -- package-lock.json
+                unzip -tq dist/index.zip
+                cmp dist/index.js <(unzip -p dist/index.zip index.js)
+                cmp dist/index.js.map <(unzip -p dist/index.zip index.js.map)
+              )
+            done
+            python3 - "$unit" <<'COMPARE'
+          from hashlib import sha256
+          from pathlib import Path
+          from sys import argv
+          from zipfile import ZipFile
+          unit=argv[1]
+          root=Path('src')/unit/'dist'/'index.zip'
+          def compare_members(archive):
+              observed={}
+              with ZipFile(archive) as z:
+                  for member in z.infolist():
+                      assert member.filename not in observed
+                      assert '/node_modules/node-fetch/' not in '/'+member.filename
+                      digest=sha256()
+                      with z.open(member) as data:
+                          for chunk in iter(lambda:data.read(65536),b''):
+                              digest.update(chunk)
+                      observed[member.filename]=(member.file_size,member.external_attr,digest.hexdigest())
+              assert 'index.js' in observed and 'index.js.map' in observed
+              return observed
+          before,after=(compare_members(Path(x)/root) for x in ('base','next'))
+          if unit=="dbDumpsDaily":
+              # This worker intentionally embeds the current Git commit into its main script.
+              with ZipFile(Path('base')/root) as older, ZipFile(Path('next')/root) as newer:
+                  first=older.read('index.js')
+                  second=newer.read('index.js')
+              prev=b'"98073432f71fa6cc0972a0b91ac1da0327b6d9b5"'
+              current=b'"dca42bf6e30d62dc49742eca0143d1e2e0a07dc1"'
+              assert first.count(prev)==1 and second.count(current)==1, "Expected each exact source stamp once"
+              assert first.replace(prev,current,1)==second, "Unrelated changes in backup script"
+              assert before['index.js'][:2]==after['index.js'][:2]
+              assert {k:v for k,v in before.items() if k!='index.js'}=={k:v for k,v in after.items() if k!='index.js'}
+              print('Only expected commit stamp differs',unit,len(after),sum(v[0] for v in after.values()))
+          elif before!=after:
+              print('Member count before/after',unit,len(before),len(after))
+              for f in sorted(before.keys() | after.keys()):
+                  if before.get(f)!=after.get(f):
+                      print('Member mismatch',unit,f)
+              raise SystemExit(1)
+          else:
+              print('Identical members',unit,len(after),sum(v[0] for v in after.values()))
+          COMPARE
+          done
+          for work in base next; do git -C "$work" diff --exit-code --stat; done
+      - name: Check command line transports on the final inputs
+        working-directory: next
+        run: |
+          set -euo pipefail
+          mapfile -t inputs < <(git diff --name-only HEAD~2 HEAD -- src)
+          test "${#inputs[@]}" = 20
+          ./bin/6529 exec prettier --check "${inputs[@]}"
+          ./bin/6529 exec eslint --max-warnings=0 "${inputs[@]}"
+          mapfile -t tests < <(git diff --name-only HEAD~2 HEAD -- src | grep -F '.test.ts')
+          test "${#tests[@]}" = 13
+          ./bin/6529 run test -- --runInBand --runTestsByPath "${tests[@]}" src/mint-log/mint-log-rebuild.chain-clock.test.ts src/subscriptions-identity/parity/public-api-client.test.ts src/http/read-limited-response.test.ts src/http/public-fetch.test.ts src/profile-cms/personal-log/profile-cms-private-log.test.ts src/rebuild/sources/file-server.test.ts src/rebuild/sources/http-recording.test.ts src/signed-records/record-log/record-log.test.ts
+          ./bin/6529 exec tsc -p tsconfig.json --noEmit
+          test -z "$(git diff --name-only)"
