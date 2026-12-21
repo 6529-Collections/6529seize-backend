@@ -1,4 +1,4 @@
-import { FetchError } from 'node-fetch';
+import { FetchError } from '@/http/request-once';
 import {
   PublicFetchTimeoutError,
   PublicNetworkPolicyError,
