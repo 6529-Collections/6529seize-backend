@@ -1,0 +1,213 @@
+name: Check the packaged artwork handler
+on:
+  push:
+    branches: ['codex/verify-artwork-handler-20261221']
+    paths: ['.github/workflows/verify-artwork-handler.yml']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    name: Check the worker and test the monitoring contract
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-artwork-handler-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the worker update
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '403ff9931c2098964e1ab79002b215603d6def57'
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Use the media runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Compile the exact production package and check both source maps
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '403ff9931c2098964e1ab79002b215603d6def57'
+          test "$(git rev-parse 'HEAD^{tree}')" = 'd94a574074d31fbd1f0366f3e384b31a0157fab0'
+          test "$(git show -s --format=%P)" = 'ac6fe8b7f9be2d83f42f97fed0cfc3631959e15b'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          ./bin/6529 run lint
+          git diff --exit-code --stat
+          (cd src/artworkDocumentationProcessor && ../../bin/6529 run build)
+          git diff --exit-code --stat
+          python3 - <<'PY'
+          import json,zipfile
+          from pathlib import Path
+          folder=Path('src/artworkDocumentationProcessor/dist')
+          meta=json.loads((folder/'esbuild-meta.json').read_bytes())
+          with zipfile.ZipFile(folder/'index.zip') as archive:
+              files=[f for f in archive.namelist() if not f.endswith('/')]
+              assert 'node_modules/@contentauth/c2pa-node/dist/index.node' in files
+              assert not any('/node_modules/node-fetch/' in '/'+f for f in files)
+              print('Archive members',len(files))
+              for name in ['index.js','pdf-validation-worker.js']:
+                  view=meta['outputs']['dist/'+name]['inputs']
+                  included=[x for x,v in view.items() if v['bytesInOutput']>0]
+                  mapped=json.loads(archive.read(name+'.map'))['sources']
+                  for package in ['node-fetch','gaxios','google-gax','@sentry/serverless/esm/gcpfunction']:
+                      for group in [included,mapped]:
+                          assert not any('/node_modules/'+package+'/' in '/'+k for k in group),package
+                  print(name,'bytes',len(archive.read(name)),'module counts',len(included),len(mapped))
+                  if name=='index.js':
+                      roots={x.split('@sentry/node/')[0] for x in included if '/@sentry/node/' in x}
+                      assert len(roots)==1
+                      assert any('/@sentry/serverless/esm/awslambda' in x for x in included)
+                      print('One Sentry Node instance, AWS handler present')
+          PY
+      - name: Verify the bundle checks against five synthetic layouts
+        run: |
+          set -euo pipefail
+          node - <<'JS'
+          const assert = require('node:assert/strict');
+          const {spawnSync} = require('node:child_process');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const tmp = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP,'writer-guard-'));
+          const script = path.join(tmp,'scripts/check-artwork-worker-bundle.cjs');
+          const folder = path.join(tmp,'src/artworkDocumentationProcessor/dist');
+          fs.mkdirSync(path.dirname(script),{recursive:true});
+          fs.mkdirSync(folder,{recursive:true});
+          fs.copyFileSync('scripts/check-artwork-worker-bundle.cjs',script);
+          const files=['index.js','pdf-validation-worker.js'];
+          const included='../../node_modules/@sentry/serverless/esm/awslambda.js';
+          const unused='../../node_modules/node-fetch/lib/index.js';
+          function fixture({emit=false,map=false,withoutAws=false}={}) {
+            const outputs={};
+            for(const name of files) {
+              const inputs={'./local.ts':{bytesInOutput:100}};
+              if(name===files[0]&&!withoutAws) inputs[included]={bytesInOutput:42};
+              inputs[unused]={bytesInOutput:emit?9:0};
+              outputs['dist/'+name]={inputs};
+              const sources=map&&name===files[1]?[unused]:['./local.ts'];
+              fs.writeFileSync(path.join(folder,name+'.map'),JSON.stringify({sources}));
+            }
+            fs.writeFileSync(path.join(folder,'esbuild-meta.json'),JSON.stringify({outputs}));
+          }
+          function verify(reason) {
+            const result=spawnSync(process.execPath,[script],{
+              env:{NODE_PATH:path.resolve('node_modules')},encoding:'utf8'
+            });
+            if(!reason) assert.equal(result.status,0,result.stderr);
+            else {
+              assert.equal(result.status,1);
+              assert(result.stderr.includes(reason),result.stderr);
+            }
+          }
+          const blocked='Unexpected worker dependency';
+          fixture();
+          verify();
+          fixture({emit:true});
+          verify(blocked);
+          fixture({map:true});
+          verify(blocked);
+          fixture({withoutAws:true});
+          verify('Expected the AWS monitoring wrapper');
+          fixture();
+          const nested=path.join(folder,'node_modules/pkg/node_modules/node-fetch');
+          fs.mkdirSync(nested,{recursive:true});
+          fs.writeFileSync(path.join(nested,'package.json'),'{}');
+          verify(blocked);
+          console.log('All five worker packaging checks passed');
+          JS
+      - name: Compare both monitoring builds with an in memory transport
+        run: |
+          set -euo pipefail
+          cat > verify-sentry-build.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import * as Sentry from '@sentry/serverless';
+          import type { Context } from 'aws-lambda';
+          import { sentryBeforeSend } from './src/sentry.context';
+          type Recorded = { message?: string; exception?: { values?: {value?: string}[] } };
+          const events: Recorded[] = [];
+          let flushed = 0;
+          const filter = sentryBeforeSend({
+            enrichEvent: event => ({ ...event, request: {
+              url: 'https://example.invalid/api/drops?private=sentinel',
+              data: 'private-sentinel'
+            }, user: { id: 'private-sentinel' } })
+          });
+          Sentry.init({
+            dsn: 'https://example@example.invalid/1',
+            defaultIntegrations: false,
+            sendDefaultPii: false,
+            beforeSend: filter,
+            transport: () => ({
+              send: async envelope => {
+                for (const [header, data] of envelope[1]) if (header.type === 'event') events.push(data as Recorded);
+                return { statusCode: 200 };
+              },
+              flush: async () => { flushed++; return true; }
+            })
+          });
+          const boom = new Error('fixture-unhandled');
+          const handle = Sentry.AWSLambda.wrapHandler(async (ev: string) => {
+            if (ev === 'rejection') throw boom;
+            Sentry.captureMessage('fixture-warning', 'warning');
+            return 'fixture-ok';
+          });
+          const context: Context = {
+            callbackWaitsForEmptyEventLoop: false,
+            functionName: 'test',
+            functionVersion: '1',
+            invokedFunctionArn: 'test',
+            memoryLimitInMB: '256',
+            awsRequestId: 'fixture',
+            logGroupName: 'fixture',
+            logStreamName: 'fixture',
+            getRemainingTimeInMillis: () => 30000,
+            done: () => undefined,
+            fail: () => undefined,
+            succeed: () => undefined
+          };
+          const dispatch = async (event: string) => await handle(event, {...context}, () => assert.fail('No callback expected'));
+          async function check() {
+            assert.equal(await dispatch('resolved'), 'fixture-ok');
+            assert.equal(events[0]?.message, 'fixture-warning');
+            assert.ok(flushed > 0);
+            const before = flushed;
+            await assert.rejects(dispatch('rejection'), (e: unknown) => e === boom);
+            assert.ok(flushed > before);
+            assert.equal(events.length, 2);
+            assert.equal(events[1]?.exception?.values?.at(-1)?.value, boom.message);
+            assert.equal(JSON.stringify(events).includes('private-sentinel'), false);
+            console.log('Monitor fixture passed', events.length, flushed);
+            await Sentry.close(2000);
+          }
+          check().catch(e => { console.error(e); process.exitCode = 1; });
+          TS
+          for variant in original aws; do
+            flags=()
+            if [[ "$variant" == aws ]]; then
+              flags+=(--alias:@sentry/serverless=./node_modules/@sentry/serverless/esm/index.js)
+            fi
+            ./bin/6529 exec esbuild verify-sentry-build.ts --platform=node --bundle --target=node24 "${flags[@]}" --outfile="$RUNNER_TEMP/$variant.cjs"
+            node "$RUNNER_TEMP/$variant.cjs"
+          done
+      - name: Verify request context and compile the backend with API types
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath \
+            src/sentry-context.test.ts \
+            src/sentry-context-provider-secrets.test.ts \
+            src/sentry-privacy.test.ts \
+            src/sentry-lambda-contract.test.ts \
+            src/media/media-dependency-smoke.test.ts \
+            src/mint-log/mint-log-signed-records.test.ts \
+            src/mint-log/mint-log-writer.test.ts \
+            src/attachments/pdf-validation-runner.test.ts \
+            src/mint-log/mint-log-recorder.test.ts \
+            src/signed-records/record-log/record-log.test.ts \
+            src/signed-records/record-log/records-wave-poster.test.ts \
+            src/signedRecordLogLoop/signed-record-log-loop.test.ts
+          ./bin/6529 run lint:check
+          ./bin/6529 run build:ci
