@@ -1,0 +1,93 @@
+name: Verify IPFS client behavior
+on:
+  push:
+    branches: ['codex/verify-ipfs-transport-20261221-a']
+    paths: ['.github/workflows/verify-ipfs-transport.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Verify IPFS client behavior on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-ipfs-transport-20261221-a'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+            tree: '7600274d1c73948c7ee9cafa68615d2ae284c003'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the reviewed development tree
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: 'eb992dba6bc8c492089c3929a6c4e0527800d8f4'
+          fetch-depth: 3
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Pin both trees and compare exact changed inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = 'eb992dba6bc8c492089c3929a6c4e0527800d8f4'
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = 'aac0d511d50a8e66f6792ebae1e6c66dcb8468a0'
+          test "$(git -C ../candidate rev-parse HEAD^^)" = '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+          test "$(git -C ../candidate diff --name-only HEAD^^ HEAD | wc -l)" -eq 56
+          git -C ../candidate diff --binary HEAD^^ HEAD -- src scripts | git apply --index
+          test "$(git diff --cached --name-only | wc -l)" -eq 56
+          while read -r f; do
+            test "$(git rev-parse ":$f")" = "$(git -C ../candidate rev-parse "HEAD:$f")"
+          done < <(git diff --cached --name-only)
+          node <<'DELTA'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          for(const [p,old,next] of [["src/attachments/ipfs-file-uploader.ts","  params.set('raw-leaves', 'true');\n  params.set('chunker', `size-${IPFS_FIXED_PROFILE_CHUNK_BYTES}`);\n  return `${path}?${params.toString()}`;\n}\n\n// Reissue a redirected POST so fetch generates a matching boundary for each\n// form. Keep one deadline for the whole add, including the response body.\nasync function postMultipart(\n  endpoint: string,\n  form: FormData,\n  signal: AbortSignal\n): Promise<Response> {\n  let url = endpoint;\n  let post = true;\n  for (let redirects = 0; ; redirects++) {\n    const response = await fetch(url, {\n      method: post ? 'POST' : 'GET',\n      body: post ? form : undefined,\n      redirect: 'manual',\n      signal\n    });\n    const location = response.headers.get('location');\n    if (!location || ![301, 302, 303, 307, 308].includes(response.status)) {\n      return response;\n    }\n    await response.body?.cancel();\n    if (redirects >= 20) {\n      throw new Error('Too many IPFS upload redirects');\n    }\n    const target = new URL(location, url);\n    if (target.origin !== new URL(url).origin) {\n      throw new Error('IPFS upload redirected to a different origin');\n    }\n    if ([301, 302, 303].includes(response.status)) {\n      post = false;\n    }\n    url = target.href;\n  }\n}\n\nexport class IpfsFileUploader {\n  private readonly logger = Logger.get(this.constructor.name);","  params.set('raw-leaves', 'true');\n  params.set('chunker', `size-${IPFS_FIXED_PROFILE_CHUNK_BYTES}`);\n  return `${path}?${params.toString()}`;\n}\n\nfunction uploadUrl(value: string, base?: URL): URL {\n  try {\n    const target = new URL(value, base);\n    if (target.protocol === 'http:' || target.protocol === 'https:') {\n      return target;\n    }\n  } catch {\n    // Do not include an endpoint or Location with userinfo in the error.\n  }\n  throw new Error('Invalid IPFS upload URL');\n}\n\n// Native fetch rejects URL credentials. Accept them from the configured\n// endpoint only, then keep the header within that exact origin.\nfunction uploadHeaders(url: URL): Headers | undefined {\n  if (!url.username && !url.password) return undefined;\n  try {\n    const user = decodeURIComponent(url.username);\n    const password = decodeURIComponent(url.password);\n    const basic = Buffer.from(`${user}:${password}`).toString('base64');\n    return new Headers({ Authorization: `Basic ${basic}` });\n  } catch {\n    throw new Error('Invalid IPFS endpoint encoding');\n  } finally {\n    url.username = '';\n    url.password = '';\n  }\n}\n\n// Reissue a redirected POST so fetch generates a matching boundary for each\n// form. Keep one deadline for the whole add, including the response body.\nasync function postMultipart(\n  endpoint: string,\n  form: FormData,\n  signal: AbortSignal\n): Promise<Response> {\n  let url = uploadUrl(endpoint);\n  const headers = uploadHeaders(url);\n  let post = true;\n  for (let redirects = 0; ; redirects++) {\n    const response = await fetch(url.href, {\n      headers,\n      method: post ? 'POST' : 'GET',\n      body: post ? form : undefined,\n      redirect: 'manual',\n      signal\n    });\n    const location = response.headers.get('location');\n    if (!location || ![301, 302, 303, 307, 308].includes(response.status)) {\n      return response;\n    }\n    await response.body?.cancel();\n    if (redirects >= 20) {\n      throw new Error('Too many IPFS upload redirects');\n    }\n    const target = uploadUrl(location, url);\n    if (target.username || target.password) {\n      throw new Error('Unexpected IPFS redirect userinfo');\n    }\n    if (target.origin !== url.origin) {\n      throw new Error('IPFS upload redirected to a different origin');\n    }\n    if ([301, 302, 303].includes(response.status)) {\n      post = false;\n    }\n    url = target;\n  }\n}\n\nexport class IpfsFileUploader {\n  private readonly logger = Logger.get(this.constructor.name);"],["src/attachments/ipfs-file-uploader.test.ts","      })\n    ).rejects.toThrow('IPFS upload redirected to a different origin');\n    expect(fetchMock).toHaveBeenCalledTimes(1);\n  });\n\n  it('limits the number of same-origin redirects', async () => {\n    fetchMock.mockImplementation(\n      async () =>","      })\n    ).rejects.toThrow('IPFS upload redirected to a different origin');\n    expect(fetchMock).toHaveBeenCalledTimes(1);\n  });\n\n  it('keeps configured authentication on the original origin only', async () => {\n    const user = 'test name';\n    const part = 'file:part/@';\n    const host = 'ipfs.example.test';\n    process.env.IPFS_API_ENDPOINT = `https://${encodeURIComponent(user)}:${encodeURIComponent(part)}@${host}/`;\n    fetchMock\n      .mockResolvedValueOnce(\n        new Response(null, { status: 307, headers: { location: '/next' } })\n      )\n      .mockResolvedValueOnce(\n        new Response(null, {\n          status: 308,\n          headers: { location: 'https://other.example.test/final' }\n        })\n      );\n\n    await expect(\n      new IpfsFileUploader().uploadFile({\n        fileName: 'one.txt',\n        fileBuffer: Buffer.from('one'),\n        contentType: 'text/plain'\n      })\n    ).rejects.toThrow('IPFS upload redirected to a different origin');\n    expect(fetchMock).toHaveBeenCalledTimes(2);\n    const authorization = Buffer.from(`${user}:${part}`).toString('base64');\n    for (const [url, init] of fetchMock.mock.calls) {\n      const target = new URL(String(url));\n      expect(target.host).toBe(host);\n      expect(target.username).toBe('');\n      expect(target.password).toBe('');\n      expect(new Headers(init?.headers).get('authorization')).toBe(\n        `Basic ${authorization}`\n      );\n    }\n  });\n\n  it('rejects userinfo supplied by a redirect', async () => {\n    fetchMock.mockResolvedValueOnce(\n      new Response(null, {\n        status: 307,\n        headers: { location: 'https://other@ipfs-api.example.test/next' }\n      })\n    );\n    await expect(\n      new IpfsFileUploader().uploadFile({\n        fileName: 'one.txt',\n        fileBuffer: Buffer.from('one'),\n        contentType: 'text/plain'\n      })\n    ).rejects.toThrow('Unexpected IPFS redirect userinfo');\n    expect(fetchMock).toHaveBeenCalledTimes(1);\n    expect(fetchMock.mock.calls[0][1]?.headers).toBeUndefined();\n  });\n\n  it('limits the number of same-origin redirects', async () => {\n    fetchMock.mockImplementation(\n      async () =>"]]) {
+            const text=fs.readFileSync(p,'utf8');
+            assert.equal(text.split(old).length,2);
+            fs.writeFileSync(p,text.replace(old,()=>next));
+          }
+          DELTA
+          git mv -- src/profile-cms/chain/profile-cms-export.http.test.ts src/profile-cms/chain/profile-cms-export-http.test.ts
+          git diff --check
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          inputs=(src/attachments/ipfs-file-uploader.ts src/attachments/ipfs-file-uploader.test.ts src/profile-cms/chain/profile-cms-export-http.test.ts)
+          for f in "${inputs[@]}"; do cp "$f" "$RUNNER_TEMP/$(basename "$f").orig"; done
+          ./bin/6529 exec prettier --write "${inputs[@]}"
+          for f in "${inputs[@]}"; do
+            echo "Checked input $f $(git hash-object "$f")"
+            diff -u "$RUNNER_TEMP/$(basename "$f").orig" "$f" || test $? -eq 1
+          done
+          ./bin/6529 exec eslint --max-warnings=0 "${inputs[@]}"
+      - name: Verify upload and response behavior
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath src/attachments/ipfs-file-uploader.test.ts src/profile-cms/chain/profile-cms-export-http.test.ts src/attachments/attachments-processing-service.test.ts src/drops/drop-media-sanitizer-service.test.ts src/api-serverless/src/media/upload-media-service.test.ts src/http/public-fetch.test.ts
+          ./bin/6529 exec tsc -p tsconfig.json --noEmit
+      - name: Build both input packages
+        run: |
+          set -euo pipefail
+          (cd src/attachmentsProcessor && ../../bin/6529 ci && ../../bin/6529 run build && unzip -tq dist/index.zip)
+          (cd src/api-serverless && ../../bin/6529 run build && unzip -tq dist/index.zip)
