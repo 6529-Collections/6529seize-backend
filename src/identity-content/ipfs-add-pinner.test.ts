@@ -40,7 +40,7 @@ function pinnerWith(
   const sleeps: number[] = [];
   const pinner = new IpfsAddPinner({
     endpoint: 'https://ipfs-api.example.test/',
-    fetchImpl: fetchImpl as any,
+    fetchImpl,
     now: () => clock,
     sleep: async (ms) => {
       sleeps.push(ms);
@@ -53,7 +53,8 @@ function pinnerWith(
 
 describe('IpfsAddPinner', () => {
   it('adds each block as a file named by its CID and checks the answer', async () => {
-    const blocks = [block('first document'), block('second document')];
+    const bytes = Buffer.from([0, 255, 13, 10, 128]);
+    const blocks = [block('first document'), { bytes, cid: rawCidOf(bytes) }];
     const fetchImpl = jest.fn().mockResolvedValue(echo(blocks));
     const { pinner } = pinnerWith(fetchImpl);
 
@@ -69,9 +70,57 @@ describe('IpfsAddPinner', () => {
     expect(RAW_BLOCK_ADD_PATH).toContain('raw-leaves=true');
     expect(RAW_BLOCK_ADD_PATH).toContain('chunker=size-1048576');
     expect(init.method).toBe('POST');
-    const body = init.body.getBuffer().toString('latin1');
-    for (const it of blocks) {
-      expect(body).toContain(`filename="${it.cid}"`);
+    const request = new Request(url, init);
+    expect(request.headers.get('content-type')).toMatch(
+      /^multipart\/form-data; boundary=.+/
+    );
+    const form = await request.formData();
+    const files = form.getAll('file');
+    expect(files).toHaveLength(blocks.length);
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index];
+      if (typeof file === 'string') throw new Error('Expected a file');
+      expect(file.name).toBe(blocks[index].cid);
+      expect(file.type).toBe('application/octet-stream');
+      const body = Buffer.from(await file.arrayBuffer());
+      expect(body).toEqual(blocks[index].bytes);
+    }
+  });
+
+  it('retries a timed out response body with a fresh signal and files', async () => {
+    const item = block('retry');
+    const controller = new AbortController();
+    const timeout = jest
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValueOnce(controller.signal);
+    try {
+      const fetchImpl = jest
+        .fn()
+        .mockImplementationOnce(async (_url: string, init: RequestInit) => ({
+          ok: true,
+          status: 200,
+          text: () =>
+            new Promise<string>((_resolve, reject) => {
+              init.signal?.addEventListener(
+                'abort',
+                () => reject(new Error('timeout')),
+                { once: true }
+              );
+              controller.abort();
+            })
+        }))
+        .mockResolvedValueOnce(echo([item]));
+      const { pinner } = pinnerWith(fetchImpl);
+      await expect(pinner.pin([item])).resolves.toEqual([
+        { cid: item.cid, status: 'pinned' }
+      ]);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+      const [first, second] = fetchImpl.mock.calls;
+      expect(first[1].signal.aborted).toBe(true);
+      expect(second[1].signal.aborted).toBe(false);
+      expect(second[1].body).not.toBe(first[1].body);
+    } finally {
+      timeout.mockRestore();
     }
   });
 
@@ -118,15 +167,21 @@ describe('IpfsAddPinner', () => {
     const blocks = ['a', 'b', 'c'].map(block);
     const fetchImpl = jest
       .fn()
-      .mockImplementation(async (_url: string, init: any) => {
-        const body = init.body.getBuffer().toString('latin1');
-        return echo(blocks.filter((it) => body.includes(it.cid)));
+      .mockImplementation(async (url: string, init: RequestInit) => {
+        const form = await new Request(url, init).formData();
+        const file = form.get('file');
+        if (!file || typeof file === 'string') {
+          throw new Error('Expected file');
+        }
+        return echo(blocks.filter((it) => it.cid === file.name));
       });
     const { pinner, sleeps } = pinnerWith(fetchImpl, { maxBatchFiles: 1 });
 
     const outcomes = await pinner.pin([...blocks, blocks[0]]);
 
-    expect(outcomes).toHaveLength(3);
+    expect(outcomes).toEqual(
+      blocks.map((it) => ({ cid: it.cid, status: 'pinned' }))
+    );
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(sleeps).toEqual([DEFAULT_MIN_INTERVAL_MS, DEFAULT_MIN_INTERVAL_MS]);
     expect(pinner.requestCount).toBe(3);
