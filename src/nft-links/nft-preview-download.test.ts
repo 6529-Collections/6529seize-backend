@@ -4,7 +4,7 @@ import { nftLinkMediaPreviewService as service } from './nft-link-media-preview.
 import { NftPreviewOversizeError } from './nft-preview-size-policy';
 import { env } from '@/env';
 import { Readable } from 'node:stream';
-import { Response } from 'node-fetch';
+import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';
 
 const servers: http.Server[] = [];
 afterEach(async () => {
@@ -108,10 +108,13 @@ it('still rejects unsafe destinations through the real guard', async () => {
 });
 
 it('bounds the actual stream when Content-Length is malformed', async () => {
-  const response = new Response(Readable.from([Buffer.from('123456789')]), {
-    headers: { 'content-length': 'unknown' }
-  });
-  const cancel = jest.fn(() => (response.body as Readable).destroy());
+  const response = new SingleHopFixture(
+    Readable.from([Buffer.from('123456789')]),
+    {
+      headers: { 'content-length': 'unknown' }
+    }
+  );
+  const cancel = jest.fn(() => response.body.destroy());
   jest
     .spyOn(env, 'getIntOrNull')
     .mockImplementation((key) =>

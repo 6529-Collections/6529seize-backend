@@ -1,5 +1,5 @@
 import fetch from '@/http/request-once';
-import { Response } from 'node-fetch';
+import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';
 import { fetchTextWithTimeout, HttpError } from '@/nft-links/lib/http';
 import { getNftLinkResolutionBudget } from '@/nft-links/resolution-budget';
 import { Logger } from '@/logging';
@@ -65,7 +65,7 @@ describe('NFT metadata HTTP timeout diagnostics', () => {
     fetchMock.mockImplementation(
       () =>
         new Promise((resolve) =>
-          setTimeout(() => resolve(new Response('{}')), 2500)
+          setTimeout(() => resolve(new SingleHopFixture('{}')), 2500)
         )
     );
     const result = fetchTextWithTimeout(url, options);
@@ -120,7 +120,7 @@ describe('NFT metadata HTTP timeout diagnostics', () => {
   });
 
   it('preserves HTTP failure identity and records its status', async () => {
-    fetchMock.mockResolvedValue(new Response('', { status: 404, url }));
+    fetchMock.mockResolvedValue(new SingleHopFixture('', { status: 404, url }));
     const result = await fetchTextWithTimeout(url, options).catch(
       (error) => error
     );
@@ -137,7 +137,7 @@ describe('NFT metadata HTTP timeout diagnostics', () => {
     fetchMock.mockImplementation(async (_url, opts) => {
       const body = new Readable({ read() {} });
       opts?.signal?.addEventListener('abort', () => body.destroy(abortError));
-      return new Response(body, { status: 200 });
+      return new SingleHopFixture(body, { status: 200 });
     });
     const result = fetchTextWithTimeout(url, options).catch((error) => error);
     await jest.advanceTimersByTimeAsync(5000);
@@ -150,7 +150,7 @@ describe('NFT metadata HTTP timeout diagnostics', () => {
   });
 
   it('does not add diagnostics for callers that did not opt in', async () => {
-    fetchMock.mockResolvedValue(new Response('{}'));
+    fetchMock.mockResolvedValue(new SingleHopFixture('{}'));
     await fetchTextWithTimeout(url, { timeoutMs: 1800 });
     expect(infoMock).not.toHaveBeenCalled();
   });
