@@ -1,0 +1,94 @@
+name: Verify the API HTTP clients
+on:
+  push:
+    branches: ['codex/verify-api-fetch-contract-20261221']
+    paths: ['.github/workflows/verify-api-fetch-contract.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: API compilation and client contracts
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-api-fetch-contract-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the current API source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: 'f3d5a9721581e9b47790331fef0f10057121367f'
+          persist-credentials: false
+      - name: Select the API runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Check both package inputs and install
+        id: inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 'f3d5a9721581e9b47790331fef0f10057121367f'
+          test "$(git rev-parse 'HEAD^{tree}')" = '030bc6c3868d205d79f6032595a7c79290d5e585'
+          test "$(git hash-object src/api-serverless/package.json)" = '6f964957affc6142f76019735440bec9b4e143c4'
+          test "$(git hash-object src/api-serverless/package-lock.json)" = '06a93196a91c55a7c1876f43be0f5de0871b70de'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          node <<'NODE'
+          const assert = require('node:assert/strict');
+          const p = require('./src/api-serverless/package.json');
+          const lock = require('./src/api-serverless/package-lock.json');
+          assert.equal(p.dependencies['node-fetch'],undefined);
+          assert.equal(lock.packages['node_modules/node-fetch'],undefined);
+          assert.deepEqual(Object.entries(lock.packages)
+            .filter(([key])=>key.endsWith('/node-fetch'))
+            .map(([key,entry])=>[key,entry.version,entry.dev]),
+            [['node_modules/serverless-offline/node_modules/node-fetch','3.3.2',true]]);
+          console.log('Verified API inputs',Object.keys(lock.packages).length);
+          NODE
+          git diff --exit-code --stat
+      - name: Verify API and distribution behavior
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath \
+            src/drop-forge/drop-forge-preparation-auth.test.ts \
+            src/drop-forge/drop-forge-preparation.test.ts \
+            src/drop-forge/drop-forge-schedule.test.ts \
+            src/drop-forge/drop-forge-workflow.test.ts \
+            src/memesDistributionHandler/distribution-handler.test.ts \
+            src/api-serverless/src/distributions/distribution-photo-download.test.ts \
+            src/api-serverless/src/distributions/github-distribution-publication.test.ts \
+            src/api-serverless/src/github/github-issue-drop-service.test.ts \
+            src/api-serverless/src/health/health-data-cache.test.ts \
+            src/api-serverless/src/health/health-service.test.ts \
+            src/api-serverless/src/health/health-ui-renderer.test.ts \
+            src/api-serverless/src/subscriptions/emma-authorization-response.test.ts \
+            src/api-serverless/src/subscriptions/subscription-allowlist-route-authorization.test.ts
+      - name: Compile the backend and API types
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: ./bin/6529 run build:ci
+      - name: Check formatting and lint
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          ./bin/6529 run lint
+          git diff --exit-code --stat
+          ./bin/6529 run format:check
+      - name: Build the API and check the source map
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cd src/api-serverless
+          ../../bin/6529 run build
+          node <<'NODE'
+          const assert=require('node:assert/strict');
+          const src=JSON.parse(require('node:fs').readFileSync('dist/index.js.map','utf8')).sources;
+          const clients=src.filter(s=>s.includes('/node_modules/node-fetch/'));
+          const app=src.filter(s=>['health/health.service.ts','github/github-issue-drop.service.ts','distributions/github-distribution.service.ts','distributions/distribution-photo-download.ts','subscriptions/api.subscriptions.allowlist.ts'].some(k=>s.endsWith('/src/'+k)));
+          console.log('API source map',src.length,'migrated clients',app.length,'remaining client modules across shared and API code',clients.length);
+          assert(!clients.some(s=>s.startsWith('../node_modules/')));
+          assert(app.length===5);
+          NODE
