@@ -1,4 +1,4 @@
-import fetch, { Response } from 'node-fetch';
+import fetchGitHub, { type GitHubResponse } from './fetch-github';
 import { randomInt } from 'node:crypto';
 import deployConfig from '@/config/deploy-services.json';
 import { env } from '@/env';
@@ -405,7 +405,7 @@ function collectCandidateServices(
   return normalizedDeployedServices;
 }
 
-function gitHubRetryAfterMs(response: Response): number {
+function gitHubRetryAfterMs(response: GitHubResponse): number {
   const value = response.headers.get('retry-after');
   if (value === null) return 0;
   const seconds = Number(value);
@@ -417,7 +417,7 @@ function gitHubRetryAfterMs(response: Response): number {
   );
 }
 
-function isTransientGitHubResponse(response: Response): boolean {
+function isTransientGitHubResponse(response: GitHubResponse): boolean {
   return (
     [429, 500, 502, 503, 504].includes(response.status) ||
     (response.status === 403 &&
@@ -450,7 +450,7 @@ export class ReleaseNoteGitHubService {
         GITHUB_REQUEST_TIMEOUT_MS
       );
       try {
-        const response = await fetch(`${this.apiBaseUrl}${path}`, {
+        const response = await fetchGitHub(`${this.apiBaseUrl}${path}`, {
           headers: {
             Accept: 'application/vnd.github+json',
             Authorization: `Bearer ${token}`,

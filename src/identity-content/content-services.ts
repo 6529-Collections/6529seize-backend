@@ -1,4 +1,4 @@
-import fetch from 'node-fetch';
+import { readLimitedResponse } from '@/http/read-limited-response';
 import { ProfileClassification } from '@/entities/IProfile';
 import { profilesDb } from '@/profiles/profiles.db';
 import { abusivenessCheckService } from '@/profiles/abusiveness-check.service';
@@ -151,12 +151,14 @@ export async function readPinnedImage(
         method: 'GET',
         headers: { Accept: 'application/vnd.ipld.raw' },
         redirect: 'error',
-        signal: AbortSignal.timeout(5000),
-        size: MAX_IMAGE_BYTES
+        signal: AbortSignal.timeout(5000)
       }
     );
-    if (response.status !== 200) return null;
-    const bytes = await response.buffer();
+    if (response.status !== 200) {
+      await response.body?.cancel();
+      return null;
+    }
+    const bytes = await readLimitedResponse(response, MAX_IMAGE_BYTES);
     if (rawCidOf(bytes) !== cid) return null;
     if (images.size >= 8) {
       const first = images.keys().next();

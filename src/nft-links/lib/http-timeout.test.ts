@@ -1,12 +1,13 @@
-import fetch, { Response } from 'node-fetch';
+import fetch from '@/http/request-once';
+import { Response } from 'node-fetch';
 import { fetchTextWithTimeout, HttpError } from '@/nft-links/lib/http';
 import { getNftLinkResolutionBudget } from '@/nft-links/resolution-budget';
 import { Logger } from '@/logging';
 import { Readable } from 'node:stream';
 import { routePublicNetworkToFixtures } from '@/tests/fixtures/public-network-fixture';
 
-jest.mock('node-fetch', () => ({
-  ...jest.requireActual('node-fetch'),
+jest.mock('@/http/request-once', () => ({
+  ...jest.requireActual('@/http/request-once'),
   __esModule: true,
   default: jest.fn()
 }));

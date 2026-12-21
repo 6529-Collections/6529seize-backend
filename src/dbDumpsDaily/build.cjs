@@ -32,7 +32,11 @@ function buildCommit(run = git) {
 }
 
 function build(commit = buildCommit()) {
-  require('esbuild').buildSync({
+  const { metafile } = require('esbuild').buildSync({
+    metafile: true,
+    alias: {
+      '@sentry/serverless': '../../node_modules/@sentry/serverless/esm/index.js'
+    },
     entryPoints: ['index.ts'],
     bundle: true,
     sourcemap: true,
@@ -42,6 +46,10 @@ function build(commit = buildCommit()) {
     logLevel: 'warning',
     define: { __DB_DUMPS_DAILY_BUILD_COMMIT__: JSON.stringify(commit) }
   });
+  require('node:fs').writeFileSync(
+    'dist/esbuild-meta.json',
+    JSON.stringify(metafile)
+  );
   process.stdout.write(
     `dbDumpsDaily built from ${commit || 'an unknown commit'}\n`
   );
