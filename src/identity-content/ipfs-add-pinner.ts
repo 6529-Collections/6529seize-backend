@@ -1,8 +1,5 @@
-import fetch from 'node-fetch';
 import { Logger } from '@/logging';
 import { MAX_BLOCK_BYTES, rawCidOf } from './raw-cid';
-
-const FormData = require('form-data');
 
 const logger = Logger.get('IDENTITY_CONTENT_PINNER');
 
@@ -257,23 +254,22 @@ export class IpfsAddPinner {
   ): Promise<FetchResponse> {
     const form = new FormData();
     for (const block of batch) {
-      form.append('file', block.bytes, {
-        filename: block.cid,
-        contentType: 'application/octet-stream'
+      const file = new Blob([Uint8Array.from(block.bytes)], {
+        type: 'application/octet-stream'
       });
+      form.append('file', file, block.cid);
     }
     const wait = this.slotWait();
     if (wait > 0) await this.sleep(wait);
     const timeoutMs = Math.min(this.timeoutMs, this.left(untilMs));
     this.lastRequestAt = this.now();
     this.requests++;
-    return (await this.fetchImpl(`${this.endpoint}${RAW_BLOCK_ADD_PATH}`, {
+    return this.fetchImpl(`${this.endpoint}${RAW_BLOCK_ADD_PATH}`, {
       method: 'POST',
-      body: form as any,
-      headers: typeof form.getHeaders === 'function' ? form.getHeaders() : {},
-      // node-fetch also aborts reading the body when this signal fires.
-      signal: AbortSignal.timeout(Math.max(1, timeoutMs)) as any
-    })) as unknown as FetchResponse;
+      body: form,
+      // Fetch owns the multipart boundary and keeps the signal through text().
+      signal: AbortSignal.timeout(Math.max(1, timeoutMs))
+    });
   }
 
   private async addBatch(
