@@ -277,6 +277,81 @@ describe('DropsApiService', () => {
         );
       }
     );
+
+    it('sends the stored completing and sanitizing states as processing, like the other drops routes', async () => {
+      const { service, dropsDb, ctx } = createService();
+      const storedMedias = [
+        'uploading',
+        'completing',
+        'processing',
+        'sanitizing',
+        'ready',
+        'failed'
+      ].map((status, index) => ({
+        url: `https://example.com/media-${index}.png`,
+        mime_type: 'image/png',
+        media_upload_id: `upload-${index}`,
+        media_status: status,
+        media_error: status === 'failed' ? 'failure-code' : null
+      }));
+      const mediaWithoutUpload = {
+        url: 'https://example.com/linked.png',
+        mime_type: 'image/png',
+        media_upload_id: null,
+        media_status: 'ready',
+        media_error: null,
+        width: 927,
+        height: 447,
+        thumbhash: 'placeholder'
+      };
+      dropsDb.findLightDropIdsByWave.mockResolvedValue([{ id: 'drop-1' }]);
+      dropsDb.findLightDropsByIds.mockResolvedValue([
+        {
+          id: 'drop-1',
+          wave_id: 'wave-1',
+          wave_name: 'Wave 1',
+          author: 'Artist',
+          created_at: 1,
+          serial_no: 1,
+          drop_type: DropType.CHAT,
+          title: null,
+          part_content: 'Media',
+          medias_json: JSON.stringify([...storedMedias, mediaWithoutUpload])
+        }
+      ]);
+      jest
+        .spyOn(competitionAnonymityService, 'hiddenDropIds')
+        .mockResolvedValue(new Set());
+
+      const [drop] = await service.findLightDrops(
+        {
+          waveId: 'wave-1',
+          limit: 10,
+          max_serial_no: null,
+          min_serial_no: null,
+          older_first: false
+        },
+        ctx
+      );
+
+      expect(drop.part_1_medias.map((media) => media.media_status)).toEqual([
+        'uploading',
+        'processing',
+        'processing',
+        'processing',
+        'ready',
+        'failed',
+        'ready'
+      ]);
+      // Every other field, and every other status, goes out byte for byte as
+      // stored, keys in the same order.
+      const expected = [...storedMedias, mediaWithoutUpload].map((media) =>
+        ['completing', 'sanitizing'].includes(media.media_status)
+          ? { ...media, media_status: 'processing' }
+          : media
+      );
+      expect(JSON.stringify(drop.part_1_medias)).toBe(JSON.stringify(expected));
+    });
   });
 
   describe('findViewableDropByIdOrThrow', () => {
