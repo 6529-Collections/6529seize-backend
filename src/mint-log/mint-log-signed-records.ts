@@ -7,7 +7,7 @@ import {
   deviceGrantProofSource,
   deviceGrantRecordSource
 } from '@/signed-records/record-grants';
-import { recordLog } from '@/signed-records/record-log/record-log';
+import { recordLog } from '@/signed-records/record-log/record-log-writer';
 import type { RecordLogEntry } from '@/signed-records/record-log/record-log-format';
 import type { GrantProofSource } from '@/signed-records/record-log/record-log.service';
 import {
