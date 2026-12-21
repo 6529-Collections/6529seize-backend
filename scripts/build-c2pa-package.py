@@ -74,12 +74,16 @@ def patched_files(original, metadata):
         manifest["dependencies"].pop("unzipper", None) == "^0.10.14",
         "Upstream unzipper dependency changed; review the patch",
     )
+    require(
+        manifest["dependencies"].pop("node-fetch", None) == "^3.3.2",
+        "Upstream node-fetch dependency changed. Review the installer patch.",
+    )
     replacement = metadata["replacement_dependency"]
     manifest["dependencies"][replacement["name"]] = replacement["version"]
     manifest["x-6529-patch"] = {
         "revision": metadata["patched_version"],
         "upstream_version": metadata["version"],
-        "scope": "Installer only: yauzl extraction and pinned native assets",
+        "scope": "Installer only, using Node fetch, yauzl and pinned native assets",
     }
     require(
         manifest["scripts"]["postinstall"] == "node scripts/postinstall.cjs",
