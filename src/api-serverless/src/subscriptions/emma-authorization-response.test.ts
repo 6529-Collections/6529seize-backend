@@ -59,20 +59,69 @@ it.each([401, 403])(
   }
 );
 
-it('reads background JSON with a 20-second deadline', async () => {
-  const deadline = new AbortController().signal;
-  const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline);
+it('gives the background body its own 20-second window', async () => {
+  jest.useFakeTimers();
   try {
-    transport.mockResolvedValueOnce(new Response('{"name":"round one"}'));
-    await expect(
-      fetchPhaseName('operator', 'plan', 'first', 'background')
-    ).resolves.toBe('round one');
-    expect(timeout).toHaveBeenCalledWith(20_000);
-    expect(transport.mock.calls[0][1]?.signal).toBe(deadline);
+    const body = new ReadableStream<Uint8Array>({
+      start(stream) {
+        setTimeout(() => {
+          stream.enqueue(new TextEncoder().encode('{"name":"round one"}'));
+          stream.close();
+        }, 38_000);
+      }
+    });
+    transport.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 19_000));
+      return new Response(body);
+    });
+    const result = fetchPhaseName('operator', 'plan', 'first', 'background');
+    const signal = transport.mock.calls[0][1]?.signal;
+    await jest.advanceTimersByTimeAsync(38_000);
+    expect(signal?.aborted).toBe(false);
+    await expect(result).resolves.toBe('round one');
+    await jest.advanceTimersByTimeAsync(20_000);
+    expect(signal?.aborted).toBe(false);
   } finally {
-    timeout.mockRestore();
+    jest.useRealTimers();
   }
 });
+
+it.each(['headers', 'body'] as const)(
+  'aborts stalled background %s after 20 seconds',
+  async (phase) => {
+    jest.useFakeTimers();
+    try {
+      transport.mockImplementationOnce(async (_, init) => {
+        const signal = init!.signal!;
+        if (phase === 'headers') {
+          return new Promise<Response>((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason));
+          });
+        }
+        await new Promise<void>((resolve) => setTimeout(resolve, 1_000));
+        const body = new ReadableStream<Uint8Array>({
+          start(stream) {
+            signal.addEventListener('abort', () => stream.error(signal.reason));
+          }
+        });
+        return new Response(body);
+      });
+      const request = fetchDistributionPhases('operator', 'plan', 'background');
+      const failure = expect(request).rejects.toMatchObject({
+        name: 'AbortError'
+      });
+      const signal = transport.mock.calls[0][1]?.signal;
+      const elapsed = phase === 'headers' ? 19_999 : 20_999;
+      await jest.advanceTimersByTimeAsync(elapsed);
+      expect(signal?.aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(signal?.aborted).toBe(true);
+      await failure;
+    } finally {
+      jest.useRealTimers();
+    }
+  }
+);
 
 it('cancels a background response on the first byte over 32 MiB', async () => {
   const cancel = jest.fn();

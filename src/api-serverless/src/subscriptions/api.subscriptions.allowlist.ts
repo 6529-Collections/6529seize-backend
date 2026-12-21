@@ -193,32 +193,43 @@ async function fetchEmma<T>(
   mode: EmmaRequestMode
 ): Promise<T> {
   const background = mode === 'background';
-  const response = await fetch(`${process.env.ALLOWLIST_API_ENDPOINT}${path}`, {
-    redirect: 'error',
-    ...(background && { signal: AbortSignal.timeout(20_000) }),
-    headers: {
-      accept: 'application/json',
-      Authorization: auth
+  const controller = background ? new AbortController() : undefined;
+  const timeout = controller
+    ? setTimeout(() => controller.abort(), 20_000)
+    : undefined;
+  try {
+    const url = `${process.env.ALLOWLIST_API_ENDPOINT}${path}`;
+    const response = await fetch(url, {
+      redirect: 'error',
+      ...(controller && { signal: controller.signal }),
+      headers: {
+        accept: 'application/json',
+        Authorization: auth
+      }
+    });
+    // The body gets a fresh timeout once the headers have arrived.
+    timeout?.refresh();
+    if (background && (response.status === 401 || response.status === 403)) {
+      await discardResponseBody(response);
+      throw new CustomApiCompliantException(
+        response.status,
+        'EMMA access expired or was denied'
+      );
     }
-  });
-  if (background && (response.status === 401 || response.status === 403)) {
-    await discardResponseBody(response);
-    throw new CustomApiCompliantException(
-      response.status,
-      'EMMA access expired or was denied'
-    );
+    const json: unknown = background
+      ? await readEmmaBackgroundJson(response)
+      : await response.json();
+    if (response.status !== 200) {
+      const message =
+        json && typeof json === 'object' && 'message' in json
+          ? String(json.message)
+          : response.statusText;
+      throw new CustomApiCompliantException(response.status, message);
+    }
+    return json as T;
+  } finally {
+    clearTimeout(timeout);
   }
-  const json: unknown = background
-    ? await readEmmaBackgroundJson(response)
-    : await response.json();
-  if (response.status !== 200) {
-    const message =
-      json && typeof json === 'object' && 'message' in json
-        ? String(json.message)
-        : response.statusText;
-    throw new CustomApiCompliantException(response.status, message);
-  }
-  return json as T;
 }
 
 function buildSubscriptionMaps(filteredSubscriptions: NFTFinalSubscription[]): {
