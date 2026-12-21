@@ -1,0 +1,122 @@
+name: Verify worker build inputs
+on:
+  push:
+    branches: ['codex/verify-worker-imports-20261221-d']
+    paths: ['.github/workflows/verify-worker-imports.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Compare runtime HTTP imports on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-worker-imports-20261221-d'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '2b3d6b27addf5ead6f32fd2b993a410dd6dab36d'
+            tree: 'bb10b5b872384d43bb64b6c47bab57e1695853a0'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the isolated changes
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '8b8fb5a2104234b8c23399ef53783e9f1f305215'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Verify both inputs and install locked packages
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '8b8fb5a2104234b8c23399ef53783e9f1f305215'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          git diff --exit-code --stat
+          test ! -e verify-worker-inputs.cjs
+          cat >verify-worker-inputs.cjs <<'CHECK'
+          const esbuild = require('esbuild');
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const names = {"main":["attachmentsProcessor","claimsBuilder","claimsMediaArweaveUploader","dbDumpsDaily","dropMediaSanitizer","helpBotReplyLoop","nftLinkRefresherLoop","nftLinkMediaPreviewLoop","releaseDigestLoop","releaseNotesGenerationLoop","rememesLoop","signedRecordLogLoop","waveDecisionExecutionLoop","webSocketDeliveryLoop"],"staging":["attachmentsProcessor","claimsBuilder","claimsMediaArweaveUploader","dbDumpsDaily","dropMediaSanitizer","helpBotReplyLoop","nftLinkRefresherLoop","nftLinkMediaPreviewLoop","releaseDigestLoop","releaseNotesGenerationLoop","rememesLoop","signedRecordLogLoop","waveDecisionExecutionLoop","websocketOutboundHandler","webSocketDeliveryLoop","waveFanoutWorker"]}['${{ matrix.label }}'];
+          const modes = process.argv[2]==='baseline'?['baseline']:['candidate','aws'];
+          const from = process.cwd();
+          const checks = [];
+          async function check(svc,mode) {
+            const dir = path.join(from,'src',svc);
+            const args = require(path.join(dir,'package.json')).scripts.build;
+            const config = {
+              absWorkingDir:dir,entryPoints:['index.ts'],platform:'node',format:'cjs',
+              bundle:true,metafile:true,write:false,sourcemap:true,target:'es2020',
+              outfile:'dist/index.js',logLevel:'silent',
+              external:[...args.matchAll(/--external:(\S+)/g)].map(m=>m[1]),
+              ...(mode==='aws'?{alias:{'@sentry/serverless':'../../node_modules/@sentry/serverless/esm/index.js'}}:{})
+            };
+            const {metafile:{inputs,outputs},outputFiles}=await esbuild.build(config);
+            const out=outputs['dist/index.js'];
+            const key='node_modules/node-fetch/';
+            const chunks=Object.keys(out.inputs).filter(k=>out.inputs[k].bytesInOutput>0);
+            const files=chunks.filter(k=>!k.includes('node_modules')).map(k=>path.relative(from,path.resolve(dir,k)));
+            const map=JSON.parse(outputFiles.find(o=>o.path.endsWith('index.js.map')).text);
+            const tally=(test)=>chunks.filter(x=>x.includes(test)).length;
+            const sentry='@sentry/serverless/';
+            const parents=Object.entries(inputs).filter(([k,v])=>v.imports.some(i=>!i.external&&i.path.includes(key))&&chunks.includes(k)).map(([k])=>k);
+            const fields = [mode,svc,out.bytes,tally(key),map.sources.filter(k=>k.includes(key)).length,
+                tally(sentry+'esm/awslambda'),tally(sentry+'cjs/awslambda'),tally(sentry+'cjs/gcpfunction'),tally(sentry+'esm/gcpfunction')];
+            console.log('Inputs',...fields);
+            for(const p of parents)console.log('Parent',mode,svc,p);
+            assert(files.includes('src/'+svc+'/index.ts'));
+            const ref=path.join(process.env.RUNNER_TEMP,'ref-'+svc+'.json');
+            if(mode==='baseline'){fs.writeFileSync(ref,JSON.stringify(files));return;}
+            const base=JSON.parse(fs.readFileSync(ref));
+            const removed=base.filter(x=>!files.includes(x));
+            const added=files.filter(x=>!base.includes(x));
+            if(mode==='aws') {
+              console.log('Added worker inputs',svc,added.join(',')||'-');
+              console.log('Removed worker inputs',svc,removed.join(',')||'-');
+              const removals = svc==='websocketOutboundHandler'?['src/http/public-fetch.ts']:[];
+              const acceptable = new Set(['src/http/read-limited-response.ts','src/http/request-once.ts','src/release-notes/fetch-github.ts','src/signed-records/record-log/ipfs-reader.ts']);
+              if(fields[3]||fields[4]||fields[5]===0||fields.slice(6).some(Boolean)||JSON.stringify(removed)!==JSON.stringify(removals)||added.some(x=>!acceptable.has(x)))checks.push(svc);
+            }
+          }
+          (async()=>{
+            for(const svc of names)for(const mode of modes){
+              try{await check(svc,mode);}catch(e){
+                checks.push(svc);
+                console.log('Blocked build',mode,svc,e.errors?.[0]?.text?.slice(0,100)||e.message.slice(0,100));
+              }
+            }
+            assert.deepEqual(checks,[]);
+          })().catch(()=>{process.exitCode=1;});
+          CHECK
+          node verify-worker-inputs.cjs baseline
+          for file in src/http/read-limited-response.ts src/signed-records/record-log/ipfs-reader.ts src/signed-records/record-log/record-log.ts src/attachments/ipfs-file-uploader.ts src/identity-content/content-services.ts src/nft-links/lib/resolution-rpc.ts src/http/request-once.ts src/http/public-fetch.ts src/nft-links/nft-link-error-category.ts src/nftLinkRefresherLoop/refresh-outcome.ts src/nft-links/nft-link-media-preview.service.ts src/profile-cms/profile-cms-publication-storage.ts src/release-notes/release-note-github.service.ts src/release-notes/fetch-github.ts src/profile-cms/chain/profile-cms-export.run.ts; do
+            test -f "../candidate/$file" && test ! -L "../candidate/$file"
+            cp "../candidate/$file" "$file"
+          done
+          git diff --check
+      - name: Compare candidate and AWS monitoring imports
+        run: node verify-worker-inputs.cjs candidate
