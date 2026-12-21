@@ -1,9 +1,21 @@
-import { execFileSync } from 'node:child_process';
+import {
+  GetFunctionConfigurationCommand,
+  LambdaClient,
+  ResourceNotFoundException
+} from '@aws-sdk/client-lambda';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import YAML from 'yaml';
 
-jest.mock('node:child_process', () => ({ execFileSync: jest.fn() }));
+const mockSend = jest.fn();
+const mockDestroy = jest.fn();
+jest.mock('@aws-sdk/client-lambda', () => ({
+  ...jest.requireActual('@aws-sdk/client-lambda'),
+  LambdaClient: jest.fn().mockImplementation(() => ({
+    send: mockSend,
+    destroy: mockDestroy
+  }))
+}));
 
 type ResolveEnvironment = (input: {
   options: { stage: string; region: string };
@@ -12,7 +24,6 @@ type ResolveEnvironment = (input: {
 const resolveEnvironment =
   require('./poll-environment.js') as ResolveEnvironment;
 
-const read = jest.mocked(execFileSync);
 const resolveVariable = async (key: string) => {
   expect(key).toBe('param:retainPolls, "off"');
   return 'on';
@@ -28,7 +39,9 @@ const staging = {
 const name = 'webSocketDeliveryLoop';
 
 afterEach(() => {
-  read.mockReset();
+  mockSend.mockReset();
+  mockDestroy.mockReset();
+  jest.mocked(LambdaClient).mockClear();
 });
 
 describe('WebSocket deployment poll setting', () => {
@@ -60,29 +73,26 @@ describe('WebSocket deployment poll setting', () => {
   it.each([prod, staging])(
     'preserves the current value for %o',
     async (config) => {
-      for (const value of ['true', 'false', null]) {
-        read.mockReturnValueOnce(JSON.stringify({ name, error: null, value }));
-        await expect(resolveEnvironment(config)).resolves.toEqual(
-          value === null ? {} : { FEATURE_WAVES_CHAIN_POLLS: value }
-        );
+      for (const value of ['true', 'false', undefined]) {
+        const Variables =
+          value === undefined ? {} : { FEATURE_WAVES_CHAIN_POLLS: value };
+        mockSend.mockResolvedValueOnce({
+          FunctionName: name,
+          Environment: { Variables: { UNRELATED: 'other', ...Variables } }
+        });
+        await expect(resolveEnvironment(config)).resolves.toEqual(Variables);
       }
-      expect(read).toHaveBeenCalledWith(
-        'aws',
-        [
-          'lambda',
-          'get-function-configuration',
-          '--function-name',
-          name,
-          '--region',
-          config.options.region,
-          '--query',
-          '{name:FunctionName,error:Environment.Error.ErrorCode,value:Environment.Variables.FEATURE_WAVES_CHAIN_POLLS}',
-          '--output',
-          'json',
-          '--no-cli-pager'
-        ],
-        expect.objectContaining({ timeout: 30000, windowsHide: true })
-      );
+      expect(LambdaClient).toHaveBeenCalledWith({
+        region: config.options.region,
+        maxAttempts: 2
+      });
+      expect(mockSend).toHaveBeenCalledTimes(3);
+      for (const [command, options] of mockSend.mock.calls) {
+        expect(command).toBeInstanceOf(GetFunctionConfigurationCommand);
+        expect(command.input).toEqual({ FunctionName: name });
+        expect(options.abortSignal).toBeInstanceOf(AbortSignal);
+      }
+      expect(mockDestroy).toHaveBeenCalledTimes(3);
     }
   );
 
@@ -90,7 +100,7 @@ describe('WebSocket deployment poll setting', () => {
     await expect(
       resolveEnvironment({ ...prod, resolveVariable: async () => 'off' })
     ).resolves.toEqual({});
-    expect(read).not.toHaveBeenCalled();
+    expect(LambdaClient).not.toHaveBeenCalled();
   });
 
   it('rejects mismatched targets', async () => {
@@ -100,33 +110,42 @@ describe('WebSocket deployment poll setting', () => {
         resolveVariable
       })
     ).rejects.toThrow('region');
-    expect(read).not.toHaveBeenCalled();
+    expect(LambdaClient).not.toHaveBeenCalled();
   });
 
   it('allows the first deployment when the function does not exist', async () => {
-    read.mockImplementationOnce(() => {
-      throw Object.assign(new Error('Function not found'), {
-        stderr:
-          'An error occurred (ResourceNotFoundException) when calling the GetFunctionConfiguration operation'
-      });
-    });
+    mockSend.mockRejectedValueOnce(
+      new ResourceNotFoundException({
+        message: 'Missing',
+        $metadata: { httpStatusCode: 404 }
+      })
+    );
     await expect(resolveEnvironment(prod)).resolves.toEqual({});
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
   });
 
   it.each([
-    { name, error: null, value: 'unexpected' },
-    { name, error: 'Unavailable', value: null },
-    { name, error: null },
-    { name: 'other', error: null, value: 'true' }
+    {
+      FunctionName: name,
+      Environment: { Variables: { FEATURE_WAVES_CHAIN_POLLS: 'unexpected' } }
+    },
+    {
+      FunctionName: name,
+      Environment: { Error: { ErrorCode: 'Unavailable' }, Variables: {} }
+    },
+    { FunctionName: name },
+    { FunctionName: 'other', Environment: { Variables: {} } }
   ])('refuses to guess for %o', async (result) => {
-    read.mockReturnValueOnce(JSON.stringify(result));
+    mockSend.mockResolvedValueOnce(result);
     await expect(resolveEnvironment(prod)).rejects.toThrow();
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
   });
 
   it('stops a deployment when the existing setting cannot be read', async () => {
-    read.mockImplementationOnce(() => {
-      throw new Error('Unavailable');
-    });
-    await expect(resolveEnvironment(prod)).rejects.toThrow('Unable to read');
+    mockSend.mockRejectedValueOnce(new Error('Unavailable'));
+    await expect(resolveEnvironment(prod)).rejects.toThrow(
+      /^Unable to read the WebSocket poll setting$/
+    );
+    expect(mockDestroy).toHaveBeenCalledTimes(1);
   });
 });
