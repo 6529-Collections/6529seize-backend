@@ -1,0 +1,266 @@
+name: Verify the artwork SDK on both Node versions
+on:
+  push:
+    branches: ['codex/verify-artwork-aws-20261221']
+    paths: ['.github/workflows/verify-artwork-aws.yml']
+permissions:
+  contents: read
+jobs:
+  prepare:
+    name: Check the processor bundle and monitoring on Node 24
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-artwork-aws-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the installer update
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '9cfdc5fc0d65759db0476a59d5a3b2fcb6ac09a5'
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Use the media runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Check the worker and install the API compiler inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '9cfdc5fc0d65759db0476a59d5a3b2fcb6ac09a5'
+          test "$(git rev-parse 'HEAD^{tree}')" = '4e67be1d22157b2570cfd31733e16191fbfd963f'
+          test "$(git show -s --format=%P)" = 'a87b37be07896b7d7fe1cbdba25c835655d13f59'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          python3 scripts/build-c2pa-package.py --check
+          ./bin/6529 run lint
+          git diff --exit-code --stat
+          (cd src/artworkDocumentationProcessor && ../../bin/6529 run build)
+          git diff --exit-code --stat
+      - name: Compare the esbuild outputs
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/compare-worker.py" <<'PY'
+          from collections import deque
+          from pathlib import Path
+          import json,sys,zipfile,hashlib
+          tag=sys.argv[1]
+          folder=Path('src/artworkDocumentationProcessor/dist')
+          meta=json.loads((folder/'esbuild-meta.json').read_bytes())
+          out={}
+          def client(x):
+              return '/node_modules/node-fetch/' in '/'+x
+          def chain(entry):
+              paths=deque([[entry]])
+              seen=set()
+              while paths:
+                  path=paths.popleft()
+                  if client(path[-1]):return path
+                  if path[-1] in seen:continue
+                  seen.add(path[-1])
+                  for edge in meta['inputs'].get(path[-1],{}).get('imports',[]):
+                      if not edge.get('external'):paths.append(path+[edge['path']])
+              return []
+          with zipfile.ZipFile(folder/'index.zip') as z:
+              files=[s for s in z.namelist() if not s.endswith('/')]
+              assert not any(k.endswith('/node-fetch/package.json') for k in files)
+              for filename in ('index.js','pdf-validation-worker.js'):
+                  keys=[k for k in meta['outputs'] if k=='dist/'+filename or k.endswith('/'+filename)]
+                  assert len(keys)==1,keys
+                  desc=meta['outputs'][keys[0]]
+                  src=json.loads(z.read(filename+'.map'))['sources']
+                  used=[x for x in desc['inputs'] if client(x)]
+                  mapped=[x for x in src if client(x)]
+                  route=chain(desc['entryPoint'])
+                  print(tag,filename,'inline',len(used),'mapped',len(mapped),'bytes',len(z.read(filename)))
+                  print('First import path',route)
+                  print('Direct imports',sorted(s for s,v in meta['inputs'].items() if not client(s) and any(client(e['path']) for e in v.get('imports',[])))[:25])
+                  out[filename]=[len(used),len(mapped),len(route)]
+                  if filename=='index.js' and tag=='original':assert used and mapped
+              out['sha']={s:hashlib.sha256(z.read(s)).hexdigest() for s in files}
+          target=Path(sys.argv[2])
+          (target/(tag+'.json')).write_text(json.dumps(out))
+          if tag=='writer':
+              prev=json.loads((target/'original.json').read_bytes())['sha']
+              assert prev.keys()==out['sha'].keys()
+              changed=sorted(x for x in prev if prev[x]!=out['sha'][x])
+              print('Rebuilt ZIP changed files',changed[:12])
+              assert set(changed)==set(['index.js','index.js.map','package.json'])
+              print('Client removed from worker',all(out[x]==[0,0,0] for x in ('index.js','pdf-validation-worker.js')))
+          PY
+          python3 "$RUNNER_TEMP/compare-worker.py" original "$RUNNER_TEMP"
+      - name: Compare the AWS module output
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          root=Path('src/signed-records/record-log')
+          old=root/'record-log.ts'
+          new=root/'record-log-writer.ts'
+          assert not new.exists()
+          s=old.read_text()
+          i=s.index("/**\n * The writer the lanes")
+          j=s.index("/** The loop's segmenter",i)
+          writer=s[i:j]
+          assert writer.count('new RecordLogWriter(')==1 and writer.count('export const')==1
+          imports="""import { deviceGrantProofSource } from '../record-grants';
+          import { recordLogDb } from './record-log.db';
+          import { RecordLogWriter } from './record-log.service';
+
+          """
+          new.write_text(imports+writer.rstrip()+'\n')
+          s=s[:i]+"export { recordLog } from './record-log-writer';\n\n"+s[j:]
+          s=s.replace("import { deviceGrantProofSource } from '../record-grants';\n",'')
+          s=s.replace('{ RecordLogSegmenter, RecordLogWriter }','{ RecordLogSegmenter }')
+          assert 'deviceGrantProofSource' not in s and 'RecordLogWriter' not in s
+          old.write_text(s)
+          mint=Path('src/mint-log/mint-log-signed-records.ts')
+          t=mint.read_text()
+          line="import { recordLog } from '@/signed-records/record-log/record-log';"
+          assert t.count(line)==1
+          mint.write_text(t.replace(line,line.replace("log';","log-writer';")))
+          import json
+          pkg=Path('node_modules/@sentry/serverless')
+          sdk=json.loads((pkg/'package.json').read_bytes())
+          assert sdk['version']=='7.120.4' and sdk['sideEffects'] is False
+          assert sdk['module'].removeprefix('./')=='esm/index.js' and (pkg/sdk['module']).is_file()
+          print('Verified module',sdk['module'])
+          worker=Path('src/artworkDocumentationProcessor/package.json')
+          value=worker.read_text()
+          anchor='esbuild --external:sharp'
+          assert value.count(anchor)==1
+          worker.write_text(value.replace(anchor,'esbuild --alias:@sentry/serverless=../../node_modules/@sentry/serverless/esm/index.js --external:sharp'))
+          PY
+          git diff --check
+          (cd src/artworkDocumentationProcessor && ../../bin/6529 run build)
+          python3 "$RUNNER_TEMP/compare-worker.py" writer "$RUNNER_TEMP"
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+          d=Path('src/artworkDocumentationProcessor/dist')
+          meta=json.loads((d/'esbuild-meta.json').read_bytes())
+          files=meta['outputs']['dist/index.js']['inputs']
+          for entry in ('@sentry/node/','@sentry/serverless/','@sentry/serverless/esm/gcpfunction/','google-gax/','gaxios/','node-fetch/'):
+              used=[(x,v['bytesInOutput']) for x,v in files.items() if '/node_modules/'+entry in '/'+x]
+              print(entry,'count',len(used),'emitted',sum(x[1] for x in used),'roots',sorted(set(x[0].split(entry)[0] for x in used))[:4])
+          PY
+      - name: Check capture and flush against an in memory transport
+        run: |
+          set -euo pipefail
+          cat > verify-sentry-build.ts <<'TS'
+          import assert from 'node:assert/strict';
+          import * as Sentry from '@sentry/serverless';
+          import { sentryBeforeSend } from './src/sentry.context';
+          const events: any[] = [];
+          let flushed = 0;
+          const filter = sentryBeforeSend({
+            enrichEvent: event => ({ ...event, request: {
+              url: 'https://example.invalid/api/drops?private=sentinel',
+              data: 'private-sentinel'
+            }, user: { id: 'private-sentinel' } })
+          });
+          Sentry.init({
+            dsn: 'https://example@example.invalid/1',
+            defaultIntegrations: false,
+            sendDefaultPii: false,
+            beforeSend: filter,
+            transport: () => ({
+              send: async envelope => {
+                for (const [header, data] of envelope[1]) if (header.type === 'event') events.push(data);
+                return { statusCode: 200 };
+              },
+              flush: async () => { flushed++; return true; }
+            })
+          });
+          const boom = new Error('fixture-unhandled');
+          const handle = Sentry.AWSLambda.wrapHandler(async (ev: string) => {
+            if (ev === 'rejection') throw boom;
+            Sentry.captureMessage('fixture-warning', 'warning');
+            return 'fixture-ok';
+          });
+          const context = { functionName: 'test', awsRequestId: 'test-id', getRemainingTimeInMillis: () => 30000 };
+          async function check() {
+            assert.equal(await handle('resolved', {...context}), 'fixture-ok');
+            assert.equal(events[0]?.message, 'fixture-warning');
+            assert.ok(flushed > 0);
+            const before = flushed;
+            await assert.rejects(handle('rejection', {...context}), e => e === boom);
+            assert.ok(flushed > before);
+            assert.equal(events.length, 2);
+            assert.equal(events[1].exception.values.at(-1).value, boom.message);
+            assert.equal(JSON.stringify(events).includes('private-sentinel'), false);
+            console.log('Monitor fixture passed', events.length, flushed);
+            await Sentry.close(2000);
+          }
+          check().catch(e => { console.error(e); process.exitCode = 1; });
+          TS
+          for variant in original aws; do
+            flags=()
+            if [[ "$variant" == aws ]]; then
+              flags+=(--alias:@sentry/serverless=./node_modules/@sentry/serverless/esm/index.js)
+            fi
+            ./bin/6529 exec esbuild verify-sentry-build.ts --platform=node --bundle --target=node24 "${flags[@]}" --outfile="$RUNNER_TEMP/$variant.cjs"
+            node "$RUNNER_TEMP/$variant.cjs"
+          done
+      - name: Run affected tests and both compiler checks
+        run: |
+          set -euo pipefail
+          ./bin/6529 run test -- --runInBand --runTestsByPath \
+            src/sentry-context.test.ts \
+            src/sentry-context-provider-secrets.test.ts \
+            src/sentry-privacy.test.ts \
+            src/sentry-lambda-contract.test.ts \
+            src/media/media-dependency-smoke.test.ts \
+            src/mint-log/mint-log-signed-records.test.ts \
+            src/mint-log/mint-log-recorder.test.ts \
+            src/signed-records/record-log/record-log.test.ts \
+            src/signed-records/record-log/records-wave-poster.test.ts \
+            src/signedRecordLogLoop/signed-record-log-loop.test.ts
+          ./bin/6529 run lint:check
+          ./bin/6529 run build:ci
+
+  compatibility:
+    name: Exercise the installer on Node 22
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-artwork-aws-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the installer update
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '9cfdc5fc0d65759db0476a59d5a3b2fcb6ac09a5'
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Use the media runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '22.24.0'
+          package-manager-cache: false
+      - name: Check the standalone installer
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '9cfdc5fc0d65759db0476a59d5a3b2fcb6ac09a5'
+          cd src/artworkDocumentationProcessor
+          ../../bin/6529 ci
+          node - <<'JS'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          assert.equal(process.versions.node, '22.24.0');
+          const folder = 'node_modules/@contentauth/c2pa-node/';
+          for (const dir of [folder, '']) {
+            assert(!fs.existsSync(dir+'node_modules/node-fetch'));
+          }
+          assert.equal(typeof globalThis.fetch, 'function');
+          assert(fs.statSync(folder+'dist/index.node').size > 0);
+          assert(require('@contentauth/c2pa-node'));
+          console.log('Standalone native module loaded on Node', process.version);
+          JS
