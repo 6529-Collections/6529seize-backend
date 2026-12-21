@@ -36,8 +36,10 @@ export async function handleGetDropsOfWave(
     serialNoLessThan ?? numbers.parseIntOrNull(query.serial_no_limit);
   const searchStrategy =
     serialNoLessThan === null
-      ? (enums.resolve(ApiDropSearchStrategy, query.search_strategy) ??
-        ApiDropSearchStrategy.Older)
+      ? (enums.resolve(
+          ApiDropSearchStrategy,
+          optionalQueryString(query, 'search_strategy')
+        ) ?? ApiDropSearchStrategy.Older)
       : ApiDropSearchStrategy.Older;
   const drop_type_str = optionalQueryString(query, 'drop_type');
   const drop_type = drop_type_str

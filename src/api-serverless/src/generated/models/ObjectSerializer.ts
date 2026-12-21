@@ -15,6 +15,7 @@ export * from '../models/ApiAddRememeTokenErrorsNftsInner';
 export * from '../models/ApiAggregatedActivity';
 export * from '../models/ApiAggregatedActivityMemes';
 export * from '../models/ApiAggregatedActivityPage';
+export * from '../models/ApiAggregatedActivityRow';
 export * from '../models/ApiAlchemyContractMetadataBatchRequest';
 export * from '../models/ApiAlchemyContractMetadataBatchResponse';
 export * from '../models/ApiAlchemyContractMetadataRequest';
@@ -394,6 +395,7 @@ export * from '../models/ApiCreateProfileCmsWalletGallerySnapshotRequest';
 export * from '../models/ApiCreateWaveConfig';
 export * from '../models/ApiCreateWaveDropRequest';
 export * from '../models/ApiCreateWaveHubRequest';
+export * from '../models/ApiCreateWaveMediaUploadUrlRequest';
 export * from '../models/ApiCreateWaveMetadataRequest';
 export * from '../models/ApiCreateWaveOutcome';
 export * from '../models/ApiCreateWaveOutcomeDistributionItem';
@@ -896,6 +898,7 @@ export * from '../models/ApiRefreshPushInstallationBadgeRequest';
 export * from '../models/ApiRefreshPushInstallationBadgeResponse';
 export * from '../models/ApiRegisterDeviceGrantRequest';
 export * from '../models/ApiRegisterPushNotificationTokenRequest';
+export * from '../models/ApiRegisterPushNotificationTokenResponse';
 export * from '../models/ApiRememe';
 export * from '../models/ApiRememeContractMetadata';
 export * from '../models/ApiRememeImageMetadata';
@@ -1053,6 +1056,7 @@ export * from '../models/ApiWaveGroupValidationRequest';
 export * from '../models/ApiWaveGroupValidationResponse';
 export * from '../models/ApiWaveLog';
 export * from '../models/ApiWaveLogsUnavailable';
+export * from '../models/ApiWaveMediaUploadMimeType';
 export * from '../models/ApiWaveMentionSearchResult';
 export * from '../models/ApiWaveMetadata';
 export * from '../models/ApiWaveMetadataType';
@@ -1078,6 +1082,12 @@ export * from '../models/ApiWaveParticipationRequirement';
 export * from '../models/ApiWaveParticipationSubmissionStrategy';
 export * from '../models/ApiWaveParticipationSubmissionStrategyIdentityConf';
 export * from '../models/ApiWaveParticipationSubmissionStrategyType';
+export * from '../models/ApiWavePeerAssociation';
+export * from '../models/ApiWavePeerAssociationStatus';
+export * from '../models/ApiWavePeerCheckpoint';
+export * from '../models/ApiWavePeerCheckpointQuery';
+export * from '../models/ApiWavePeerConsent';
+export * from '../models/ApiWavePeerConsentReceipt';
 export * from '../models/ApiWavePendingEntries';
 export * from '../models/ApiWavePendingEntry';
 export * from '../models/ApiWavePoll';
@@ -1203,6 +1213,7 @@ import { ApiAddRememeTokenErrorsNftsInnerClass } from '../models/ApiAddRememeTok
 import { ApiAggregatedActivity } from '../models/ApiAggregatedActivity';
 import { ApiAggregatedActivityMemes } from '../models/ApiAggregatedActivityMemes';
 import { ApiAggregatedActivityPage } from '../models/ApiAggregatedActivityPage';
+import { ApiAggregatedActivityRow } from '../models/ApiAggregatedActivityRow';
 import { ApiAlchemyContractMetadataBatchRequest } from '../models/ApiAlchemyContractMetadataBatchRequest';
 import { ApiAlchemyContractMetadataBatchResponse } from '../models/ApiAlchemyContractMetadataBatchResponse';
 import { ApiAlchemyContractMetadataRequest , ApiAlchemyContractMetadataRequestChainEnum   } from '../models/ApiAlchemyContractMetadataRequest';
@@ -1582,6 +1593,7 @@ import { ApiCreateProfileCmsWalletGallerySnapshotRequest } from '../models/ApiCr
 import { ApiCreateWaveConfig          } from '../models/ApiCreateWaveConfig';
 import { ApiCreateWaveDropRequest } from '../models/ApiCreateWaveDropRequest';
 import { ApiCreateWaveHubRequest } from '../models/ApiCreateWaveHubRequest';
+import { ApiCreateWaveMediaUploadUrlRequest    } from '../models/ApiCreateWaveMediaUploadUrlRequest';
 import { ApiCreateWaveMetadataRequest } from '../models/ApiCreateWaveMetadataRequest';
 import { ApiCreateWaveOutcome        } from '../models/ApiCreateWaveOutcome';
 import { ApiCreateWaveOutcomeDistributionItem } from '../models/ApiCreateWaveOutcomeDistributionItem';
@@ -2084,6 +2096,7 @@ import { ApiRefreshPushInstallationBadgeRequest } from '../models/ApiRefreshPush
 import { ApiRefreshPushInstallationBadgeResponse } from '../models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '../models/ApiRegisterDeviceGrantRequest';
 import { ApiRegisterPushNotificationTokenRequest } from '../models/ApiRegisterPushNotificationTokenRequest';
+import { ApiRegisterPushNotificationTokenResponse } from '../models/ApiRegisterPushNotificationTokenResponse';
 import { ApiRememe                 , ApiRememeS3ImageProcessingStatusEnum     , ApiRememeSourceEnum    } from '../models/ApiRememe';
 import { ApiRememeContractMetadata } from '../models/ApiRememeContractMetadata';
 import { ApiRememeImageMetadata } from '../models/ApiRememeImageMetadata';
@@ -2241,6 +2254,7 @@ import { ApiWaveGroupValidationRequest } from '../models/ApiWaveGroupValidationR
 import { ApiWaveGroupValidationResponse } from '../models/ApiWaveGroupValidationResponse';
 import { ApiWaveLog } from '../models/ApiWaveLog';
 import { ApiWaveLogsUnavailable , ApiWaveLogsUnavailableCodeEnum    } from '../models/ApiWaveLogsUnavailable';
+import { ApiWaveMediaUploadMimeType } from '../models/ApiWaveMediaUploadMimeType';
 import { ApiWaveMentionSearchResult } from '../models/ApiWaveMentionSearchResult';
 import { ApiWaveMetadata } from '../models/ApiWaveMetadata';
 import { ApiWaveMetadataType } from '../models/ApiWaveMetadataType';
@@ -2266,6 +2280,12 @@ import { ApiWaveParticipationRequirement } from '../models/ApiWaveParticipationR
 import { ApiWaveParticipationSubmissionStrategy   } from '../models/ApiWaveParticipationSubmissionStrategy';
 import { ApiWaveParticipationSubmissionStrategyIdentityConf   } from '../models/ApiWaveParticipationSubmissionStrategyIdentityConf';
 import { ApiWaveParticipationSubmissionStrategyType } from '../models/ApiWaveParticipationSubmissionStrategyType';
+import { ApiWavePeerAssociation } from '../models/ApiWavePeerAssociation';
+import { ApiWavePeerAssociationStatus } from '../models/ApiWavePeerAssociationStatus';
+import { ApiWavePeerCheckpoint } from '../models/ApiWavePeerCheckpoint';
+import { ApiWavePeerCheckpointQuery , ApiWavePeerCheckpointQueryPurposeEnum     } from '../models/ApiWavePeerCheckpointQuery';
+import { ApiWavePeerConsent       , ApiWavePeerConsentDisclosureVersionEnum    } from '../models/ApiWavePeerConsent';
+import { ApiWavePeerConsentReceipt       , ApiWavePeerConsentReceiptDisclosureVersionEnum      } from '../models/ApiWavePeerConsentReceipt';
 import { ApiWavePendingEntries } from '../models/ApiWavePendingEntries';
 import { ApiWavePendingEntry } from '../models/ApiWavePendingEntry';
 import { ApiWavePoll } from '../models/ApiWavePoll';
@@ -2729,6 +2749,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWaveCreditType",
     "ApiWaveGroupRole",
     "ApiWaveLogsUnavailableCodeEnum",
+    "ApiWaveMediaUploadMimeType",
     "ApiWaveMetadataType",
     "ApiWaveOutcomeCredit",
     "ApiWaveOutcomeSubType",
@@ -2737,6 +2758,9 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWaveParticipationIdentitySubmissionWhoCanBeSubmitted",
     "ApiWaveParticipationRequirement",
     "ApiWaveParticipationSubmissionStrategyType",
+    "ApiWavePeerCheckpointQueryPurposeEnum",
+    "ApiWavePeerConsentDisclosureVersionEnum",
+    "ApiWavePeerConsentReceiptDisclosureVersionEnum",
     "ApiWaveScoreSort",
     "ApiWaveSubscriptionTargetAction",
     "ApiWaveType",
@@ -2774,6 +2798,7 @@ let typeMap: {[index: string]: any} = {
     "ApiAggregatedActivity": ApiAggregatedActivity,
     "ApiAggregatedActivityMemes": ApiAggregatedActivityMemes,
     "ApiAggregatedActivityPage": ApiAggregatedActivityPage,
+    "ApiAggregatedActivityRow": ApiAggregatedActivityRow,
     "ApiAlchemyContractMetadataBatchRequest": ApiAlchemyContractMetadataBatchRequest,
     "ApiAlchemyContractMetadataBatchResponse": ApiAlchemyContractMetadataBatchResponse,
     "ApiAlchemyContractMetadataRequest": ApiAlchemyContractMetadataRequest,
@@ -3127,6 +3152,7 @@ let typeMap: {[index: string]: any} = {
     "ApiCreateWaveConfig": ApiCreateWaveConfig,
     "ApiCreateWaveDropRequest": ApiCreateWaveDropRequest,
     "ApiCreateWaveHubRequest": ApiCreateWaveHubRequest,
+    "ApiCreateWaveMediaUploadUrlRequest": ApiCreateWaveMediaUploadUrlRequest,
     "ApiCreateWaveMetadataRequest": ApiCreateWaveMetadataRequest,
     "ApiCreateWaveOutcome": ApiCreateWaveOutcome,
     "ApiCreateWaveOutcomeDistributionItem": ApiCreateWaveOutcomeDistributionItem,
@@ -3596,6 +3622,7 @@ let typeMap: {[index: string]: any} = {
     "ApiRefreshPushInstallationBadgeResponse": ApiRefreshPushInstallationBadgeResponse,
     "ApiRegisterDeviceGrantRequest": ApiRegisterDeviceGrantRequest,
     "ApiRegisterPushNotificationTokenRequest": ApiRegisterPushNotificationTokenRequest,
+    "ApiRegisterPushNotificationTokenResponse": ApiRegisterPushNotificationTokenResponse,
     "ApiRememe": ApiRememe,
     "ApiRememeContractMetadata": ApiRememeContractMetadata,
     "ApiRememeImageMetadata": ApiRememeImageMetadata,
@@ -3755,6 +3782,12 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveParticipationConfig": ApiWaveParticipationConfig,
     "ApiWaveParticipationSubmissionStrategy": ApiWaveParticipationSubmissionStrategy,
     "ApiWaveParticipationSubmissionStrategyIdentityConf": ApiWaveParticipationSubmissionStrategyIdentityConf,
+    "ApiWavePeerAssociation": ApiWavePeerAssociation,
+    "ApiWavePeerAssociationStatus": ApiWavePeerAssociationStatus,
+    "ApiWavePeerCheckpoint": ApiWavePeerCheckpoint,
+    "ApiWavePeerCheckpointQuery": ApiWavePeerCheckpointQuery,
+    "ApiWavePeerConsent": ApiWavePeerConsent,
+    "ApiWavePeerConsentReceipt": ApiWavePeerConsentReceipt,
     "ApiWavePendingEntries": ApiWavePendingEntries,
     "ApiWavePendingEntry": ApiWavePendingEntry,
     "ApiWavePoll": ApiWavePoll,

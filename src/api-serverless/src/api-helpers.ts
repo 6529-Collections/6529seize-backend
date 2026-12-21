@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Request, Response } from 'express';
+import { BadRequestException } from '@/exceptions';
 import { numbers } from '../../numbers';
 import { Time } from '../../time';
 import {
@@ -210,8 +211,20 @@ export function giveReadReplicaTimeToCatchUp(millisToGive?: number | null) {
   return Time.millis(ms).sleep();
 }
 
-export function resolveSortDirection(direction: any) {
-  return direction && SORT_DIRECTIONS.includes(direction.toUpperCase())
+/**
+ * `asc` or `desc` in any case, as sent; anything else reads as `DESC`. A
+ * repeated `sort_direction` key arrives as a list, which is refused with 400.
+ */
+export function resolveSortDirection(direction: unknown): string {
+  if (
+    direction !== undefined &&
+    direction !== null &&
+    typeof direction !== 'string'
+  ) {
+    throw new BadRequestException('sort_direction must be a single value');
+  }
+  return direction &&
+    (SORT_DIRECTIONS as string[]).includes(direction.toUpperCase())
     ? direction
     : 'DESC';
 }

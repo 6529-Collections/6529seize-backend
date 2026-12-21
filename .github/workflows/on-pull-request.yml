@@ -23,7 +23,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: 'npm'
       - name: Check package manager discipline
         run: ./bin/6529 run package-manager:check
@@ -60,14 +60,12 @@ jobs:
           version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
           [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
           [[ "$JAR_CHECK_HASH" =~ ^[0-9a-f]{64}$ ]]
-          jar_dir="$(node -p 'const path = require("path"); path.relative(process.env.GITHUB_WORKSPACE, path.join(require("fs").realpathSync("node_modules/@openapitools/openapi-generator-cli"), "versions"))')"
-          echo "path=$jar_dir" >> "$GITHUB_OUTPUT"
-          echo "jar=$jar_dir/$version.jar" >> "$GITHUB_OUTPUT"
+          echo "jar=src/api-serverless/node_modules/.openapi-generator/$version.jar" >> "$GITHUB_OUTPUT"
           echo "key=$RUNNER_OS-openapi-generator-cli-$version-$JAR_CHECK_HASH" >> "$GITHUB_OUTPUT"
       - name: Cache the OpenAPI generator jar
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ steps.openapi_generator_jar.outputs.path }}
+          path: ${{ steps.openapi_generator_jar.outputs.jar }}
           key: ${{ steps.openapi_generator_jar.outputs.key }}
       - name: Verify or fetch the OpenAPI generator jar
         working-directory: src/api-serverless
@@ -116,6 +114,9 @@ jobs:
             git diff --stat -- src/api-serverless/src/generated
             exit 1
           fi
+      - name: Check designed 503s are documented
+        working-directory: src/api-serverless
+        run: ../../bin/6529 run check:designed-503s
       - name: Lint
         run: |
           ./bin/6529 run lint:check
@@ -142,7 +143,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: 'npm'
       - name: Install dependencies
         run: ./bin/6529 ci && pushd src/api-serverless && ../../bin/6529 ci && popd
@@ -152,7 +153,11 @@ jobs:
           "$RUNNER_TEMP/ipfs-control-tools/bin/pip" install -r ops/ipfs/requirements-control.txt
           echo "$RUNNER_TEMP/ipfs-control-tools/bin" >> "$GITHUB_PATH"
       - name: Test backend shard
-        # Preserve the existing worker, heap and timeout limits on each runner.
+        # Two workers and the timeout as before. Each worker's heap is 4 GiB, up
+        # from 3 GiB: on an empty Jest cache ts-jest's type checker keeps 2.3 to
+        # 2.8 GB per worker, and a suite that mounts the generated router needs
+        # about 0.8 GB more. The runner (16 GB) kept at least 3 GB free with two
+        # workers at 3 GiB.
         timeout-minutes: 45
         env:
           SHARD: ${{ matrix.shard }}
@@ -167,7 +172,7 @@ jobs:
             | sed "s|^${GITHUB_WORKSPACE}/||" \
             | sort -u > "pr-ci-jest-inventory/complete-$SHARD.txt"
           test -s "pr-ci-jest-inventory/complete-$SHARD.txt"
-          NODE_ENV=test NODE_OPTIONS=--max-old-space-size=3072 \
+          NODE_ENV=test NODE_OPTIONS=--max-old-space-size=4096 \
             node scripts/pr-ci-profile-run.cjs -- \
             ./bin/6529 exec jest --maxWorkers=2 --shard="$SHARD/$SHARD_COUNT" \
             --env=./scripts/pr-ci-jest-environment.cjs \

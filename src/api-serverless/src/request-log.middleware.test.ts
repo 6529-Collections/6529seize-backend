@@ -189,6 +189,7 @@ describe('requestLogMiddleware', () => {
 });
 
 describe('identitySourceHeaderMiddleware', () => {
+  const voteStamp = '0x' + '17'.repeat(32) + ':42:0x' + '32'.repeat(32);
   let baseUrl = '';
   let server: ReturnType<ReturnType<typeof express>['listen']>;
 
@@ -209,6 +210,12 @@ describe('identitySourceHeaderMiddleware', () => {
       }
       res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id');
       res.setHeader('X-6529-Leaderboard-Order', 'finalized');
+      loggerContext.setVoteStamp(voteStamp);
+      if (req.params.source === 'conflict')
+        loggerContext.setVoteStamp(voteStamp.replace(':42:', ':43:'));
+      if (req.params.source === 'mixed')
+        loggerContext.setWaveDisplay('finalized');
+      if (req.params.source === 'error') res.status(500);
       loggerContext.setWaveDisplay(
         req.params.source === 'fallback' ? 'finalized' : 'completed'
       );
@@ -247,6 +254,19 @@ describe('identitySourceHeaderMiddleware', () => {
     expect(exposed).toContain('X-Request-Id');
     expect(exposed).toContain('X-6529-Display');
     expect(exposed).toContain('X-6529-Leaderboard-Order');
+    expect(exposed).toContain('X-6529-Vote-Stamp');
+    expect(results.map((r) => r.headers.get('X-6529-Vote-Stamp'))).toEqual([
+      voteStamp,
+      null,
+      null
+    ]);
+    for (const source of ['mixed', 'conflict', 'error']) {
+      const r = await fetch(`${baseUrl}/api/wave-display/${source}`);
+      expect(r.headers.has('X-6529-Vote-Stamp')).toBe(false);
+      expect(r.headers.get('Access-Control-Expose-Headers')).not.toContain(
+        'X-6529-Vote-Stamp'
+      );
+    }
     const plain = await fetch(`${baseUrl}/api/from-chain`);
     expect(plain.headers.has('X-6529-Display')).toBe(false);
   });

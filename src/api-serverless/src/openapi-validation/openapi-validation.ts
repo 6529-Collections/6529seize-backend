@@ -2,9 +2,14 @@ import type { Request, RequestHandler, Response } from 'express';
 import { RequestValidationException } from '@/api/validation';
 import {
   getOpenApiValidationSettings,
+  isOpenApiUnlistedResponseKeysEnabled,
   type OpenApiValidationSettings
 } from '@/api/openapi-validation/openapi-validation-config';
 import { coerceRequestParameters } from '@/api/openapi-validation/openapi-request-coercion';
+import {
+  isReviewedLeniency,
+  MAX_REVIEWED_LENIENCIES
+} from '@/api/openapi-validation/openapi-reviewed-leniencies';
 import {
   isDocumentedStatus,
   type OpenApiJoiRejection,
@@ -17,6 +22,7 @@ import {
 import type {
   OpenApiOperationContract,
   OpenApiOperationValidators,
+  OpenApiUnlistedKeysFunction,
   OpenApiValidateFunction,
   OpenApiValidationError,
   OpenApiValidatorKind,
@@ -37,7 +43,8 @@ import type {
 // with the headers `res.json` would set. A raw route (the handler sends the
 // response) is checked the same way when its operation documents a JSON body:
 // the wrapper reads the body the handler's `res.end` is given, without
-// changing it. The `finish` listener classifies and
+// changing it. The same parsed copy is walked for keys the spec does not list
+// (log-only). The `finish` listener classifies and
 // reports. Validation never throws into the request path, never changes
 // `req`, and never changes a status code, a header or a body byte.
 //
@@ -58,11 +65,23 @@ const SUCCESS_STATUS = /^2\d\d$/;
 interface OperationState {
   readonly operationId: string;
   readonly contract: OpenApiOperationContract;
-  request?: { valid: boolean; mismatch?: OpenApiMismatch };
+  request?: RequestVerdict;
   joiRejection?: OpenApiJoiRejection;
   response?:
-    | { kind: 'validated'; mismatches: OpenApiMismatch[] }
+    | {
+        kind: 'validated';
+        mismatches: OpenApiMismatch[];
+        /** Paths of keys the spec does not list; log-only. */
+        unlistedKeys: string[];
+      }
     | { kind: 'skipped_size' };
+}
+
+interface RequestVerdict {
+  valid: boolean;
+  mismatch?: OpenApiMismatch;
+  /** Every mismatch is a reviewed leniency; `mismatch` is the first. */
+  reviewedLeniency?: boolean;
 }
 
 type Locals = Record<string | symbol, unknown>;
@@ -73,8 +92,11 @@ export interface OpenApiValidationDependencies {
   readonly loadValidators: () => OpenApiValidatorSet;
   readonly reporter?: OpenApiValidationReporter;
   readonly settings?: () => OpenApiValidationSettings;
+  readonly unlistedKeysEnabled?: () => boolean;
   readonly random?: () => number;
   readonly maxValidatedResponseLength?: number;
+  /** For tests: the reviewed leniencies' lookup set. */
+  readonly reviewedLeniencies?: ReadonlySet<string>;
 }
 
 function isPlainJsonValue(value: unknown): value is object {
@@ -175,6 +197,8 @@ function paramsLocation(error: OpenApiValidationError): {
 export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
   const reporter = deps.reporter ?? new OpenApiValidationReporter();
   const settings = deps.settings ?? getOpenApiValidationSettings;
+  const unlistedKeysEnabled =
+    deps.unlistedKeysEnabled ?? isOpenApiUnlistedResponseKeysEnabled;
   const random = deps.random ?? Math.random;
   const maxLength =
     deps.maxValidatedResponseLength ?? MAX_VALIDATED_RESPONSE_LENGTH;
@@ -205,11 +229,10 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     return validators;
   }
 
-  function validatorOf(
+  function moduleOf(
     kind: OpenApiValidatorKind,
-    operationId: string,
-    name: OpenApiValidatorName
-  ): OpenApiValidateFunction | undefined {
+    operationId: string
+  ): OpenApiOperationValidators | undefined {
     const set = getValidators();
     if (!set) return undefined;
     let operation = loaded[kind].get(operationId);
@@ -222,7 +245,15 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       }
       loaded[kind].set(operationId, operation);
     }
-    return operation?.[name];
+    return operation ?? undefined;
+  }
+
+  function validatorOf(
+    kind: OpenApiValidatorKind,
+    operationId: string,
+    name: OpenApiValidatorName
+  ): OpenApiValidateFunction | undefined {
+    return moduleOf(kind, operationId)?.[name];
   }
 
   function onFinish(state: OperationState, res: Response): void {
@@ -233,6 +264,10 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
       }
       if (state.response?.kind === 'validated') {
         reporter.reportResponseMismatches(context, state.response.mismatches);
+        reporter.reportUnlistedResponseKeys(
+          context,
+          state.response.unlistedKeys
+        );
       } else if (state.response?.kind === 'skipped_size') {
         reporter.reportSkippedSize(context);
       }
@@ -286,6 +321,50 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     )[0];
   }
 
+  /**
+   * The verdict on parameters that failed validation. The request validators
+   * stop at the first error, so while that error is a reviewed leniency the
+   * parameter is set aside and the rest validated again: a request counts as
+   * reviewed only when every error in it is. Otherwise the first error that is
+   * not reviewed is the one reported. Reviewed parameters are never required
+   * (the leniencies' test checks), so setting one aside cannot make it missing.
+   */
+  function invalidParamsVerdict(
+    operationId: string,
+    validate: OpenApiValidateFunction,
+    params: { path: Record<string, unknown>; query: Record<string, unknown> }
+  ): RequestVerdict {
+    const first = firstMismatch(validate, paramsLocation);
+    let mismatch = first;
+    const query = { ...params.query };
+    for (let round = 0; mismatch && round < MAX_REVIEWED_LENIENCIES; round++) {
+      const name = reviewedQueryParameter(operationId, mismatch);
+      if (name === undefined) break;
+      delete query[name];
+      if (validate({ path: params.path, query })) {
+        return { valid: false, mismatch: first, reviewedLeniency: true };
+      }
+      mismatch = firstMismatch(validate, paramsLocation);
+    }
+    return { valid: false, mismatch };
+  }
+
+  /** The query parameter a reviewed leniency is about, if it is one. */
+  function reviewedQueryParameter(
+    operationId: string,
+    mismatch: OpenApiMismatch
+  ): string | undefined {
+    const match = /^\/([^/]+)$/.exec(mismatch.path);
+    if (
+      mismatch.location !== 'query' ||
+      !match ||
+      !isReviewedLeniency(operationId, mismatch, deps.reviewedLeniencies)
+    ) {
+      return undefined;
+    }
+    return match[1];
+  }
+
   function validateRequest(state: OperationState, req: Request): void {
     try {
       const { contract, operationId } = state;
@@ -298,10 +377,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
           contract.params
         );
         if (!validate(params)) {
-          state.request = {
-            valid: false,
-            mismatch: firstMismatch(validate, paramsLocation)
-          };
+          state.request = invalidParamsVerdict(operationId, validate, params);
           return;
         }
       }
@@ -351,9 +427,11 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
         state.response = { kind: 'skipped_size' };
         return;
       }
-      const validate = validatorOf('response', state.operationId, 'r');
+      const operation = moduleOf('response', state.operationId);
+      const validate = operation?.r;
       if (!validate) return;
-      const valid = validate(JSON.parse(body));
+      const parsed: unknown = JSON.parse(body);
+      const valid = validate(parsed);
       validatedOperations.add(state.operationId);
       state.response = {
         kind: 'validated',
@@ -364,7 +442,8 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
               'response',
               deps.propertyNames,
               MAX_RESPONSE_MISMATCHES
-            )
+            ),
+        unlistedKeys: listUnlistedKeys(operation.k, parsed)
       };
     } catch (error) {
       state.response = undefined;
@@ -372,10 +451,42 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     }
   }
 
-  function recordRejection(state: OperationState, error: unknown): void {
+  /**
+   * The module's `k` on the parsed copy, after the Ajv check, valid or not.
+   * Its own failure is reported apart and keeps the Ajv result. Skipped
+   * while OPENAPI_UNLISTED_RESPONSE_KEYS is `off`, read on every response.
+   */
+  function listUnlistedKeys(
+    list: OpenApiUnlistedKeysFunction | undefined,
+    parsed: unknown
+  ): string[] {
+    if (typeof list !== 'function') return [];
+    try {
+      if (!unlistedKeysEnabled()) return [];
+      const paths: unknown = list(parsed);
+      return Array.isArray(paths) ? paths : [];
+    } catch (error) {
+      reporter.reportInternalError('unlisted_keys', error);
+      return [];
+    }
+  }
+
+  function recordRejection(
+    state: OperationState,
+    req: Request,
+    error: unknown
+  ): void {
     try {
       if (error instanceof RequestValidationException) {
-        state.joiRejection = { type: error.joiType, path: error.joiPath };
+        // Without a body, a key Joi refused can only be in the query.
+        const bodyless =
+          !hasRequestBody(req) &&
+          (req.body === undefined || isEmptyObject(req.body));
+        state.joiRejection = {
+          type: error.joiType,
+          path: error.joiPath,
+          ...(bodyless ? { bodyless: true } : {})
+        };
       }
     } catch (error_) {
       reporter.reportInternalError('rejection', error_);
@@ -444,7 +555,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     try {
       result = await handler();
     } catch (error) {
-      recordRejection(state, error);
+      recordRejection(state, req as Request, error);
       throw error;
     }
     setSuccessStatus(res, successStatus);
@@ -529,7 +640,7 @@ export function createOpenApiValidation(deps: OpenApiValidationDependencies) {
     try {
       await handler();
     } catch (error) {
-      recordRejection(state, error);
+      recordRejection(state, req as Request, error);
       throw error;
     }
   }

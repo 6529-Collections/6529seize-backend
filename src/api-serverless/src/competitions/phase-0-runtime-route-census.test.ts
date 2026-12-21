@@ -125,6 +125,12 @@ const ACCEPTED_ROUTE_PARAMETER_RENAMES = new Map<string, string>([
   [
     '/api/profiles/:identity/cic/statements/:statementId',
     '/api/profiles/:identity/cic/statements/:statement_id'
+  ],
+  // The optional root became two generated routes, without it and with it;
+  // the census follows the one with it, the overlap test pins both.
+  [
+    '/api/nextgen/:collection_id/allowlist_merkle/:merkle_root?',
+    '/api/nextgen/:collection_id/allowlist_merkle/:merkle_root'
   ]
 ]);
 
@@ -265,6 +271,25 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/tdh/nft/:contract/:nft_id', GENERATED_ROUTE_SOURCE],
   // Wave 4 reads, PR B.
   ['/api/profiles/:identity/cic/statements', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR D: JSON-or-CSV reads in raw mode.
+  ['/api/aggregated-activity', GENERATED_ROUTE_SOURCE],
+  ['/api/gas/collection/:collection_type', GENERATED_ROUTE_SOURCE],
+  ['/api/royalties/collection/:collection_type', GENERATED_ROUTE_SOURCE],
+  ['/api/tdh/consolidated_metrics', GENERATED_ROUTE_SOURCE],
+  // Wave 4 reads, PR C: CIC and REP reads in raw mode.
+  ['/api/profiles/:identity/cic/contributors', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/cic/overview', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/cic/rating/:raterIdentity', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/cic/ratings/by-rater', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/rep/categories', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/profiles/:identity/rep/categories/:category/contributors',
+    GENERATED_ROUTE_SOURCE
+  ],
+  ['/api/profiles/:identity/rep/overview', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/rep/rating', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/rep/ratings/by-rater', GENERATED_ROUTE_SOURCE],
+  ['/api/profiles/:identity/rep/ratings/received', GENERATED_ROUTE_SOURCE],
   // Wave 4 quiet reads Q1.
   ['/api/cms/my/sites', GENERATED_ROUTE_SOURCE],
   ['/api/cms/packages/:package_hash', GENERATED_ROUTE_SOURCE],
@@ -307,6 +332,12 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   ['/api/waves/:id/logs', GENERATED_ROUTE_SOURCE],
   // Wave 4 quiet reads Q3.
   ['/api/waves/:id', GENERATED_ROUTE_SOURCE],
+  // Wave 4 NextGen merkle root and allowlist reads.
+  ['/api/nextgen/merkle_roots/:merkle_root', GENERATED_ROUTE_SOURCE],
+  [
+    '/api/nextgen/:collection_id/allowlist_merkle/:merkle_root?',
+    GENERATED_ROUTE_SOURCE
+  ],
   // The declarations in app.ts set response headers before the actual handlers.
   ['/api/notifications', GENERATED_ROUTE_SOURCE],
   ['/api/v2/notifications', GENERATED_ROUTE_SOURCE],
@@ -364,7 +395,10 @@ const ACCEPTED_ROUTE_SOURCE_MOVES = new Map<string, string>([
   [
     '/api/subscriptions/consolidation/:consolidation_key/airdrop-address',
     GENERATED_ROUTE_SOURCE
-  ]
+  ],
+  // The auth move: the two auth GETs left auth.routes.ts.
+  ['/api/auth/nonce', GENERATED_ROUTE_SOURCE],
+  ['/api/auth/session-nonce', GENERATED_ROUTE_SOURCE]
 ]);
 
 // The manifest still names app.ts for the /api routes it used to declare.
@@ -608,13 +642,22 @@ describe('Phase 0 permanent mounted GET route census', () => {
     expect(mountedPaths).not.toContain(RETIRED_GRADIENT_WALLET_TDH_PATH);
   });
 
-  it('keeps the legacy wallet lookup out of the TDH router', () => {
-    const sourcePath = path.join(
-      repositoryRoot,
-      'src/api-serverless/src/tdh/api.tdh.routes.ts'
-    );
-    const routes = getCalls(sourcePath).flatMap(({ paths }) => paths);
-    expect(routes).not.toContain(RETIRED_WALLET_TDH_ROUTE);
+  it('keeps the legacy wallet lookup out of the TDH routes', () => {
+    // Wave 4 D moved the last TDH read to the generated router and deleted
+    // api.tdh.routes.ts.
+    expect(
+      fs.existsSync(
+        path.join(
+          repositoryRoot,
+          'src/api-serverless/src/tdh/api.tdh.routes.ts'
+        )
+      )
+    ).toBe(false);
+    const routes = getCalls(
+      path.join(repositoryRoot, GENERATED_ROUTE_SOURCE)
+    ).flatMap(({ paths }) => paths);
+    expect(routes).toContain('/tdh/consolidated_metrics');
+    expect(routes).not.toContain(`/tdh${RETIRED_WALLET_TDH_ROUTE}`);
   });
 
   it('keeps the legacy public wave aliases retired', () => {

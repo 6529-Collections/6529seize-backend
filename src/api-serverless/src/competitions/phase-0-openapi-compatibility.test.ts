@@ -31,6 +31,10 @@ const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   ],
   'schema ApiProfileCmsPointerEvent.properties.event_type.enum': ['unpublish'],
   'schema ApiPushNotificationSettings.required': ['subscription_coverage'],
+  // Distribution items have always carried is_missing_info (a stored column),
+  // and ratings by rater their rater's consolidation_key.
+  'schema DistributionNormalized.required': ['is_missing_info'],
+  'schema ApiRatingWithProfileInfoAndLevel.required': ['consolidation_key'],
   // The explicitly configured Drop Forge alert shortcut extends existing groups.
   'schema ApiDropGroupMention.enum': ['DROPS_6529'],
   // Mention suggestions include the requested display level; existing response
@@ -83,7 +87,13 @@ const ACCEPTED_REMOVED_REQUIRED_FIELDS: Readonly<Record<string, string[]>> = {
   ],
   // NFT media rows: NextGen rows have never carried an id, and only The Memes,
   // gradients and Meme Lab rows carry animation_compact.
-  'schema ApiNftMedia.required': ['id', 'animation_compact']
+  'schema ApiNftMedia.required': ['id', 'animation_compact'],
+  // Allowlist entries stored before the airdrop and allowlist counts were
+  // recorded are served as stored, without them.
+  'schema AllowlistNormalizedEntry.required': [
+    'spots_airdrop',
+    'spots_allowlist'
+  ]
 };
 
 const ACCEPTED_REMOVED_SCHEMA_PROPERTIES = new Set([
@@ -135,10 +145,28 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     { $ref: '#/components/schemas/ApiNftLinkResponse' }
   ],
   // GET /drops has always answered a limit above 20 with its default of 10;
-  // it never refused one, so the spec no longer states a maximum.
+  // it never refused one, so the spec no longer states a maximum. A limit of
+  // 0 has always returned an empty list, so the minimum is 0.
   [
     'GET /drops.parameters.query:limit.schema',
-    { type: 'integer', format: 'int64', minimum: 1 }
+    { type: 'integer', format: 'int64', minimum: 0 }
+  ],
+  // GET /groups has always refused a created_at_less_than that is not a
+  // whole number (its Joi rule).
+  [
+    'GET /groups.parameters.query:created_at_less_than.schema',
+    { type: 'integer', format: 'int64' }
+  ],
+  // GET /waves has always taken a limit up to 50 (its Joi rule).
+  [
+    'GET /waves.parameters.query:limit.schema',
+    { type: 'integer', format: 'int64', minimum: 1, maximum: 50 }
+  ],
+  // GET /waves/{id}/drops has always served a missing limit as 50, and a
+  // limit of 200 or more as 50 too, so 199 is the largest page it serves.
+  [
+    'GET /waves/{id}/drops.parameters.query:limit.schema',
+    { type: 'integer', format: 'int64', minimum: 1, maximum: 199, default: 50 }
   ],
   // These responses were always one page object, never a list of pages.
   [
@@ -161,10 +189,125 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
     'GET /nft-owners/consolidation/{consolidation_key}.responses.200.content.application/json.schema',
     { $ref: '#/components/schemas/ApiNftOwnerPage' }
   ],
+  [
+    'GET /aggregated-activity.responses.200.content.application/json.schema',
+    { $ref: '#/components/schemas/ApiAggregatedActivityPage' }
+  ],
   // Owner balance rows carry no TDH or ranks.
   [
     'schema ApiOwnerBalancePage.properties.data.items',
     { $ref: '#/components/schemas/ApiOwnerBalanceRow' }
+  ],
+  // Aggregated activity list rows carry the totals and the collector's
+  // profile, not the per-collection breakdown or timestamps.
+  [
+    'schema ApiAggregatedActivityPage.properties.data.items',
+    { $ref: '#/components/schemas/ApiAggregatedActivityRow' }
+  ],
+  // Consolidated metrics read sort, sort_direction, tdh_view, content and
+  // collector in any letter case, and answer 400 for any other value.
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:sort_direction.schema',
+    { type: 'string', pattern: '^([Aa][Ss][Cc]|[Dd][Ee][Ss][Cc])$' }
+  ],
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:sort.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Ll][Ee][Vv][Ee][Ll]|[Bb][Aa][Ll][Aa][Nn][Cc][Ee]|[Uu][Nn][Ii][Qq][Uu][Ee]_[Mm][Ee][Mm][Ee][Ss]|[Mm][Ee][Mm][Ee][Ss]_[Cc][Aa][Rr][Dd][Ss]_[Ss][Ee][Tt][Ss]|[Tt][Dd][Hh]|[Bb][Oo][Oo][Ss][Tt][Ee][Dd]_[Tt][Dd][Hh]|[Dd][Aa][Yy]_[Cc][Hh][Aa][Nn][Gg][Ee])$'
+    }
+  ],
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:tdh_view.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Bb][Oo][Oo][Ss][Tt][Ee][Dd]|[Uu][Nn][Bb][Oo][Oo][Ss][Tt][Ee][Dd])$'
+    }
+  ],
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:content.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Mm][Ee][Mm][Ee][Ss]|[Gg][Rr][Aa][Dd][Ii][Ee][Nn][Tt]|[Mm][Ee][Mm][Ee][Ll][Aa][Bb]|[Nn][Ee][Xx][Tt][Gg][Ee][Nn])$'
+    }
+  ],
+  [
+    'GET /tdh/consolidated_metrics.parameters.query:collector.schema',
+    {
+      type: 'string',
+      pattern:
+        '^([Aa][Ll][Ll]|[Mm][Ee][Mm][Ee][Ss]|[Mm][Ee][Mm][Ee] [Ss][Zz][Nn] [Ss][Ee][Tt]|[Gg][Ee][Nn][Ee][Ss][Ii][Ss] [Ss][Ee][Tt]|[Gg][Rr][Aa][Dd][Ii][Ee][Nn][Tt]|[Mm][Ee][Mm][Ee][Ll][Aa][Bb]|[Nn][Ee][Xx][Tt][Gg][Ee][Nn])$'
+    }
+  ],
+  // The activity list sets no page_size limit, reads sort, sort_direction,
+  // content and collector in any letter case, and falls back to its default
+  // (or no filter) for any other value instead of refusing it.
+  [
+    'GET /aggregated-activity.parameters.query:page_size.schema',
+    { type: 'number', format: 'int64', minimum: 1 }
+  ],
+  [
+    'GET /aggregated-activity.parameters.query:sort_direction.schema',
+    { type: 'string' }
+  ],
+  ['GET /aggregated-activity.parameters.query:sort.schema', { type: 'string' }],
+  [
+    'GET /aggregated-activity.parameters.query:content.schema',
+    { type: 'string' }
+  ],
+  [
+    'GET /aggregated-activity.parameters.query:collector.schema',
+    { type: 'string' }
+  ],
+  // Consolidated metrics send total_tdh as stored: a fraction, or null for
+  // a collector with no TDH record.
+  ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.type', 'number'],
+  ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.format', 'double'],
+  // REP category contributors take the categories the code's pattern takes:
+  // any letter or digit and the apostrophe. The double quote stays allowed,
+  // since dropping it would tighten the contract.
+  [
+    'GET /profiles/{identity}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27"() ]{1,100}$'
+  ],
+  // The two ratings-by-rater lists never refuse a query value: order and
+  // order_by fall back to descending and last_modified, a page below 1 reads
+  // the first page, and page_size has no upper limit (wave 4 PR C, the spec
+  // follows the code).
+  [
+    'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:page.schema',
+    { type: 'number' }
+  ],
+  [
+    'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:page_size.schema',
+    { type: 'number' }
+  ],
+  [
+    'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:order.schema',
+    { type: 'string' }
+  ],
+  [
+    'GET /profiles/{identity}/cic/ratings/by-rater.parameters.query:order_by.schema',
+    { type: 'string' }
+  ],
+  [
+    'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:page.schema',
+    { type: 'number' }
+  ],
+  [
+    'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:page_size.schema',
+    { type: 'number' }
+  ],
+  [
+    'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:order.schema',
+    { type: 'string' }
+  ],
+  [
+    'GET /profiles/{identity}/rep/ratings/by-rater.parameters.query:order_by.schema',
+    { type: 'string' }
   ],
   // Transactions pages hold at most 50 rows and accept the mints filter.
   ['GET /transactions.parameters.query:page_size.schema.maximum', 50],
@@ -331,6 +474,32 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   [
     'schema ApiConsolidatedTdh.properties.nextgen_ranks.items',
     { $ref: '#/components/schemas/ApiNextgenTokenTdhRank' }
+  ],
+  // Published CMS packages have always served these three stored JSON columns
+  // as their JSON text.
+  [
+    'schema ApiCmsPublishedPackage.properties.package_json',
+    {
+      type: 'string',
+      description:
+        'Full portable CMS package, as the JSON text it is stored as. The publish request sends it as an object (ApiCmsPublishPackageRequest.package_json).'
+    }
+  ],
+  [
+    'schema ApiCmsPublishedPackage.properties.storage',
+    {
+      type: 'string',
+      description:
+        'The storage locations, as the JSON text they are stored as. The publish request sends them as an array (ApiCmsPublishPackageRequest.storage).'
+    }
+  ],
+  [
+    'schema ApiCmsPublishedPackage.properties.signature',
+    {
+      type: 'string',
+      description:
+        'The signature envelope, as the JSON text it is stored as. The publish request sends it as an object (ApiCmsPublishPackageRequest.signature).'
+    }
   ]
 ]);
 

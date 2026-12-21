@@ -12,6 +12,10 @@ jest.mock('@/api/auth/auth', () => ({
 }));
 
 import { ApiCicStatementGroup } from '@/api/generated/models/ApiCicStatementGroup';
+import { ApiProfileClassification } from '@/api/generated/models/ApiProfileClassification';
+import type { ApiProfileMin } from '@/api/generated/models/ApiProfileMin';
+import type { ApiProfileProxy } from '@/api/generated/models/ApiProfileProxy';
+import { ApiProfileProxyActionType } from '@/api/generated/models/ApiProfileProxyActionType';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { DEFAULT_MAX_SIZE, PageSortDirection } from '@/api/page-request';
@@ -30,6 +34,17 @@ import {
   apiCompliantErrorBody,
   NotFoundException
 } from '@/exceptions';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 function createTestApp() {
   const app = express();
@@ -70,7 +85,56 @@ async function get(path: string): Promise<{
   }
 }
 
-const proxyRows = [{ id: 'proxy-1' }] as any;
+const profileMin = (id: string, handle: string): ApiProfileMin => ({
+  id,
+  chain_id: null,
+  handle,
+  pfp: null,
+  banner1_color: null,
+  banner2_color: null,
+  cic: 0,
+  rep: 0,
+  tdh: 0,
+  tdh_rate: 0,
+  xtdh: 0,
+  xtdh_rate: 0,
+  level: 0,
+  classification: ApiProfileClassification.Pseudonym,
+  sub_classification: null,
+  primary_address: '0x0000000000000000000000000000000000000001',
+  subscribed_actions: [],
+  archived: false,
+  active_main_stage_submission_ids: [],
+  winner_main_stage_drop_ids: [],
+  artist_of_prevote_cards: [],
+  profile_wave_id: null,
+  is_wave_creator: false
+});
+
+const proxyRows: ApiProfileProxy[] = [
+  {
+    id: 'proxy-1',
+    granted_to: profileMin('00000000-0000-4000-8000-000000000002', 'grantee'),
+    created_at: 1_700_000_000_000,
+    created_by: profileMin('00000000-0000-4000-8000-000000000001', 'grantor'),
+    actions: [
+      {
+        id: 'action-1',
+        proxy_id: 'proxy-1',
+        action_type: ApiProfileProxyActionType.ReadWave,
+        credit_amount: null,
+        credit_spent: null,
+        start_time: 1_700_000_000_000,
+        end_time: null,
+        created_at: 1_700_000_000_000,
+        accepted_at: 1_700_000_000_000,
+        rejected_at: null,
+        revoked_at: null,
+        is_active: true
+      }
+    ]
+  }
+];
 
 function profileFound(id = 'profile-1') {
   return jest

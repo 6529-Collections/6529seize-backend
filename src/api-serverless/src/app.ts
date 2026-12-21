@@ -12,6 +12,8 @@ import { documentationErrorMiddleware } from '@/api/artwork-documentation/artwor
 import { marketErrorMiddleware } from '@/api/marketplace/marketplace.http';
 import oracleRoutes from './oracle/api.oracle.routes';
 import ciPipelineAlertRoutes from '@/api/ci-pipeline-alerts/ci-pipeline-alert.routes';
+import { previewAllowed, previewContext } from './wave-peer/preview-gate';
+import { approvedTransport } from './wave-peer/staging-transport';
 import { shouldCaptureRawBody } from './raw-body-paths';
 import { withLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
 
@@ -23,6 +25,7 @@ import {
   markBodyParserErrors
 } from '@/api/api-error-middleware';
 import * as sentryContext from '../../sentry.context';
+import { sentryExpressErrorHandler } from '@/api/sentry-express-error-handler';
 import { Time } from '@/time';
 import { DropType } from '@/entities/IDrop';
 import { dropsDb } from '@/drops/drops.db';
@@ -44,7 +47,6 @@ import * as crypto from 'node:crypto';
 import { apiPasswords, matchesApiPassword } from './api-password';
 import { Strategy as AnonymousStrategy } from 'passport-anonymous';
 import * as process from 'process';
-import * as SwaggerUI from 'swagger-ui-express';
 import { env, loadLocalConfig, loadSecrets } from '@/env';
 import { Logger } from '@/logging';
 import { describeMintLogReadiness } from '@/mint-log/mint-log-readiness';
@@ -104,6 +106,7 @@ import {
   WS_RECOVERY_CAPABILITY
 } from './ws/ws-message';
 import { registerOpenApiSpecRoutes } from './openapi-spec-routes';
+import { computeOnFirstUse, swaggerUiOnFirstUse } from '@/api/openapi-docs';
 
 const YAML = require('yamljs');
 const compression = require('compression');
@@ -468,6 +471,9 @@ async function initializeApp() {
 
 // Registers middleware and routes; runs once, after initializeApp succeeds.
 function wireApp() {
+  // A request waits for its websocket sends, so the API sends drop frames
+  // only to open-wave viewers and leaves the rest to the fan-out worker.
+  wsListenersNotifier.enableTwoPhaseFanout();
   app.use(cmsAgentPrivateHeadersMiddleware);
   app.use(
     requestLogMiddleware({
@@ -513,6 +519,10 @@ function wireApp() {
             validateDocumentationRawJson(buf);
           }
           // Store raw body only for webhook endpoints that need signature verification
+          if (req.headers['x-6529-peer-service'] && buf.length <= 4096) {
+            req.peerDigest =
+              '0x' + crypto.createHash('sha256').update(buf).digest('hex');
+          }
           if (shouldCaptureRawBody(req.url)) {
             req.rawBody = buf;
           }
@@ -562,6 +572,15 @@ function wireApp() {
   const requireLogin = async (req: any, res: any, next: any) => {
     if (req.method == 'OPTIONS') {
       next();
+    } else if (req.headers['x-6529-peer-service'] !== undefined) {
+      res.set('Cache-Control', 'private, no-store');
+      if (!(await approvedTransport(req))) {
+        logger.info('Rejected Wave peer service request');
+        return res.status(401).json(API_PASSWORD_REQUIRED_RESPONSE);
+      }
+      if (req.method === 'GET' && req.originalUrl === '/api/')
+        return res.status(200).json({ active: true });
+      return next();
     } else if (
       process.env.ACTIVATE_API_PASSWORD &&
       process.env.ACTIVATE_API_PASSWORD === 'true'
@@ -581,7 +600,15 @@ function wireApp() {
   const BASE_PATH = '/api';
   const apiRouter = asyncRouter();
 
-  app.all(`${BASE_PATH}*`, requireLogin);
+  app.all(
+    `${BASE_PATH}*`,
+    requireLogin,
+    previewContext,
+    async (req: Request, res: Response, next: NextFunction) => {
+      if (await previewAllowed(req)) return next();
+      res.status(403).end();
+    }
+  );
 
   // A reorg can replace completed public ratings at the same height.
   apiRouter.use((req, res, next) => {
@@ -806,19 +833,21 @@ function wireApp() {
   });
   app.use(rootRouter);
 
-  const swaggerDocument = YAML.load('openapi.yaml');
+  // Parsed on the first request that serves it (/openapi.json or /docs), not
+  // here: wiring runs in each new container's first request, and the parse
+  // was nearly all of the wiring time.
+  const getOpenApiDocument = computeOnFirstUse(() => YAML.load('openapi.yaml'));
   // Publish the raw, machine-readable spec at predictable URLs next to /docs so
   // agents and tooling can fetch the contract directly instead of scraping the
   // Swagger UI. llms.txt on 6529.io points here.
   const openApiYamlRaw = fs.readFileSync('openapi.yaml', 'utf8');
   // Last in rootRouter, so they match exactly where they did on the app, and
   // their requests get a route label like every other route.
-  registerOpenApiSpecRoutes(rootRouter, openApiYamlRaw, swaggerDocument);
+  registerOpenApiSpecRoutes(rootRouter, openApiYamlRaw, getOpenApiDocument);
   app.use(
     '/docs',
-    SwaggerUI.serve,
-    SwaggerUI.setup(
-      swaggerDocument,
+    swaggerUiOnFirstUse(
+      getOpenApiDocument,
       {
         customSiteTitle: '6529 API Docs',
         customCss: '.topbar { display: none }',
@@ -832,7 +861,7 @@ function wireApp() {
   app.use(marketErrorMiddleware);
   app.use(cmsAgentErrorMiddleware);
   if (sentryContext.isConfigured()) {
-    app.use(Sentry.Handlers.errorHandler());
+    app.use(sentryExpressErrorHandler());
     app.use(sentryFlusherMiddleware());
   }
   app.use(customErrorMiddleware());

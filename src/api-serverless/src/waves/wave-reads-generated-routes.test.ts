@@ -30,6 +30,17 @@ import { AuthenticationContext } from '@/auth-context';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
 import { ratingsDb } from '@/rates/ratings.db';
 import express from 'express';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+const guard = failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 const anonymous = AuthenticationContext.notAuthenticated();
 
@@ -163,7 +174,7 @@ describe('wave reads on the generated router', () => {
   it('keeps the curation drops paging defaults', async () => {
     const drops = jest
       .spyOn(dropsService, 'findWaveCurationDrops')
-      .mockResolvedValue({ page: 1, next: false, count: 0, data: [] } as never);
+      .mockResolvedValue({ page: 1, next: false, data: [] });
 
     const response = await get('/waves/wave-1/curations/curation-1/drops');
     expect(response.status).toBe(200);
@@ -173,8 +184,8 @@ describe('wave reads on the generated router', () => {
     );
   });
 
-  // The spec says at most 20; the route has always taken up to 50.
-  it('serves a wave search with a limit above the spec maximum', async () => {
+  // The route has always taken up to 50, as the spec now says.
+  it('serves a wave search with a limit of 50', async () => {
     const search = jest
       .spyOn(waveApiService, 'searchWaves')
       .mockResolvedValue([]);
@@ -186,6 +197,9 @@ describe('wave reads on the generated router', () => {
       { limit: 50, direct_message: true, name: 'memes' },
       expect.anything()
     );
+    expect(guard.requestVerdicts()).toEqual([
+      { operationId: 'getWaves', status: 200, outcome: undefined }
+    ]);
   });
 
   it('answers 400 with the old message for a limit above 50', async () => {
@@ -196,6 +210,13 @@ describe('wave reads on the generated router', () => {
       body: { error: '"limit" must be less than or equal to 50' }
     });
     expect(search).not.toHaveBeenCalled();
+    expect(guard.requestVerdicts()).toEqual([
+      expect.objectContaining({
+        operationId: 'getWaves',
+        status: 400,
+        outcome: 'request_invalid_rejected'
+      })
+    ]);
   });
 
   it('reads the voters of a drop in the wave', async () => {

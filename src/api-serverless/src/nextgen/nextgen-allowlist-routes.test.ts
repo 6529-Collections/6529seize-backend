@@ -25,7 +25,7 @@ let baseUrl: string;
 beforeAll(async () => {
   const app = express();
   // As in production: the hand-wired NextGen router, then the generated
-  // one, which serves proofs and burn_proofs.
+  // one, which serves all four reads.
   app.use('/nextgen', router);
   app.use(generatedOpenApiRoutes);
   const errors: ErrorRequestHandler = (_error, _req, res, _next) => {

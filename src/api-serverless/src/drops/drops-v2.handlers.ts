@@ -307,6 +307,7 @@ export async function handleGetDropV2ReactionsById(
 export async function handleGetDropV2VotersById(
   req: GetDropV2VotersByIdRequest
 ): Promise<ApiDropVotersPage> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const { id } = getValidatedByJoiOrThrow(
@@ -343,6 +344,7 @@ export async function handleDownloadDropV2VotersById(
 export async function handleGetDropV2VoteEditLogsById(
   req: GetDropV2VoteEditLogsByIdRequest
 ): Promise<ApiDropVoteEditLog[]> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const { id } = getValidatedByJoiOrThrow(

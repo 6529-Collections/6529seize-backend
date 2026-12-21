@@ -4,13 +4,13 @@ import { AuthenticationContext } from '@/auth-context';
 import { hasLoneSurrogate } from '@/strings';
 import { signingBot } from '@/tests/fixtures/bot-device-signing.fixture';
 import { Wallet, verifyMessage } from 'ethers';
-import fetch from 'node-fetch';
 import {
   GitHubDropRefusedError,
   GitHubIssueDropService
 } from './github-issue-drop.service';
 
-jest.mock('node-fetch', () => jest.fn());
+const transport = jest.spyOn(globalThis, 'fetch').mockReset();
+afterAll(() => transport.mockRestore());
 
 const PRIVATE_KEY =
   '0x59c6995e998f97a5a0044966f094538423616ff67a53e886e68660d054d60f1a';
@@ -417,6 +417,9 @@ describe('GitHubIssueDropService', () => {
         { action: 'opened' }
       );
 
+      for (const [, init] of fetchMock.mock.calls) {
+        expect(init?.redirect).toBe('error');
+      }
       const [{ device_signature: envelope, ...body }] = postedBodies();
       expect(envelope).toMatchObject({ grant_id: expect.any(String) });
       // The API's own check of POST /drops, over the body as sent.

@@ -995,6 +995,8 @@ export interface RatingWithCategorySnapshotRow {
 export interface RatingWithProfileInfo {
   profile_id: string;
   handle: string;
+  /** The rater's wallets joined by `-`; `wallets` is split from it. */
+  consolidation_key: string;
   wallets: string[];
   tdh: number;
   xtdh: number;

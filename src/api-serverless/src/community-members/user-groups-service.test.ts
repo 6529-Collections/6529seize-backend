@@ -350,6 +350,45 @@ describe('UserGroupsService eligibility cache', () => {
     delete process.env.USER_GROUPS_ELIGIBILITY_CACHE_TTL_SEC;
   });
 
+  it.each([undefined, null, 1, '2', 3])(
+    'recomputes a peer result with unsupported level formula %p after waiting for its lease',
+    async (levelFormula) => {
+      const redis = buildRedisMock();
+      const stale = {
+        levelFormula,
+        eligibleGroupIds: ['stale-group'],
+        computedAtMillis: 1_000,
+        waveGroupsVersion: 7,
+        invalidation: ''
+      };
+      mcache.put(`eligible-groups-v2-${PROFILE_ID}`, stale);
+      let reads = 0;
+      redis.get.mockImplementation((key: string) => {
+        if (key === WAVE_GROUPS_VERSION_CACHE_KEY) return Promise.resolve('7');
+        if (key === ELIGIBLE_GROUPS_CACHE_KEY) {
+          reads++;
+          return Promise.resolve(JSON.stringify(stale));
+        }
+        return Promise.resolve(null);
+      });
+      redis.set.mockResolvedValueOnce(null);
+      (getRedisClient as jest.Mock).mockReturnValue(redis);
+      const db = buildUserGroupsDbMock();
+      const service = buildService(db);
+
+      await expect(
+        service.getGroupsUserIsEligibleFor(PROFILE_ID)
+      ).resolves.toEqual([GROUP_ID]);
+      // Initial lookup, peer read while waiting and recheck after acquisition.
+      expect(reads).toBe(3);
+      expect(db.getAllWaveRelatedGroups).toHaveBeenCalledTimes(1);
+      await expect(
+        service.getGroupsUserIsEligibleFor(PROFILE_ID)
+      ).resolves.toEqual([GROUP_ID]);
+      expect(reads).toBe(3);
+    }
+  );
+
   it('returns valid Redis profile cache without loading wave groups', async () => {
     const redis = buildRedisMock();
     redis.get.mockImplementation((key: string) => {
@@ -360,6 +399,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 1_000,
             waveGroupsVersion: 7
           })
@@ -391,6 +431,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: ['stale-group'],
+            levelFormula: 2,
             computedAtMillis: 1_000,
             waveGroupsVersion: 7
           })
@@ -415,6 +456,7 @@ describe('UserGroupsService eligibility cache', () => {
         arguments: expect.arrayContaining([
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 3_000,
             waveGroupsVersion: 7,
             invalidation: ''
@@ -474,6 +516,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: ['stale-group'],
+            levelFormula: 2,
             computedAtMillis: 1_000,
             waveGroupsVersion: 7
           })
@@ -507,6 +550,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 3_000,
             waveGroupsVersion: 7
           })
@@ -544,16 +588,19 @@ describe('UserGroupsService eligibility cache', () => {
             JSON.stringify([]),
             JSON.stringify({
               eligibleGroupIds: GROUP_ID,
+              levelFormula: 2,
               computedAtMillis: 1_000,
               waveGroupsVersion: 7
             }),
             JSON.stringify({
               eligibleGroupIds: [GROUP_ID],
+              levelFormula: 2,
               computedAtMillis: '1_000',
               waveGroupsVersion: 7
             }),
             JSON.stringify({
               eligibleGroupIds: [GROUP_ID],
+              levelFormula: 2,
               computedAtMillis: 1_000,
               waveGroupsVersion: '7'
             })
@@ -859,6 +906,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 3_000,
             waveGroupsVersion: 7
           })
@@ -905,6 +953,7 @@ describe('UserGroupsService eligibility cache', () => {
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 3_000,
             waveGroupsVersion: 7
           })
@@ -934,6 +983,62 @@ describe('UserGroupsService eligibility computation semantics', () => {
     mcache.clear();
     (getRedisClient as jest.Mock).mockReturnValue(buildRedisMock());
   });
+
+  it.each([
+    { tdh: 100, xtdh: -0.1, expected: ['ceiling', 'explicit'] },
+    { tdh: 99, xtdh: 1, expected: ['floor', 'explicit'] }
+  ])(
+    'keeps saved eligibility for TDH $tdh and xTDH $xtdh',
+    async ({ tdh, xtdh, expected }) => {
+      const db = buildUserGroupsDbMock();
+      const groups = [
+        // Dropping the last bound would let every non-banned user through.
+        buildUserGroup({
+          id: 'floor',
+          profile_group_id: null,
+          excluded_profile_group_id: 'other-ban',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH,
+          tdh_min: 100
+        }),
+        buildUserGroup({
+          id: 'ceiling',
+          profile_group_id: null,
+          excluded_profile_group_id: 'other-ban',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH,
+          tdh_max: 0
+        }),
+        buildUserGroup({
+          id: 'not-listed',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH
+        }),
+        buildUserGroup({
+          id: 'excluded',
+          profile_group_id: null,
+          excluded_profile_group_id: 'ban',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH
+        }),
+        buildUserGroup({
+          id: 'explicit',
+          tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH
+        })
+      ];
+      db.getAllWaveRelatedGroups.mockResolvedValue(groups.map((row) => row.id));
+      db.getByIds.mockResolvedValue(groups);
+      db.getIdentityByProfileId.mockResolvedValue({
+        profile_id: PROFILE_ID,
+        rep: 0,
+        cic: 0,
+        tdh,
+        xtdh,
+        level_raw: 0
+      });
+      db.getGroupsUserIsEligibleByIdentity.mockResolvedValue(['explicit']);
+      db.getGroupsUserIsExcludedFromByIdentity.mockResolvedValue(['excluded']);
+      await expect(
+        buildService(db).getGroupsUserIsEligibleFor(PROFILE_ID)
+      ).resolves.toEqual(expected);
+    }
+  );
 
   it('keeps the sequential elimination semantics across all criteria types', async () => {
     // Sequential reference semantics: banned-by-identity split first, then
@@ -1422,6 +1527,7 @@ describe('UserGroupsService eligibility Redis retry after a dropped connection',
         return Promise.resolve(
           JSON.stringify({
             eligibleGroupIds: [GROUP_ID],
+            levelFormula: 2,
             computedAtMillis: 1_000,
             waveGroupsVersion: 7
           })

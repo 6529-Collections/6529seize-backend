@@ -1,4 +1,5 @@
 import { BadRequestException } from '@/exceptions';
+import { isSentryWorthy } from '@/sentry.context';
 import { recordAnchorService } from '@/signed-records/record-anchor';
 import { recordOwnerDirectory } from '@/signed-records/record-owner-directory';
 import { handleGetSignedRecordsOwners } from './signed-records.handlers';
@@ -77,12 +78,13 @@ describe('GET /signed-records/owners', () => {
 
   it('answers 503 while the gateway is not wired in, rather than call every wallet unbound', async () => {
     jest.spyOn(recordOwnerDirectory, 'hasChain').mockReturnValue(false);
-    await expect(
-      handleGetSignedRecordsOwners(request(BOUND))
-    ).rejects.toMatchObject({
-      code: 'OWNERS_UNAVAILABLE',
-      getStatusCode: expect.any(Function)
-    });
+    const thrown = await handleGetSignedRecordsOwners(request(BOUND)).catch(
+      (error: unknown) => error
+    );
+    expect(thrown).toMatchObject({ code: 'OWNERS_UNAVAILABLE' });
+    expect((thrown as { getStatusCode(): number }).getStatusCode()).toBe(503);
+    // Planned while nothing is wired in, so not a Sentry error.
+    expect(isSentryWorthy(thrown)).toBe(false);
     expect(recordOwnerDirectory.ownersAt).not.toHaveBeenCalled();
   });
 
@@ -95,5 +97,7 @@ describe('GET /signed-records/owners', () => {
     );
     expect(thrown).toMatchObject({ code: 'OWNERS_UNAVAILABLE' });
     expect((thrown as { getStatusCode(): number }).getStatusCode()).toBe(503);
+    // A wired gateway that fails is still reported.
+    expect(isSentryWorthy(thrown)).toBe(true);
   });
 });

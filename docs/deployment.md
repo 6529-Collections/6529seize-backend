@@ -423,6 +423,96 @@ production, wait for the schema change to reach the read replica. After the
 a few milliseconds of SQL time on the lookup. Retain the additive indexes
 during an API rollback.
 
+### Distribution phase filter
+
+Deploy `dbMigrationsLoop` with
+`db_schema_scope=distribution-normalized-phases-index`. No other service
+changes: `GET /api/distributions` keeps its SQL, and MySQL answers
+`JSON_CONTAINS(phases, JSON_QUOTE(?))` from the index once it exists. The scope
+creates `idx_distribution_normalized_phases`, a multi-valued index on
+`CAST(phases AS CHAR(50) ARRAY)`, with a two-second metadata-lock wait, a
+definition check, and in-place adoption of a matching invisible index. It skips
+unrelated synchronization, migrations and maintenance. Only this scope builds
+the index: the default `full` run leaves it out, because the build blocks
+writes, so it happens only at an hour you choose. Until the scope has run in an
+environment, its phase filters give the same answers without the index.
+
+MySQL cannot build a functional index with `LOCK=NONE`, so the build runs with
+`ALGORITHM=INPLACE, LOCK=SHARED`: reads go on, and writes to
+`distribution_normalized` wait until it ends. The writers are the mint counter
+in `transactionsProcessingLoop`, the card details in `nftsLoop`, the mint-log
+jobs and the admin distribution uploads; the loops resume when the build ends,
+and an admin upload that waits past the API's 30 seconds times out. Avoid the
+hours around a Memes mint. On a local copy of 4.9 million Memes rows the build
+took 64 seconds and the index holds 670 MB; on every Aurora reader the table
+reads cold for a few minutes afterwards, so check reader `ReadIOPS` and
+`seizeAPI` errors for at least five minutes. The `ALTER` waits at most two
+seconds for its metadata lock, both when it starts and when it commits. If a
+statement holds the table at the start, the run fails at once; if one holds it
+at the commit, the finished build is discarded after writes have already
+waited for it. Either way no data changes; rerun the scope, which blocks writes
+again for the whole build. It changes nothing once the index is in place.
+
+Before a build the scope reads every row (16 seconds for 4.9 million rows
+locally, no locks) and refuses to build if any `phases` value is not an array
+of strings of at most 50 characters. Through the index a number member would
+match the phase of the same text (`[1]` matches `phase=1`), and a longer name
+cannot be stored. The writers store string arrays built from
+`distribution.phase` (`VARCHAR(50)`) or the constant `Airdrop`; with the index
+in place, a write of a longer name fails. A query value longer than 50
+characters cannot use the index and falls back to the old scan with the same
+answer. The optimizer also
+keeps the scan for a phase that most rows carry (`Phase 2` on Memes), so such
+requests stay as slow as before; the index serves the selective ones, such as
+unknown names and the airdrop phases. To roll back, drop the index online
+(`ALTER TABLE distribution_normalized DROP INDEX
+idx_distribution_normalized_phases, ALGORITHM=INPLACE, LOCK=NONE`); the
+answers stay the same without it.
+
+### Whole-wave activity logs
+
+Deploy `api`, then `dbMigrationsLoop` with
+`db_schema_scope=profile-activity-log-wave-index`, in staging and then in
+production. The scope only ensures `idx_pal_wave_type_created_at` on
+`profile_activity_logs` in the order `(additional_data_2, type, created_at)`,
+through the online index helper: `ALGORITHM=INPLACE, LOCK=NONE`, a two-second
+metadata-lock wait, a full definition check, and in-place adoption of a
+matching invisible index. It skips synchronization, migrations and
+maintenance, and reports one change for creation or visibility restoration
+and zero on repeat.
+
+A `full` run never builds this index. The table is large (9.65 million rows
+in production in November 2026) and the profile and wave activity reads use
+it all day, so the build runs on its own, at the table's quietest hour. Read
+[DDL on a table the readers scan](#ddl-on-a-table-the-readers-scan) first, and
+time the build on staging before production. The Lambda stops after 900
+seconds; if the invocation fails or times out, check whether the index exists
+and rerun the scope.
+
+`GET /waves/{id}/logs` without `drop_id` uses the index when the request asks
+for any type besides `DROP_VOTE_EDIT`. The `api` works with or without the
+index: it looks for the visible index on the database serving API reads at
+most once a minute, remembers it once found, and logs
+`wave_log_index_in_use` once per process. Until then it reads and sorts all of
+the wave's activity under a five-second budget, as before.
+
+Verify on the writer and on the API read replica after it catches up.
+
+```sql
+SHOW INDEX FROM profile_activity_logs
+WHERE Key_name = 'idx_pal_wave_type_created_at';
+```
+
+Expect three visible, ascending, non-unique BTREE entries in the column order
+above, with no prefix lengths. Then read a large wave's logs without
+`log_types` and check the request record: `SqlMs` should be near that of a
+read with `log_types=DROP_VOTE_EDIT`.
+
+Keep this additive index during an API rollback. An `api` that has found the
+index names it in `FORCE INDEX`. If the index is hidden or dropped under it,
+the first read gets MySQL's missing-key error, answers with the scanned read,
+and looks for the index again after a minute.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.
@@ -707,3 +797,45 @@ Report the run links, affected services, health/E2E outcomes, and remaining
 failures. Preserve useful logs and artifact evidence without exposing secrets.
 
 See [CI Pipeline Alerts](ci-pipeline-alerts.md) and the [deployment skill](../ops/skills/deploy-6529/SKILL.md).
+
+### Public peer Wave
+
+Deploy `dbMigrationsLoop` with `db_schema_scope=wave-peer-pilot-schema`
+before the API. This scope creates and verifies only `wave_peer_gate` on the
+writer. It does not run general synchronization. Confirm the migration response
+echoes the exact requested scope. Keep the API inactive if verification fails.
+
+Use an authorized operator's direct invocation of that same Lambda with the
+same schema_scope and one explicit operation. Never pass identifiers or keys
+to workflow dispatch, issue discussions or logs.
+
+* `status` reads the installation flag and reports the runtime freeze settings.
+* `probe` binds the private staging Web service verification key and expiring epoch to a signed access check only.
+* `preview` authorizes one exact private staging Web origin for the designated Web wallet and reserved handle. Set a bounded expiry. Verify exclusive TLS ownership and network restrictions before activation. Confirm preview retirement before removing the tenant.
+* `ingress` applies only to the staging region. Verify the two designated
+  test wallet addresses, the exact test Wave, the creator, the reserved
+  Desktop handle, the service public key and an expiry within one day.
+  The normal application authorization checks still run.
+* `enable` pins the approved Wave, epoch, policy, bounded validity interval,
+  audience and independent public verification key. In staging the operator
+  must also verify both assigned profiles. In production no QA assignment
+  or staging ingress is accepted. Verify the matching signer and clients before
+  enabling. Never substitute test credentials or a test issuer.
+* `retire` takes the exact epoch. It withdraws authority for the deployment and
+  that epoch cannot be reused. Stop the worker, invalidate client registrations,
+  and verify delivery has stopped. Roll back the API while retaining the table.
+
+Do not reuse an active epoch or overwrite a different assignment. Stop if
+any eligibility, origin, actor, freeze, signature or scope check is uncertain.
+
+Production assignments last at most 30 days. Schedule renewal review on day
+23. Close the old service and retire the old epoch before authorizing a fresh
+epoch and new device consent. One profile can use one Web and one Desktop
+device. Its eight pending ticket slots are shared across sessions. A change
+invalidates outstanding observations and tickets. Restart from a fresh challenge
+after checking membership. Never repeat a Post automatically.
+
+The staging setup grants exactly one attempt per operation. If an outcome is
+uncertain, first reconcile the public address, profile and Wave with the API.
+Do not repeat the write. If no effect is confirmed, stop and retire the epoch
+before reauthorizing setup. Preserve completed records for reconciliation.

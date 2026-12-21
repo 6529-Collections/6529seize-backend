@@ -33,6 +33,17 @@ import {
   MAX_TDH_SEARCH_TERMS
 } from '@/api/tdh/api.tdh.limits';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
+import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
+
+failOnResponseMismatches();
+
+jest.mock('@/api/generated/routes/openapi-operation-contracts', () => ({
+  ...jest.requireActual('@/api/generated/routes/openapi-operation-contracts'),
+  loadOpenApiValidators: () =>
+    jest
+      .requireActual('@/api/openapi-validation/spec-validators-for-tests')
+      .lazySpecValidatorSet()
+}));
 
 function createTestApp() {
   const app = express();
@@ -222,6 +233,29 @@ describe('TDH reads on the generated router', () => {
         }
       });
       expect(fetchNftTdh).not.toHaveBeenCalled();
+    });
+
+    it('refuses any repeated sort_direction with 400 before the query', async () => {
+      // It used to fail with a TypeError, a 500; rule 5 makes it a 400.
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(fc.string({ maxLength: 8 }), { minLength: 2, maxLength: 3 }),
+          async (values) => {
+            jest.mocked(fetchNftTdh).mockClear();
+            const query = values
+              .map((value) => `sort_direction=${encodeURIComponent(value)}`)
+              .join('&');
+            await expect(get(`/tdh/nft/${MEMES}/42?${query}`)).resolves.toEqual(
+              {
+                status: 400,
+                body: { error: 'sort_direction must be a single value' }
+              }
+            );
+            expect(fetchNftTdh).not.toHaveBeenCalled();
+          }
+        ),
+        { numRuns: 15 }
+      );
     });
   });
 

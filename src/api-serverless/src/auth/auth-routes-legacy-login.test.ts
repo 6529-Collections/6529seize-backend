@@ -1,5 +1,3 @@
-const mockRouterGet = jest.fn();
-const mockRouterPost = jest.fn();
 const getRedisClientMock = jest.fn();
 const issueAccessTokenMock = jest.fn();
 const retrieveOrGenerateRefreshTokenMock = jest.fn();
@@ -7,13 +5,6 @@ const redeemRefreshTokenMock = jest.fn();
 const getProfileIdByIdentityKeyMock = jest.fn();
 const getAuthenticatedWalletOrNullMock = jest.fn();
 const hasActiveWebSessionForAddressAndRoleMock = jest.fn();
-
-jest.mock('../async.router', () => ({
-  asyncRouter: () => ({
-    get: mockRouterGet,
-    post: mockRouterPost
-  })
-}));
 
 jest.mock('@/redis', () => ({
   getRedisClient: () => getRedisClientMock()
@@ -79,7 +70,15 @@ import {
   STRING_FORM_LAST_ACCEPTED_AT_MS,
   STRING_FORM_TRANSITION_MS
 } from './legacy-text-challenge';
-import './auth.routes';
+import { needsAuthenticatedUser } from './auth';
+import { recordLegacyAuthUseOnFinish } from './legacy-auth-metrics';
+import {
+  handleGetAuthToken,
+  handleGetNonce,
+  handleRedeemRefreshToken
+} from './legacy-auth.handlers';
+import { handleCreateLegacyDesktopConnectionShare } from './connection-share.handlers';
+import { generatedAuthRoute } from './generated-auth-route-for-tests';
 
 const JWT_SECRET = 'auth-routes-legacy-login-test-secret';
 const DESKTOP_USER_AGENT =
@@ -91,12 +90,27 @@ const wallet = new ethers.Wallet(
 // not depend on the date they run.
 const BASE_NOW_MS = STRING_FORM_LAST_ACCEPTED_AT_MS - 2 * 24 * 3600_000;
 
-const nonceHandler = getRouteHandler(mockRouterGet, '/nonce');
-const loginHandler = getRouteChain(mockRouterPost, '/login');
-const redeemHandler = getRouteChain(mockRouterPost, '/redeem-refresh-token');
-const legacyDesktopLinkHandler = getRouteChain(
-  mockRouterPost,
-  '/connection-share/legacy-desktop'
+const nonceHandler = generatedAuthRoute(handleGetNonce).at(-1)!;
+const loginHandler = routeChain(
+  generatedAuthRoute(handleGetAuthToken, {
+    successStatus: 201,
+    middleware: [recordLegacyAuthUseOnFinish('login')]
+  })
+);
+const redeemHandler = routeChain(
+  generatedAuthRoute(handleRedeemRefreshToken, {
+    successStatus: 201,
+    middleware: [recordLegacyAuthUseOnFinish('redeem_refresh_token')]
+  })
+);
+const legacyDesktopLinkHandler = routeChain(
+  generatedAuthRoute(handleCreateLegacyDesktopConnectionShare, {
+    successStatus: 201,
+    middleware: [
+      recordLegacyAuthUseOnFinish('legacy_desktop_link'),
+      needsAuthenticatedUser()
+    ]
+  })
 );
 
 describe('legacy plain-text sign-in routes', () => {
@@ -146,9 +160,9 @@ describe('legacy plain-text sign-in routes', () => {
 
   it.each([true, false])(
     'GET /nonce (short_nonce=%s) returns a challenge that expires in five minutes',
-    (shortNonce) => {
+    async (shortNonce) => {
       const res = makeResponse();
-      nonceHandler(
+      await nonceHandler(
         makeRequest({
           query: {
             signer_address: wallet.address,
@@ -162,7 +176,8 @@ describe('legacy plain-text sign-in routes', () => {
       const payload = jwt.verify(server_signature, JWT_SECRET, {
         clockTimestamp: Math.floor(nowMs / 1000)
       }) as jwt.JwtPayload;
-      expect(res.status).toHaveBeenCalledWith(200);
+      // A 200 keeps Express's default status.
+      expect(res.status).not.toHaveBeenCalled();
       expect(typeof server_signature).toBe('string');
       expect(payload).toEqual(
         expect.objectContaining({ challenge_type: 'legacy_nonce', nonce })
@@ -409,12 +424,12 @@ describe('legacy plain-text sign-in routes', () => {
     const challenge = await issueChallenge();
     process.env.AUTH_LEGACY_TEXT_LOGIN_DISABLED = 'true';
 
-    expect(() =>
+    await expect(
       nonceHandler(
         makeRequest({ query: { signer_address: wallet.address } }),
         makeResponse()
       )
-    ).toThrow('Plain-text sign-in is disabled');
+    ).rejects.toThrow('Plain-text sign-in is disabled');
     await expect(
       loginHandler(loginRequest(challenge), makeResponse())
     ).rejects.toThrow('Plain-text sign-in is disabled');
@@ -534,7 +549,10 @@ interface IssuedChallenge {
 
 async function issueChallenge(): Promise<IssuedChallenge> {
   const res = makeResponse();
-  nonceHandler(makeRequest({ query: { signer_address: wallet.address } }), res);
+  await nonceHandler(
+    makeRequest({ query: { signer_address: wallet.address } }),
+    res
+  );
   const { nonce, server_signature } = res.send.mock.calls[0][0];
   return {
     message: nonce,
@@ -627,29 +645,10 @@ function makeResponse() {
   return response;
 }
 
-function getRouteRegistration(mockRouterMethod: jest.Mock, path: string) {
-  const registration = mockRouterMethod.mock.calls.find(
-    ([registeredPath]) => registeredPath === path
-  );
-  if (!registration) {
-    throw new Error(`Route ${path} was not registered`);
-  }
-  return registration.slice(1) as ((...args: any[]) => any)[];
-}
-
-function getRouteHandler(
-  mockRouterMethod: jest.Mock,
-  path: string
-): (...args: any[]) => any {
-  return getRouteRegistration(mockRouterMethod, path).at(-1)!;
-}
-
 /** Runs the route's middleware, then its handler, as Express would. */
-function getRouteChain(
-  mockRouterMethod: jest.Mock,
-  path: string
+function routeChain(
+  chain: ((...args: any[]) => any)[]
 ): (req: unknown, res: ReturnType<typeof makeResponse>) => Promise<void> {
-  const chain = getRouteRegistration(mockRouterMethod, path);
   return async (req, res) => {
     try {
       for (const middleware of chain.slice(0, -1)) {

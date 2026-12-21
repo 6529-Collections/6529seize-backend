@@ -1,4 +1,6 @@
 import {
+  displayRepCategories,
+  displayRepCategoryContributors,
   displayRepRating,
   displayRepOverview
 } from '@/api/waves/wave-completed-rep';
@@ -183,6 +185,7 @@ export async function handleGetWaveRepOverview(
 export async function handleGetWaveRepCategories(
   req: GetWaveRepCategoriesRequest
 ): Promise<GetWaveRepCategoriesResponse> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const query = getValidatedByJoiOrThrow(
     req.query,
@@ -190,7 +193,7 @@ export async function handleGetWaveRepCategories(
   );
   const authenticationContext = await getAuthenticationContext(req, timer);
   const ctx: RequestContext = { timer, authenticationContext };
-  return waveRepOverviewApiService.getCategories(
+  const fallback = await waveRepOverviewApiService.getCategories(
     {
       waveId: req.params.id,
       page: query.page,
@@ -199,11 +202,13 @@ export async function handleGetWaveRepCategories(
     },
     ctx
   );
+  return displayRepCategories(fallback, req.params.id, ctx, query);
 }
 
 export async function handleGetWaveRepCategoryContributors(
   req: GetWaveRepCategoryContributorsRequest
 ): Promise<GetWaveRepCategoryContributorsResponse> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const params = getValidatedByJoiOrThrow(
     { ...req.query, ...req.params },
@@ -211,7 +216,7 @@ export async function handleGetWaveRepCategoryContributors(
   );
   const authenticationContext = await getAuthenticationContext(req, timer);
   const ctx: RequestContext = { timer, authenticationContext };
-  return waveRepOverviewApiService.getCategoryContributors(
+  const fallback = await waveRepOverviewApiService.getCategoryContributors(
     {
       waveId: params.id,
       category: params.category,
@@ -220,6 +225,7 @@ export async function handleGetWaveRepCategoryContributors(
     },
     ctx
   );
+  return displayRepCategoryContributors(fallback, ctx, params);
 }
 
 export async function handleGetWaveRepRating(

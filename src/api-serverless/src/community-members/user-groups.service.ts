@@ -203,7 +203,13 @@ type PreviewIdentityMembership = {
   readonly excludedAddresses: readonly string[];
 };
 
+// Eligibility results from writers that cap levels at 100 can have the same
+// profile timestamp, catalogue version and invalidation marker. Keep the
+// existing shared lease and invalidation keys, but never reuse those results.
+const ELIGIBILITY_LEVEL_FORMULA = 2;
+
 type EligibleGroupsCacheEntry = {
+  readonly levelFormula: typeof ELIGIBILITY_LEVEL_FORMULA;
   readonly eligibleGroupIds: string[];
   readonly computedAtMillis: number;
   readonly waveGroupsVersion: number;
@@ -264,6 +270,31 @@ const logger = Logger.get('USER_GROUPS_SERVICE');
 const DEFAULT_BENEFICIARY_GRANT_MATCH_MODE =
   GroupBeneficiaryGrantMatchMode.ANY_TOKEN;
 const DEFAULT_NFT_OWNERSHIP_MATCH_MODE = GroupNftOwnershipMatchMode.ALL_TOKENS;
+
+function savedTdhStrategy(
+  group: UserGroupEntity,
+  purpose: 'response' | 'export'
+) {
+  const strategy = enums.resolveOrThrow(
+    ApiGroupTdhInclusionStrategy,
+    group.tdh_inclusion_strategy
+  );
+  // An unused selector is not a saved threshold. Zero is a real bound.
+  if (
+    purpose === 'response' &&
+    group.tdh_min === null &&
+    group.tdh_max === null &&
+    group.is_beneficiary_of_grant_id === null &&
+    (group.is_beneficiary_of_grant_match_mode ??
+      DEFAULT_BENEFICIARY_GRANT_MATCH_MODE) ===
+      DEFAULT_BENEFICIARY_GRANT_MATCH_MODE &&
+    (strategy === ApiGroupTdhInclusionStrategy.Both ||
+      strategy === ApiGroupTdhInclusionStrategy.Xtdh)
+  ) {
+    return ApiGroupTdhInclusionStrategy.Tdh;
+  }
+  return strategy;
+}
 
 async function resolveEligibilityReads<T extends readonly unknown[]>(reads: {
   readonly [K in keyof T]: () => Promise<T[K]> | T[K];
@@ -1460,6 +1491,7 @@ export class UserGroupsService {
       await renewal;
       const cacheEntry: EligibleGroupsCacheEntry = {
         eligibleGroupIds: results,
+        levelFormula: ELIGIBILITY_LEVEL_FORMULA,
         computedAtMillis,
         waveGroupsVersion: afterWaveVersion,
         invalidation: lease.invalidation
@@ -1686,6 +1718,7 @@ export class UserGroupsService {
       ) as Partial<EligibleGroupsCacheEntry>;
       if (
         parsed &&
+        parsed.levelFormula === ELIGIBILITY_LEVEL_FORMULA &&
         Array.isArray(parsed.eligibleGroupIds) &&
         parsed.eligibleGroupIds.every((it) => typeof it === 'string') &&
         typeof parsed.computedAtMillis === 'number' &&
@@ -1696,6 +1729,7 @@ export class UserGroupsService {
           typeof parsed.invalidation === 'string')
       ) {
         return {
+          levelFormula: parsed.levelFormula,
           eligibleGroupIds: parsed.eligibleGroupIds,
           computedAtMillis: parsed.computedAtMillis,
           waveGroupsVersion: parsed.waveGroupsVersion,
@@ -1727,7 +1761,10 @@ export class UserGroupsService {
     if (!cacheEntry) {
       return false;
     }
-    if (cacheEntry.waveGroupsVersion !== waveGroupsVersion) {
+    if (
+      cacheEntry.levelFormula !== ELIGIBILITY_LEVEL_FORMULA ||
+      cacheEntry.waveGroupsVersion !== waveGroupsVersion
+    ) {
       return false;
     }
     return (
@@ -2127,7 +2164,8 @@ export class UserGroupsService {
       );
       if (entity) entities.push(entity);
     }
-    return entities.length ? this.mapForApi(entities, ctx) : [];
+    // Export checkpoints must retain the original saved definition.
+    return entities.length ? this.mapForApi(entities, ctx, 'export') : [];
   }
 
   /**
@@ -3163,7 +3201,8 @@ export class UserGroupsService {
 
   private async mapForApi(
     groups: UserGroupEntity[],
-    ctx: RequestContext
+    ctx: RequestContext,
+    purpose: 'response' | 'export' = 'response'
   ): Promise<ApiGroupFull[]> {
     ctx.timer?.start('userGroupsService->mapForApi');
     const [displayNames, chainIds] = await Promise.all([
@@ -3256,10 +3295,7 @@ export class UserGroupsService {
         tdh: {
           min: it.tdh_min,
           max: it.tdh_max,
-          inclusion_strategy: enums.resolveOrThrow(
-            ApiGroupTdhInclusionStrategy,
-            it.tdh_inclusion_strategy
-          )
+          inclusion_strategy: savedTdhStrategy(it, purpose)
         },
         owns_nfts: [
           it.owns_meme
