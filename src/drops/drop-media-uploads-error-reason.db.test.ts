@@ -124,6 +124,12 @@ describeWithSeed(
       }
     );
 
+    it('stores no reason for a new upload, which has none', async () => {
+      await db.createUpload(upload('fresh'));
+
+      expect(await storedReason('fresh')).toBeNull();
+    });
+
     it('still clears the reason, and leaves it alone in a write without one', async () => {
       await db.updateUpload({ id: 'cleared', patch: { width: 10 } });
       expect(await storedReason('cleared')).toBe('old');
