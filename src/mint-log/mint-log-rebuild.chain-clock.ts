@@ -1,4 +1,3 @@
-import fetch from 'node-fetch';
 import { Time } from '@/time';
 
 /**
@@ -29,6 +28,7 @@ export async function chainHeadTime(
     })
   });
   if (!response.ok) {
+    await response.body?.cancel();
     throw new Error(`The ethereum source answered ${response.status}`);
   }
   const answer = (await response.json()) as {

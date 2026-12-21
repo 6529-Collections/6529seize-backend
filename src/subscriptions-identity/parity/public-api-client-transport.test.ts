@@ -1,20 +1,18 @@
-import fetch from 'node-fetch';
-import { Readable } from 'node:stream';
 import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
 import { PublicApiClient, REQUEST_HEADERS } from './public-api-client';
 
-jest.mock('node-fetch', () => ({ __esModule: true, default: jest.fn() }));
-const { Response } =
-  jest.requireActual<typeof import('node-fetch')>('node-fetch');
-const transport = jest.mocked(fetch);
 const uri = `https://arweave.net/${'a'.repeat(43)}`;
 
-afterEach(() => jest.resetAllMocks());
+afterEach(() => jest.restoreAllMocks());
 
 it('passes cancellation through the default transport across failover and sandbox redirects', async () => {
+  const transport = jest
+    .spyOn(globalThis, 'fetch')
+    .mockRejectedValue(new Error('Unexpected request'));
   const alternate = getArweaveFallbackUrls(uri)[0];
   const sandbox = `https://${'a'.repeat(52)}.ardrive.net/${'a'.repeat(43)}`;
-  const redirect = new Response(Readable.from(['redirect body']), {
+  const cancel = jest.fn();
+  const redirect = new Response(new ReadableStream({ cancel }), {
     status: 302,
     headers: { location: sandbox }
   });
@@ -36,7 +34,7 @@ it('passes cancellation through the default transport across failover and sandbo
     alternate,
     sandbox
   ]);
-  expect((redirect.body as Readable).destroyed).toBe(true);
+  expect(cancel).toHaveBeenCalledTimes(1);
   for (const [, options] of transport.mock.calls) {
     expect(options).toEqual({
       redirect: 'manual',

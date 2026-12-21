@@ -1,4 +1,4 @@
-import fetch from 'node-fetch';
+import { readLimitedResponse } from '@/http/read-limited-response';
 
 /** A public delegated routing endpoint (the IPFS HTTP routing API). */
 export const DEFAULT_ROUTING_URL = 'https://delegated-ipfs.dev';
@@ -38,21 +38,21 @@ async function providersOf(
   const fetchImpl = options.fetchImpl ?? fetch;
   const base = (options.routingUrl ?? DEFAULT_ROUTING_URL).replace(/\/+$/, '');
   try {
-    const response = (await fetchImpl(`${base}/routing/v1/providers/${cid}`, {
+    const response = await fetchImpl(`${base}/routing/v1/providers/${cid}`, {
       headers: { Accept: 'application/json' },
-      size: MAX_ROUTING_ANSWER_BYTES,
-      signal: AbortSignal.timeout(
-        options.timeoutMs ?? ROUTING_TIMEOUT_MS
-      ) as any
-    } as any)) as unknown as {
-      ok: boolean;
-      status: number;
-      json(): Promise<unknown>;
-    };
-    // The routing API answers 404 when it knows no provider.
-    if (response.status === 404) return { peers: [] };
-    if (!response.ok) return { failure: String(response.status) };
-    const body = (await response.json()) as { Providers?: unknown } | null;
+      signal: AbortSignal.timeout(options.timeoutMs ?? ROUTING_TIMEOUT_MS)
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      // The routing API answers 404 when it knows no provider.
+      return response.status === 404
+        ? { peers: [] }
+        : { failure: String(response.status) };
+    }
+    const bytes = await readLimitedResponse(response, MAX_ROUTING_ANSWER_BYTES);
+    const body = JSON.parse(bytes.toString('utf8')) as {
+      Providers?: unknown;
+    } | null;
     const providers = body?.Providers;
     if (providers === null || providers === undefined) return { peers: [] };
     if (!Array.isArray(providers)) return { failure: 'bad_answer' };

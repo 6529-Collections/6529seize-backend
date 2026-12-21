@@ -3,17 +3,36 @@ import {
   DEFAULT_PUBLIC_GATEWAYS,
   sampleOf
 } from './public-gateway-check';
-import { rawCidOf } from './raw-cid';
+import { MAX_BLOCK_BYTES, rawCidOf } from './raw-cid';
 
 const GOOD = Buffer.from('a made-up document');
 const CID = rawCidOf(GOOD);
 const OTHER = rawCidOf(Buffer.from('another made-up document'));
 
 function respond(status: number, bytes = Buffer.alloc(0)) {
-  return { ok: status === 200, status, buffer: async () => bytes };
+  return new Response(new Uint8Array(bytes), { status });
 }
 
 describe('checkThroughGateways', () => {
+  it('keeps the extra byte for mismatches and rejects larger responses', async () => {
+    const gateway = 'https://one.example';
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(respond(200, Buffer.alloc(MAX_BLOCK_BYTES + 1)))
+      .mockResolvedValueOnce(respond(200, Buffer.alloc(MAX_BLOCK_BYTES + 2)));
+    const report = await checkThroughGateways([CID, OTHER], {
+      gateways: [gateway],
+      fetchImpl,
+      concurrency: 1
+    });
+    expect(report).toMatchObject({
+      verified: 0,
+      mismatched: 1,
+      unreachable: 1
+    });
+    expect(report.byGateway[gateway].failures).toEqual({ error: 1 });
+  });
+
   it('asks each gateway for the raw block until one gives matching bytes', async () => {
     const fetchImpl = jest
       .fn()
@@ -22,7 +41,7 @@ describe('checkThroughGateways', () => {
 
     const report = await checkThroughGateways([CID], {
       gateways: ['https://one.example', 'https://two.example/'],
-      fetchImpl: fetchImpl as any
+      fetchImpl
     });
 
     expect(fetchImpl.mock.calls.map((call) => call[0])).toEqual([
@@ -48,7 +67,7 @@ describe('checkThroughGateways', () => {
 
     const report = await checkThroughGateways([OTHER], {
       gateways: ['https://one.example'],
-      fetchImpl: fetchImpl as any
+      fetchImpl
     });
 
     expect(report).toMatchObject({ verified: 0, mismatched: 1 });
@@ -61,7 +80,7 @@ describe('checkThroughGateways', () => {
 
     const report = await checkThroughGateways([CID, CID], {
       gateways: ['https://one.example'],
-      fetchImpl: fetchImpl as any
+      fetchImpl
     });
 
     expect(report).toMatchObject({ checked: 1, unreachable: 1 });
@@ -94,10 +113,10 @@ describe('DEFAULT_PUBLIC_GATEWAYS', () => {
   });
 
   it('is what the check asks, in order, when no gateway is named', async () => {
-    const fetchImpl = jest.fn().mockResolvedValue(respond(521));
+    const fetchImpl = jest.fn().mockImplementation(async () => respond(521));
 
     const report = await checkThroughGateways([CID], {
-      fetchImpl: fetchImpl as any
+      fetchImpl
     });
 
     expect(fetchImpl.mock.calls.map((call) => call[0])).toEqual(

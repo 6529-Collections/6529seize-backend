@@ -1,4 +1,3 @@
-import fetch from 'node-fetch';
 import { AppFeatures, appFeatures } from '@/app-features';
 import { RequestContext } from '@/request.context';
 import {
@@ -200,11 +199,12 @@ function filesSourceFetcher(base: string): SegmentFetcher {
   const get = async (path: string): Promise<Buffer> => {
     const response = await fetch(`${root}${path}`);
     if (!response.ok) {
+      await response.body?.cancel();
       throw new Error(
         `The files source answered ${response.status} for ${path}`
       );
     }
-    return response.buffer();
+    return Buffer.from(await response.arrayBuffer());
   };
   return {
     fetchCid: (cid) => get(`/ipfs/${encodeURIComponent(cid)}`),
