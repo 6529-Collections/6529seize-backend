@@ -28,9 +28,9 @@ import {
   NotFoundException
 } from '../exceptions';
 import {
-  reactionsService,
-  ReactionsService
-} from '../api-serverless/src/drops/reactions.service';
+  reactionsDb,
+  ReactionsDb
+} from '../api-serverless/src/drops/reactions.db';
 import {
   dropVotingService,
   DropVotingService
@@ -91,7 +91,7 @@ const ENTRY_CONTENT_EDIT_CLEARED_CAUSES: readonly IdentityNotificationCause[] =
 
 export class DeleteDropUseCase {
   public constructor(
-    private readonly reactionsService: ReactionsService,
+    private readonly reactionsDb: Pick<ReactionsDb, 'deleteReactionsByDrop'>,
     _dropVotingService: DropVotingService,
     private readonly dropsDb: DropsDb,
     private readonly dropBookmarksDb: DropBookmarksDb,
@@ -411,7 +411,7 @@ export class DeleteDropUseCase {
           () => this.dropsDb.deleteDropMetadata(dropId, { timer, connection }),
           () => this.dropsDb.deleteDropEntity(dropId, { timer, connection }),
           () =>
-            this.reactionsService.deleteReactionsByDrop(dropId, {
+            this.reactionsDb.deleteReactionsByDrop(dropId, {
               timer,
               connection
             }),
@@ -559,7 +559,7 @@ export class DeleteDropUseCase {
 }
 
 export const deleteDrop = new DeleteDropUseCase(
-  reactionsService,
+  reactionsDb,
   dropVotingService,
   dropsDb,
   dropBookmarksDb,
