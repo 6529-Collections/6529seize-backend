@@ -1,0 +1,252 @@
+name: Verify local source transports
+on:
+  push:
+    branches: ['codex/verify-rebuild-http-20261221-a']
+    paths: ['.github/workflows/verify-rebuild-http.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Verify local source transports on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-rebuild-http-20261221-a'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+            tree: '7600274d1c73948c7ee9cafa68615d2ae284c003'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the reviewed development tree
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '4d03310c24183beed2b7ffcf4eeb9545db5ac0a4'
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Pin both trees and compare exact changed inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '4d03310c24183beed2b7ffcf4eeb9545db5ac0a4'
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = '506cf5b1805b74ac5d34391724c7af1cf763ed4c'
+          test "$(git -C ../candidate rev-parse HEAD^^^^)" = '950dffd8f1de1e51b905eb5778ac77b84ebd97a2'
+          test "$(git -C ../candidate diff --name-only HEAD^^^^ HEAD | wc -l)" -eq 56
+          git -C ../candidate diff --binary HEAD^^^^ HEAD -- src scripts | git apply --index
+          test "$(git diff --cached --name-only | wc -l)" -eq 56
+          while read -r f; do
+            test "$(git rev-parse ":$f")" = "$(git -C ../candidate rev-parse "HEAD:$f")"
+          done < <(git diff --cached --name-only)
+          node <<'INPUTS'
+          const fs=require('node:fs'),assert=require('node:assert/strict'),{execFileSync}=require('node:child_process');
+          const hash=p=>execFileSync('git',['hash-object',p],{encoding:'utf8'}).trim();
+          for(const [p,old,expected,d]of [["src/mint-log/mint-log-rebuild.chain-clock.ts","a76bd11abf9484629e82548b08d31cbf1c3b92b9","3ded6657fb3e39390c2733351c944dea1fd87178",[[31,0,["    await response.body?.cancel();"]],[0,1,[]]]],["src/profile-cms/personal-log/profile-cms-rebuild.ts","c57cee2f88b8025c0a9e2a23bc8825c013ea9652","e4d1625f7fa302f0d67535bf4187c0e93d17d339",[[206,1,["    return Buffer.from(await response.arrayBuffer());"]],[202,0,["      await response.body?.cancel();"]],[0,1,[]]]]]){
+            assert.equal(hash(p),old);
+            const lines=fs.readFileSync(p,'utf8').split('\n');
+            for(const [at,n,values]of d)lines.splice(at,n,...values);
+            fs.writeFileSync(p,lines.join('\n'));
+            assert.equal(hash(p),expected);
+          }
+          INPUTS
+          test ! -e src/profile-cms/personal-log/profile-cms-rebuild-files.test.ts
+          cat > src/profile-cms/personal-log/profile-cms-rebuild-files.test.ts <<'TEST'
+          import { createHash } from 'node:crypto';
+          import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join } from 'node:path';
+          import { FILE_INDEX, startFileServer } from '@/rebuild/sources/file-server';
+          import { profileCmsRecordLogSources } from './profile-cms-rebuild';
+
+          jest.mock('@/signed-records/sealed-crypto', () => ({
+            loadProviderKeys: () => [{}]
+          }));
+
+          it('reads binary CID and archive segments from the rebuild file server', async () => {
+            const dir = mkdtempSync(join(tmpdir(), 'profile-segments-'));
+            const request = jest.spyOn(globalThis, 'fetch');
+            try {
+              const bytes = Buffer.from([0, 255, 14, 128, 10, 0]);
+              const digest = createHash('sha256').update(bytes).digest('hex');
+              writeFileSync(join(dir, 'segment'), bytes);
+              writeFileSync(join(dir, 'archive'), bytes);
+              writeFileSync(
+                join(dir, FILE_INDEX),
+                JSON.stringify({ segment: digest, archive: digest })
+              );
+              const server = await startFileServer(dir);
+              try {
+                const { fetcher } = profileCmsRecordLogSources(server.url + '/', {
+                  SIGNED_RECORDS_WAVE_ID: 'wave',
+                  SIGNED_RECORDS_SERVICE_PROFILE_ID: 'profile',
+                  SIGNED_RECORDS_SERVICE_WALLET: 'fixture'
+                });
+                await expect(fetcher.fetchCid('segment')).resolves.toEqual(bytes);
+                expect(server.problems()).toEqual([]);
+                await expect(fetcher.fetchCid('missing')).rejects.toThrow(
+                  'The files source answered 404 for /ipfs/missing'
+                );
+                await expect(fetcher.fetchArweave('archive')).resolves.toEqual(bytes);
+                expect(request.mock.calls.map(([url]) => url)).toEqual([
+                  server.url + '/ipfs/segment',
+                  server.url + '/ipfs/missing',
+                  server.url + '/ar/archive'
+                ]);
+                const missing = await request.mock.results[1].value;
+                expect(missing.bodyUsed).toBe(true);
+              } finally {
+                await server.stop();
+              }
+            } finally {
+              request.mockRestore();
+              rmSync(dir, { recursive: true, force: true });
+            }
+          });
+          TEST
+          test ! -e src/mint-log/mint-log-rebuild-rpc.test.ts
+          cat > src/mint-log/mint-log-rebuild-rpc.test.ts <<'TEST'
+          import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+          import { tmpdir } from 'node:os';
+          import { join } from 'node:path';
+          import {
+            exchangeKey,
+            RecordedExchange,
+            startHttpRecording
+          } from '@/rebuild/sources/http-recording';
+          import { chainHeadTime } from './mint-log-rebuild.chain-clock';
+
+          function exchange(block: string, timestamp: string, status = 200): RecordedExchange {
+            const call = Buffer.from(
+              JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'eth_getBlockByNumber',
+                params: [block, false]
+              })
+            );
+            return {
+              key: exchangeKey('POST', '/', call),
+              method: 'POST',
+              path: '/',
+              status,
+              contentType: 'application/json',
+              body: JSON.stringify({ jsonrpc: '2.0', id: 1, result: { timestamp } }),
+              encoding: 'utf8'
+            };
+          }
+
+          it('uses the replay clock for latest and block zero and fails on HTTP errors', async () => {
+            const dir = mkdtempSync(join(tmpdir(), 'mint-clock-'));
+            const request = jest.spyOn(globalThis, 'fetch');
+            try {
+              const records = [
+                exchange('latest', '0x20'),
+                exchange('0x0', '0x1'),
+                exchange('0x2', '0x2', 502)
+              ];
+              writeFileSync(
+                join(dir, 'recording.jsonl'),
+                records.map((row) => JSON.stringify(row)).join('\n')
+              );
+              const server = await startHttpRecording({ name: 'ethereum', dir });
+              try {
+                expect((await chainHeadTime(server.url)).toMillis()).toBe(32000);
+                expect((await chainHeadTime(server.url, 0)).toMillis()).toBe(1000);
+                expect(server.problems()).toEqual([]);
+                await expect(chainHeadTime(server.url, 2)).rejects.toThrow(
+                  'The ethereum source answered 502'
+                );
+                await expect(chainHeadTime(server.url, 3)).rejects.toThrow(
+                  'The ethereum source answered 599'
+                );
+                expect(request).toHaveBeenCalledTimes(4);
+                for (const result of request.mock.results.slice(2)) {
+                  const failed = await result.value;
+                  expect(failed.bodyUsed).toBe(true);
+                }
+              } finally {
+                await server.stop();
+              }
+            } finally {
+              request.mockRestore();
+              rmSync(dir, { recursive: true, force: true });
+            }
+          });
+          TEST
+      - name: Generate the root lockfile with the project manager
+        run: |
+          set -euo pipefail
+          test "$(./bin/6529 npm:version)" = '10.9.8'
+          cp package.json "$RUNNER_TEMP/pkg"
+          cp package-lock.json "$RUNNER_TEMP/lock"
+          ./bin/6529 remove node-fetch @types/node-fetch --package-lock-only --no-audit --no-fund
+          node <<'LOCK'
+          const fs=require('node:fs'),assert=require('node:assert/strict');
+          function read(p){return JSON.parse(fs.readFileSync(p,'utf8'))}
+          for(const [from,to] of [['pkg','package.json'],['lock','package-lock.json']]){
+            const was=read(process.env.RUNNER_TEMP+'/'+from);
+            const root=was.packages?.['']??was;
+            assert.equal(root.dependencies['node-fetch'],'2.7.0');
+            assert.equal(root.devDependencies['@types/node-fetch'],'^2.6.2');
+            delete root.dependencies['node-fetch'];
+            delete root.devDependencies['@types/node-fetch'];
+            if(was.packages)delete was.packages['node_modules/@types/node-fetch'];
+            const got=read(to);
+            if(was.packages){
+              for(const p of ['node-fetch','whatwg-url','tr46','webidl-conversions']){
+                const id='node_modules/'+p, old=was.packages[id], after=got.packages[id];
+                assert(old && after,'transitive package absent');
+                const fields=Object.keys({...old,...after}).filter(k=>JSON.stringify(old[k])!==JSON.stringify(after[k]));
+                console.log('Package classification',id,after.version,fields.join(','),after.devOptional===true);
+                assert(fields.join(',')==='devOptional' && after.devOptional===true && old.devOptional===undefined,'inspect dependency classification');
+                old.devOptional=true;
+              }
+            }
+            if(!require('node:util').isDeepStrictEqual(was,got)){
+              const left=was.packages||was,right=got.packages||got;
+              const changed=[...new Set([...Object.keys(left),...Object.keys(right)])].filter(k=>JSON.stringify(left[k])!==JSON.stringify(right[k]));
+              console.log('Unexpected package changes',changed.length,changed.slice(0,12));
+            }
+            assert(require('node:util').isDeepStrictEqual(was,got),'review lock delta');
+          }
+          LOCK
+          git diff --numstat -- package.json package-lock.json
+          for f in package.json package-lock.json; do echo "Checked input $f $(git hash-object "$f")"; done
+      - name: Verify native transport with the local rebuild sources
+        run: |
+          set -euo pipefail
+          ./bin/6529 ci --no-audit
+          (cd src/api-serverless && ../../bin/6529 ci --no-audit)
+          inputs=(src/profile-cms/personal-log/profile-cms-rebuild-files.test.ts src/mint-log/mint-log-rebuild-rpc.test.ts)
+          for f in "${inputs[@]}"; do cp "$f" "$RUNNER_TEMP/$(basename "$f").orig"; done
+          ./bin/6529 exec prettier --write "${inputs[@]}"
+          for f in "${inputs[@]}"; do
+            echo "Checked input $f $(git hash-object "$f")"
+            diff -u "$RUNNER_TEMP/$(basename "$f").orig" "$f" || test $? -eq 1
+          done
+          ./bin/6529 exec eslint --max-warnings=0 "${inputs[@]}"
+          ./bin/6529 run test -- --runInBand --runTestsByPath "${inputs[@]}" src/mint-log/mint-log-rebuild.chain-clock.test.ts src/profile-cms/personal-log/profile-cms-private-log.test.ts src/rebuild/sources/file-server.test.ts src/rebuild/sources/http-recording.test.ts src/signed-records/record-log/record-log.test.ts
+          ./bin/6529 exec tsc -p tsconfig.json --noEmit
