@@ -46,7 +46,9 @@ async function inspectEnteredHash(
     policy.creator,
     claim,
     hash,
-    attempt.wallet
+    attempt.wallet,
+    // Persist the verified submission even when receipt verification is unavailable.
+    async () => null
   );
   assertReservedTransfer(attempt.batches, tx.calldata);
   if (tx.nonce === undefined || tx.nonce < attempt.nonce)
@@ -54,6 +56,18 @@ async function inspectEnteredHash(
       'Transaction predates this airdrop reservation.'
     );
   return tx;
+}
+
+export async function recordAirdropSubmission(
+  policy: AirdropPolicy,
+  claim: number,
+  attempt: AirdropAttempt,
+  hash: string,
+  ctx: RequestContext
+) {
+  const tx = await inspectEnteredHash(policy, claim, attempt, hash);
+  await airdropAttempts.record(attempt.id, hash, ctx);
+  await rememberSubmission(attempt, tx.calldata, tx.nonce, ctx);
 }
 
 async function checkReplacement(
@@ -113,10 +127,7 @@ export async function recoverAirdrop(
   )
     return;
   if (!attempt.hash) {
-    // A manually pasted hash must match before it can become authoritative.
-    const tx = await inspectEnteredHash(policy, claim, attempt, hash);
-    await airdropAttempts.record(attempt.id, hash, ctx);
-    await rememberSubmission(attempt, tx.calldata, tx.nonce, ctx);
+    await recordAirdropSubmission(policy, claim, attempt, hash, ctx);
     return;
   }
   if (!attempt.submission) {

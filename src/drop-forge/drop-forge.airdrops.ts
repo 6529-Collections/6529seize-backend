@@ -1,6 +1,7 @@
 import {
   type AirdropPolicy,
   airdropProof,
+  recordAirdropSubmission,
   recoverAirdrop,
   rememberSubmission,
   resolveReplacement
@@ -405,7 +406,8 @@ async function updateAttempt(
     throw new LaunchSafetyError(
       'A different transaction is already registered for this batch'
     );
-  if (!attempt.hash) await airdropAttempts.record(attempt.id, hash, ctx);
+  if (!attempt.hash)
+    await recordAirdropSubmission(policy, claim, attempt, hash, ctx);
 }
 
 // Snapshot reads are advisory. A new send always rechecks under the signer lock.
@@ -442,7 +444,7 @@ export async function coordinateAirdrop(
     ? `${policy.chainId}:${getDropForgeConfig().signer.toLowerCase()}`
     : `manual:${policy.chainId}`;
   if (request.operation !== 'AIRDROP_STATUS') {
-    // Commit independently before RPC verification, Launch changes or worker dispatch.
+    // Commit the verified hash before receipt reconciliation or Launch updates.
     const response = await dropForgeRepository.wallet(
       lock,
       async (pending, tx) => {

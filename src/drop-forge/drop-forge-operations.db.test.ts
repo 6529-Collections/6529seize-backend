@@ -477,9 +477,11 @@ it.each([
       .mockReturnValue({ ...testConfig, chainId: 11155111 } as ReturnType<
         typeof policy.getDropForgePolicy
       >);
+    const getTransaction = jest.fn().mockResolvedValue(null);
     jest.mocked(rpc.getEthereumRpcProvider).mockReturnValue({
       getTransactionCount: async () => 0,
-      getTransaction: async () => null
+      getTransaction,
+      getTransactionReceipt: async () => null
     } as unknown as JsonRpcProvider);
     const reserve = {
       operation: Op.ReserveAirdrop,
@@ -508,6 +510,31 @@ it.each([
     });
     if (result.status !== 'fulfilled') throw new Error('Reservation failed');
     const hash = '0x' + 'aa'.repeat(32);
+    await expect(
+      coordinateAirdrop(
+        claim,
+        operators[winner],
+        {
+          operation: Op.RecordAirdrop,
+          lease_id: result.value.lease_id!,
+          hash: '0x' + 'dd'.repeat(32)
+        },
+        {}
+      )
+    ).rejects.toThrow('not yet available');
+    getTransaction.mockResolvedValue({
+      chainId: BigInt(11155111),
+      from: operators[winner],
+      nonce: 0,
+      to: testConfig.proxy,
+      data: claimAbi.encodeFunctionData('airdrop', [
+        testConfig.creator,
+        claim,
+        [recipient],
+        [1]
+      ]),
+      value: BigInt(0)
+    });
     const recorded = await coordinateAirdrop(
       claim,
       operators[winner],
@@ -567,7 +594,7 @@ it('keeps a speed-up and verified wallet nonce across separate manual-only reque
   } as unknown as JsonRpcProvider);
   const inspect = jest
     .spyOn(chain, 'inspectDropForgeTransaction')
-    .mockResolvedValueOnce({ calldata, nonce, receipt: null });
+    .mockResolvedValue({ calldata, nonce, receipt: null });
   const read = jest
     .spyOn(chain, 'readDropForgeReceipt')
     .mockResolvedValue(null);
@@ -587,6 +614,7 @@ it('keeps a speed-up and verified wallet nonce across separate manual-only reque
     { operation: Op.RecordAirdrop, lease_id, hash: original },
     {}
   );
+  inspect.mockRejectedValue(new Error('Original transaction dropped'));
   await coordinateAirdrop(
     1,
     wallet,
@@ -617,7 +645,11 @@ it('keeps a speed-up and verified wallet nonce across separate manual-only reque
     { hash: replacement, state: 'CONFIRMED' }
   ]);
   expect((await status()).reservations?.[0]?.replacement_hash).toBeUndefined();
-  expect(inspect).toHaveBeenCalledTimes(2);
+  expect(inspect.mock.calls.map((call) => call[4])).toEqual([
+    original,
+    original,
+    replacement
+  ]);
   await expect(
     coordinateAirdrop(1, testConfig.receiver, reserve, {})
   ).rejects.toThrow('already completed');
