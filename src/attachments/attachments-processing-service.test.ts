@@ -1,4 +1,5 @@
 import { PDFDocument, PDFName, PDFRef, rgb, StandardFonts } from 'pdf-lib';
+import { AttachmentsDb } from './attachments.db';
 import { AttachmentsProcessingService } from './attachments-processing.service';
 import { AttachmentKind, AttachmentStatus } from '@/entities/IAttachment';
 import {
@@ -494,6 +495,39 @@ describe('AttachmentsProcessingService deliveries', () => {
       AttachmentStatus.FAILED
     ]);
   });
+
+  it.each([
+    [
+      'without a credential it holds',
+      'failed: https://user:PlantedAttachmentKey0123456789abc@ipfs.example.test/add',
+      'failed: https://[redacted]@ipfs.example.test/add'
+    ],
+    ['as it is when it holds none', 'IPFS stalled', 'IPFS stalled']
+  ])(
+    "stores a failed publish's own message %s, and still throws the same error",
+    async (_name, message, stored) => {
+      const h = harness(AttachmentStatus.VERIFYING);
+      const execute = jest.fn(
+        async (_sql: string, _params?: Record<string, unknown>) => undefined
+      );
+      const db = new AttachmentsDb(
+        () => ({ execute, getAffectedRows: () => 1 }) as never
+      );
+      h.db.transitionAttachmentStatus.mockImplementation((transition) =>
+        db.transitionAttachmentStatus(transition as never)
+      );
+      const failure = new Error(message);
+      h.uploader.uploadDirectory.mockRejectedValue(failure);
+
+      await expect(h.deliver(10)).rejects.toBe(failure);
+
+      expect(failure.message).toBe(message);
+      expect(execute.mock.calls.at(-1)?.[1]).toMatchObject({
+        status: AttachmentStatus.FAILED,
+        error_reason: stored
+      });
+    }
+  );
 
   it('still blocks content violations on the last delivery', async () => {
     const h = harness(AttachmentStatus.VERIFYING);
