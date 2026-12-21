@@ -1,0 +1,395 @@
+name: Check AWS profile handling
+on:
+  push:
+    branches: ['codex/verify-ws-profile-20261221-a']
+    paths: ['.github/workflows/verify-ws-profile.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check AWS profile handling on ${{ matrix.label }}
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-ws-profile-20261221-a'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '9f99a4e34682eebad28734f3c799babb3b8a84d7'
+            tree: '5fa28d8658a1ab1d04510b5a1fd6fd468278dc1a'
+          - label: staging
+            revision: 'e5164fb461e8e2ac75438a41bf11130e0c3abc6a'
+            tree: 'e240ae72a84ee0634c9594cad8e40b4102b8588c'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 58
+    defaults:
+      run:
+        shell: bash
+        working-directory: release
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+      NODE_OPTIONS: '--max-old-space-size=6144'
+    steps:
+      - name: Check out the reviewed base
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: release
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Read the reviewed development tree
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          path: candidate
+          ref: '318815d4b18dcb2b236b83835e0f98257299dec9'
+          fetch-depth: 5
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Pin both trees and compare exact changed inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          test "$(git -C ../candidate rev-parse HEAD)" = '318815d4b18dcb2b236b83835e0f98257299dec9'
+          test "$(git -C ../candidate rev-parse 'HEAD^{tree}')" = 'd3690866bdbc0fefe4097e7f7feed4d0315f0d37'
+          test "$(git -C ../candidate rev-parse HEAD^2)" = '9f99a4e34682eebad28734f3c799babb3b8a84d7'
+          test "$(git -C ../candidate diff --name-only HEAD^2 HEAD | wc -l)" -eq 56
+          git -C ../candidate diff --binary HEAD^2 HEAD -- src scripts | git apply --index
+          test "$(git diff --cached --name-only | wc -l)" -eq 56
+          while read -r f; do
+            test "$(git rev-parse ":$f")" = "$(git -C ../candidate rev-parse "HEAD:$f")"
+          done < <(git diff --cached --name-only)
+          test "$(git hash-object src/webSocketDeliveryLoop/poll-environment.js)" = '29eff705c9e63542d61010d581297b1c45dd2807'
+          cat > src/webSocketDeliveryLoop/poll-environment.js <<'CONTENT'
+          const {
+            GetFunctionConfigurationCommand,
+            LambdaClient,
+            ResourceNotFoundException
+          } = require('@aws-sdk/client-lambda');
+
+          const flag = 'FEATURE_WAVES_CHAIN_POLLS';
+          const name = 'webSocketDeliveryLoop';
+
+          async function currentPollValue(region, profile) {
+            const client = new LambdaClient({ region, profile, maxAttempts: 2 });
+            try {
+              const command = new GetFunctionConfigurationCommand({ FunctionName: name });
+              const config = await client.send(command, {
+                abortSignal: AbortSignal.timeout(30000)
+              });
+              if (
+                config.FunctionName !== name ||
+                config.Environment?.Error ||
+                !config.Environment?.Variables
+              ) {
+                throw new Error('Incomplete delivery settings');
+              }
+              return config.Environment.Variables[flag];
+            } catch (error) {
+              // A new stack has no setting to preserve. Do not include the Lambda
+              // configuration or the SDK error in deployment logs.
+              if (error instanceof ResourceNotFoundException) return undefined;
+              throw new Error('Unable to read the WebSocket poll setting');
+            } finally {
+              client.destroy();
+            }
+          }
+
+          // Poll activation is managed independently of release builds. Keep the
+          // current Lambda setting when CloudFormation replaces its environment.
+          module.exports = async function resolvePollEnvironment({
+            options,
+            resolveVariable
+          }) {
+            // Only the registered deploy scripts opt in. Local packaging, info and
+            // template inspection must not need access to a deployed Lambda.
+            const retain = await resolveVariable('param:retainPolls, "off"');
+            if (retain !== 'on') return {};
+            const { stage, region } = options;
+            if (stage !== 'prod' && stage !== 'staging') {
+              throw new Error('Check the WebSocket deployment stage');
+            }
+            const expected = stage === 'prod' ? 'us-east-1' : 'eu-west-1';
+            if (region !== expected) {
+              throw new Error('Check the WebSocket deployment region');
+            }
+
+            // Use the same explicit profile as Serverless when one is supplied.
+            const profile = options['aws-profile'];
+            if (profile !== undefined && (typeof profile !== 'string' || !profile.trim())) {
+              throw new Error('Check the WebSocket deployment profile');
+            }
+            const value = await currentPollValue(region, profile);
+            if (value === undefined) return {};
+            if (value !== 'true' && value !== 'false') {
+              throw new Error('Unexpected WebSocket poll setting');
+            }
+            return { [flag]: value };
+          };
+          CONTENT
+          test "$(git hash-object src/webSocketDeliveryLoop/poll-environment.test.ts)" = '5c266c7dad2e6c5fceb9544ea2d24c1a95228f51'
+          cat > src/webSocketDeliveryLoop/poll-environment.test.ts <<'CONTENT'
+          import {
+            GetFunctionConfigurationCommand,
+            LambdaClient,
+            ResourceNotFoundException
+          } from '@aws-sdk/client-lambda';
+          import { readFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import YAML from 'yaml';
+
+          const mockSend = jest.fn();
+          const mockDestroy = jest.fn();
+          jest.mock('@aws-sdk/client-lambda', () => ({
+            ...jest.requireActual('@aws-sdk/client-lambda'),
+            LambdaClient: jest.fn().mockImplementation(() => ({
+              send: mockSend,
+              destroy: mockDestroy
+            }))
+          }));
+
+          type ResolveEnvironment = (input: {
+            options: { stage: string; region: string; 'aws-profile'?: string };
+            resolveVariable: (key: string) => Promise<string>;
+          }) => Promise<Record<string, string>>;
+          const resolveEnvironment =
+            require('./poll-environment.js') as ResolveEnvironment;
+
+          const resolveVariable = async (key: string) => {
+            expect(key).toBe('param:retainPolls, "off"');
+            return 'on';
+          };
+          const prod = {
+            options: { stage: 'prod', region: 'us-east-1' },
+            resolveVariable
+          };
+          const staging = {
+            options: { stage: 'staging', region: 'eu-west-1' },
+            resolveVariable
+          };
+          const name = 'webSocketDeliveryLoop';
+
+          afterEach(() => {
+            mockSend.mockReset();
+            mockDestroy.mockReset();
+            jest.mocked(LambdaClient).mockClear();
+          });
+
+          describe('WebSocket deployment poll setting', () => {
+            it('adds settings only to the delivery worker', () => {
+              const document = YAML.parseDocument(
+                readFileSync(join(__dirname, 'serverless.yaml'), 'utf8')
+              );
+              expect(document.errors).toEqual([]);
+              for (const warning of document.warnings) {
+                expect(warning.message).toContain('!Sub');
+              }
+              const config = document.toJS();
+              expect(Object.keys(config.functions)).toEqual([name]);
+              expect(config.functions[name].name).toBe(name);
+              const { scripts } = JSON.parse(
+                readFileSync(join(__dirname, 'package.json'), 'utf8')
+              );
+              for (const { options } of [prod, staging]) {
+                expect(scripts[`sls-deploy:${options.stage}`]).toContain(
+                  `--stage=${options.stage} --region=${options.region} --param=retainPolls=on`
+                );
+              }
+              expect(config.provider.environment).toBe('${file(./poll-environment.js)}');
+              expect(config.functions[name].environment).not.toHaveProperty(
+                'FEATURE_WAVES_CHAIN_POLLS'
+              );
+            });
+
+            it.each([prod, staging])(
+              'preserves the current value for %o',
+              async (config) => {
+                for (const value of ['true', 'false', undefined]) {
+                  const Variables =
+                    value === undefined ? {} : { FEATURE_WAVES_CHAIN_POLLS: value };
+                  mockSend.mockResolvedValueOnce({
+                    FunctionName: name,
+                    Environment: { Variables: { UNRELATED: 'other', ...Variables } }
+                  });
+                  await expect(resolveEnvironment(config)).resolves.toEqual(Variables);
+                }
+                expect(LambdaClient).toHaveBeenCalledWith({
+                  region: config.options.region,
+                  profile: undefined,
+                  maxAttempts: 2
+                });
+                expect(mockSend).toHaveBeenCalledTimes(3);
+                for (const [command, options] of mockSend.mock.calls) {
+                  expect(command).toBeInstanceOf(GetFunctionConfigurationCommand);
+                  expect(command.input).toEqual({ FunctionName: name });
+                  expect(options.abortSignal).toBeInstanceOf(AbortSignal);
+                }
+                expect(mockDestroy).toHaveBeenCalledTimes(3);
+              }
+            );
+
+            it('passes an explicit Serverless profile to the SDK', async () => {
+              mockSend.mockResolvedValueOnce({ FunctionName: name, Environment: { Variables: {} } });
+              await expect(resolveEnvironment({
+                ...staging,
+                options: { ...staging.options, 'aws-profile': 'delivery-fixture' }
+              })).resolves.toEqual({});
+              expect(LambdaClient).toHaveBeenCalledWith({
+                region: staging.options.region, profile: 'delivery-fixture', maxAttempts: 2
+              });
+            });
+
+            it('rejects an empty profile instead of reading the default account', async () => {
+              await expect(resolveEnvironment({
+                ...prod,
+                options: { ...prod.options, 'aws-profile': '  ' }
+              })).rejects.toThrow('profile');
+              expect(LambdaClient).not.toHaveBeenCalled();
+            });
+
+            it('keeps ordinary package and info commands offline', async () => {
+              await expect(
+                resolveEnvironment({ ...prod, resolveVariable: async () => 'off' })
+              ).resolves.toEqual({});
+              expect(LambdaClient).not.toHaveBeenCalled();
+            });
+
+            it('rejects mismatched targets', async () => {
+              await expect(
+                resolveEnvironment({
+                  options: { stage: 'prod', region: 'eu-west-1' },
+                  resolveVariable
+                })
+              ).rejects.toThrow('region');
+              expect(LambdaClient).not.toHaveBeenCalled();
+            });
+
+            it('allows the first deployment when the function does not exist', async () => {
+              mockSend.mockRejectedValueOnce(
+                new ResourceNotFoundException({
+                  message: 'Missing',
+                  $metadata: { httpStatusCode: 404 }
+                })
+              );
+              await expect(resolveEnvironment(prod)).resolves.toEqual({});
+              expect(mockDestroy).toHaveBeenCalledTimes(1);
+            });
+
+            it.each([
+              {
+                FunctionName: name,
+                Environment: { Variables: { FEATURE_WAVES_CHAIN_POLLS: 'unexpected' } }
+              },
+              {
+                FunctionName: name,
+                Environment: { Error: { ErrorCode: 'Unavailable' }, Variables: {} }
+              },
+              { FunctionName: name },
+              { FunctionName: 'other', Environment: { Variables: {} } }
+            ])('refuses to guess for %o', async (result) => {
+              mockSend.mockResolvedValueOnce(result);
+              await expect(resolveEnvironment(prod)).rejects.toThrow();
+              expect(mockDestroy).toHaveBeenCalledTimes(1);
+            });
+
+            it('stops a deployment when the existing setting cannot be read', async () => {
+              mockSend.mockRejectedValueOnce(new Error('Unavailable'));
+              await expect(resolveEnvironment(prod)).rejects.toThrow(
+                /^Unable to read the WebSocket poll setting$/
+              );
+              expect(mockDestroy).toHaveBeenCalledTimes(1);
+            });
+          });
+          CONTENT
+          git diff --check
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          cd src/webSocketDeliveryLoop
+          inputs=(poll-environment.js poll-environment.test.ts)
+          for f in "${inputs[@]}"; do cp "$f" "$RUNNER_TEMP/$f.orig"; done
+          ../../bin/6529 exec prettier --write "${inputs[@]}"
+          for f in "${inputs[@]}"; do
+            echo "Checked input src/webSocketDeliveryLoop/$f $(git hash-object "$f")"
+            if [[ -f "$RUNNER_TEMP/$f.orig" ]]; then diff -u "$RUNNER_TEMP/$f.orig" "$f" || test $? -eq 1; fi
+          done
+          cd ../..
+      - name: Check delivery
+        run: |
+          set -euo pipefail
+          ./bin/6529 exec eslint --max-warnings=0 src/webSocketDeliveryLoop/poll-environment.test.ts
+          ./bin/6529 run test -- --runInBand --runTestsByPath src/webSocketDeliveryLoop/poll-environment.test.ts src/webSocketDeliveryLoop/recovery-redis.test.ts
+      - name: Check both templates
+        run: |
+          set -euo pipefail
+          export SLS_TELEMETRY_DISABLED=1 AWS_EC2_METADATA_DISABLED=true
+          test ! -e local-poll-sample.js && test ! -e poll-sample.yml
+          cat > local-poll-sample.js <<'FIXTURE'
+          const assert = require('node:assert/strict');
+          const {LambdaClient,GetFunctionConfigurationCommand}=require('@aws-sdk/client-lambda');
+          const resolveSetting=require('./src/webSocketDeliveryLoop/poll-environment.js');
+          module.exports=async function checkRead(args) {
+            const original=LambdaClient.prototype.send;
+            let hit=false;
+            try {
+              LambdaClient.prototype.send=async function mockStatus(command,options) {
+                hit=true;
+                assert(command instanceof GetFunctionConfigurationCommand);
+                assert.deepEqual(command.input,{FunctionName:'webSocketDeliveryLoop'});
+                assert(options.abortSignal instanceof AbortSignal);
+                assert.equal(await this.config.region(),process.env.TEST_REGION);
+          assert.equal(args.options['aws-profile'],process.env.EXPECTED_PROFILE||undefined);
+          assert.equal(this.config.profile,process.env.EXPECTED_PROFILE||undefined);
+                const Variables={TEST_OTHER:'separate'};
+                const value=JSON.parse(process.env.TEST_JSON_VALUE);
+                if(value!==null) Variables.FEATURE_WAVES_CHAIN_POLLS=value;
+                return {FunctionName:'webSocketDeliveryLoop',Environment:{Variables}};
+              };
+              const result=await resolveSetting(args);
+              assert(hit);
+              return result;
+            } finally {
+              LambdaClient.prototype.send=original;
+            }
+          };
+          FIXTURE
+          node <<'SAMPLE'
+          const yaml = require('yaml'), fs = require('node:fs'), assert = require('node:assert/strict');
+          const doc=yaml.parseDocument(fs.readFileSync('src/webSocketDeliveryLoop/serverless.yaml','utf8')); assert.deepEqual(doc.errors,[]); const original=doc.toJS();
+          const {provider:p, functions:{webSocketDeliveryLoop:f}}=original;
+          assert.equal(p.environment,'${file(./poll-environment.js)}');
+          const sample = {
+            service: 'poll-setting-contract',
+            package:{artifact:'poll-sample.zip'},
+            provider:{name:p.name,runtime:p.runtime,architecture:p.architecture,environment:p.environment.replace('poll-environment.js','local-poll-sample.js')},
+            functions: {webSocketDeliveryLoop:{handler:f.handler,environment:{EXAMPLE:'same',WS_DELIVERY_REDIS_CLUSTER:f.environment.WS_DELIVERY_REDIS_CLUSTER}}}
+          };
+          fs.writeFileSync('poll-sample.yml',yaml.stringify(sample),{flag:'wx'});
+          SAMPLE
+          zip -q poll-sample.zip local-poll-sample.js
+          tier='${{ matrix.label }}'
+          if [[ "$tier" = main ]]; then tier=prod; export TEST_REGION=us-east-1; else export TEST_REGION=eu-west-1; fi
+          for TEST_JSON_VALUE in '"true"' '"false"' 'null'; do
+            export TEST_JSON_VALUE
+            extra=()
+            export EXPECTED_PROFILE=''
+            if [[ "$TEST_JSON_VALUE" == 'null' ]]; then export EXPECTED_PROFILE=delivery-fixture; extra=(--aws-profile "$EXPECTED_PROFILE"); fi
+            dir=$(mktemp -d)
+            ./bin/6529 exec serverless package --config poll-sample.yml --package "$dir" --stage="$tier" --region="$TEST_REGION" --param=retainPolls=on "${extra[@]}" 2>&1 | tee "$RUNNER_TEMP/fixture-result"
+            if grep -E "at '[^']+': " "$RUNNER_TEMP/fixture-result" | grep -v "at 'provider.runtime': must be equal to one of the allowed values"; then exit 1; fi
+            node - "$dir" <<'CHECK'
+          const fs = require('node:fs'), assert = require('node:assert/strict');
+          const app=JSON.parse(fs.readFileSync(process.argv[2]+'/cloudformation-template-update-stack.json','utf8'));
+          const observed=Object.values(app.Resources).filter(r=>r.Type==='AWS::Lambda::Function');
+          assert.equal(observed.length,1);
+          assert.equal(observed[0].Properties.Runtime,'nodejs24.x');
+          const expected={ EXAMPLE:'same', WS_DELIVERY_REDIS_CLUSTER:'true' };
+          const setting=JSON.parse(process.env.TEST_JSON_VALUE);
+          if(setting!==null)expected.FEATURE_WAVES_CHAIN_POLLS=setting;
+          assert.deepEqual(observed[0].Properties.Environment.Variables,expected);
+          console.log('Verified fixture output',process.env.TEST_REGION,setting);
+          CHECK
+          done
+      - name: Check types
+        run: ./bin/6529 exec tsc -p tsconfig.json --noEmit
