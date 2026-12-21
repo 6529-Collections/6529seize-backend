@@ -1,0 +1,101 @@
+name: Verify the wave worker input packages
+on:
+  push:
+    branches: ['codex/verify-wave-worker-inputs-packages-20261221']
+    paths: ['.github/workflows/verify-wave-worker-inputs-packages.yml']
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Check wave worker input packages on ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: main
+            revision: '1d3d898a68e9a6eae2d0ea669d9042b8f5381d0f'
+            tree: 'b9fbef007a9eb3c3a766c5a44613255e5491862d'
+          - label: staging
+            revision: '09a1456fd9c79cd55c9bd7f350bab313e171fc1b'
+            tree: '9646e9204663e6be74bbc249f8bb3adab097b88f'
+    if: github.event.created && github.ref == 'refs/heads/codex/verify-wave-worker-inputs-packages-20261221'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Use the reviewed backend revision
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          ref: '${{ matrix.revision }}'
+          persist-credentials: false
+      - name: Select the worker runtime
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Validate the reference checkout and install locked inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = '${{ matrix.revision }}'
+          test "$(git rev-parse 'HEAD^{tree}')" = '${{ matrix.tree }}'
+          ./bin/6529 ci
+          (cd src/api-serverless && ../../bin/6529 ci)
+          for svc in waveFanoutWorker; do
+            (cd "src/$svc" && ../../bin/6529 ci)
+          done
+          git diff --exit-code --stat
+          test "$(git hash-object src/tdhLoop/package.json)" = '0b2225e2c5587966a6fa13fef277c877f9e5a140'
+          test "$(git hash-object scripts/check-lambda-http-bundle.cjs)" = '06fedf52009a2126a706534dde66ec2e1341c645'
+      - name: Compare the two monitoring entry points
+        run: |
+          set -euo pipefail
+          cd src/waveFanoutWorker
+          test "$(git hash-object package.json)" = 'e91f1cb114ab9c0b78dc130d409f71cc2a31ada1'
+          test "$(git hash-object package-lock.json)" = 'c47fbdb6a50df26000634050c9c71d3217045643'
+          ../../bin/6529 run build -- --metafile="$RUNNER_TEMP/original.json"
+          ../../bin/6529 exec esbuild --alias:@sentry/serverless=../../node_modules/@sentry/serverless/esm/index.js index.ts --bundle --sourcemap --platform=node --target=es2020 --outfile="$RUNNER_TEMP/aws/index.js" --metafile="$RUNNER_TEMP/aws.json"
+          node <<'NODE'
+          const { readFileSync }=require('node:fs');
+          const assert=require('node:assert/strict');
+          const app=[];
+          for(const variant of ['original','aws']){
+            const meta=JSON.parse(readFileSync(process.env.RUNNER_TEMP+'/'+variant+'.json','utf8'));
+            const outputs=Object.entries(meta.outputs).filter(([s])=>s.endsWith('/index.js'));
+            assert.equal(outputs.length,1);
+            const linked=outputs[0][1].inputs;
+            const keys=Object.keys(linked).filter(k=>linked[k].bytesInOutput>0);
+            app.push(keys.filter(k=>!k.includes('node_modules/')&&!k.startsWith('<')).sort());
+            const starts=keys.filter(k=>k.endsWith('node_modules/node-fetch/lib/index.js'));
+            console.log('Linked HTTP module',variant,starts.length);
+            const callers=new Map();
+            for (const [source,input] of Object.entries(meta.inputs)) {
+              for(const {path,external} of input.imports){
+                if(!external)callers.set(path,[...callers.get(path)||[],source]);
+              }
+            }
+            for(const dest of starts){
+              for(const parent of callers.get(dest)||[]){
+                if(!keys.includes(parent))continue;
+                const queue=[[parent,dest]], seen=new Set([parent]);
+                for(let n=0;n<queue.length;n++){
+                  const route=queue[n];
+                  if(route[0]==='index.ts'){
+                    assert(route.every(k=>/^[a-zA-Z0-9_.+@~/-]+$/.test(k)));
+                    console.log('Bundled chain',variant,route.join(' -> '));
+                    break;
+                  }
+                  for(const next of callers.get(route[0])||[]){
+                    if(!seen.has(next)){queue.push([next,...route]);seen.add(next)}
+                  }
+                }
+              }
+            }
+          }
+          assert.deepEqual(app[0],app[1]);
+          console.log('Matched application files',app[0].length);
+          NODE
+          git diff --exit-code --stat
