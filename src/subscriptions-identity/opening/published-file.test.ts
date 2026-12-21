@@ -1,26 +1,28 @@
-import fetch from 'node-fetch';
 import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
 import { sha256Hex } from '@/subscriptions-identity/opening/opening-file';
 import { fetchVerifiedPublishedFile, publicFetcher } from './published-file';
 
-jest.mock('node-fetch', () => ({ __esModule: true, default: jest.fn() }));
-const { Response } =
-  jest.requireActual<typeof import('node-fetch')>('node-fetch');
-const transport = jest.mocked(fetch);
+const transport = jest
+  .spyOn(globalThis, 'fetch')
+  .mockRejectedValue(new Error('Unexpected network request'));
+
+afterAll(() => transport.mockRestore());
+
 const uri = `https://arweave.net/${'a'.repeat(43)}`;
 const text = '{"format":"published-opening","balances":[]}';
 const expectedHash = sha256Hex(text);
 
 afterEach(() => {
-  jest.resetAllMocks();
+  transport.mockReset().mockRejectedValue(new Error('Unexpected request'));
   jest.useRealTimers();
 });
 
 it.each([404, 503])(
   'recovers HTTP %s through another gateway',
   async (status) => {
+    const failed = new Response('unavailable', { status });
     transport
-      .mockResolvedValueOnce(new Response('unavailable', { status }))
+      .mockResolvedValueOnce(failed)
       .mockResolvedValueOnce(new Response(text));
     await expect(
       fetchVerifiedPublishedFile(uri, expectedHash, publicFetcher)
@@ -29,6 +31,7 @@ it.each([404, 503])(
       uri,
       getArweaveFallbackUrls(uri)[0]
     ]);
+    expect(failed.bodyUsed).toBe(true);
     expect(transport.mock.calls[0][1]?.signal?.aborted).toBe(true);
   }
 );
