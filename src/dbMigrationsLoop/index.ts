@@ -85,7 +85,14 @@ import {
   COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE,
   isCompetitionOutboxCreatedEntryColumnStatement
 } from './competition-outbox-created-entry-index';
-import { CompetitionOutboxEntity } from '@/entities/ICompetitionRuntime';
+import {
+  CompetitionOutboxEntity,
+  CompetitionVoteHistoryEntity
+} from '@/entities/ICompetitionRuntime';
+import {
+  applyCompetitionVoteHistoryRetainedIndexes,
+  COMPETITION_VOTE_HISTORY_RETAINED_INDEXES_SCOPE
+} from './competition-vote-history-retained-indexes';
 import {
   applyTransactionsAddressDateIndexes,
   TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE
@@ -195,6 +202,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== PROFILE_ACTIVITY_LOG_WAVE_INDEX_SCOPE &&
       scope !== COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE &&
       scope !== TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE &&
+      scope !== COMPETITION_VOTE_HISTORY_RETAINED_INDEXES_SCOPE &&
       scope !== DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'validator-wallets' &&
@@ -595,6 +603,21 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === COMPETITION_VOTE_HISTORY_RETAINED_INDEXES_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyCompetitionVoteHistoryRetainedIndexes,
+      {
+        logger,
+        entities: [CompetitionVoteHistoryEntity],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED COMPETITION VOTE HISTORY RETAINED INDEXES] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE) {
     const changedIndexes = await doInDbContext(
       applyDistributionNormalizedPhasesIndex,
@@ -674,6 +697,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyProfileRatingRaterIndex();
         await applyCompetitionOutboxCreatedEntryIndex();
         await applyTransactionsAddressDateIndexes();
+        await applyCompetitionVoteHistoryRetainedIndexes();
         // Not idx_distribution_normalized_phases: its build blocks writes
         // (LOCK=SHARED), so it runs only through its own scope, when chosen.
       }

@@ -9,7 +9,11 @@ import { RequestContext } from '@/request.context';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import {
-  archivedCompetitionVoteActivitySql,
+  COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX,
+  COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX
+} from '@/entities/ICompetitionRuntime';
+import {
+  archivedCompetitionVoteActivityByIndexSql,
   legacyVoteActivityValue
 } from './competition-vote-activity-history';
 
@@ -62,6 +66,47 @@ function markerPairs(tail: VoteHistoryTail) {
 type HistoryCandidate = CompetitionVoteActivity & {
   source_order: number | string;
 };
+
+// A retained log is hidden when a native vote of the competition has its id,
+// `<competition>:<sequence>`. The id names the vote's sequence, so the join
+// is one primary-key lookup per log; the full comparison still decides. This
+// is the exact link the backfill of these rows used. It is an outer join and
+// not NOT EXISTS because MySQL may answer NOT EXISTS by first collecting every
+// native vote of the competition.
+const linkedNativeVoteJoinSql = `LEFT JOIN ${COMPETITION_VOTE_HISTORY_TABLE} linked
+          ON linked.sequence = CASE WHEN log.id REGEXP ':[0-9]{1,19}$'
+              THEN CAST(SUBSTRING_INDEX(log.id, ':', -1) AS UNSIGNED) END
+            AND linked.competition_id = :competitionId
+            AND linked.activity_only = 0
+            AND log.id = CONCAT(linked.competition_id, ':', linked.sequence)`;
+
+/**
+ * A competition's newest retained logs, at most a page's candidates. Logs
+ * that kept their original id are read newest first from the retained-time
+ * index, which holds the same order, so the read stops after the candidates
+ * instead of sorting the whole archive. A log without a stored id sorts by an
+ * id built from its sequence, which no index holds; such logs are found
+ * through the retained-id index and all of them are sorted on every read. The
+ * backfill stored every log's id, so none are expected. Each part holds its
+ * first candidates in the archive's order, so together they hold the
+ * archive's first candidates.
+ */
+function retainedLogsSql(storedId: boolean): string {
+  const index = storedId
+    ? COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX
+    : COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX;
+  return `(SELECT 0 AS source_order, 0 AS sequence, log.target_id AS drop_id,
+          log.profile_id AS voter_profile_id, log.additional_data_1 AS submitter_id,
+          0 AS previous_value, 0 AS value,
+          0 AS occurred_at,
+          log.id AS legacy_id, log.created_at AS legacy_created_at, CAST(log.contents AS CHAR) AS legacy_contents, log.proxy_id
+        FROM (${archivedCompetitionVoteActivityByIndexSql(index.name)}) log
+        ${linkedNativeVoteJoinSql}
+        WHERE log.competition_id = :competitionId AND log.type = :logType
+          AND log.stored_id IS ${storedId ? 'NOT NULL' : 'NULL'}
+          AND linked.sequence IS NULL
+        ORDER BY log.created_at DESC, ${storedId ? 'log.stored_id' : 'log.id'} DESC LIMIT :candidateLimit)`;
+}
 
 export function combineHistory(
   candidates: HistoryCandidate[],
@@ -119,20 +164,9 @@ export class CompetitionVoteActivityRepository extends LazyDbAccessCompatibleSer
           OR (entry.id IS NULL AND COALESCE(history.drop_id,history.activity_target_id) IS NOT NULL))
         ORDER BY history.occurred_at DESC, history.sequence DESC LIMIT :candidateLimit)
         UNION ALL
-        (SELECT 0 AS source_order, 0 AS sequence, log.target_id AS drop_id,
-          log.profile_id AS voter_profile_id, log.additional_data_1 AS submitter_id,
-          0 AS previous_value, 0 AS value,
-          0 AS occurred_at,
-          log.id AS legacy_id, log.created_at AS legacy_created_at, CAST(log.contents AS CHAR) AS legacy_contents, log.proxy_id
-        FROM (${archivedCompetitionVoteActivitySql}) log
-        WHERE log.competition_id = :competitionId AND log.type = :logType
-          AND NOT EXISTS (
-            SELECT 1 FROM ${COMPETITION_VOTE_HISTORY_TABLE} linked
-            WHERE linked.competition_id = :competitionId
-              AND linked.activity_only = 0
-              AND log.id = CONCAT(linked.competition_id, ':', linked.sequence)
-          )
-        ORDER BY log.created_at DESC, log.id DESC LIMIT :candidateLimit)
+        ${retainedLogsSql(true)}
+        UNION ALL
+        ${retainedLogsSql(false)}
         ${tail?.changes.length ? committedPositions : ''}
       ) activity
       ORDER BY activity.source_order DESC, activity.sequence DESC, activity.legacy_id DESC`,
