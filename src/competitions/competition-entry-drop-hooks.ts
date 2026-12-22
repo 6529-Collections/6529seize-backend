@@ -145,9 +145,20 @@ export class CompetitionEntryDropHooks {
           },
           ctx
         );
+      // Read before the deletion removes the row: the places below it close
+      // the gap in refreshAfterEntryRemoval. Only an active entry is placed.
+      const removedRank =
+        entry.status === CompetitionEntryStatus.ACTIVE
+          ? await nativeCompetitionRuntimeRepository.lockLeaderboardRank(
+              entry.competition_id,
+              entry.id,
+              ctx
+            )
+          : null;
       await competitionEntryRepository.deleteEntry(entry.id, ctx);
-      await nativeCompetitionRuntimeService.refreshCompetition(
+      await nativeCompetitionRuntimeService.refreshAfterEntryRemoval(
         entry.competition_id,
+        removedRank,
         Date.now(),
         ctx
       );
