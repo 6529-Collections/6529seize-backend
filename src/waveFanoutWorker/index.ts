@@ -14,6 +14,7 @@ import {
 import '@/drops/drop-write-outbox.worker-registration';
 import {
   asDropCreatedEffectsJob,
+  asDropDeleteJob,
   asDropFramesJob
 } from '@/ws-delivery/wave-fanout-job';
 
@@ -22,6 +23,9 @@ registerWaveJobHandler('drop_frames', (job) =>
 );
 registerWaveJobHandler('drop_created_effects', (job) =>
   dropCreationService.runDropCreatedEffects(asDropCreatedEffectsJob(job), {})
+);
+registerWaveJobHandler('drop_delete', (job) =>
+  wsListenersNotifier.deliverQueuedDropDelete(asDropDeleteJob(job))
 );
 
 const logger = Logger.get('WAVE_FANOUT_WORKER');
