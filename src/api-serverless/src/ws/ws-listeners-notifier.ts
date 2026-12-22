@@ -9,10 +9,13 @@ import {
   WsConnectionRepository
 } from './ws-connection.repository';
 import {
+  buildDropDeleteJobs,
   buildDropFramesJobs,
+  DropDeleteJob,
   DropFramesJob,
   QueuedRecipient,
-  WAVE_FANOUT_JOB_MAX_AGE_MS
+  WAVE_FANOUT_JOB_MAX_AGE_MS,
+  WaveFanoutJob
 } from '@/ws-delivery/wave-fanout-job';
 import {
   fanoutChunkSize,
@@ -39,6 +42,7 @@ import {
   DELIVERY_TIMESTAMPS_RESERVED_BYTES,
   DROP_UPDATE_MAX_UTF8_BYTES,
   DROP_UPDATE_REASON_REPLY_COLLAPSE,
+  DropDeleteMessageData,
   DropUpdateRefType,
   DropUpdateRefMessageData,
   WsMessageType,
@@ -174,6 +178,40 @@ function queuedToRecipient(recipient: QueuedRecipient): WaveRecipient {
     jwtExpiry: recipient.e,
     wave_id: null
   };
+}
+
+function recipientToQueued({
+  connectionId,
+  profileId,
+  jwtExpiry
+}: WaveRecipient): QueuedRecipient {
+  return { c: connectionId, p: profileId, e: jwtExpiry };
+}
+
+/** The same frame for every recipient. */
+function sendsOfOneFrame(
+  message: string,
+  recipients: readonly Pick<FanoutSend, 'connectionId' | 'jwtExpiry'>[]
+): FanoutSend[] {
+  return recipients.map(({ connectionId, jwtExpiry }) => ({
+    connectionId,
+    jwtExpiry,
+    message: () => message
+  }));
+}
+
+/** The delete frame of the drop a queued drop-frames job carries. */
+function dropDeleteFrameOf(drop: ApiDrop): string | null {
+  const waveId: unknown = drop.wave?.id;
+  const serialNo: unknown = drop.serial_no;
+  if (typeof waveId !== 'string' || typeof serialNo !== 'number') return null;
+  return JSON.stringify(
+    dropDeleteMessage({
+      drop_id: drop.id,
+      wave_id: waveId,
+      drop_serial: serialNo
+    })
+  );
 }
 
 interface FanoutSend {
@@ -1200,11 +1238,7 @@ export class WsListenersNotifier {
         hidden_drop_ids: Array.from(frames.hiddenDropIds),
         author_ids_by_drop_id: Array.from(frames.authorIdsByDropId.entries())
       },
-      split.deferred.map(({ connectionId, profileId, jwtExpiry }) => ({
-        c: connectionId,
-        p: profileId,
-        e: jwtExpiry
-      })),
+      split.deferred.map(recipientToQueued),
       fanoutChunkSize()
     );
     // The viewers' sends and the hand-off run together; both are awaited.
@@ -1245,7 +1279,7 @@ export class WsListenersNotifier {
    */
   private async handOff(
     fanoutId: string,
-    jobs: readonly DropFramesJob[]
+    jobs: readonly WaveFanoutJob[]
   ): Promise<{ notTaken: QueuedRecipient[]; milliseconds: number }> {
     if (!jobs.length) return { notTaken: [], milliseconds: 0 };
     const startedAt = Date.now();
@@ -1342,11 +1376,17 @@ export class WsListenersNotifier {
   }
 
   /**
-   * Sends a claimed chunk a batch at a time and checks between batches that
-   * it is still current, so a chunk that is replaced, or whose drop is
+   * Sends a claimed chunk a batch at a time and checks after every batch
+   * that it is still current, so a chunk that is replaced, or whose drop is
    * deleted, while it is being sent stops there. Returns why it stopped, or
    * null when everything was sent. A failed batch is logged and does not
    * stop the later ones.
+   *
+   * A delete that is recorded while a batch is being sent may reach a
+   * recipient before that batch's frame does. The batch is then followed by
+   * the drop's delete frame, so the delete stays the last frame of the drop.
+   * Earlier batches had finished before the delete was recorded and need
+   * nothing.
    */
   private async sendQueuedInBatches(
     job: DropFramesJob,
@@ -1359,16 +1399,9 @@ export class WsListenersNotifier {
       offset < sends.length;
       offset += QUEUED_SEND_BATCH_SIZE
     ) {
-      if (offset > 0) {
-        const stale = await staleReason();
-        if (stale) return stale;
-      }
+      const batch = sends.slice(offset, offset + QUEUED_SEND_BATCH_SIZE);
       try {
-        await this.sendToAll(
-          sends.slice(offset, offset + QUEUED_SEND_BATCH_SIZE),
-          job.server_received_at,
-          measurement
-        );
+        await this.sendToAll(batch, job.server_received_at, measurement);
       } catch (error) {
         logDropNotificationFailure(
           this.logger,
@@ -1377,6 +1410,119 @@ export class WsListenersNotifier {
           error
         );
       }
+      const stale = await staleReason();
+      if (stale === 'deleted') await this.followWithDropDelete(job, batch);
+      const sentAll = offset + QUEUED_SEND_BATCH_SIZE >= sends.length;
+      if (stale && !sentAll) return stale;
+    }
+    return null;
+  }
+
+  /** Sends the drop's delete frame to a batch that a delete may have passed. */
+  private async followWithDropDelete(
+    job: DropFramesJob,
+    batch: readonly FanoutSend[]
+  ): Promise<void> {
+    const message = dropDeleteFrameOf(job.drop);
+    if (message === null) {
+      // Without the wave id and serial number there is no frame to build:
+      // these recipients may keep the deleted drop until their next load.
+      this.logger.warn({
+        code: 'WAVE_FANOUT_DELETE_FOLLOW_UP_SKIPPED',
+        drop_id: scalarForLog(job.drop.id),
+        chunk: job.chunk,
+        recipients: batch.length
+      });
+      return;
+    }
+    const measurement = new FanoutMeasurement(
+      WsMessageType.DROP_DELETE,
+      null,
+      Date.now,
+      'async'
+    );
+    measurement.queryDone(batch.length);
+    measurement.prepareDone();
+    measurement.serialized();
+    try {
+      await this.sendToAll(sendsOfOneFrame(message, batch), null, measurement);
+    } catch (error) {
+      logDropNotificationFailure(
+        this.logger,
+        `${WsMessageType.DROP_DELETE} after queued chunk ${job.chunk}`,
+        job.drop,
+        error
+      );
+    } finally {
+      measurement.emit({
+        drop_id: job.drop.id,
+        wave_id: job.drop.wave?.id ?? null,
+        chunk: job.chunk,
+        resent_after: job.update_type
+      });
+    }
+  }
+
+  /**
+   * Worker side of a split delete: sends one queued chunk of a drop's
+   * delete frame. The frame is the same for every recipient and nothing
+   * replaces a delete, so nothing is read and the fan-out record is asked
+   * only to claim the chunk. A second delivery of a claimed chunk and a job
+   * older than the queue keeps a message are skipped. After the claim a
+   * failure is logged and not rethrown, as for drop frames, because a retry
+   * would be skipped.
+   */
+  async deliverQueuedDropDelete(job: DropDeleteJob): Promise<void> {
+    const startedAt = Date.now();
+    const measurement = new FanoutMeasurement(
+      WsMessageType.DROP_DELETE,
+      job.server_received_at,
+      Date.now,
+      'async'
+    );
+    measurement.queryDone(job.recipients.length);
+    let skipped: string | null = null;
+    try {
+      skipped = await this.sendQueuedDropDelete(job, startedAt, measurement);
+    } finally {
+      measurement.emit({
+        drop_id: job.drop.drop_id,
+        wave_id: job.drop.wave_id,
+        chunk: job.chunk,
+        queue_wait_ms: startedAt - job.enqueued_at,
+        ...(skipped === null ? {} : { skipped })
+      });
+    }
+  }
+
+  /** Returns why the chunk was not sent, or null when it was. */
+  private async sendQueuedDropDelete(
+    job: DropDeleteJob,
+    startedAt: number,
+    measurement: FanoutMeasurement
+  ): Promise<string | null> {
+    if (startedAt - job.enqueued_at > WAVE_FANOUT_JOB_MAX_AGE_MS)
+      return 'expired';
+    if (!(await this.fanoutLedger.claim(job.fanout_id, job.chunk)))
+      return 'duplicate';
+    measurement.prepareDone();
+    measurement.serialized();
+    const message = JSON.stringify(dropDeleteMessage(job.drop));
+    try {
+      await this.sendToAll(
+        sendsOfOneFrame(
+          message,
+          job.recipients.map(({ c, e }) => ({ connectionId: c, jwtExpiry: e }))
+        ),
+        job.server_received_at,
+        measurement
+      );
+    } catch (error) {
+      this.logger.error(
+        `${WsMessageType.DROP_DELETE} queued chunk ${job.chunk} websocket notification failed: drop_id=${scalarForLog(
+          job.drop.drop_id
+        )} wave_id=${scalarForLog(job.drop.wave_id)} error=${normalizedErrorForLog(error)}`
+      );
     }
     return null;
   }
@@ -1751,11 +1897,7 @@ export class WsListenersNotifier {
   }
 
   async notifyAboutDropDeletes(
-    dropInfos: readonly {
-      drop_id: string;
-      wave_id: string;
-      drop_serial: number;
-    }[],
+    dropInfos: readonly DropDeleteMessageData[],
     visibility_group_id: string | null,
     ctx: RequestContext
   ): Promise<void> {
@@ -1771,10 +1913,14 @@ export class WsListenersNotifier {
       serverReceivedAt
     );
     try {
-      // A frame of the drop that is still queued must not follow this one.
-      // If a caller's transaction then rolls back, the record only makes
-      // the worker skip the drop's queued frames, which clients repair from
-      // REST like any missed frame.
+      // Recorded before any delete frame is sent or queued: a frame of the
+      // drop that is still queued, or is queued after this, must not follow
+      // the delete. Today's callers push after their transaction commits.
+      // A caller that pushed inside a transaction that then rolled back
+      // would already have sent the delete frame to every socket; the
+      // record would add that the worker skips the drop's queued frames and
+      // follows a chunk on its way with a delete frame. Those sockets hide
+      // a drop that still exists until they next load the wave.
       if (this.twoPhaseFanout) {
         await this.fanoutLedger.markDeleted(
           dropInfos.map((dropInfo) => dropInfo.drop_id)
@@ -1789,21 +1935,26 @@ export class WsListenersNotifier {
           ctx
         );
       measurement.queryDone(onlineClients.length * dropInfos.length);
+      const split = await this.splitDropDeletes(dropInfos, onlineClients, ctx);
       measurement.prepareDone();
       const messages = dropInfos.map((dropInfo) => {
         measurement.serialized();
         return JSON.stringify(dropDeleteMessage(dropInfo));
       });
+      if (split) {
+        await this.deliverDropDeleteWithAsyncFanout(
+          firstDrop,
+          messages[0],
+          split,
+          serverReceivedAt,
+          measurement
+        );
+        return;
+      }
       // Deletions go out in order, each to every listener; a failed send
       // does not stop later ones, and the first failure is rethrown.
       await this.sendToAll(
-        messages.flatMap((message) =>
-          onlineClients.map(({ connectionId, jwtExpiry }) => ({
-            connectionId,
-            jwtExpiry,
-            message: () => message
-          }))
-        ),
+        messages.flatMap((message) => sendsOfOneFrame(message, onlineClients)),
         serverReceivedAt,
         measurement
       );
@@ -1814,6 +1965,72 @@ export class WsListenersNotifier {
         wave_id: firstDrop.wave_id
       });
     }
+  }
+
+  /**
+   * The split of a delete push, or null when the request sends it whole.
+   * One deleted drop is split like any drop frame. A batch (a chat history
+   * purge) is always sent whole: its frames are the deleted drops times the
+   * audience, and as queue jobs they would hold the worker's few slots, and
+   * with them every wave's queued frames, for seconds.
+   */
+  private async splitDropDeletes(
+    dropInfos: readonly DropDeleteMessageData[],
+    recipients: readonly WaveRecipient[],
+    ctx: RequestContext
+  ): Promise<AsyncFanoutSplit | null> {
+    if (!this.twoPhaseFanout || dropInfos.length !== 1) return null;
+    return this.splitForAsyncFanout(recipients, dropInfos[0].wave_id, ctx);
+  }
+
+  /**
+   * One drop's delete frame in two phases: the request sends to the sockets
+   * that have the wave open and hands everyone else to the worker. Whatever
+   * the queue does not take is sent here, never dropped. A failed send does
+   * not stop the hand-off or the sends after it, and the first failure is
+   * rethrown at the end, as when the request sends to everyone.
+   */
+  private async deliverDropDeleteWithAsyncFanout(
+    drop: DropDeleteMessageData,
+    message: string,
+    split: AsyncFanoutSplit,
+    serverReceivedAt: number | null,
+    measurement: FanoutMeasurement
+  ): Promise<void> {
+    const fanoutId = randomUUID();
+    const { jobs, unqueueable } = buildDropDeleteJobs(
+      {
+        fanout_id: fanoutId,
+        server_received_at: serverReceivedAt,
+        enqueued_at: Date.now(),
+        drop
+      },
+      split.deferred.map(recipientToQueued),
+      fanoutChunkSize()
+    );
+    const send = (recipients: readonly WaveRecipient[]) =>
+      this.sendToAll(
+        sendsOfOneFrame(message, recipients),
+        serverReceivedAt,
+        measurement
+      );
+    // The viewers' sends and the hand-off run together; both are awaited.
+    const [[viewers], handOff] = await Promise.all([
+      Promise.allSettled([send(split.inline)]),
+      this.handOff(fanoutId, jobs)
+    ]);
+    const fallback = [...unqueueable, ...handOff.notTaken];
+    if (jobs.length) {
+      measurement.handedOff(
+        split.deferred.length - fallback.length,
+        handOff.milliseconds
+      );
+    }
+    if (fallback.length) {
+      measurement.fellBack(fallback.length);
+      await send(fallback.map(queuedToRecipient));
+    }
+    if (viewers.status === 'rejected') throw viewers.reason;
   }
 
   async notifyAboutAttachmentStatusUpdate(
