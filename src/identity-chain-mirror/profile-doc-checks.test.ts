@@ -574,16 +574,19 @@ function named(fields: ProfileDocFields): NamedDocStatement[] {
 }
 
 describe('profile document checks, over random documents', () => {
-  it('give the same answer twice and keep only what the API takes', () => {
+  it('preserve the input and give the same safe result twice', () => {
     fc.assert(
       fc.property(anyDoc, (doc) => {
+        const original = { ...doc };
         const first = mapped(doc);
+        expect(doc).toEqual(original);
         expect(mapped(doc)).toEqual(first);
         const { fields } = first;
-        if (doc.avatar && isRawCid(doc.avatar)) {
-          expect(fields.pfp).toBe(`ipfs://${doc.avatar}`);
+        // Check the mirror against the upload format independently.
+        if (original.avatar && isRawCid(original.avatar)) {
+          expect(fields.pfp).toBe(`ipfs://${original.avatar}`);
         } else {
-          expect([null, doc.avatar]).toContain(fields.pfp);
+          expect([null, original.avatar]).toContain(fields.pfp);
         }
         expect([null, doc.website]).toContain(fields.website);
         expect([null, doc.banner1]).toContain(fields.banner1);
