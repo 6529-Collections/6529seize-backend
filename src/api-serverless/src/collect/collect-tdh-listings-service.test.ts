@@ -484,10 +484,13 @@ describe('remembered signed-order checks', () => {
     new IndexedListingChecks(JSON.parse(JSON.stringify(record)));
   let describeListing: jest.SpyInstance;
   const originalCommit = process.env.GIT_COMMIT;
+  const originalFingerprint = process.env.TDH_LISTING_CHECK_FINGERPRINT;
 
   beforeEach(() => {
     jest.clearAllMocks();
     jest.useFakeTimers().setSystemTime(now);
+    // Only the API's deploy build stamps this; each test sets what it needs.
+    delete process.env.TDH_LISTING_CHECK_FINGERPRINT;
     describeListing = jest.spyOn(
       openSeaProvider,
       'describeIndexedMarketListing'
@@ -498,6 +501,9 @@ describe('remembered signed-order checks', () => {
     jest.useRealTimers();
     if (originalCommit === undefined) delete process.env.GIT_COMMIT;
     else process.env.GIT_COMMIT = originalCommit;
+    if (originalFingerprint === undefined)
+      delete process.env.TDH_LISTING_CHECK_FINGERPRINT;
+    else process.env.TDH_LISTING_CHECK_FINGERPRINT = originalFingerprint;
   });
 
   it('checks only rows new to the books and ranks exactly as a fresh build', () => {
@@ -637,7 +643,7 @@ describe('remembered signed-order checks', () => {
     expect(describeListing).toHaveBeenCalledTimes(3);
   });
 
-  it('remembers nothing without a build commit', async () => {
+  it('remembers nothing without a check-code stamp or a build commit', async () => {
     delete process.env.GIT_COMMIT;
     jest
       .mocked(collectingService.getCatalog)
@@ -649,7 +655,37 @@ describe('remembered signed-order checks', () => {
     expect(redisSetJson).not.toHaveBeenCalled();
   });
 
-  it('reads and saves the checks per family and deploy, and answers when Redis fails', async () => {
+  it('keeps the checks across deploys that leave the checking code unchanged', async () => {
+    process.env.TDH_LISTING_CHECK_FINGERPRINT = 'check-code-a';
+    process.env.GIT_COMMIT = 'build-a';
+    jest
+      .mocked(collectingService.getCatalog)
+      .mockResolvedValue(catalog([asset('1'), asset('2')]));
+    jest
+      .mocked(marketDepthApiDb.getBooks)
+      .mockResolvedValue([book([order('1'), order('2')])]);
+    const fresh = await getCollectTdhListings('memes', 24);
+    const [key, saved] = jest.mocked(redisSetJson).mock.calls[0];
+    expect(key).toBe('collect/tdh-listings/checks/v1/check-code-a/memes');
+
+    // The next deploy carries the same checking code.
+    process.env.GIT_COMMIT = 'build-b';
+    describeListing.mockClear();
+    jest.mocked(redisGet).mockResolvedValueOnce(saved);
+    await expect(getCollectTdhListings('memes', 24)).resolves.toEqual(fresh);
+    expect(redisGet).toHaveBeenLastCalledWith(key);
+    expect(describeListing).not.toHaveBeenCalled();
+
+    // A deploy that changes the checking code starts afresh.
+    process.env.TDH_LISTING_CHECK_FINGERPRINT = 'check-code-b';
+    await expect(getCollectTdhListings('memes', 24)).resolves.toEqual(fresh);
+    expect(redisGet).toHaveBeenLastCalledWith(
+      'collect/tdh-listings/checks/v1/check-code-b/memes'
+    );
+    expect(describeListing).toHaveBeenCalled();
+  });
+
+  it('reads and saves the checks per family and, in a build without the stamp, per deploy; answers when Redis fails', async () => {
     process.env.GIT_COMMIT = 'build-a';
     const assets = [asset('1'), asset('2')];
     const orders = [order('1'), order('2')];
