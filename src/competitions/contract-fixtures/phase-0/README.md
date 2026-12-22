@@ -73,6 +73,31 @@ accepts only this route's cache change; its mount/auth checks and all other
 routes remain enforced. The immutable baseline files are unchanged. The Alchemy
 route tests cover the terminal error and absence of upstream/cache middleware.
 
+## Accepted xTDH read retirement
+
+xTDH is retired (December 2026). Four xTDH reads that the web app no longer
+calls stay mounted and in the OpenAPI spec, deprecated. They refuse every
+request with HTTP 423 and code `XTDH_DISABLED` (`ApiXTdhDisabledError`),
+before authentication.
+
+- `/api/xtdh/stats`
+- `/api/xtdh/grants/:id/tokens`
+- `/api/xtdh/tokens/:contract/:token/contributors`
+- `/api/xtdh/grantees`
+
+The OpenAPI compatibility test accepts only this for the four operations: the
+same `operationId`, `deprecated: true`, the same path parameters and a 423
+response as the only response. Their response schemas stay in the spec and
+stay checked. The runtime census still checks that the four routes are
+mounted, and accepts the global stats route's change from cached to uncached.
+The immutable baseline files are unchanged. The xTDH read route tests cover
+the 423 answer and that neither authentication nor a service runs.
+
+The five other xTDH reads (`/api/xtdh/stats/:identity`, `/api/xtdh/grants`,
+`/api/xtdh/grants/:id`, `/api/xtdh/collections`, `/api/xtdh/tokens`) are still
+served and still checked against their baseline contract. The spec marks them
+deprecated.
+
 ## Accepted additive enum extensions
 
 The subscription coverage notification contract adds the

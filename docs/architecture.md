@@ -3526,9 +3526,17 @@ it.
 
 xTDH is retired (December 2026). Nothing recalculates xTDH: the identities
 sync no longer queues a recalculation after a partial TDH write. The xTDH
-columns, grants and stats stay at the last run, and the read endpoints
-(`/xtdh/stats`, `/xtdh/stats/{identity}`, `/xtdh/grants`, `/xtdh/collections`,
-`/xtdh/tokens`) keep serving them. Vote credit in `XTDH` and `TDH_PLUS_XTDH`
+columns, grants and stats stay at the last run, and five read endpoints
+(`/xtdh/stats/{identity}`, `/xtdh/grants`, `/xtdh/grants/{id}`,
+`/xtdh/collections`, `/xtdh/tokens`) keep serving them. They are what the
+web app's xTDH record download, its Collected tab and its group criteria
+still read. Every xTDH operation is marked deprecated in the OpenAPI spec.
+The four reads the web app no longer calls are retired (December 2026):
+`GET /xtdh/stats`, `GET /xtdh/grants/{id}/tokens`,
+`GET /xtdh/tokens/{contract}/{token}/contributors` and `GET /xtdh/grantees`
+stay mounted and refuse every request with 423 and code `XTDH_DISABLED`,
+before authentication, the answer grant writes get. The code behind them is
+still in place. Vote credit in `XTDH` and `TDH_PLUS_XTDH`
 waves is the voter's TDH alone, the same as a `TDH` wave. That holds in the
 API's vote range and budgets, the WebSocket credit-left lookup, competition
 credit reconciliation and TDH overvote revocation; votes above it are reduced
