@@ -4367,6 +4367,8 @@ export type PreviewGroupMembersRequest = Request<
 export type SearchIdentitiesPathParams = Record<string, never>;
 
 export interface SearchIdentitiesQuery {
+  "search"?: string;
+  "only_profile_owners"?: boolean;
   "handle"?: string;
   "wave_id"?: string;
   "limit"?: number;

@@ -135,6 +135,8 @@ describe('identity routes on the generated router', () => {
       expect(search).toHaveBeenCalledWith(
         {
           handle: null,
+          search: null,
+          only_profile_owners: false,
           limit: 20,
           wave_id: null,
           group_id: null,
@@ -156,6 +158,8 @@ describe('identity routes on the generated router', () => {
       expect(search).toHaveBeenCalledWith(
         {
           handle: 'Punk',
+          search: null,
+          only_profile_owners: false,
           limit: 5,
           wave_id: 'w1',
           group_id: 'g1',
@@ -165,6 +169,45 @@ describe('identity routes on the generated router', () => {
         expect.anything()
       );
     });
+
+    it('passes a trimmed search and only_profile_owners', async () => {
+      const search = jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([identity('punk')]);
+
+      await expect(
+        get('/identities?search=%20Punk.eth%20&only_profile_owners=true')
+      ).resolves.toEqual({ status: 200, body: [identity('punk')] });
+      expect(search).toHaveBeenCalledWith(
+        {
+          handle: null,
+          search: 'Punk.eth',
+          only_profile_owners: true,
+          limit: 20,
+          wave_id: null,
+          group_id: null,
+          classification: null,
+          subclassification: null
+        },
+        expect.anything()
+      );
+    });
+
+    it.each(['false', '1', ''])(
+      'keeps wallets without a profile for only_profile_owners=%s',
+      async (value) => {
+        const search = jest
+          .spyOn(identitiesService, 'searchIdentities')
+          .mockResolvedValue([]);
+
+        await get(`/identities?search=punk&only_profile_owners=${value}`);
+
+        expect(search).toHaveBeenCalledWith(
+          expect.objectContaining({ only_profile_owners: false }),
+          expect.anything()
+        );
+      }
+    );
 
     // 85% of production requests send a `page` the route does not read.
     it('ignores a page parameter and reads a non-number limit as 20', async () => {
@@ -185,6 +228,13 @@ describe('identity routes on the generated router', () => {
     it.each([
       ['handle=ab', 'Handle must be at least 3 characters.'],
       ['handle=%20%20ab%20', 'Handle must be at least 3 characters.'],
+      ['search=ab', 'Search must be between 3 and 100 characters.'],
+      ['search=%20%20ab%20', 'Search must be between 3 and 100 characters.'],
+      [
+        `search=${'a'.repeat(101)}`,
+        'Search must be between 3 and 100 characters.'
+      ],
+      ['search=punk&handle=punk', 'Send search or handle, not both.'],
       ['limit=0', 'Limit must be between 1 and 100.'],
       ['limit=101', 'Limit must be between 1 and 100.']
     ])('refuses %s with 400', async (query, error) => {
@@ -244,6 +294,31 @@ describe('identity routes on the generated router', () => {
         expect(body).toEqual([identity('other')]);
       }
     );
+
+    it('keeps wallets without a profile when a caller without a profile sets ignore_authenticated_user', async () => {
+      jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([identity(null), identity('other')]);
+
+      const { body } = await get(
+        '/identities?search=abc&ignore_authenticated_user=true'
+      );
+
+      expect(body).toEqual([identity(null), identity('other')]);
+    });
+
+    it('leaves only the caller out of a search that finds wallets without a profile', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([identity('member'), identity(null)]);
+
+      const { body } = await get(
+        '/identities?search=abc&ignore_authenticated_user=true'
+      );
+
+      expect(body).toEqual([identity(null)]);
+    });
 
     it('keeps the caller without ignore_authenticated_user', async () => {
       jest.mocked(getAuthenticationContext).mockResolvedValue(member);
