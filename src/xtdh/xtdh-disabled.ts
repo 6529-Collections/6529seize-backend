@@ -4,7 +4,7 @@ import { IDENTITY_FROZEN_STATUS } from '@/identity-freeze/identity-freeze';
 /**
  * xTDH is retired: nothing recalculates it, and xTDH grants can no longer be
  * created or changed. Five xTDH reads keep serving the last figures and
- * grants; the four reads nothing in the apps called any more are retired.
+ * grants; the four reads the web app no longer calls are retired.
  *
  * A grant write and a retired read are refused with the status identity
  * writes get now that identities live on the 6529 chain (423), under their

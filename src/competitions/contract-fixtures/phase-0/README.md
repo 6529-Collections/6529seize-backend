@@ -77,10 +77,10 @@ route tests cover the terminal error and absence of upstream/cache middleware.
 
 ## Accepted xTDH read retirement
 
-xTDH is retired (December 2026). Four xTDH reads that no app called any more
-stay mounted and in the OpenAPI spec, deprecated, and refuse every request
-with HTTP 423 and code `XTDH_DISABLED` (`ApiXTdhDisabledError`), before
-authentication.
+xTDH is retired (December 2026). Four xTDH reads that the web app no longer
+calls stay mounted and in the OpenAPI spec, deprecated. They refuse every
+request with HTTP 423 and code `XTDH_DISABLED` (`ApiXTdhDisabledError`),
+before authentication.
 
 - `/api/xtdh/stats`
 - `/api/xtdh/grants/:id/tokens`

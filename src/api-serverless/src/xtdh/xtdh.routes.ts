@@ -99,9 +99,9 @@ router.get(
   }
 );
 
-// xTDH is retired, and nothing in the apps reads a token's contributors or
-// the grantee list any more: both reads are refused with 423 XTDH_DISABLED
-// before authentication, as grant writes are.
+// xTDH is retired, and the web app no longer reads a token's contributors or
+// the grantee list: both reads are refused with 423 XTDH_DISABLED before
+// authentication, as grant writes are.
 router.get('/tokens/:contract/:token/contributors', () => {
   throw new XTdhReadDisabledException();
 });

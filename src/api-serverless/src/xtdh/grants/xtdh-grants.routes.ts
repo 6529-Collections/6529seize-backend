@@ -83,8 +83,8 @@ router.post('/:id', () => {
   throw new XTdhDisabledException();
 });
 
-// Nothing in the apps reads a grant's tokens any more: the read is refused
-// the same way, before authentication.
+// The web app no longer reads a grant's tokens: the read is refused the same
+// way, before authentication.
 router.get('/:id/tokens', () => {
   throw new XTdhReadDisabledException();
 });

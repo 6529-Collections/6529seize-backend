@@ -16,8 +16,8 @@ const RETIRED_DROP_GETS = new Map([
   ['/drops/{dropId}/boosts', '/v2/drops/{id}/boosts']
 ]);
 
-// xTDH is retired (December 2026). These four reads, which nothing in the
-// apps called any more, stay in the spec, deprecated, and answer only 423
+// xTDH is retired (December 2026). These four reads, which the web app no
+// longer calls, stay in the spec, deprecated, and answer only 423
 // XTDH_DISABLED. Their response schemas stay in the spec. The other xTDH
 // reads are still served and still checked against their baseline contract.
 const DISABLED_XTDH_GETS = new Set([

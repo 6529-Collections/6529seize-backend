@@ -3437,7 +3437,7 @@ columns, grants and stats stay at the last run, and five read endpoints
 `/xtdh/collections`, `/xtdh/tokens`) keep serving them. They are what the
 web app's xTDH record download, its Collected tab and its group criteria
 still read. Every xTDH operation is marked deprecated in the OpenAPI spec.
-The four reads no app called any more are retired (December 2026):
+The four reads the web app no longer calls are retired (December 2026):
 `GET /xtdh/stats`, `GET /xtdh/grants/{id}/tokens`,
 `GET /xtdh/tokens/{contract}/{token}/contributors` and `GET /xtdh/grantees`
 stay mounted and refuse every request with 423 and code `XTDH_DISABLED`,

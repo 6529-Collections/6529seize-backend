@@ -12,9 +12,9 @@ import { XTdhReadDisabledException } from '@/xtdh/xtdh-disabled';
 
 const router = asyncRouter();
 
-// xTDH is retired, and nothing in the apps reads the global xTDH stats any
-// more: the read is refused with 423 XTDH_DISABLED, as grant writes are. An
-// identity's own stats below are still served.
+// xTDH is retired, and the web app no longer reads the global xTDH stats: the
+// read is refused with 423 XTDH_DISABLED, as grant writes are. The stats of
+// one identity, below, are still served.
 router.get(`/`, () => {
   throw new XTdhReadDisabledException();
 });
