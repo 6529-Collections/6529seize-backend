@@ -86,7 +86,8 @@ const linkedNativeVoteJoinSql = `LEFT JOIN ${COMPETITION_VOTE_HISTORY_TABLE} lin
  * index, which holds the same order, so the read stops after the candidates
  * instead of sorting the whole archive. A log without a stored id sorts by an
  * id built from its sequence, which no index holds; such logs are found
- * through the retained-id index and sorted on their own. Each part holds its
+ * through the retained-id index and all of them are sorted on every read. The
+ * backfill stored every log's id, so none are expected. Each part holds its
  * first candidates in the archive's order, so together they hold the
  * archive's first candidates.
  */

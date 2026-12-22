@@ -71,13 +71,16 @@ export const COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX = {
 ])
 @Index('idx_competition_vote_activity_author', ['activity_author_id'])
 @Index('idx_competition_vote_activity_time', ['activity_created_at'])
+// Installed explicitly with online DDL by dbMigrationsLoop.
 @Index(
   COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX.name,
-  COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX.columns
+  COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX.columns,
+  { synchronize: false }
 )
 @Index(
   COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX.name,
-  COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX.columns
+  COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX.columns,
+  { synchronize: false }
 )
 export class CompetitionVoteHistoryEntity {
   @PrimaryGeneratedColumn({ type: 'bigint' })

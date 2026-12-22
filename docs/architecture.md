@@ -2684,11 +2684,16 @@ Retained logs with an id come newest first from
 the list's order, so the read stops after those rows instead of sorting the
 competition's whole archive. `idx_competition_vote_history_retained_id`
 (`competition_id`, `activity_only`, `legacy_activity_id`) finds the logs
-without an id. A retained log is hidden when a native vote of the competition
+without an id. Those sort by an id built from their sequence, which no index
+holds, so the read takes and sorts all of them on every request. The backfill
+stored every log's id and nothing writes retained logs now, so none are
+expected. A retained log is hidden when a native vote of the competition
 carries its id. The id names that vote's sequence, so the check is one
 primary-key lookup per log. The read names both indexes in optimizer hints and
-returns the same pages without them, at the earlier speed. See
-[deployment](deployment.md#competition-activity-list).
+returns the same pages without them, at the earlier speed. `dbMigrationsLoop`
+builds the indexes online through its
+`competition-vote-history-retained-indexes` scope; entity synchronization
+leaves them out. See [deployment](deployment.md#competition-activity-list).
 
 `GET /waves/{id}/logs` reads a whole wave's activity (no `drop_id`) from two
 tables: `profile_activity_logs` for created, commented and clapped drops, and

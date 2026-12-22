@@ -515,8 +515,9 @@ and looks for the index again after a minute.
 
 ### Competition Activity list
 
-Deploy `api`, then `dbMigrationsLoop` with the default `full` scope, in
-staging and then in production. Schema synchronization creates two indexes on
+Deploy `api`, then `dbMigrationsLoop` with
+`db_schema_scope=competition-vote-history-retained-indexes`, in staging and
+then in production. The scope only ensures two indexes on
 `competition_vote_history`:
 
 - `idx_competition_vote_history_retained_time` (`competition_id`,
@@ -524,12 +525,22 @@ staging and then in production. Schema synchronization creates two indexes on
 - `idx_competition_vote_history_retained_id` (`competition_id`,
   `activity_only`, `legacy_activity_id`)
 
-The table is small: about 167,000 rows in production in December 2026, going
-by its newest sequence number. Each build took about half a second on a local
-copy of that size. Each statement waits at most three seconds for its metadata
-lock and is tried three times. Vote writes use this table, so a failed run
-only needs a rerun. A `full` run also applies every other pending schema
-change and migration on the deployed commit; check what is pending first.
+It builds them in one statement through the online index helper:
+`ALGORITHM=INPLACE, LOCK=NONE`, a two-second metadata-lock wait, a full
+definition check, and in-place adoption of a matching invisible index. It
+skips synchronization, migrations and maintenance, and reports two changed
+indexes on the first run and zero on a repeat. A `full` run also ensures both
+indexes, after schema sync and the index steps before it, but run this scope
+first in every environment: a `full` run applies every other pending schema
+change too, and a failure in this step stops the steps that follow it.
+
+The table is small: about 167,000 rows in production on 22 December 2026,
+going by its newest sequence number. The build took about half a second per
+index on a local copy of that size. The table grows with every vote, so time
+the build on staging first. Vote writes use this table, and a statement that
+holds it when the `ALTER` asks for its metadata lock makes the two-second wait
+fail the run without changing anything. If the invocation fails that way,
+rerun the scope.
 
 `GET /waves/{id}/competitions/{competition_id}/activity` names both indexes in
 optimizer hints. MySQL ignores a hint while its index is missing, so the new
@@ -551,8 +562,17 @@ Expect four visible entries for the first index and three for the second, in
 the column orders above. Then check the route's request records for a
 competition with a long archive: on a local copy of production's size the
 Activity statement went from about 600 ms to about 5 ms for the first page.
-The fallback raises no error, so a slow route after the run means a missing
-index.
+
+The fallback raises no error. A route that stays slow after the run has a
+missing or invisible index, or its competition holds retained logs without a
+stored id. Those are read and sorted in full on every request, because no
+index holds their order. The backfill stored every id, so expect none:
+
+```sql
+SELECT COUNT(*) FROM competition_vote_history
+WHERE competition_id = '<competition id>' AND activity_only = 1
+  AND legacy_activity_id IS NULL;
+```
 
 Keep these additive indexes during an API rollback.
 

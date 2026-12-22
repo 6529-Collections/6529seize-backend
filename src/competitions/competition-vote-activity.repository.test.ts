@@ -1,3 +1,5 @@
+import 'reflect-metadata';
+import { DataSource } from 'typeorm';
 import {
   COMPETITION_ENTRIES_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
@@ -7,7 +9,14 @@ import {
 import fc from 'fast-check';
 import { PROXY_PIN_STATEMENT_BYTES } from '@/db/proxy-session-pinning';
 import { formatNamedParameters } from '@/db/sql-named-parameters';
+import { applyCompetitionVoteHistoryRetainedIndexes } from '@/dbMigrationsLoop/competition-vote-history-retained-indexes';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
+import {
+  COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX,
+  COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX,
+  CompetitionVoteHistoryEntity
+} from '@/entities/ICompetitionRuntime';
+import { env } from '@/env';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -139,6 +148,73 @@ describeWithSeed(
     });
     const list = (offset: number, limit: number) =>
       repository.list(competitionId, offset, limit, {});
+
+    const source = new DataSource({
+      type: 'mysql',
+      host: env.getStringOrThrow('DB_HOST'),
+      port: env.getIntOrThrow('DB_PORT'),
+      username: env.getStringOrThrow('DB_USER'),
+      password: env.getStringOrThrow('DB_PASS'),
+      database: env.getStringOrThrow('DB_NAME'),
+      entities: [CompetitionVoteHistoryEntity],
+      synchronize: false
+    });
+    const retainedIndexes = [
+      COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX.name,
+      COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX.name
+    ];
+
+    async function dropRetainedIndexes(): Promise<void> {
+      const existing: { name: string }[] = await source.query(
+        `SELECT DISTINCT index_name AS name FROM information_schema.statistics
+         WHERE table_schema = DATABASE() AND table_name = ? AND index_name IN (?, ?)`,
+        [COMPETITION_VOTE_HISTORY_TABLE, ...retainedIndexes]
+      );
+      if (existing.length)
+        await source.query(
+          `ALTER TABLE \`${COMPETITION_VOTE_HISTORY_TABLE}\` ${existing
+            .map(({ name }) => `DROP INDEX \`${name}\``)
+            .join(', ')}`
+        );
+    }
+
+    /** Rows the engine read to answer one page of the list. */
+    async function rowsReadByPage(limit: number): Promise<number> {
+      await sqlExecutor.execute(
+        `ANALYZE TABLE ${COMPETITION_VOTE_HISTORY_TABLE}`
+      );
+      return sqlExecutor.executeNativeQueriesInTransaction(
+        async (connection) => {
+          const rowsRead = async () => {
+            const counters = await sqlExecutor.execute<{ Value: string }>(
+              "SHOW SESSION STATUS LIKE 'Handler_read%'",
+              {},
+              { wrappedConnection: connection }
+            );
+            return counters.reduce((sum, row) => sum + Number(row.Value), 0);
+          };
+          const start = await rowsRead();
+          // Reading the counters can itself count; take that out.
+          const counting = (await rowsRead()) - start;
+          const before = await rowsRead();
+          const page = await repository.list(competitionId, 0, limit, {
+            connection
+          });
+          expect(page).toHaveLength(limit);
+          return (await rowsRead()) - before - counting;
+        }
+      );
+    }
+
+    beforeAll(async () => {
+      await source.initialize();
+    });
+    afterAll(async () => {
+      // The indexes are migration-managed: leave the worker's database with
+      // them, as an environment has them.
+      await applyCompetitionVoteHistoryRetainedIndexes(source);
+      await source.destroy();
+    });
 
     it('pages only uncommitted indexed edits and preserves later local sequence numbers', async () => {
       const network = '0x' + 'aa'.repeat(32);
@@ -442,163 +518,179 @@ describeWithSeed(
       expect(JSON.parse(row.legacy_contents!)).toEqual(contents);
     });
 
-    it('pages retained logs of one second in id order, whether or not the id was stored', async () => {
-      await sqlExecutor.execute(
-        `DELETE FROM ${COMPETITION_VOTE_HISTORY_TABLE}`
-      );
-      const second = transferredAt - 5000;
-      await insertArchivedLogs([
-        ...['aaa', 'mmm', 'zzz'].map((id) => legacy(id, second)),
-        legacy('older', second - 1000)
-      ]);
-      await insertArchivedLogsWithoutStoredId(
-        [8, 61, 700].map((sequence) => ({
-          sequence,
-          created_at: new Date(second)
-        }))
-      );
-      const expected = [
-        'zzz',
-        'mmm',
-        `${competitionId}:8`,
-        `${competitionId}:700`,
-        `${competitionId}:61`,
-        'aaa',
-        'older'
-      ];
-      for (const size of [1, 2, 3]) {
-        const actual = [];
-        for (let offset = 0; offset < expected.length; offset += size) {
-          actual.push(
-            ...(await list(offset, size)).map((row) => row.legacy_id)
-          );
+    // The API can run before dbMigrationsLoop has installed the retained-log
+    // indexes, or after a restore that lacks them: MySQL ignores the hints
+    // then, and the pages must not depend on the indexes.
+    describe.each([
+      ['with the retained-log indexes', true],
+      ['without the retained-log indexes', false]
+    ])('%s', (_, indexed) => {
+      beforeAll(async () => {
+        if (indexed) await applyCompetitionVoteHistoryRetainedIndexes(source);
+        else await dropRetainedIndexes();
+      });
+
+      it('pages retained logs of one second in id order, whether or not the id was stored', async () => {
+        await sqlExecutor.execute(
+          `DELETE FROM ${COMPETITION_VOTE_HISTORY_TABLE}`
+        );
+        const second = transferredAt - 5000;
+        await insertArchivedLogs([
+          ...['aaa', 'mmm', 'zzz'].map((id) => legacy(id, second)),
+          legacy('older', second - 1000)
+        ]);
+        await insertArchivedLogsWithoutStoredId(
+          [8, 61, 700].map((sequence) => ({
+            sequence,
+            created_at: new Date(second)
+          }))
+        );
+        const expected = [
+          'zzz',
+          'mmm',
+          `${competitionId}:8`,
+          `${competitionId}:700`,
+          `${competitionId}:61`,
+          'aaa',
+          'older'
+        ];
+        for (const size of [1, 2, 3]) {
+          const actual = [];
+          for (let offset = 0; offset < expected.length; offset += size) {
+            actual.push(
+              ...(await list(offset, size)).map((row) => row.legacy_id)
+            );
+          }
+          expect(actual).toEqual(expected);
         }
-        expect(actual).toEqual(expected);
-      }
-    });
+      });
 
-    it('hides a retained log only when its id is exactly a native vote of the competition', async () => {
-      const hidden = `${competitionId}:2`;
-      const lookAlikes = [
-        `${competitionId}:02`,
-        `${competitionId}:2x`,
-        `x:${competitionId}:2`,
-        'another-competition:2',
-        `${competitionId}:99`,
-        `${competitionId}:99999999999999999999`
-      ];
-      await insertArchivedLogs(
-        [hidden, ...lookAlikes].map((id) => ({
-          ...legacy(id, transferredAt - 500),
-          competition_id: competitionId
-        }))
-      );
-      const ids = (await list(0, 50)).map((row) => row.legacy_id);
-      expect(ids).not.toContain(hidden);
-      expect(ids).toEqual(expect.arrayContaining(lookAlikes));
-    });
+      it('hides a retained log only when its id is exactly a native vote of the competition', async () => {
+        const hidden = `${competitionId}:2`;
+        const lookAlikes = [
+          `${competitionId}:02`,
+          `${competitionId}:2x`,
+          `x:${competitionId}:2`,
+          'another-competition:2',
+          `${competitionId}:99`,
+          `${competitionId}:99999999999999999999`
+        ];
+        await insertArchivedLogs(
+          [hidden, ...lookAlikes].map((id) => ({
+            ...legacy(id, transferredAt - 500),
+            competition_id: competitionId
+          }))
+        );
+        const ids = (await list(0, 50)).map((row) => row.legacy_id);
+        expect(ids).not.toContain(hidden);
+        expect(ids).toEqual(expect.arrayContaining(lookAlikes));
+      });
 
-    it('pages any mix of native votes and retained logs as one page of everything', async () => {
-      const seconds = fc.constantFrom<number | null>(null, 1000, 2000, 3000);
-      await fc.assert(
-        fc.asyncProperty(
-          fc.array(fc.constantFrom(500, 1000, 1500, 2500), { maxLength: 8 }),
-          fc.array(fc.record({ stored: fc.boolean(), second: seconds }), {
-            maxLength: 14
-          }),
-          fc.constantFrom(1, 2, 3, 5),
-          async (nativeAges, retained, size) => {
-            await sqlExecutor.execute(
-              `DELETE FROM ${COMPETITION_VOTE_HISTORY_TABLE}`
-            );
-            const createdAt = (age: number | null) =>
-              age === null ? null : new Date(transferredAt - age);
-            const nativeRows = nativeAges.map((age, index) =>
-              native(100 + index, transferredAt - age)
-            );
-            if (nativeRows.length) {
-              await sqlExecutor.bulkInsert(
-                COMPETITION_VOTE_HISTORY_TABLE,
-                nativeRows,
-                Object.keys(nativeRows[0]),
-                {}
+      it('pages any mix of native votes and retained logs as one page of everything', async () => {
+        const seconds = fc.constantFrom<number | null>(null, 1000, 2000, 3000);
+        await fc.assert(
+          fc.asyncProperty(
+            fc.array(fc.constantFrom(500, 1000, 1500, 2500), { maxLength: 8 }),
+            fc.array(fc.record({ stored: fc.boolean(), second: seconds }), {
+              maxLength: 14
+            }),
+            fc.constantFrom(1, 2, 3, 5),
+            async (nativeAges, retained, size) => {
+              await sqlExecutor.execute(
+                `DELETE FROM ${COMPETITION_VOTE_HISTORY_TABLE}`
               );
-            }
-            const stored = retained.flatMap(({ stored, second }, index) =>
-              stored
-                ? [
-                    {
-                      ...legacy(
-                        `${'zqcma'[index % 5]}-${index}`,
-                        transferredAt
-                      ),
-                      created_at: createdAt(second)
-                    }
-                  ]
-                : []
-            );
-            if (stored.length) await insertArchivedLogs(stored);
-            await insertArchivedLogsWithoutStoredId(
-              retained.flatMap(({ stored, second }, index) =>
+              const createdAt = (age: number | null) =>
+                age === null ? null : new Date(transferredAt - age);
+              const nativeRows = nativeAges.map((age, index) =>
+                native(100 + index, transferredAt - age)
+              );
+              if (nativeRows.length) {
+                await sqlExecutor.bulkInsert(
+                  COMPETITION_VOTE_HISTORY_TABLE,
+                  nativeRows,
+                  Object.keys(nativeRows[0]),
+                  {}
+                );
+              }
+              const stored = retained.flatMap(({ stored, second }, index) =>
                 stored
-                  ? []
-                  : [
+                  ? [
                       {
-                        // Sequence order differs from the ids' text order.
-                        sequence: 1000 + ((index * 37) % 97),
+                        ...legacy(
+                          `${'zqcma'[index % 5]}-${index}`,
+                          transferredAt
+                        ),
                         created_at: createdAt(second)
                       }
                     ]
-              )
-            );
-            const total = nativeRows.length + retained.length;
-            const everything = await list(0, 100);
-            expect(everything).toHaveLength(total);
-            const pages = [];
-            for (let offset = 0; offset < total; offset += size) {
-              pages.push(...(await list(offset, size)));
+                  : []
+              );
+              if (stored.length) await insertArchivedLogs(stored);
+              await insertArchivedLogsWithoutStoredId(
+                retained.flatMap(({ stored, second }, index) =>
+                  stored
+                    ? []
+                    : [
+                        {
+                          // Sequence order differs from the ids' text order.
+                          sequence: 1000 + ((index * 37) % 97),
+                          created_at: createdAt(second)
+                        }
+                      ]
+                )
+              );
+              const total = nativeRows.length + retained.length;
+              const everything = await list(0, 100);
+              expect(everything).toHaveLength(total);
+              const pages = [];
+              for (let offset = 0; offset < total; offset += size) {
+                pages.push(...(await list(offset, size)));
+              }
+              expect(pages).toEqual(everything);
             }
-            expect(pages).toEqual(everything);
-          }
-        ),
-        { numRuns: 25 }
-      );
+          ),
+          { numRuns: 25 }
+        );
+      });
     });
 
-    it('reads a page of a long archive without reading the whole archive', async () => {
+    describe('rows read with the retained-log indexes', () => {
       const logs = Array.from({ length: 1500 }, (_, index) =>
         legacy(
           `long-${String(index).padStart(4, '0')}`,
           transferredAt - 10_000 - index * 1000
         )
       );
-      await insertArchivedLogs(logs);
-      await sqlExecutor.execute(
-        `ANALYZE TABLE ${COMPETITION_VOTE_HISTORY_TABLE}`
-      );
-      await sqlExecutor.executeNativeQueriesInTransaction(
-        async (connection) => {
-          const rowsRead = async () => {
-            const counters = await sqlExecutor.execute<{ Value: string }>(
-              "SHOW SESSION STATUS LIKE 'Handler_read%'",
-              {},
-              { wrappedConnection: connection }
-            );
-            return counters.reduce((sum, row) => sum + Number(row.Value), 0);
-          };
-          const start = await rowsRead();
-          // Reading the counters can itself count; take that out.
-          const counting = (await rowsRead()) - start;
-          const before = await rowsRead();
-          const page = await repository.list(competitionId, 0, 20, {
-            connection
-          });
-          const read = (await rowsRead()) - before - counting;
-          expect(page).toHaveLength(20);
-          // 20 votes and 20 logs with their lookups, not 1,500 logs.
-          expect(read).toBeLessThan(logs.length / 3);
-        }
-      );
+
+      beforeAll(async () => {
+        await applyCompetitionVoteHistoryRetainedIndexes(source);
+      });
+
+      it('reads a page of a long archive without reading the whole archive', async () => {
+        await insertArchivedLogs(logs);
+        // The page's candidates with their lookups, not the archive's 1,500
+        // logs. The read without the indexes fails this.
+        expect(await rowsReadByPage(20)).toBeLessThan(logs.length / 3);
+      });
+
+      it('reads every retained log without a stored id, and only those, on top of the page', async () => {
+        await insertArchivedLogs(logs);
+        const page = await rowsReadByPage(20);
+        // No index holds the order of ids built from sequences, so these logs
+        // are read and sorted in full on every request. The backfill stored
+        // every id; this pins the cost if such logs ever appear.
+        const withoutStoredId = 40;
+        await insertArchivedLogsWithoutStoredId(
+          Array.from({ length: withoutStoredId }, (_, index) => ({
+            sequence: 500_000 + index,
+            created_at: new Date(transferredAt - 20_000_000 - index * 1000)
+          }))
+        );
+        const read = await rowsReadByPage(20);
+        expect(read).toBeGreaterThan(page + withoutStoredId);
+        expect(read).toBeLessThan(page + withoutStoredId * 6);
+        expect(read).toBeLessThan(logs.length / 3);
+      });
     });
   }
 );
