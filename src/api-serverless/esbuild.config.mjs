@@ -1,5 +1,6 @@
 import * as esbuild from 'esbuild';
 import checkLambdaHttpBundle from '../../scripts/check-lambda-http-bundle.cjs';
+import tdhListingCheckFingerprint from '../../scripts/tdh-listing-check-fingerprint.cjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -15,6 +16,13 @@ const { metafile } = await esbuild.build({
   platform: 'node',
   target: 'es2020',
   outfile: 'dist/index.js',
+  define: {
+    // Remembered TDH listing checks outlive a deploy that leaves the checking
+    // code unchanged: they are keyed by this stamp, not by the commit.
+    [`process.env.${tdhListingCheckFingerprint.ENV_NAME}`]: JSON.stringify(
+      tdhListingCheckFingerprint(path.resolve(repoSrc, '..'))
+    )
+  },
   alias: {
     // Match the AWS workers and let esbuild omit other providers.
     '@sentry/serverless': path.resolve(

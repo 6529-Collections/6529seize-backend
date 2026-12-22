@@ -425,8 +425,9 @@ async function buildSnapshot(
       checks
     );
     const { remembered, checked } = checks.counts();
+    const version = listingChecksVersion()?.slice(0, 12) ?? 'none';
     logger.info(
-      `[TDH LISTING CHECKS] [${family}] [REMEMBERED ${remembered}] [CHECKED ${checked}]`
+      `[TDH LISTING CHECKS] [${family}] [REMEMBERED ${remembered}] [CHECKED ${checked}] [VERSION ${version}]`
     );
     budget.assertAvailable();
     return result;
@@ -440,14 +441,24 @@ async function buildSnapshot(
 }
 
 /**
- * A deploy can change what a check accepts, so remembered checks belong to
- * one build. Without a build commit nothing is remembered.
+ * A change to the checking code can change what a check accepts, so
+ * remembered checks belong to one version of that code. The API build stamps
+ * a fingerprint of it (scripts/tdh-listing-check-fingerprint.cjs), which a
+ * deploy that leaves that code alone does not change. A build without the
+ * stamp falls back to its commit, so every deploy starts afresh; without
+ * either nothing is remembered.
  */
+function listingChecksVersion(): string | null {
+  return (
+    process.env.TDH_LISTING_CHECK_FINGERPRINT || process.env.GIT_COMMIT || null
+  );
+}
+
 function listingChecksKey(family: CollectingFamily): string | null {
-  const build = process.env.GIT_COMMIT;
-  if (!build) return null;
+  const version = listingChecksVersion();
+  if (version === null) return null;
   return getRedisCacheKeyForPath(
-    `collect/tdh-listings/checks/v1/${build}/${family}`
+    `collect/tdh-listings/checks/v1/${version}/${family}`
   );
 }
 
