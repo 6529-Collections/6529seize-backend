@@ -1,4 +1,8 @@
-import { NewUserGroupEntity, UserGroupsService } from './user-groups.service';
+import {
+  ELIGIBLE_GROUPS_LEASE_RENEW_MS,
+  NewUserGroupEntity,
+  UserGroupsService
+} from './user-groups.service';
 import { UserGroupsDb } from '@/user-groups/user-groups.db';
 import {
   FilterDirection,
@@ -31,7 +35,10 @@ import { ApiGroupOwnsNftNameEnum } from '@/api/generated/models/ApiGroupOwnsNft'
 import { ErrorReply, SocketClosedUnexpectedlyError } from 'redis';
 import { Logger } from '@/logging';
 import { captureMessageAtMostEvery } from '@/sentry.context';
-import { eligibleGroupsLeaseKeys } from './eligible-groups-lease';
+import {
+  ELIGIBLE_GROUPS_REQUEST_BUDGET_MS,
+  eligibleGroupsLeaseKeys
+} from './eligible-groups-lease';
 
 function buildPreviewGroup(
   overrides: Partial<ApiCreateGroupDescription> = {}
@@ -1713,6 +1720,30 @@ describe('UserGroupsService eligibility 503 reasons of a computed result', () =>
   }
 
   /**
+   * Redis with no cached result whose invalidation marker changes once a
+   * result is published; `onPublish` runs during that publication.
+   */
+  function redisInvalidatedOnPublish(onPublish: () => void = () => undefined) {
+    const publication = { published: false };
+    const redis = buildRedisMock();
+    redis.eval.mockImplementation((script: string) => {
+      if (script.includes("redis.call('SET', KEYS[2]")) {
+        publication.published = true;
+        onPublish();
+      }
+      return Promise.resolve(1);
+    });
+    redis.get.mockImplementation((key: string) => {
+      if (key === WAVE_GROUPS_VERSION_CACHE_KEY) return Promise.resolve('7');
+      if (key === INVALIDATION_KEY)
+        return Promise.resolve(publication.published ? '1' : null);
+      return Promise.resolve(null);
+    });
+    (getRedisClient as jest.Mock).mockReturnValue(redis);
+    return publication;
+  }
+
+  /**
    * A database whose computation waits until `finish` is called; `started`
    * resolves once the computation is waiting.
    */
@@ -1768,27 +1799,32 @@ describe('UserGroupsService eligibility 503 reasons of a computed result', () =>
   });
 
   it('reports an invalidation after publication as a race, without Sentry', async () => {
-    let published = false;
-    const redis = buildRedisMock();
-    redis.eval.mockImplementation((script: string) => {
-      if (script.includes("redis.call('SET', KEYS[2]")) published = true;
-      return Promise.resolve(1);
-    });
-    redis.get.mockImplementation((key: string) => {
-      if (key === WAVE_GROUPS_VERSION_CACHE_KEY) return Promise.resolve('7');
-      if (key === INVALIDATION_KEY)
-        return Promise.resolve(published ? '1' : null);
-      return Promise.resolve(null);
-    });
-    (getRedisClient as jest.Mock).mockReturnValue(redis);
+    const publication = redisInvalidatedOnPublish();
 
     await expect(
       buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
     ).rejects.toMatchObject({ status: 503 });
 
-    expect(published).toBe(true);
+    expect(publication.published).toBe(true);
     expect(coordinationOutcomes()).toEqual(['inputs_changed_after_publish']);
     expect(sentry).not.toHaveBeenCalled();
+  });
+
+  it('reports a budget spent during publication as timeout, even when the result was invalidated too', async () => {
+    jest.useFakeTimers();
+    const publication = redisInvalidatedOnPublish(() => {
+      jest.advanceTimersByTime(ELIGIBLE_GROUPS_REQUEST_BUDGET_MS);
+    });
+
+    await expect(
+      buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+    // The request's own timer answers first; the computation ends after it.
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(publication.published).toBe(true);
+    expect(coordinationOutcomes()).toEqual(['timeout', 'timeout']);
+    expect(new Set(sentryReasons())).toEqual(new Set(['timeout']));
   });
 
   it('reports a lease that could not be renewed as lease_lost and samples it to Sentry, even when an input changed too', async () => {
@@ -1810,8 +1846,8 @@ describe('UserGroupsService eligibility 503 reasons of a computed result', () =>
       buildService(db).getGroupsUserIsEligibleFor(PROFILE_ID)
     ).rejects.toMatchObject({ status: 503 });
     await started;
-    // The first renewal is due after one second and finds the lease gone.
-    await jest.advanceTimersByTimeAsync(1_000);
+    // The first renewal finds the lease gone.
+    await jest.advanceTimersByTimeAsync(ELIGIBLE_GROUPS_LEASE_RENEW_MS);
     version = '8';
     finish();
     await answer;
@@ -1830,7 +1866,7 @@ describe('UserGroupsService eligibility 503 reasons of a computed result', () =>
       buildService(db).getGroupsUserIsEligibleFor(PROFILE_ID)
     ).rejects.toMatchObject({ status: 503 });
     await started;
-    await jest.advanceTimersByTimeAsync(12_000);
+    await jest.advanceTimersByTimeAsync(ELIGIBLE_GROUPS_REQUEST_BUDGET_MS);
     await answer;
     // The aborted computation ends later and must not be given a new reason.
     version = '8';

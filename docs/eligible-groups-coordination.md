@@ -94,3 +94,8 @@ A computed result is checked for faults first, so a race never hides one. A
 spent request budget is `timeout`, and a lease that could not be renewed is
 `lease_lost`. Both reach Sentry, as do the Redis read, lease and publication
 failures.
+
+Until this split, one outcome, `inputs_changed_or_timeout`, covered a changed
+input, a lost lease and a spent budget during the computation, and
+`inputs_changed_after_publish` also covered a spent budget. Use the old name
+when reading logs from before the split.

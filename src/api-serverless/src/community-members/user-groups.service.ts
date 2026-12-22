@@ -249,7 +249,7 @@ type PrefetchedEligibilityCheckData = {
 const DEFAULT_ELIGIBLE_GROUPS_CACHE_TTL_SEC = 60;
 const ELIGIBLE_GROUPS_MEMORY_CACHE_PREFIX = 'eligible-groups-v2';
 const ELIGIBLE_GROUPS_REDIS_CACHE_PREFIX = 'cache_6529_eligible_groups';
-const ELIGIBLE_GROUPS_LEASE_RENEW_MS = 1_000;
+export const ELIGIBLE_GROUPS_LEASE_RENEW_MS = 1_000;
 /**
  * How often a request waiting on another request's eligibility computation
  * looks for its published result: 25-50 ms, jittered. A computation takes
