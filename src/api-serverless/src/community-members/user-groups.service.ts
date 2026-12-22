@@ -1477,17 +1477,18 @@ export class UserGroupsService {
         this.userGroupsDb.getLatestProfileGroupChangeMillis(profileId),
         this.getWaveGroupsCacheVersion(timer)
       ]);
+      // Faults first, so a race never hides one: only the last reason is an
+      // ordinary race that stays out of Sentry.
+      this.failIfEligibilityBudgetSpent(signal, deadline);
+      if (lostLease) this.eligibilityUnavailable('lease_lost');
       if (
-        lostLease ||
-        signal?.aborted ||
-        performance.now() >= deadline ||
         this.hasProfileGroupChangeAdvanced(
           beforeProfileChange,
           afterProfileChange
         ) ||
         beforeWaveVersion !== afterWaveVersion
       )
-        this.eligibilityUnavailable('inputs_changed_or_timeout');
+        this.eligibilityUnavailable('inputs_changed');
       await renewal;
       const cacheEntry: EligibleGroupsCacheEntry = {
         eligibleGroupIds: results,
@@ -1515,9 +1516,8 @@ export class UserGroupsService {
           this.getWaveGroupsCacheVersion(timer),
           this.getEligibleGroupsInvalidation(profileId)
         ]);
+      this.failIfEligibilityBudgetSpent(signal, deadline);
       if (
-        signal?.aborted ||
-        performance.now() >= deadline ||
         this.hasProfileGroupChangeAdvanced(
           beforeProfileChange,
           finalProfileChange
@@ -1556,6 +1556,15 @@ export class UserGroupsService {
         }
       );
     }
+  }
+
+  /** Fails with `timeout` when the request was aborted or is out of budget. */
+  private failIfEligibilityBudgetSpent(
+    signal: AbortSignal | undefined,
+    deadline: number
+  ): void {
+    if (signal?.aborted || performance.now() >= deadline)
+      this.eligibilityUnavailable('timeout');
   }
 
   private eligibilityUnavailable(reason: string): never {

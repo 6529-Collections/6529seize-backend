@@ -30,6 +30,7 @@ import { ApiCreateGroupDescription } from '@/api/generated/models/ApiCreateGroup
 import { ApiGroupOwnsNftNameEnum } from '@/api/generated/models/ApiGroupOwnsNft';
 import { ErrorReply, SocketClosedUnexpectedlyError } from 'redis';
 import { Logger } from '@/logging';
+import { captureMessageAtMostEvery } from '@/sentry.context';
 import { eligibleGroupsLeaseKeys } from './eligible-groups-lease';
 
 function buildPreviewGroup(
@@ -68,6 +69,11 @@ jest.mock('@/redis', () => ({
   ...jest.requireActual('@/redis'),
   getRedisClient: jest.fn(),
   waitForRedisReady: jest.fn().mockResolvedValue(true)
+}));
+
+jest.mock('@/sentry.context', () => ({
+  ...jest.requireActual('@/sentry.context'),
+  captureMessageAtMostEvery: jest.fn()
 }));
 
 type RedisMock = {
@@ -1661,5 +1667,177 @@ describe('UserGroupsService eligibility Redis retry after a dropped connection',
     expect(loggedLines('[ELIGIBILITY_COORDINATION]')).toEqual([
       { outcome: 'redis_error' }
     ]);
+  });
+});
+
+describe('UserGroupsService eligibility 503 reasons of a computed result', () => {
+  const INVALIDATION_KEY = eligibleGroupsLeaseKeys(PROFILE_ID).invalidation;
+  const COORDINATION_TAG = '[ELIGIBILITY_COORDINATION] ';
+  const sentry = captureMessageAtMostEvery as jest.Mock;
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.restoreAllMocks();
+    mcache.clear();
+    delete process.env.USER_GROUPS_ELIGIBILITY_CACHE_TTL_SEC;
+    (waitForRedisReady as jest.Mock).mockResolvedValue(true);
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  function coordinationOutcomes(): unknown[] {
+    return warn.mock.calls
+      .map(([message]) => String(message))
+      .filter((message) => message.startsWith(COORDINATION_TAG))
+      .map(
+        (message) => JSON.parse(message.slice(COORDINATION_TAG.length)).outcome
+      );
+  }
+
+  function sentryReasons(): unknown[] {
+    return sentry.mock.calls.map(([, , , tags]) => tags.eligibility_reason);
+  }
+
+  /** Redis with no cached result; `version` is read on every version GET. */
+  function redisWithoutCachedResult(version: () => string) {
+    const redis = buildRedisMock();
+    redis.get.mockImplementation((key: string) =>
+      Promise.resolve(key === WAVE_GROUPS_VERSION_CACHE_KEY ? version() : null)
+    );
+    (getRedisClient as jest.Mock).mockReturnValue(redis);
+    return redis;
+  }
+
+  /**
+   * A database whose computation waits until `finish` is called; `started`
+   * resolves once the computation is waiting.
+   */
+  function dbWithHeldComputation() {
+    const db = buildUserGroupsDbMock();
+    let finish!: () => void;
+    let markStarted!: () => void;
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    db.getAllWaveRelatedGroups.mockImplementation(async () => {
+      markStarted();
+      await held;
+      return [GROUP_ID];
+    });
+    return { db, started, finish };
+  }
+
+  it('reports a wave groups version change during the computation as a race, without Sentry', async () => {
+    let version = '7';
+    redisWithoutCachedResult(() => version);
+    const db = buildUserGroupsDbMock();
+    db.getAllWaveRelatedGroups.mockImplementation(() => {
+      version = '8';
+      return Promise.resolve([GROUP_ID]);
+    });
+
+    await expect(
+      buildService(db).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(coordinationOutcomes()).toEqual(['inputs_changed']);
+    expect(sentry).not.toHaveBeenCalled();
+  });
+
+  it('reports a profile groups change during the computation as a race, without Sentry', async () => {
+    redisWithoutCachedResult(() => '7');
+    const db = buildUserGroupsDbMock();
+    db.getLatestProfileGroupChangeMillis
+      .mockResolvedValueOnce(1_000)
+      .mockResolvedValueOnce(1_000)
+      .mockResolvedValueOnce(2_500);
+
+    await expect(
+      buildService(db).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(coordinationOutcomes()).toEqual(['inputs_changed']);
+    expect(sentry).not.toHaveBeenCalled();
+  });
+
+  it('reports an invalidation after publication as a race, without Sentry', async () => {
+    let published = false;
+    const redis = buildRedisMock();
+    redis.eval.mockImplementation((script: string) => {
+      if (script.includes("redis.call('SET', KEYS[2]")) published = true;
+      return Promise.resolve(1);
+    });
+    redis.get.mockImplementation((key: string) => {
+      if (key === WAVE_GROUPS_VERSION_CACHE_KEY) return Promise.resolve('7');
+      if (key === INVALIDATION_KEY)
+        return Promise.resolve(published ? '1' : null);
+      return Promise.resolve(null);
+    });
+    (getRedisClient as jest.Mock).mockReturnValue(redis);
+
+    await expect(
+      buildService().getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+
+    expect(published).toBe(true);
+    expect(coordinationOutcomes()).toEqual(['inputs_changed_after_publish']);
+    expect(sentry).not.toHaveBeenCalled();
+  });
+
+  it('reports a lease that could not be renewed as lease_lost and samples it to Sentry, even when an input changed too', async () => {
+    jest.useFakeTimers();
+    let version = '7';
+    const redis = redisWithoutCachedResult(() => version);
+    redis.eval.mockImplementation(
+      (script: string, options?: { keys?: string[] }) =>
+        Promise.resolve(
+          script.includes('PEXPIRE') &&
+            options?.keys?.[0] === ELIGIBLE_GROUPS_LOCK_KEY
+            ? 0
+            : 1
+        )
+    );
+    const { db, started, finish } = dbWithHeldComputation();
+
+    const answer = expect(
+      buildService(db).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+    await started;
+    // The first renewal is due after one second and finds the lease gone.
+    await jest.advanceTimersByTimeAsync(1_000);
+    version = '8';
+    finish();
+    await answer;
+
+    expect(coordinationOutcomes()).toEqual(['lease_lost']);
+    expect(sentryReasons()).toEqual(['lease_lost']);
+  });
+
+  it('reports a computation that outlives the request budget as timeout, not as a lost lease or a race', async () => {
+    jest.useFakeTimers();
+    let version = '7';
+    redisWithoutCachedResult(() => version);
+    const { db, started, finish } = dbWithHeldComputation();
+
+    const answer = expect(
+      buildService(db).getGroupsUserIsEligibleFor(PROFILE_ID)
+    ).rejects.toMatchObject({ status: 503 });
+    await started;
+    await jest.advanceTimersByTimeAsync(12_000);
+    await answer;
+    // The aborted computation ends later and must not be given a new reason.
+    version = '8';
+    finish();
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(coordinationOutcomes()).toEqual(['timeout', 'timeout']);
+    expect(new Set(sentryReasons())).toEqual(new Set(['timeout']));
   });
 });
