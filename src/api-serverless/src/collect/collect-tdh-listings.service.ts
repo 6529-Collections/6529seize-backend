@@ -12,18 +12,13 @@ import {
   CurrentMarketDepthSnapshot,
   MAX_MARKET_DEPTH_COLLECTION_ASKS
 } from '@/market-depth/market-depth.types';
+import { MarketDiscoveredOrder } from '@/marketplace/provider.types';
+import { MARKET_ZERO_ADDRESS } from '@/marketplace/seaport.registry';
 import {
-  describeIndexedMarketListing,
-  indexedListingCheckInputs
-} from '@/marketplace/provider.opensea';
-import {
-  MarketDiscoveredOrder,
-  MarketValidationError
-} from '@/marketplace/provider.types';
-import {
-  MARKET_ASSET_STANDARDS,
-  MARKET_ZERO_ADDRESS
-} from '@/marketplace/seaport.registry';
+  ListingCheck,
+  listingCheckField,
+  signedListing
+} from '@/api/collect/collect-tdh-listing-check';
 import { discoveredOrderDto } from '@/api/marketplace/marketplace.dto';
 import { ApiCollectFamily } from '@/api/generated/models/ApiCollectFamily';
 import { ApiCollectPlanningFamily } from '@/api/generated/models/ApiCollectPlanningFamily';
@@ -64,32 +59,6 @@ const FRESH_MILLIS = 3600000;
 const LISTING_CHECKS_TTL = Time.hours(24);
 type RankedSnapshot = Omit<ApiCollectTdhListings, 'next'>;
 const pendingSnapshots = new Map<CollectingFamily, Promise<RankedSnapshot>>();
-
-/** A signed order's terms, or null when the order cannot be offered. */
-type ListingCheck = MarketDiscoveredOrder | null;
-
-const listingCheckFields = new WeakMap<CurrentMarketDepthOrder, string>();
-
-/**
- * Every input of a signed-order check: a changed row is checked afresh. Only
- * the signed order is taken from the stored provider response, whose other
- * fields can differ on every refresh of the books.
- */
-function listingCheckField(indexed: CurrentMarketDepthOrder): string {
-  const known = listingCheckFields.get(indexed);
-  if (known !== undefined) return known;
-  const field = [
-    indexed.order_id.toLowerCase(),
-    indexed.contract.toLowerCase(),
-    indexed.token_id ?? '',
-    indexed.remaining_quantity,
-    createHash('sha256')
-      .update(JSON.stringify(indexedListingCheckInputs(indexed.source_data)))
-      .digest('hex')
-  ].join(':');
-  listingCheckFields.set(indexed, field);
-  return field;
-}
 
 const REMEMBERED_TERMS = [
   'maker',
@@ -240,36 +209,6 @@ export function compareTdhListings(
     a.asset.asset_key.localeCompare(b.asset.asset_key) ||
     a.order.identity.order_hash.localeCompare(b.order.identity.order_hash)
   );
-}
-
-function signedListing(
-  indexed: CurrentMarketDepthOrder,
-  asset: CollectingAsset
-): ListingCheck {
-  const standard = MARKET_ASSET_STANDARDS[asset.contract.toLowerCase()];
-  if (!standard) return null;
-  try {
-    const order = describeIndexedMarketListing(
-      indexed.source_data,
-      {
-        contract: asset.contract.toLowerCase(),
-        tokenId: asset.token_id,
-        standard
-      },
-      indexed.remaining_quantity
-    );
-    if (
-      order.identity.orderHash.toLowerCase() !==
-        indexed.order_id.toLowerCase() ||
-      order.currency !== MARKET_ZERO_ADDRESS ||
-      BigInt(order.totalWei) <= BigInt(0)
-    )
-      return null;
-    return order;
-  } catch (error) {
-    if (!(error instanceof MarketValidationError)) throw error;
-    return null;
-  }
 }
 
 function listingForAsset(
@@ -443,10 +382,11 @@ async function buildSnapshot(
 /**
  * A change to the checking code can change what a check accepts, so
  * remembered checks belong to one version of that code. The API build stamps
- * a fingerprint of it (scripts/tdh-listing-check-fingerprint.cjs), which a
- * deploy that leaves that code alone does not change. A build without the
- * stamp falls back to its commit, so every deploy starts afresh; without
- * either nothing is remembered.
+ * a fingerprint of the check module and everything it loads
+ * (scripts/tdh-listing-check-fingerprint.cjs), which a deploy that leaves
+ * that code alone does not change. A build without the stamp falls back to
+ * its commit, so every deploy starts afresh; without either nothing is
+ * remembered.
  */
 function listingChecksVersion(): string | null {
   return (
