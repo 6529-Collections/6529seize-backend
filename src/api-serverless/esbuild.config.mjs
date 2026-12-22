@@ -1,20 +1,19 @@
 import * as esbuild from 'esbuild';
 import checkLambdaHttpBundle from '../../scripts/check-lambda-http-bundle.cjs';
+import tdhListingCheckFingerprint from '../../scripts/tdh-listing-check-fingerprint.cjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoSrc = path.resolve(__dirname, '..');
 
-const { metafile } = await esbuild.build({
-  metafile: true,
-  entryPoints: ['src/handler.ts'],
+// How the bundle finds and loads modules. The TDH listing check is
+// fingerprinted with the same, so the stamp describes the code that ships.
+const resolution = {
   bundle: true,
   external: ['sharp'],
-  sourcemap: true,
   platform: 'node',
   target: 'es2020',
-  outfile: 'dist/index.js',
   alias: {
     // Match the AWS workers and let esbuild omit other providers.
     '@sentry/serverless': path.resolve(
@@ -27,6 +26,19 @@ const { metafile } = await esbuild.build({
     '@/numbers': path.join(repoSrc, 'numbers'),
     '@/strings': path.join(repoSrc, 'strings')
   }
+};
+
+const { metafile } = await esbuild.build({
+  ...resolution,
+  metafile: true,
+  entryPoints: ['src/handler.ts'],
+  sourcemap: true,
+  outfile: 'dist/index.js',
+  // Remembered TDH listing checks outlive a deploy that leaves the checking
+  // code unchanged: they are keyed by this stamp, not by the commit.
+  define: tdhListingCheckFingerprint.define(
+    await tdhListingCheckFingerprint(esbuild, resolution)
+  )
 });
 
 checkLambdaHttpBundle(metafile);
