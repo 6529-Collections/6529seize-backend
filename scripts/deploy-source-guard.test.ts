@@ -349,6 +349,7 @@ describe('generated deployment source guard', () => {
         'profile-rating-rater-index',
         'competition-outbox-created-entry-index',
         'transactions-address-date-indexes',
+        'competition-vote-history-retained-indexes',
         'distribution-normalized-phases-index',
         'voting-credit-returns',
         'validator-wallets',
@@ -455,6 +456,7 @@ describe('generated deployment source guard', () => {
     'profile-rating-rater-index',
     'competition-outbox-created-entry-index',
     'transactions-address-date-indexes',
+    'competition-vote-history-retained-indexes',
     'distribution-normalized-phases-index'
   ])('restricts %s to dbMigrationsLoop before credentials', (scope) => {
     expect(
