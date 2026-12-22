@@ -1451,27 +1451,35 @@ describe('error text a failed image completion leaves in the database', () => {
 
   /** Completes an image upload whose S3 completion throws `error`. */
   async function failCompletion(error: Error) {
-    const execute = jest.fn(async (sql: string) =>
-      sql.startsWith('select')
-        ? [
-            {
-              id: 'upload',
-              profile_id: 'author',
-              public_key: 'drops/author_author/upload/image.jpg',
-              ingest_bucket: 'ingest-bucket',
-              ingest_key: 'drops/image.jpg',
-              s3_upload_id: 'session',
-              declared_mime_type: 'image/jpeg',
-              status: 'uploading'
-            }
-          ]
-        : { affectedRows: 1 }
+    const execute = jest.fn(
+      async (sql: string, _params?: Record<string, unknown>) =>
+        sql.startsWith('select')
+          ? [
+              {
+                id: 'upload',
+                profile_id: 'author',
+                public_key: 'drops/author_author/upload/image.jpg',
+                ingest_bucket: 'ingest-bucket',
+                ingest_key: 'drops/image.jpg',
+                s3_upload_id: 'session',
+                declared_mime_type: 'image/jpeg',
+                status: 'uploading'
+              }
+            ]
+          : { affectedRows: 1 }
     );
     const service = new UploadMediaService(
       () => ({ send: jest.fn() }) as any,
       () => ({ send: jest.fn().mockRejectedValue(error) }) as any,
       new DropMediaUploadsDb(
-        () => ({ execute, getAffectedRows: () => 1 }) as any
+        () =>
+          ({
+            execute,
+            executeNativeQueriesInTransaction: (
+              run: (connection: object) => Promise<unknown>
+            ) => run({}),
+            getAffectedRows: () => 1
+          }) as never
       ),
       jest.fn()
     );
@@ -1486,10 +1494,14 @@ describe('error text a failed image completion leaves in the database', () => {
         () => undefined,
         (e: unknown) => e
       );
-    const [, params] = execute.mock.lastCall as unknown as [
-      string,
-      { status: string; error_reason: unknown }
-    ];
+    // A WebSocket outbox insert can follow the upload update.
+    const updates = execute.mock.calls.filter(
+      ([sql, values]) =>
+        sql.startsWith('update ') && values?.status === 'failed'
+    );
+    expect(updates).toHaveLength(1);
+    const params = updates[0]?.[1];
+    if (!params) throw new Error('Missing failed upload update');
     return { thrown, params };
   }
 

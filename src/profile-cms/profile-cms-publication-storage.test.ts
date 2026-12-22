@@ -1,6 +1,6 @@
 import { routePublicNetworkToFixtures } from '@/tests/fixtures/public-network-fixture';
-import { Response } from 'node-fetch';
-import fetch from 'node-fetch';
+import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';
+import fetch from '@/http/request-once';
 import {
   ArweaveFileUploader,
   ArweaveUploadHooks,
@@ -109,7 +109,7 @@ describe('CMS durable storage', () => {
   it('retrieves bounded bytes from an allowlisted gateway and checks their actual hash', async () => {
     const download = jest
       .fn()
-      .mockImplementation(async () => new Response(bytes));
+      .mockImplementation(async () => new SingleHopFixture(bytes));
     const storage = new ProfileCmsPublicationStorage(
       undefined,
       undefined,
@@ -130,7 +130,7 @@ describe('CMS durable storage', () => {
   it('rejects unavailable bytes without accepting a declared receipt as proof', async () => {
     const download = jest
       .fn()
-      .mockResolvedValue(new Response('', { status: 404 }));
+      .mockResolvedValue(new SingleHopFixture('', { status: 404 }));
     const storage = new ProfileCmsPublicationStorage(
       undefined,
       undefined,
@@ -142,11 +142,11 @@ describe('CMS durable storage', () => {
   });
 
   it('recovers pending HTTP 202 through another gateway without accepting pending bytes', async () => {
-    const pending = new Response('pending', { status: 202 });
+    const pending = new SingleHopFixture('pending', { status: 202 });
     const download = jest
       .fn()
       .mockResolvedValueOnce(pending)
-      .mockImplementation(async () => new Response(bytes));
+      .mockImplementation(async () => new SingleHopFixture(bytes));
     const storage = new ProfileCmsPublicationStorage(
       undefined,
       undefined,
@@ -154,13 +154,13 @@ describe('CMS durable storage', () => {
     );
     await expect(storage.verify(receipt)).resolves.toEqual(bytes);
     expect(download).toHaveBeenCalledTimes(2);
-    expect(pending.bodyUsed).toBe(false);
+    expect(pending.body.readableDidRead).toBe(false);
   });
 
   it('rejects hash mismatches and unsupported URLs before following redirects or arbitrary hosts', async () => {
     const download = jest
       .fn()
-      .mockImplementation(async () => new Response('different'));
+      .mockImplementation(async () => new SingleHopFixture('different'));
     const storage = new ProfileCmsPublicationStorage(
       undefined,
       undefined,
@@ -208,7 +208,7 @@ describe('CMS durable storage', () => {
   it('stops at a storage byte-policy rejection while preserving the API error contract', async () => {
     const download = jest.fn().mockImplementation(
       async () =>
-        new Response('', {
+        new SingleHopFixture('', {
           headers: { 'content-length': String(CMS_MAX_STORAGE_BYTES + 1) }
         })
     );

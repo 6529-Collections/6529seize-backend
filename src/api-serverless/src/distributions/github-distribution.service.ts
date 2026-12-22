@@ -1,9 +1,13 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
+import { singleNetworkMuseumAirdrop } from '@/minting-claims/memes-airdrop-policy';
 import { discardResponseBody } from '@/api/http-response';
 import { PDFDocument } from 'pdf-lib';
 import { fetchDistributionPhotoLinks } from '@/api/distribution-photos/api.distribution_photos.db';
 import {
   fetchDistributionAirdrops,
   fetchDistributionOverview,
+  fetchDistributionPhaseAirdrops,
   fetchDistributionsByPhase,
   PhaseDistributionData
 } from '@/api/distributions/api.distributions.db';
@@ -154,6 +158,18 @@ export class GitHubDistributionService {
       throw new BadRequestException(
         `Cannot upload to GitHub: Distribution for ${contract}#${cardId} is not normalized. Please call /normalize first.`
       );
+    }
+
+    if (overview.airdrop_policy === ApiMemesAirdropPolicy.NetworkMuseum) {
+      const museumRows = await fetchDistributionPhaseAirdrops(
+        contract,
+        cardId,
+        DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      );
+      if (!singleNetworkMuseumAirdrop(museumRows))
+        throw new BadRequestException(
+          'Expected one Network Museum wallet with one copy. Check the distribution.'
+        );
     }
 
     const photos = await fetchDistributionPhotoLinks(contract, cardId);

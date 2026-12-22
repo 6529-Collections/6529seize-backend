@@ -1,4 +1,5 @@
-import fetch, { Response } from 'node-fetch';
+import fetch from '@/http/request-once';
+import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';
 import { Contract } from 'ethers';
 import { HttpError } from '@/nft-links/lib/http';
 import { getProvider } from '@/nft-links/lib/onchain';
@@ -17,8 +18,8 @@ import {
 } from '@/nft-links/nft-link-page-retry';
 import { routePublicNetworkToFixtures } from '@/tests/fixtures/public-network-fixture';
 
-jest.mock('node-fetch', () => ({
-  ...jest.requireActual('node-fetch'),
+jest.mock('@/http/request-once', () => ({
+  ...jest.requireActual('@/http/request-once'),
   __esModule: true,
   default: jest.fn()
 }));
@@ -49,10 +50,14 @@ const page = 'https://transient.xyz/mint/synthetic-fixture';
 const wwwPage = 'https://www.transient.xyz/mint/synthetic-fixture';
 const canonical = validateLinkUrl(page);
 const response = (status: number, url: string, body = '') =>
-  new Response(body, { status, url });
+  new SingleHopFixture(body, { status, url });
 // Redirects are followed by the transport itself, one validated hop at a time.
 const redirect = (from: string, to: string) =>
-  new Response('', { status: 301, url: from, headers: { location: to } });
+  new SingleHopFixture('', {
+    status: 301,
+    url: from,
+    headers: { location: to }
+  });
 
 describe('Transient required-page redirect identity', () => {
   it.each([

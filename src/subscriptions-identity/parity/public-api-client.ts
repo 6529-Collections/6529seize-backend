@@ -1,5 +1,3 @@
-import fetch from 'node-fetch';
-import type { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
 import {
@@ -64,7 +62,7 @@ async function defaultHttpGet(request: HttpRequest): Promise<HttpResponse> {
   });
   const location = response.headers.get('location');
   if (response.status >= 300 && response.status < 400) {
-    (response.body as Readable | null)?.destroy();
+    await response.body?.cancel().catch(() => undefined);
     return { status: response.status, body: '', location };
   }
   return { status: response.status, body: await response.text() };

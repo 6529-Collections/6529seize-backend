@@ -1,8 +1,11 @@
-import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
+import {
+  singleNetworkMuseumAirdrop,
+  usesNetworkMuseumPolicy
+} from '@/minting-claims/memes-airdrop-policy';
 import { coordinateAirdrop } from '@/drop-forge/drop-forge.airdrops';
 import { airdropCategories } from '@/drop-forge/drop-forge.airdrop-allocations';
 import * as Joi from 'joi';
-import { isAddress, ZeroAddress } from 'ethers';
+import { isAddress } from 'ethers';
 import { fetchDistributionPhaseAirdrops } from '@/api/distributions/api.distributions.db';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import type { PhaseAirdrop } from '@/api/generated/models/PhaseAirdrop';
@@ -110,18 +113,12 @@ export async function getDropForgeMuseumAirdrop(
     claim_id,
     DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
   );
-  const [entry] = rows;
-  if (
-    rows.length !== 1 ||
-    !isAddress(entry.wallet) ||
-    entry.wallet === ZeroAddress ||
-    Number(entry.amount) !== 1
-  ) {
+  const entry = singleNetworkMuseumAirdrop(rows);
+  if (!entry)
     throw new BadRequestException(
       'Expected one Network Museum wallet with one copy. Check the distribution.'
     );
-  }
-  return { wallet: entry.wallet, amount: 1 };
+  return entry;
 }
 
 export async function coordinateDropForgeManualAction(

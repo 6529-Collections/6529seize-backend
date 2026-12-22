@@ -1,4 +1,4 @@
-import { getAddress, ZeroAddress } from 'ethers';
+import { getAddress, isAddress, ZeroAddress } from 'ethers';
 import { getEthereumRpcClient } from '@/ethereum-rpc/ethereum-rpc-client';
 import { getMintTimelineDetails } from '@/memes-calendar';
 
@@ -37,4 +37,19 @@ export function usesNetworkMuseumPolicy(claim: number): boolean {
     claim > 0 &&
     airdropPolicyForMint(claim) === NETWORK_MUSEUM_AIRDROP_POLICY
   );
+}
+
+export function singleNetworkMuseumAirdrop(
+  rows: ReadonlyArray<{ wallet: string; amount: number }>
+) {
+  const [entry] = rows;
+  if (
+    rows.length !== 1 ||
+    !isAddress(entry.wallet) ||
+    entry.wallet === ZeroAddress ||
+    Number(entry.amount) !== 1
+  ) {
+    return undefined;
+  }
+  return { wallet: entry.wallet, amount: 1 };
 }
