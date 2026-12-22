@@ -513,6 +513,49 @@ index names it in `FORCE INDEX`. If the index is hidden or dropped under it,
 the first read gets MySQL's missing-key error, answers with the scanned read,
 and looks for the index again after a minute.
 
+### Competition Activity list
+
+Deploy `api`, then `dbMigrationsLoop` with the default `full` scope, in
+staging and then in production. Schema synchronization creates two indexes on
+`competition_vote_history`:
+
+- `idx_competition_vote_history_retained_time` (`competition_id`,
+  `activity_only`, `activity_created_at`, `legacy_activity_id`)
+- `idx_competition_vote_history_retained_id` (`competition_id`,
+  `activity_only`, `legacy_activity_id`)
+
+The table is small: about 167,000 rows in production in December 2026, going
+by its newest sequence number. Each build took about half a second on a local
+copy of that size. Each statement waits at most three seconds for its metadata
+lock and is tried three times. Vote writes use this table, so a failed run
+only needs a rerun. A `full` run also applies every other pending schema
+change and migration on the deployed commit; check what is pending first.
+
+`GET /waves/{id}/competitions/{competition_id}/activity` names both indexes in
+optimizer hints. MySQL ignores a hint while its index is missing, so the new
+`api` works without the indexes at about the earlier speed, and the old `api`
+works with them. Deploy `api` first: before this change the Activity read was
+the statement that read every row of a competition on each request. The new
+`api` leaves that scan as soon as the indexes exist, so it reads little from
+the readers that the DDL left cold. Read
+[DDL on a table the readers scan](#ddl-on-a-table-the-readers-scan) first.
+
+Verify on the writer and on the API read replica after it catches up.
+
+```sql
+SHOW INDEX FROM competition_vote_history
+WHERE Key_name LIKE 'idx_competition_vote_history_retained_%';
+```
+
+Expect four visible entries for the first index and three for the second, in
+the column orders above. Then check the route's request records for a
+competition with a long archive: on a local copy of production's size the
+Activity statement went from about 600 ms to about 5 ms for the first page.
+The fallback raises no error, so a slow route after the run means a missing
+index.
+
+Keep these additive indexes during an API rollback.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.

@@ -4,9 +4,12 @@ import {
   PROFILES_ACTIVITY_LOGS_TABLE,
   WAVES_CHAIN_MIRROR_EVENTS_TABLE
 } from '@/constants';
+import fc from 'fast-check';
+import { PROXY_PIN_STATEMENT_BYTES } from '@/db/proxy-session-pinning';
+import { formatNamedParameters } from '@/db/sql-named-parameters';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
-import { sqlExecutor } from '@/sql-executor';
+import { sqlExecutor, SqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { CompetitionVoteActivityRepository } from './competition-vote-activity.repository';
@@ -81,6 +84,27 @@ async function insertArchivedLogs(
   logs: Parameters<typeof archivedVoteActivity>[0][]
 ) {
   const rows = logs.map(archivedVoteActivity);
+  await sqlExecutor.bulkInsert(
+    COMPETITION_VOTE_HISTORY_TABLE,
+    rows,
+    Object.keys(rows[0]),
+    {}
+  );
+}
+
+/** Retained logs without a stored id: each is known as `<competition>:<sequence>`. */
+async function insertArchivedLogsWithoutStoredId(
+  logs: { sequence: number; created_at: Date | null }[]
+) {
+  if (!logs.length) return;
+  const rows = logs.map(({ sequence, created_at }) => ({
+    ...archivedVoteActivity({
+      ...legacy('unused', transferredAt),
+      created_at
+    }),
+    legacy_activity_id: null,
+    sequence
+  }));
   await sqlExecutor.bulkInsert(
     COMPETITION_VOTE_HISTORY_TABLE,
     rows,
@@ -417,5 +441,207 @@ describeWithSeed(
       expect(row.proxy_id).toBe('native-proxy');
       expect(JSON.parse(row.legacy_contents!)).toEqual(contents);
     });
+
+    it('pages retained logs of one second in id order, whether or not the id was stored', async () => {
+      await sqlExecutor.execute(
+        `DELETE FROM ${COMPETITION_VOTE_HISTORY_TABLE}`
+      );
+      const second = transferredAt - 5000;
+      await insertArchivedLogs([
+        ...['aaa', 'mmm', 'zzz'].map((id) => legacy(id, second)),
+        legacy('older', second - 1000)
+      ]);
+      await insertArchivedLogsWithoutStoredId(
+        [8, 61, 700].map((sequence) => ({
+          sequence,
+          created_at: new Date(second)
+        }))
+      );
+      const expected = [
+        'zzz',
+        'mmm',
+        `${competitionId}:8`,
+        `${competitionId}:700`,
+        `${competitionId}:61`,
+        'aaa',
+        'older'
+      ];
+      for (const size of [1, 2, 3]) {
+        const actual = [];
+        for (let offset = 0; offset < expected.length; offset += size) {
+          actual.push(
+            ...(await list(offset, size)).map((row) => row.legacy_id)
+          );
+        }
+        expect(actual).toEqual(expected);
+      }
+    });
+
+    it('hides a retained log only when its id is exactly a native vote of the competition', async () => {
+      const hidden = `${competitionId}:2`;
+      const lookAlikes = [
+        `${competitionId}:02`,
+        `${competitionId}:2x`,
+        `x:${competitionId}:2`,
+        'another-competition:2',
+        `${competitionId}:99`,
+        `${competitionId}:99999999999999999999`
+      ];
+      await insertArchivedLogs(
+        [hidden, ...lookAlikes].map((id) => ({
+          ...legacy(id, transferredAt - 500),
+          competition_id: competitionId
+        }))
+      );
+      const ids = (await list(0, 50)).map((row) => row.legacy_id);
+      expect(ids).not.toContain(hidden);
+      expect(ids).toEqual(expect.arrayContaining(lookAlikes));
+    });
+
+    it('pages any mix of native votes and retained logs as one page of everything', async () => {
+      const seconds = fc.constantFrom<number | null>(null, 1000, 2000, 3000);
+      await fc.assert(
+        fc.asyncProperty(
+          fc.array(fc.constantFrom(500, 1000, 1500, 2500), { maxLength: 8 }),
+          fc.array(fc.record({ stored: fc.boolean(), second: seconds }), {
+            maxLength: 14
+          }),
+          fc.constantFrom(1, 2, 3, 5),
+          async (nativeAges, retained, size) => {
+            await sqlExecutor.execute(
+              `DELETE FROM ${COMPETITION_VOTE_HISTORY_TABLE}`
+            );
+            const createdAt = (age: number | null) =>
+              age === null ? null : new Date(transferredAt - age);
+            const nativeRows = nativeAges.map((age, index) =>
+              native(100 + index, transferredAt - age)
+            );
+            if (nativeRows.length) {
+              await sqlExecutor.bulkInsert(
+                COMPETITION_VOTE_HISTORY_TABLE,
+                nativeRows,
+                Object.keys(nativeRows[0]),
+                {}
+              );
+            }
+            const stored = retained.flatMap(({ stored, second }, index) =>
+              stored
+                ? [
+                    {
+                      ...legacy(
+                        `${'zqcma'[index % 5]}-${index}`,
+                        transferredAt
+                      ),
+                      created_at: createdAt(second)
+                    }
+                  ]
+                : []
+            );
+            if (stored.length) await insertArchivedLogs(stored);
+            await insertArchivedLogsWithoutStoredId(
+              retained.flatMap(({ stored, second }, index) =>
+                stored
+                  ? []
+                  : [
+                      {
+                        // Sequence order differs from the ids' text order.
+                        sequence: 1000 + ((index * 37) % 97),
+                        created_at: createdAt(second)
+                      }
+                    ]
+              )
+            );
+            const total = nativeRows.length + retained.length;
+            const everything = await list(0, 100);
+            expect(everything).toHaveLength(total);
+            const pages = [];
+            for (let offset = 0; offset < total; offset += size) {
+              pages.push(...(await list(offset, size)));
+            }
+            expect(pages).toEqual(everything);
+          }
+        ),
+        { numRuns: 25 }
+      );
+    });
+
+    it('reads a page of a long archive without reading the whole archive', async () => {
+      const logs = Array.from({ length: 1500 }, (_, index) =>
+        legacy(
+          `long-${String(index).padStart(4, '0')}`,
+          transferredAt - 10_000 - index * 1000
+        )
+      );
+      await insertArchivedLogs(logs);
+      await sqlExecutor.execute(
+        `ANALYZE TABLE ${COMPETITION_VOTE_HISTORY_TABLE}`
+      );
+      await sqlExecutor.executeNativeQueriesInTransaction(
+        async (connection) => {
+          const rowsRead = async () => {
+            const counters = await sqlExecutor.execute<{ Value: string }>(
+              "SHOW SESSION STATUS LIKE 'Handler_read%'",
+              {},
+              { wrappedConnection: connection }
+            );
+            return counters.reduce((sum, row) => sum + Number(row.Value), 0);
+          };
+          const start = await rowsRead();
+          // Reading the counters can itself count; take that out.
+          const counting = (await rowsRead()) - start;
+          const before = await rowsRead();
+          const page = await repository.list(competitionId, 0, 20, {
+            connection
+          });
+          const read = (await rowsRead()) - before - counting;
+          expect(page).toHaveLength(20);
+          // 20 votes and 20 logs with their lookups, not 1,500 logs.
+          expect(read).toBeLessThan(logs.length / 3);
+        }
+      );
+    });
   }
 );
+
+describe('competition vote activity statement', () => {
+  it('stays under the proxy pin size with the most chain markers a read sends', async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repository = new CompetitionVoteActivityRepository(
+      () => ({ execute }) as unknown as SqlExecutor
+    );
+    const change = {
+      height: 9_999_999_999,
+      seq: 9999,
+      sequence: 'vote-9999999999-9999',
+      drop_id: 'drop',
+      voter_profile_id: 'voter',
+      submitter_id: 'submitter',
+      previous_value: 0,
+      value: 1,
+      occurred_at: transferredAt
+    };
+    // The repository refuses more than 8,000 characters of marker pairs.
+    const pair = JSON.stringify([change.height, change.seq]).length + 1;
+    const changes = Array.from(
+      { length: Math.floor(7999 / pair) },
+      () => change
+    );
+    await repository.list(
+      'c'.repeat(36),
+      100_000,
+      100,
+      {},
+      {
+        network: '0x' + 'a'.repeat(64),
+        from: change.height,
+        included: [],
+        changes
+      }
+    );
+    const [sql, params] = execute.mock.calls[0];
+    expect(String(params.positions).length).toBeGreaterThan(7900);
+    expect(
+      Buffer.byteLength(formatNamedParameters(sql, params), 'utf8')
+    ).toBeLessThan(PROXY_PIN_STATEMENT_BYTES);
+  });
+});

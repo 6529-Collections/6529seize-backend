@@ -18,6 +18,23 @@ import {
   COMPETITION_CLAIMS_TABLE
 } from '@/constants';
 
+/** A competition's retained logs in the order its Activity list pages them. */
+export const COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX = {
+  name: 'idx_competition_vote_history_retained_time',
+  columns: [
+    'competition_id',
+    'activity_only',
+    'activity_created_at',
+    'legacy_activity_id'
+  ]
+};
+
+/** Finds a competition's retained logs that have no stored id, without a scan. */
+export const COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX = {
+  name: 'idx_competition_vote_history_retained_id',
+  columns: ['competition_id', 'activity_only', 'legacy_activity_id']
+};
+
 /** A sequence is required to order two accepted votes in the same millisecond. */
 @Entity(COMPETITION_VOTE_HISTORY_TABLE)
 @Index('idx_competition_vote_history_sequence', ['competition_id', 'sequence'])
@@ -54,6 +71,14 @@ import {
 ])
 @Index('idx_competition_vote_activity_author', ['activity_author_id'])
 @Index('idx_competition_vote_activity_time', ['activity_created_at'])
+@Index(
+  COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX.name,
+  COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX.columns
+)
+@Index(
+  COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX.name,
+  COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX.columns
+)
 export class CompetitionVoteHistoryEntity {
   @PrimaryGeneratedColumn({ type: 'bigint' })
   readonly sequence!: number;
