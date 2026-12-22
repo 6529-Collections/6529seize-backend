@@ -1,5 +1,6 @@
 import { isHelpBotCreditCategory } from './help-bot-credit-category';
 import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
+import { rawCidOf } from '@/identity-content/raw-cid';
 import { Logger } from '@/logging';
 import {
   ChainDelegation,
@@ -966,7 +967,7 @@ function world(followers: ProfileSiteFollower[] = []) {
         ])
       )
     ),
-    getProfileDoc: jest.fn(async () => null),
+    getProfileDoc: jest.fn(async (): Promise<Buffer | null> => null),
     getIdentityByLegacyProfileId: jest.fn(async (uuid: string) =>
       uuid === ALICE_PROFILE ? chain.identities.get(alice.principalId)! : null
     ),
@@ -6474,6 +6475,35 @@ describe('IdentityChainMirror', () => {
       .filter((it) => it !== undefined);
     expect(asked[0]).toBe(1);
     expect(asked).toEqual(CHAIN_DELEGATION_USE_CASES);
+  });
+
+  it('fills both missing picture columns on a full sync without a new upload', async () => {
+    const { mirror, db, chain, alice, gateway, tick } = world();
+    chain.importDone = 10;
+    chain.identities.set(alice.principalId, {
+      ...alice,
+      profile: { version: 1, docCid: 'b-doc', updatedHeight: 50 }
+    });
+    const avatar = rawCidOf(Buffer.from('profile picture'));
+    gateway.getProfileDoc.mockResolvedValue(
+      Buffer.from(JSON.stringify({ fields: { avatar } }))
+    );
+    await mirror.run({ budgetMs: 60_000 });
+
+    // Reproduce the rows left by the old mirror for this same document.
+    const key = `${A}-${B}`;
+    db.rows.set(key, { ...db.rows.get(key)!, pfp: null });
+    db.profiles.set(ALICE_PROFILE, {
+      ...db.profiles.get(ALICE_PROFILE)!,
+      pfp_url: null
+    });
+    startFullSyncByHand(db);
+    tick(60_000);
+    const report = await mirror.run({ budgetMs: 60_000 });
+    expect(report.failed).toEqual([]);
+    expect(report.docProblems).toEqual([]);
+    expect(db.rows.get(key)?.pfp).toBe(`ipfs://${avatar}`);
+    expect(db.profiles.get(ALICE_PROFILE)?.pfp_url).toBe(`ipfs://${avatar}`);
   });
 
   it('applies a document whose read failed at the next run, not the next change', async () => {

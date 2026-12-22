@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { CLOUDFRONT_LINK } from '@/constants';
+import { isRawCid, rawCidOf } from '@/identity-content/raw-cid';
 import { Logger } from '@/logging';
 import { AREA_MANIFESTS } from '@/rebuild/manifests';
 import { childEnv } from '@/rebuild/stack/child-env';
@@ -25,6 +26,7 @@ const IMPORTED: DocChecks = { imported: true };
 
 const CID_V0 = 'QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG';
 const CID_V1 = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi';
+const RAW_CID = rawCidOf(Buffer.from('profile picture'));
 const STAGING_MEDIA = 'https://media.staging.6529.io';
 
 /** The settings the media checks read, as each test found them. */
@@ -149,7 +151,25 @@ describe('profile document values, checked as the API checks them', () => {
     });
   });
 
+  it.each([NEW_EDIT, IMPORTED])(
+    'maps a bare picture CID to an IPFS URL (imported: $imported)',
+    (checks) => {
+      const doc = { ...VALID, avatar: RAW_CID };
+      expect(mapped(doc, checks)).toEqual({
+        fields: { ...VALID_FIELDS, pfp: `ipfs://${RAW_CID}` },
+        problems: []
+      });
+      expect(doc.avatar).toBe(RAW_CID);
+    }
+  );
+
   it.each([
+    CID_V0,
+    CID_V1,
+    RAW_CID.toUpperCase(),
+    `${RAW_CID.slice(0, -1)}b`,
+    `${RAW_CID}/pfp.png`,
+    ` ${RAW_CID}`,
     'https://example.com/pfp.png',
     `${CLOUDFRONT_LINK}.example/pfp.png`,
     'https://d3lqz0a4bldqgf@example.com/pfp.png',
@@ -528,6 +548,7 @@ const anyValue = fc.oneof(
   fc.string({ maxLength: 20 }).map((it) => `${CLOUDFRONT_LINK}/${it}.png`),
   fc.string({ maxLength: 20 }).map((it) => `ipfs://${it}`),
   fc.hexaString({ minLength: 6, maxLength: 6 }).map((it) => `#${it}`),
+  fc.uint8Array({ maxLength: 40 }).map(rawCidOf),
   fc.constantFrom(`ipfs://${CID_V0}`, 'https://example.org', 'a@b.co')
 );
 
@@ -553,13 +574,17 @@ function named(fields: ProfileDocFields): NamedDocStatement[] {
 }
 
 describe('profile document checks, over random documents', () => {
-  it('give the same answer twice, change no value, and keep only what the API takes', () => {
+  it('give the same answer twice and keep only what the API takes', () => {
     fc.assert(
       fc.property(anyDoc, (doc) => {
         const first = mapped(doc);
         expect(mapped(doc)).toEqual(first);
         const { fields } = first;
-        expect([null, doc.avatar]).toContain(fields.pfp);
+        if (doc.avatar && isRawCid(doc.avatar)) {
+          expect(fields.pfp).toBe(`ipfs://${doc.avatar}`);
+        } else {
+          expect([null, doc.avatar]).toContain(fields.pfp);
+        }
         expect([null, doc.website]).toContain(fields.website);
         expect([null, doc.banner1]).toContain(fields.banner1);
         expect([null, doc.banner2]).toContain(fields.banner2);
