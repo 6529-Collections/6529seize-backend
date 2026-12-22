@@ -83,13 +83,21 @@ jest.mock('./competition-outbox-created-entry-index', () => ({
   ...jest.requireActual('./competition-outbox-created-entry-index'),
   applyCompetitionOutboxCreatedEntryIndex: jest.fn().mockResolvedValue(1)
 }));
-import { CompetitionOutboxEntity } from '@/entities/ICompetitionRuntime';
+import {
+  CompetitionOutboxEntity,
+  CompetitionVoteHistoryEntity
+} from '@/entities/ICompetitionRuntime';
 import { applyTransactionsAddressDateIndexes } from './transactions-address-date-indexes';
 jest.mock('./transactions-address-date-indexes', () => ({
   ...jest.requireActual('./transactions-address-date-indexes'),
   applyTransactionsAddressDateIndexes: jest.fn().mockResolvedValue(2)
 }));
 import { Transaction } from '@/entities/ITransaction';
+import { applyCompetitionVoteHistoryRetainedIndexes } from './competition-vote-history-retained-indexes';
+jest.mock('./competition-vote-history-retained-indexes', () => ({
+  ...jest.requireActual('./competition-vote-history-retained-indexes'),
+  applyCompetitionVoteHistoryRetainedIndexes: jest.fn().mockResolvedValue(2)
+}));
 import { applyDistributionNormalizedPhasesIndex } from './distribution-normalized-phases-index';
 jest.mock('./distribution-normalized-phases-index', () => ({
   ...jest.requireActual('./distribution-normalized-phases-index'),
@@ -485,6 +493,27 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     expect(moderationReviewDb.retain).not.toHaveBeenCalled();
   });
 
+  it('applies only the competition vote history retained indexes and reports the change', async () => {
+    await expect(
+      invoke({ schema_scope: 'competition-vote-history-retained-indexes' })
+    ).resolves.toEqual({
+      schema_scope: 'competition-vote-history-retained-indexes',
+      changed_indexes: 2
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: [CompetitionVoteHistoryEntity],
+      syncEntities: false,
+      skipRedis: true
+    });
+    expect(applyCompetitionVoteHistoryRetainedIndexes).toHaveBeenCalledTimes(1);
+    expect(applyTransactionsAddressDateIndexes).not.toHaveBeenCalled();
+    expect(applyWaveScoreInputIndexSchema).not.toHaveBeenCalled();
+    expect(getDataSource().synchronize).not.toHaveBeenCalled();
+    expect(migrations.getInstance).not.toHaveBeenCalled();
+    expect(moderationReviewDb.retain).not.toHaveBeenCalled();
+  });
+
   it('applies only the distribution phases index and reports the change', async () => {
     await expect(
       invoke({ schema_scope: 'distribution-normalized-phases-index' })
@@ -807,6 +836,9 @@ describe('dbMigrationsLoop explicit schema scope', () => {
           .invocationCallOrder[0]
       );
       expect(applyTransactionsAddressDateIndexes).toHaveBeenCalledTimes(1);
+      expect(applyCompetitionVoteHistoryRetainedIndexes).toHaveBeenCalledTimes(
+        1
+      );
       expect(applyDistributionNormalizedPhasesIndex).not.toHaveBeenCalled();
       expect(
         compatibilityFacade.installLegacyCompetitionGetFacade
@@ -1023,6 +1055,7 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     'market-depth-token-kind-activity-index',
     'market-depth-kind-first-activity-index',
     'transactions-address-date-indexes',
+    'competition-vote-history-retained-indexes',
     'distribution-normalized-phases-index',
     'profile-activity-log-wave-index',
     'voting-credit-returns',

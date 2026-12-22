@@ -76,8 +76,25 @@ const voteActivityProjectionSql = `
 export const competitionVoteActivityLogsSql = `${voteActivityProjectionSql}
   where h.activity_wave_id is not null`;
 
-export const archivedCompetitionVoteActivitySql = `${voteActivityProjectionSql}
+const archivedCompetitionVoteActivityRowsSql = `
+  from ${COMPETITION_VOTE_HISTORY_TABLE} h
   where h.activity_only = 1 and h.competition_id = :competitionId`;
+
+export const archivedCompetitionVoteActivitySql = `
+  select${voteActivityProjectionColumnsSql}${archivedCompetitionVoteActivityRowsSql}`;
+
+/**
+ * The same rows with the id as stored, read through one of the retained-log
+ * indexes, which hold that column. MySQL ignores the hint while the index is
+ * missing, so the read works before the index is built.
+ */
+export function archivedCompetitionVoteActivityByIndexSql(
+  index: string
+): string {
+  return `
+  select /*+ INDEX(h ${index}) */${voteActivityProjectionColumnsSql},
+    h.legacy_activity_id stored_id${archivedCompetitionVoteActivityRowsSql}`;
+}
 
 export const profileActivityWithVoteHistorySql = `(
   select ${profileActivityLogColumns.join(', ')} from ${PROFILES_ACTIVITY_LOGS_TABLE}
