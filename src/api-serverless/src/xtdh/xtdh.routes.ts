@@ -8,19 +8,16 @@ import { RequestContext } from '../../../request.context';
 import * as Joi from 'joi';
 import {
   XTdhCollectionsQueryParams,
-  XTdhContributorsQueryParams,
-  XTdhGranteesQueryParams,
   xTdhInfoService,
   XTdhTokensQueryParams
 } from './xtdh-info.service';
 import { ApiPageSortDirection } from '../generated/models/ApiPageSortDirection';
 import { ApiXTdhCollectionsPage } from '../generated/models/ApiXTdhCollectionsPage';
 import { ApiXTdhTokensPage } from '../generated/models/ApiXTdhTokensPage';
-import { ApiXTdhContributionsPage } from '../generated/models/ApiXTdhContributionsPage';
-import { ApiXTdhGranteesPage } from '../generated/models/ApiXTdhGranteesPage';
 import { cacheRequest } from '../request-cache';
 import xTdhGrantsRoutes from './grants/xtdh-grants.routes';
 import xTdhStatsRoutes from './stats/xtdh-stats.routes';
+import { XTdhReadDisabledException } from '@/xtdh/xtdh-disabled';
 
 const XTdhCollectionsQueryParamsSchema: Joi.ObjectSchema<XTdhCollectionsQueryParams> =
   Joi.object<XTdhCollectionsQueryParams>({
@@ -43,41 +40,6 @@ const XTdhTokensQueryParamsSchema: Joi.ObjectSchema<XTdhTokensQueryParams> =
     identity: Joi.string().optional().default(null),
     contract: Joi.string().optional().default(null),
     token: Joi.number().optional().default(null),
-    page: Joi.number().optional().integer().min(1).default(1),
-    page_size: Joi.number().optional().integer().min(1).max(100).default(20),
-    sort: Joi.string()
-      .optional()
-      .valid(...['xtdh', 'xtdh_rate'])
-      .default('xtdh'),
-    order: Joi.string()
-      .optional()
-      .valid(...Object.values(ApiPageSortDirection))
-      .default(ApiPageSortDirection.Desc)
-  });
-
-const XTdhContributorsQueryParamsSchema: Joi.ObjectSchema<XTdhContributorsQueryParams> =
-  Joi.object<XTdhContributorsQueryParams>({
-    contract: Joi.string().required(),
-    token: Joi.number().required(),
-    group_by: Joi.string()
-      .optional()
-      .valid(...['grant', 'grantor'])
-      .default('grant'),
-    page: Joi.number().optional().integer().min(1).default(1),
-    page_size: Joi.number().optional().integer().min(1).max(100).default(20),
-    sort: Joi.string()
-      .optional()
-      .valid(...['xtdh', 'xtdh_rate'])
-      .default('xtdh'),
-    order: Joi.string()
-      .optional()
-      .valid(...Object.values(ApiPageSortDirection))
-      .default(ApiPageSortDirection.Desc)
-  });
-
-const XTdhGranteesQueryParamsSchema: Joi.ObjectSchema<XTdhGranteesQueryParams> =
-  Joi.object<XTdhGranteesQueryParams>({
-    contract: Joi.string().optional().default(null),
     page: Joi.number().optional().integer().min(1).default(1),
     page_size: Joi.number().optional().integer().min(1).max(100).default(20),
     sort: Joi.string()
@@ -137,51 +99,16 @@ router.get(
   }
 );
 
-router.get(
-  '/tokens/:contract/:token/contributors',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { contract: string; token: number },
-      any,
-      any,
-      Omit<XTdhContributorsQueryParams, 'contract' | 'token'>,
-      any
-    >,
-    res: Response<ApiResponse<ApiXTdhContributionsPage>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
-    const params = getValidatedByJoiOrThrow(
-      { ...req.query, ...req.params },
-      XTdhContributorsQueryParamsSchema
-    );
+// xTDH is retired, and nothing in the apps reads a token's contributors or
+// the grantee list any more: both reads are refused with 423 XTDH_DISABLED
+// before authentication, as grant writes are.
+router.get('/tokens/:contract/:token/contributors', () => {
+  throw new XTdhReadDisabledException();
+});
 
-    const results = await xTdhInfoService.getXTdhContributors(params, ctx);
-    res.send(results);
-  }
-);
-
-router.get(
-  '/grantees',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<any, any, any, XTdhGranteesQueryParams, any>,
-    res: Response<ApiResponse<ApiXTdhGranteesPage>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
-    const params = getValidatedByJoiOrThrow(
-      { ...req.query, ...req.params },
-      XTdhGranteesQueryParamsSchema
-    );
-
-    const results = await xTdhInfoService.getXTdhGrantees(params, ctx);
-    res.send(results);
-  }
-);
+router.get('/grantees', () => {
+  throw new XTdhReadDisabledException();
+});
 
 router.use('/grants', xTdhGrantsRoutes);
 router.use('/stats', xTdhStatsRoutes);

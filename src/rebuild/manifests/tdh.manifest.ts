@@ -66,7 +66,6 @@ const PROBES: Probe[] = [
     path: '/oracle/address/{wallet}',
     each: { wallet: PROBE_WALLETS }
   },
-  { id: 'tdh.xtdh.stats', path: '/api/xtdh/stats' },
   {
     id: 'tdh.xtdh.stats-identity',
     path: '/api/xtdh/stats/{wallet}',
@@ -74,9 +73,11 @@ const PROBES: Probe[] = [
   },
   { id: 'tdh.xtdh.grants', path: '/api/xtdh/grants?page_size=20' },
   { id: 'tdh.xtdh.collections', path: '/api/xtdh/collections?page_size=20' },
-  { id: 'tdh.xtdh.tokens', path: '/api/xtdh/tokens?page_size=20' },
-  { id: 'tdh.xtdh.grantees', path: '/api/xtdh/grantees?page_size=20' }
+  { id: 'tdh.xtdh.tokens', path: '/api/xtdh/tokens?page_size=20' }
 ];
+
+const RETIRED_XTDH_READ =
+  'A retired xTDH read: it answers 423 XTDH_DISABLED and reads no table.';
 
 /**
  * TDH, its history and files, xTDH and community metrics.
@@ -126,5 +127,16 @@ export const tdhManifest: AreaManifest = {
   },
   seeds: [],
   rebuilders: [],
-  probes: PROBES
+  probes: PROBES,
+  waivers: {
+    routes: [
+      { target: 'GET /api/xtdh/stats', reason: RETIRED_XTDH_READ },
+      { target: 'GET /api/xtdh/grants/{id}/tokens', reason: RETIRED_XTDH_READ },
+      {
+        target: 'GET /api/xtdh/tokens/{contract}/{token}/contributors',
+        reason: RETIRED_XTDH_READ
+      },
+      { target: 'GET /api/xtdh/grantees', reason: RETIRED_XTDH_READ }
+    ]
+  }
 };

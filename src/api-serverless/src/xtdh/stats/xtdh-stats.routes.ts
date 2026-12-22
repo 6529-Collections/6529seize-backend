@@ -7,27 +7,17 @@ import {
   getAuthenticationContext,
   maybeAuthenticatedUser
 } from '../../auth/auth';
-import { cacheRequest } from '../../request-cache';
-import { ApiXTdhGlobalStats } from '../../generated/models/ApiXTdhGlobalStats';
 import { ApiXTdhStats } from '../../generated/models/ApiXTdhStats';
+import { XTdhReadDisabledException } from '@/xtdh/xtdh-disabled';
 
 const router = asyncRouter();
 
-router.get(
-  `/`,
-  cacheRequest(),
-  async function (
-    req: Request<any, any, any, any>,
-    res: Response<ApiResponse<ApiXTdhGlobalStats>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const ctx = {
-      timer
-    };
-    const stats = await xTdhStatsService.getGlobalStats(ctx);
-    res.send(stats);
-  }
-);
+// xTDH is retired, and nothing in the apps reads the global xTDH stats any
+// more: the read is refused with 423 XTDH_DISABLED, as grant writes are. An
+// identity's own stats below are still served.
+router.get(`/`, () => {
+  throw new XTdhReadDisabledException();
+});
 
 router.get(
   `/:identity`,

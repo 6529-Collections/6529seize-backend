@@ -10,16 +10,16 @@ import { Timer } from '../../../../time';
 import { xTdhGrantApiConverter } from './xtdh-grant.api-converter';
 import {
   XTdhGrantSearchRequestApiModel,
-  XTdhGrantSearchRequestApiModelSchema,
-  XTdhGrantTokensSearchRequestApiModel,
-  XTdhGrantTokensSearchRequestApiModelSchema
+  XTdhGrantSearchRequestApiModelSchema
 } from './xtdh-grant-search-request.api-model';
 import { RequestContext } from '../../../../request.context';
 import { xTdhGrantsFinder } from '../../../../xtdh/xtdh-grants.finder';
 import { ApiXTdhGrantsPage } from '../../generated/models/ApiXTdhGrantsPage';
 import { ApiXTdhGrant } from '../../generated/models/ApiXTdhGrant';
-import { ApiXTdhGrantTokensPage } from '../../generated/models/ApiXTdhGrantTokensPage';
-import { XTdhDisabledException } from '@/xtdh/xtdh-disabled';
+import {
+  XTdhDisabledException,
+  XTdhReadDisabledException
+} from '@/xtdh/xtdh-disabled';
 
 const router = asyncRouter();
 
@@ -83,35 +83,11 @@ router.post('/:id', () => {
   throw new XTdhDisabledException();
 });
 
-router.get(
-  '/:id/tokens',
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<
-      { id: string },
-      any,
-      any,
-      XTdhGrantTokensSearchRequestApiModel,
-      any
-    >,
-    res: Response<ApiResponse<ApiXTdhGrantTokensPage>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
-    const searchModel = getValidatedByJoiOrThrow(
-      { ...req.query, grant_id: req.params.id },
-      XTdhGrantTokensSearchRequestApiModelSchema
-    );
-    const results = await xTdhGrantsFinder.searchForTokens(searchModel, ctx);
-    res.send({
-      count: results.count,
-      page: results.page,
-      next: results.next,
-      data: results.items
-    });
-  }
-);
+// Nothing in the apps reads a grant's tokens any more: the read is refused
+// the same way, before authentication.
+router.get('/:id/tokens', () => {
+  throw new XTdhReadDisabledException();
+});
 
 router.post('/', () => {
   throw new XTdhDisabledException();
