@@ -1,5 +1,8 @@
 import type { ApiDrop } from '@/api/generated/models/ApiDrop';
-import type { DropUpdateRefType } from '@/api/ws/ws-message';
+import type {
+  DropDeleteMessageData,
+  DropUpdateRefType
+} from '@/api/ws/ws-message';
 
 /**
  * Work handed from the API to the wave fan-out worker (waves 1.1).
@@ -44,7 +47,25 @@ export interface DropFramesJob {
   readonly recipients: QueuedRecipient[];
 }
 
-export type WaveFanoutJob = DropFramesJob;
+/**
+ * The delete frame of one drop for the recipients the request did not send
+ * to itself. The frame is the same for every recipient, so the worker reads
+ * nothing before it sends. Nothing replaces a delete: the worker skips only
+ * a second delivery of the chunk and a job older than the queue keeps one.
+ */
+export interface DropDeleteJob {
+  readonly v: typeof WAVE_FANOUT_JOB_VERSION;
+  readonly kind: 'drop_delete';
+  /** With `chunk` it names this job in the fan-out ledger. */
+  readonly fanout_id: string;
+  readonly server_received_at: number | null;
+  readonly enqueued_at: number;
+  readonly chunk: number;
+  readonly drop: DropDeleteMessageData;
+  readonly recipients: QueuedRecipient[];
+}
+
+export type WaveFanoutJob = DropFramesJob | DropDeleteJob;
 
 /** SQS accepts 256 KiB per message; keep headroom for attributes. */
 export const WAVE_FANOUT_MAX_MESSAGE_BYTES = 240 * 1024;
@@ -59,27 +80,22 @@ export const WAVE_FANOUT_JOB_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
  * Splits recipients into jobs of at most `chunkSize`. A chunk whose body is
- * still too large for SQS is halved until it fits; a drop that cannot fit even
- * with one recipient is returned in `unqueueable` for inline delivery.
+ * still too large for SQS is halved until it fits; a body that cannot fit
+ * even with one recipient is returned in `unqueueable` for inline delivery.
  */
-export function buildDropFramesJobs(
-  base: Omit<DropFramesJob, 'v' | 'kind' | 'chunk' | 'recipients'>,
+function buildChunkedJobs<T extends WaveFanoutJob>(
+  toJob: (chunk: number, recipients: QueuedRecipient[]) => T,
   recipients: readonly QueuedRecipient[],
   chunkSize: number
-): { jobs: DropFramesJob[]; unqueueable: QueuedRecipient[] } {
-  const jobs: DropFramesJob[] = [];
+): { jobs: T[]; unqueueable: QueuedRecipient[] } {
+  const jobs: T[] = [];
   const unqueueable: QueuedRecipient[] = [];
   if (!recipients.length) return { jobs, unqueueable };
-  // The drop is repeated in every job: if it does not fit with a single
+  // The body is repeated in every job: if it does not fit with a single
   // recipient, no split can help, so skip the halving entirely.
-  const smallest: DropFramesJob = {
-    v: WAVE_FANOUT_JOB_VERSION,
-    kind: 'drop_frames',
-    ...base,
-    chunk: 0,
-    recipients: [recipients[0]]
-  };
-  if (jobByteLength(smallest) > WAVE_FANOUT_MAX_MESSAGE_BYTES) {
+  if (
+    jobByteLength(toJob(0, [recipients[0]])) > WAVE_FANOUT_MAX_MESSAGE_BYTES
+  ) {
     return { jobs, unqueueable: [...recipients] };
   }
   const pending: QueuedRecipient[][] = [];
@@ -88,13 +104,7 @@ export function buildDropFramesJobs(
   }
   while (pending.length) {
     const slice = pending.shift()!;
-    const job: DropFramesJob = {
-      v: WAVE_FANOUT_JOB_VERSION,
-      kind: 'drop_frames',
-      ...base,
-      chunk: jobs.length,
-      recipients: slice
-    };
+    const job = toJob(jobs.length, slice);
     if (jobByteLength(job) <= WAVE_FANOUT_MAX_MESSAGE_BYTES) {
       jobs.push(job);
     } else if (slice.length > 1) {
@@ -105,6 +115,44 @@ export function buildDropFramesJobs(
     }
   }
   return { jobs, unqueueable };
+}
+
+/** Drop, rating and reaction frames: see `buildChunkedJobs` for the split. */
+export function buildDropFramesJobs(
+  base: Omit<DropFramesJob, 'v' | 'kind' | 'chunk' | 'recipients'>,
+  recipients: readonly QueuedRecipient[],
+  chunkSize: number
+): { jobs: DropFramesJob[]; unqueueable: QueuedRecipient[] } {
+  return buildChunkedJobs(
+    (chunk, slice) => ({
+      v: WAVE_FANOUT_JOB_VERSION,
+      kind: 'drop_frames',
+      ...base,
+      chunk,
+      recipients: slice
+    }),
+    recipients,
+    chunkSize
+  );
+}
+
+/** One drop's delete frame: see `buildChunkedJobs` for the split. */
+export function buildDropDeleteJobs(
+  base: Omit<DropDeleteJob, 'v' | 'kind' | 'chunk' | 'recipients'>,
+  recipients: readonly QueuedRecipient[],
+  chunkSize: number
+): { jobs: DropDeleteJob[]; unqueueable: QueuedRecipient[] } {
+  return buildChunkedJobs(
+    (chunk, slice) => ({
+      v: WAVE_FANOUT_JOB_VERSION,
+      kind: 'drop_delete',
+      ...base,
+      chunk,
+      recipients: slice
+    }),
+    recipients,
+    chunkSize
+  );
 }
 
 export function jobByteLength(job: WaveFanoutJob): number {
@@ -148,4 +196,36 @@ export function asDropFramesJob(job: Record<string, unknown>): DropFramesJob {
   )
     throw new Error('Malformed drop_frames job');
   return { ...frames, kind: 'drop_frames' } as DropFramesJob;
+}
+
+function isDeletedDrop(value: unknown): value is DropDeleteMessageData {
+  if (!value || typeof value !== 'object') return false;
+  const { drop_id, wave_id, drop_serial } =
+    value as Partial<DropDeleteMessageData>;
+  return (
+    typeof drop_id === 'string' &&
+    !!drop_id &&
+    typeof wave_id === 'string' &&
+    !!wave_id &&
+    typeof drop_serial === 'number'
+  );
+}
+
+export function asDropDeleteJob(job: Record<string, unknown>): DropDeleteJob {
+  requireVersion(job);
+  const deletion = job as Partial<DropDeleteJob>;
+  if (
+    !isDeletedDrop(deletion.drop) ||
+    typeof deletion.fanout_id !== 'string' ||
+    !deletion.fanout_id ||
+    !Number.isSafeInteger(deletion.chunk) ||
+    typeof deletion.enqueued_at !== 'number' ||
+    !(
+      deletion.server_received_at === null ||
+      typeof deletion.server_received_at === 'number'
+    ) ||
+    !Array.isArray(deletion.recipients)
+  )
+    throw new Error('Malformed drop_delete job');
+  return { ...deletion, kind: 'drop_delete' } as DropDeleteJob;
 }
