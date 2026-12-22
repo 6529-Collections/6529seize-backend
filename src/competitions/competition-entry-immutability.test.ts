@@ -22,10 +22,13 @@ jest.mock('./competition-entry.repository', () => ({
   }
 }));
 jest.mock('./native-competition-runtime.service', () => ({
-  nativeCompetitionRuntimeService: { refreshCompetition: jest.fn() }
+  nativeCompetitionRuntimeService: { refreshAfterEntryRemoval: jest.fn() }
 }));
 jest.mock('./native-competition-runtime.repository', () => ({
-  nativeCompetitionRuntimeRepository: { enqueueEvent: jest.fn() }
+  nativeCompetitionRuntimeRepository: {
+    enqueueEvent: jest.fn(),
+    lockLeaderboardRank: jest.fn()
+  }
 }));
 
 const ctx = { connection: {} as ConnectionWrapper<unknown> };
@@ -87,6 +90,10 @@ it.each(Object.values(CompetitionEntryStatus))(
   'deletes a %s entry without converting it to disqualified',
   async (status) => {
     jest.clearAllMocks();
+    const active = status === CompetitionEntryStatus.ACTIVE;
+    jest
+      .mocked(nativeCompetitionRuntimeRepository.lockLeaderboardRank)
+      .mockResolvedValue(3);
     const entry = {
       id: 'entry',
       competition_id: 'competition',
@@ -112,9 +119,38 @@ it.each(Object.values(CompetitionEntryStatus))(
       'entry',
       ctx
     );
+    // Only an active entry holds a place. It is read before the deletion
+    // removes its row, and the refresh that closes the gap follows.
     expect(
-      nativeCompetitionRuntimeService.refreshCompetition
-    ).toHaveBeenCalledWith('competition', expect.any(Number), ctx);
+      nativeCompetitionRuntimeRepository.lockLeaderboardRank
+    ).toHaveBeenCalledTimes(active ? 1 : 0);
+    if (active) {
+      expect(
+        nativeCompetitionRuntimeRepository.lockLeaderboardRank
+      ).toHaveBeenCalledWith('competition', 'entry', ctx);
+      expect(
+        jest.mocked(nativeCompetitionRuntimeRepository.lockLeaderboardRank).mock
+          .invocationCallOrder[0]
+      ).toBeLessThan(
+        jest.mocked(competitionEntryRepository.deleteEntry).mock
+          .invocationCallOrder[0]
+      );
+    }
+    expect(
+      nativeCompetitionRuntimeService.refreshAfterEntryRemoval
+    ).toHaveBeenCalledWith(
+      'competition',
+      active ? 3 : null,
+      expect.any(Number),
+      ctx
+    );
+    expect(
+      jest.mocked(competitionEntryRepository.deleteEntry).mock
+        .invocationCallOrder[0]
+    ).toBeLessThan(
+      jest.mocked(nativeCompetitionRuntimeService.refreshAfterEntryRemoval).mock
+        .invocationCallOrder[0]
+    );
     expect(
       nativeCompetitionRuntimeRepository.enqueueEvent
     ).toHaveBeenCalledWith(
