@@ -1358,6 +1358,9 @@ classification or statement group it doesn't have), or one 6529.io's API
 checks refuse, is left out and reported in the run's `docProblems`, and
 the rest of the identity is written as the document gives it. The checks
 are the API's own code (`src/identity-chain-mirror/profile-doc-checks.ts`).
+Before checking the avatar URL, the mirror and direct reads turn a bare
+avatar CID from the chain editor (canonical base32 CIDv1, raw codec,
+SHA-256) into `ipfs://<cid>`. The signed document stays unchanged.
 The rule they follow: what the chain takes and a person paid to write is
 not dropped by the mirror, except for safety. They are of two kinds:
 

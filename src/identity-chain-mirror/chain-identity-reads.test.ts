@@ -13,6 +13,7 @@ import {
 import { IdentityEntity } from '@/entities/IIdentity';
 import { ProfileClassification } from '@/entities/IProfile';
 import { CustomApiCompliantException } from '@/exceptions';
+import { rawCidOf } from '@/identity-content/raw-cid';
 import { loggerContext } from '@/logger-context';
 import { Logger } from '@/logging';
 import {
@@ -1556,6 +1557,18 @@ describe("ChainIdentityReads: an identity's profile document", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it('returns the uploaded picture as an IPFS URL on a direct read', async () => {
+    const { reads, gateway } = setup();
+    const avatar = rawCidOf(Buffer.from('profile picture'));
+    gateway.getProfileDoc.mockResolvedValueOnce(
+      Buffer.from(JSON.stringify({ fields: { avatar } }))
+    );
+    expect(await reads.byWallet(W(2))).toMatchObject({
+      profile_id: ALICE,
+      pfp: `ipfs://${avatar}`
+    });
   });
 
   it("answers an avatar or banner the mirror's checks refuse as none, and reads no statements", async () => {
