@@ -264,6 +264,12 @@ function nonEmpty(value: string | undefined): string | null {
   return value !== undefined && value.length > 0 ? value : null;
 }
 
+// The chain editor stores the bare raw SHA-256 CID, in the same canonical
+// form as profile site files. Picture consumers expect an IPFS URL.
+function avatarUrl(value: string | null): string | null {
+  return value !== null && isCmsCid(value) ? `ipfs://${value}` : value;
+}
+
 /**
  * The widths of the 6529.io columns a document's values go to, in
  * characters. A TEXT column holds 65,535 bytes: 16,000 characters fit at
@@ -297,7 +303,7 @@ export interface ProfileDocTally {
  * or one the API's checks refuse (`profile-doc-checks.ts`: the avatar,
  * banners, website and statements; SAFETY for every document, FORMAT for
  * the statements other than the bio unless `checks.imported`), is left out
- * and named in `problems`; the rest is written as the document gives it.
+ * and named in `problems`. A bare raw avatar CID becomes an ipfs:// URL.
  * A bio left out for its length is also counted in `tally`. With
  * `checks.statements` false, no statement (the bio included) is read or
  * checked, and none is given back.
@@ -409,7 +415,7 @@ export function toProfileDocFields(
     ),
     pfp: accepted(
       'avatar',
-      fit('avatar', nonEmpty(fields.avatar), text),
+      avatarUrl(fit('avatar', nonEmpty(fields.avatar), text)),
       avatarRefusal
     ),
     banner1: banners.banner1,

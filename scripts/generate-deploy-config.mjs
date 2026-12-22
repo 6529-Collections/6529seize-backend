@@ -126,6 +126,7 @@ ${indent(yamlList(serviceNames))}
           - profile-rating-rater-index
           - competition-outbox-created-entry-index
           - transactions-address-date-indexes
+          - competition-vote-history-retained-indexes
           - distribution-normalized-phases-index
           - voting-credit-returns
           - validator-wallets
@@ -236,7 +237,7 @@ jobs:
           set -euo pipefail
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(${serviceCasePattern})$ ]] || exit 1
-          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|profile-rating-rater-index|competition-outbox-created-entry-index|transactions-address-date-indexes|distribution-normalized-phases-index|voting-credit-returns|validator-wallets|validator-accounts|identity-content|wave-peer-pilot-schema|wave-id-columns|wave-creator-follows|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
+          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|profile-rating-rater-index|competition-outbox-created-entry-index|transactions-address-date-indexes|competition-vote-history-retained-indexes|distribution-normalized-phases-index|voting-credit-returns|validator-wallets|validator-accounts|identity-content|wave-peer-pilot-schema|wave-id-columns|wave-creator-follows|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
           if [ "$DB_SCHEMA_SCOPE" != full ] && [ "$INPUT_SERVICE" != dbMigrationsLoop ]; then
             echo "db_schema_scope is only supported for dbMigrationsLoop" >&2
             exit 1
