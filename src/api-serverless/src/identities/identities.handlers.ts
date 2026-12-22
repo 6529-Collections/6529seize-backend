@@ -136,12 +136,13 @@ export async function handleSearchIdentities(
     },
     { authenticationContext, timer }
   );
-  if (!query.ignore_authenticated_user) {
+  // A caller without a profile has none to leave out. Comparing ids anyway
+  // would drop every wallet that has no profile: its id is null too.
+  const callerProfileId = authenticationContext.authenticatedProfileId;
+  if (!query.ignore_authenticated_user || !callerProfileId) {
     return profiles;
   }
-  return profiles.filter(
-    (it) => it.id !== authenticationContext.authenticatedProfileId
-  );
+  return profiles.filter((it) => it.id !== callerProfileId);
 }
 
 export async function handleGetIdentityByKey(

@@ -17067,8 +17067,8 @@ paths:
         - name: only_profile_owners
           description: >-
             `true` leaves wallets that have no profile out of the `search`
-            results. Any other value keeps them. Without `search`, the list
-            holds only identities that have a profile.
+            results. `false`, the default, keeps them. Without `search`, the
+            list holds only identities that have a profile.
           in: query
           required: false
           schema:
@@ -17112,7 +17112,9 @@ paths:
           schema:
             type: string
         - name: ignore_authenticated_user
-          description: "`true` leaves the signed-in identity out of the results."
+          description: >-
+            `true` leaves the signed-in profile out of the results. A caller
+            without a profile gets the full results.
           in: query
           required: false
           schema:

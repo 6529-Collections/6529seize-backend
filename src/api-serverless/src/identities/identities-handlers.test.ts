@@ -332,6 +332,31 @@ describe('identity routes on the generated router', () => {
       }
     );
 
+    it('keeps wallets without a profile when a caller without a profile sets ignore_authenticated_user', async () => {
+      jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([identity(null), identity('other')]);
+
+      const { body } = await get(
+        '/identities?search=abc&ignore_authenticated_user=true'
+      );
+
+      expect(body).toEqual([identity(null), identity('other')]);
+    });
+
+    it('leaves only the caller out of a search that finds wallets without a profile', async () => {
+      jest.mocked(getAuthenticationContext).mockResolvedValue(member);
+      jest
+        .spyOn(identitiesService, 'searchIdentities')
+        .mockResolvedValue([identity('member'), identity(null)]);
+
+      const { body } = await get(
+        '/identities?search=abc&ignore_authenticated_user=true'
+      );
+
+      expect(body).toEqual([identity(null)]);
+    });
+
     it('keeps the caller without ignore_authenticated_user', async () => {
       jest.mocked(getAuthenticationContext).mockResolvedValue(member);
       jest
