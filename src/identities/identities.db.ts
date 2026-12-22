@@ -73,6 +73,17 @@ const ADDRESS_ONLY_CHUNK = 40;
 /** Derived candidates checked per address and round. */
 const ADDRESS_ID_CANDIDATES = 4;
 
+/**
+ * What GET /identities narrows a text search by. `groupSql` is the
+ * membership SQL of the group to keep, as the user groups service builds
+ * it; null means no group filter.
+ */
+export interface IdentityTextSearchFilters {
+  readonly groupSql: { sql: string; params: Record<string, unknown> } | null;
+  readonly classification: ProfileClassification | null;
+  readonly subclassification: string | null;
+}
+
 export interface WaveMentionSearchCandidate {
   readonly id: string;
   readonly handle: string;
@@ -1513,17 +1524,20 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
     limit,
     onlyProfileOwners,
     ensCandidate,
-    sortByLevel = false
+    sortByLevel = false,
+    filters
   }: {
     limit: number;
     onlyProfileOwners: boolean;
     ensCandidate: string;
     sortByLevel?: boolean;
+    filters?: IdentityTextSearchFilters;
   }): Promise<(IdentityEntity & { ens: string })[]> {
     if (ensCandidate.endsWith('eth') && ensCandidate.length <= 6) {
       return [];
     }
     {
+      const filter = this.identityTextSearchFilterSql(filters);
       const orderBy = sortByLevel
         ? `
           i.level_raw desc,
@@ -1532,29 +1546,41 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
         `
         : 'i.tdh desc';
       const sql = `
+      ${filter.prelude}
       select i.*,
              e.display as ens
       from ${IDENTITIES_TABLE} i
+               ${filter.join}
                join ${ADDRESS_CONSOLIDATION_KEY} a on i.consolidation_key = a.consolidation_key
                left join ${ENS_TABLE} e on a.address = lower(e.wallet)
       where e.display like concat('%', :ensCandidate ,'%') 
       ${onlyProfileOwners ? ' and i.profile_id is not null ' : ''}
+      ${filter.where}
       order by ${orderBy}
       limit :limit
     `;
-      return this.db.execute(sql, { ensCandidate: ensCandidate, limit });
+      return this.db.execute(sql, {
+        ...filter.params,
+        ensCandidate: ensCandidate,
+        limit
+      });
     }
   }
 
   async searchCommunityMembersWhereHandleLike({
     limit,
     handle,
-    sortByLevel = false
+    sortByLevel = false,
+    onlyProfileOwners = false,
+    filters
   }: {
     limit: number;
     handle: string;
     sortByLevel?: boolean;
+    onlyProfileOwners?: boolean;
+    filters?: IdentityTextSearchFilters;
   }): Promise<(IdentityEntity & { ens: string })[]> {
+    const filter = this.identityTextSearchFilterSql(filters);
     const orderBy = sortByLevel
       ? `
         case
@@ -1572,16 +1598,111 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       `
       : 'i.tdh desc';
     const sql = `
+      ${filter.prelude}
       select
           i.*,
           e.display as ens
       from ${IDENTITIES_TABLE} i
+           ${filter.join}
            left join ${ENS_TABLE} e on lower(e.wallet) = i.primary_address
       where i.normalised_handle like concat('%', lower(:handle), '%')
+      ${onlyProfileOwners ? ' and i.profile_id is not null ' : ''}
+      ${filter.where}
       order by ${orderBy}
       limit :limit
     `;
-    return this.db.execute(sql, { handle, limit });
+    return this.db.execute(sql, { ...filter.params, handle, limit });
+  }
+
+  /**
+   * The SQL pieces that apply a text search's filters to a query over
+   * identities `i`. Without filters, every piece is empty.
+   */
+  private identityTextSearchFilterSql(filters?: IdentityTextSearchFilters): {
+    prelude: string;
+    join: string;
+    where: string;
+    params: Record<string, unknown>;
+  } {
+    const params: Record<string, unknown> = {
+      ...(filters?.groupSql?.params ?? {})
+    };
+    const clauses: string[] = [];
+    if (filters?.classification) {
+      clauses.push('and i.classification = :classification');
+      params['classification'] = filters.classification;
+    }
+    if (filters?.subclassification) {
+      clauses.push('and i.sub_classification = :subclassification');
+      params['subclassification'] = filters.subclassification;
+    }
+    return {
+      prelude: filters?.groupSql?.sql ?? '',
+      join: filters?.groupSql
+        ? 'join user_groups_view ug on i.profile_id = ug.profile_id'
+        : '',
+      where: clauses.join(' '),
+      params
+    };
+  }
+
+  /**
+   * Of the given consolidation keys, the ones whose identity passes the
+   * text search's filters.
+   */
+  async findConsolidationKeysPassingTextSearchFilters(
+    consolidationKeys: string[],
+    filters: IdentityTextSearchFilters,
+    ctx: RequestContext
+  ): Promise<Set<string>> {
+    if (!consolidationKeys.length) {
+      return new Set();
+    }
+    const filter = this.identityTextSearchFilterSql(filters);
+    const rows = await this.db.execute<{ consolidation_key: string }>(
+      `
+      ${filter.prelude}
+      select i.consolidation_key
+      from ${IDENTITIES_TABLE} i
+           ${filter.join}
+      where i.consolidation_key in (:consolidationKeys)
+      ${filter.where}
+    `,
+      { ...filter.params, consolidationKeys },
+      { wrappedConnection: ctx.connection }
+    );
+    return new Set(rows.map((it) => it.consolidation_key));
+  }
+
+  /**
+   * The display names of the given consolidations, by consolidation key.
+   * A consolidation without one is left out.
+   */
+  async findConsolidationDisplays(
+    consolidationKeys: string[],
+    ctx: RequestContext
+  ): Promise<Record<string, string>> {
+    if (!consolidationKeys.length) {
+      return {};
+    }
+    const rows = await this.db.execute<{
+      consolidation_key: string;
+      consolidation_display: string | null;
+    }>(
+      `
+      select consolidation_key, consolidation_display
+      from ${CONSOLIDATED_WALLETS_TDH_TABLE}
+      where consolidation_key in (:consolidationKeys)
+    `,
+      { consolidationKeys },
+      { wrappedConnection: ctx.connection }
+    );
+    return rows.reduce<Record<string, string>>((acc, it) => {
+      if (it.consolidation_display) {
+        acc[it.consolidation_key] = it.consolidation_display;
+      }
+      return acc;
+    }, {});
   }
 
   public async getIdsByHandles(
