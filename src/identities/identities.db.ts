@@ -74,6 +74,14 @@ const ADDRESS_ONLY_CHUNK = 40;
 const ADDRESS_ID_CANDIDATES = 4;
 
 /**
+ * Escapes the characters `like` reads as wildcards, so the text matches
+ * itself: a handle can hold `_`, and `___` would otherwise match every row.
+ */
+function asLiteralLikeText(text: string): string {
+  return text.replace(/[\\%_]/g, String.raw`\$&`);
+}
+
+/**
  * What GET /identities narrows a text search by. `groupSql` is the
  * membership SQL of the group to keep, as the user groups service builds
  * it; null means no group filter.
@@ -1553,7 +1561,7 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
                ${filter.join}
                join ${ADDRESS_CONSOLIDATION_KEY} a on i.consolidation_key = a.consolidation_key
                left join ${ENS_TABLE} e on a.address = lower(e.wallet)
-      where e.display like concat('%', :ensCandidate ,'%') 
+      where e.display like concat('%', :ensLike ,'%') 
       ${onlyProfileOwners ? ' and i.profile_id is not null ' : ''}
       ${filter.where}
       order by ${orderBy}
@@ -1561,7 +1569,7 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
     `;
       return this.db.execute(sql, {
         ...filter.params,
-        ensCandidate: ensCandidate,
+        ensLike: asLiteralLikeText(ensCandidate),
         limit
       });
     }
@@ -1587,9 +1595,9 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
           when i.normalised_handle not like 'id-0x%'
             and i.normalised_handle = lower(:handle) then 300
           when i.normalised_handle not like 'id-0x%'
-            and i.normalised_handle like concat(lower(:handle), '%') then 200
+            and i.normalised_handle like concat(lower(:handleLike), '%') then 200
           when i.normalised_handle not like 'id-0x%' then 100
-          when lower(e.display) like concat('%', lower(:handle), '%') then 50
+          when lower(e.display) like concat('%', lower(:handleLike), '%') then 50
           else 0
         end desc,
         i.level_raw desc,
@@ -1605,13 +1613,18 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       from ${IDENTITIES_TABLE} i
            ${filter.join}
            left join ${ENS_TABLE} e on lower(e.wallet) = i.primary_address
-      where i.normalised_handle like concat('%', lower(:handle), '%')
+      where i.normalised_handle like concat('%', lower(:handleLike), '%')
       ${onlyProfileOwners ? ' and i.profile_id is not null ' : ''}
       ${filter.where}
       order by ${orderBy}
       limit :limit
     `;
-    return this.db.execute(sql, { ...filter.params, handle, limit });
+    return this.db.execute(sql, {
+      ...filter.params,
+      handle,
+      handleLike: asLiteralLikeText(handle),
+      limit
+    });
   }
 
   /**

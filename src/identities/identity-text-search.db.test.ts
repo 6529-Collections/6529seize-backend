@@ -45,7 +45,18 @@ const walletWithoutProfile: IdentityEntity = {
   handle: null,
   normalised_handle: null
 };
-const identities = [gel, gelato, myGel, other, walletWithoutProfile];
+// Two handles that differ only where the first has `_`.
+const iceCream = identity('Ice_Cream', '6', { level_raw: 20 });
+const iceXCream = identity('IceXCream', '7', { level_raw: 30 });
+const identities = [
+  gel,
+  gelato,
+  myGel,
+  other,
+  walletWithoutProfile,
+  iceCream,
+  iceXCream
+];
 
 const withConsolidationKeys: Seed = {
   table: ADDRESS_CONSOLIDATION_KEY,
@@ -59,7 +70,9 @@ const withEnsNames: Seed = {
   table: ENS_TABLE,
   rows: [
     { wallet: other.primary_address, display: 'gelfan.eth' },
-    { wallet: walletWithoutProfile.primary_address, display: 'gelwallet.eth' }
+    { wallet: walletWithoutProfile.primary_address, display: 'gelwallet.eth' },
+    { wallet: iceCream.primary_address, display: 'ice_shop.eth' },
+    { wallet: iceXCream.primary_address, display: 'icexshop.eth' }
   ].map((it) => ({ ...it, created_at: new Date() }))
 };
 
@@ -183,6 +196,54 @@ describeWithSeed(
 
       expect(inGroup.map((it) => it.ens)).toEqual(['gelfan.eth']);
       expect(outOfGroup).toEqual([]);
+    });
+
+    it('matches `_` and `%` in the text as themselves', async () => {
+      const handleScan = (handle: string) =>
+        repo
+          .searchCommunityMembersWhereHandleLike({
+            handle,
+            limit: 10,
+            sortByLevel: true
+          })
+          .then(handlesOf);
+      const ensScan = (ensCandidate: string) =>
+        repo
+          .searchCommunityMembersWhereEnsLike({
+            ensCandidate,
+            onlyProfileOwners: false,
+            limit: 10,
+            sortByLevel: true
+          })
+          .then((rows) => rows.map((it) => it.ens));
+
+      expect(await handleScan('ice_c')).toEqual(['Ice_Cream']);
+      expect(await handleScan('ice_cream')).toEqual(['Ice_Cream']);
+      expect(await handleScan('___')).toEqual([]);
+      expect(await handleScan('%%%')).toEqual([]);
+      expect(await ensScan('ice_s')).toEqual(['ice_shop.eth']);
+      expect(await ensScan('___')).toEqual([]);
+      expect(await ensScan('%%%')).toEqual([]);
+    });
+
+    it('reads quotes and SQL comment marks in the text as text', async () => {
+      const text = `' or 1=1 -- `;
+
+      expect(
+        await repo.searchCommunityMembersWhereHandleLike({
+          handle: text,
+          limit: 10,
+          sortByLevel: true
+        })
+      ).toEqual([]);
+      expect(
+        await repo.searchCommunityMembersWhereEnsLike({
+          ensCandidate: text,
+          onlyProfileOwners: false,
+          limit: 10,
+          sortByLevel: true
+        })
+      ).toEqual([]);
     });
 
     it('tells which consolidations pass the filters', async () => {

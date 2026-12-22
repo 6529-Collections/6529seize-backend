@@ -127,18 +127,18 @@ describe('IdentitiesDb', () => {
     expect(sql).toContain("i.normalised_handle not like 'id-0x%'");
     expect(sql).toContain('i.normalised_handle = lower(:handle) then 300');
     expect(sql).toContain(
-      "i.normalised_handle like concat(lower(:handle), '%') then 200"
+      "i.normalised_handle like concat(lower(:handleLike), '%') then 200"
     );
     expect(sql).toContain(
       "when i.normalised_handle not like 'id-0x%' then 100"
     );
     expect(sql).toContain(
-      "when lower(e.display) like concat('%', lower(:handle), '%') then 50"
+      "when lower(e.display) like concat('%', lower(:handleLike), '%') then 50"
     );
     expect(sql).toContain('i.level_raw desc');
     expect(sql).toContain('i.normalised_handle asc');
     expect(sql).toContain('i.profile_id asc');
-    expect(params).toEqual({ handle: 'gel', limit: 30 });
+    expect(params).toEqual({ handle: 'gel', handleLike: 'gel', limit: 30 });
   });
 
   it('orders profile-owner ENS candidates by raw level when requested', async () => {
@@ -162,7 +162,7 @@ describe('IdentitiesDb', () => {
     expect(sql).toContain('lower(e.display) asc');
     expect(sql).toContain('i.profile_id asc');
     expect(sql).toContain('and i.profile_id is not null');
-    expect(params).toEqual({ ensCandidate: 'gel.eth', limit: 30 });
+    expect(params).toEqual({ ensLike: 'gel.eth', limit: 30 });
   });
 
   it('adds the group view and the classification filters to both text scans', async () => {
@@ -215,10 +215,15 @@ describe('IdentitiesDb', () => {
       classification: ProfileClassification.ORGANIZATION,
       subclassification: 'Museum'
     };
-    expect(handleParams).toEqual({ ...filterParams, handle: 'gel', limit: 30 });
+    expect(handleParams).toEqual({
+      ...filterParams,
+      handle: 'gel',
+      handleLike: 'gel',
+      limit: 30
+    });
     expect(ensParams).toEqual({
       ...filterParams,
-      ensCandidate: 'gel',
+      ensLike: 'gel',
       limit: 30
     });
   });
