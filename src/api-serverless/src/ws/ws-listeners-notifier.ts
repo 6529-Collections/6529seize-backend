@@ -1424,7 +1424,17 @@ export class WsListenersNotifier {
     batch: readonly FanoutSend[]
   ): Promise<void> {
     const message = dropDeleteFrameOf(job.drop);
-    if (message === null) return;
+    if (message === null) {
+      // Without the wave id and serial number there is no frame to build:
+      // these recipients may keep the deleted drop until their next load.
+      this.logger.warn({
+        code: 'WAVE_FANOUT_DELETE_FOLLOW_UP_SKIPPED',
+        drop_id: scalarForLog(job.drop.id),
+        chunk: job.chunk,
+        recipients: batch.length
+      });
+      return;
+    }
     const measurement = new FanoutMeasurement(
       WsMessageType.DROP_DELETE,
       null,
@@ -1905,9 +1915,12 @@ export class WsListenersNotifier {
     try {
       // Recorded before any delete frame is sent or queued: a frame of the
       // drop that is still queued, or is queued after this, must not follow
-      // the delete. If a caller's transaction then rolls back, the record
-      // only makes the worker skip the drop's queued frames, which clients
-      // repair from REST like any missed frame.
+      // the delete. Today's callers push after their transaction commits.
+      // A caller that pushed inside a transaction that then rolled back
+      // would already have sent the delete frame to every socket; the
+      // record would add that the worker skips the drop's queued frames and
+      // follows a chunk on its way with a delete frame. Those sockets hide
+      // a drop that still exists until they next load the wave.
       if (this.twoPhaseFanout) {
         await this.fanoutLedger.markDeleted(
           dropInfos.map((dropInfo) => dropInfo.drop_id)

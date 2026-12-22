@@ -1285,6 +1285,33 @@ describe('two-phase websocket fan-out', () => {
         expect(error).toHaveBeenCalledTimes(1);
       });
 
+      it('warns when the delete frame after a batch cannot be built', async () => {
+        const worker = harness({ online: [] });
+        worker.ledger.staleReason
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce(null)
+          .mockResolvedValueOnce('deleted');
+        const warn = jest.fn();
+        (worker.notifier as any).logger = { error: jest.fn(), warn };
+        const drop = createDrop();
+
+        await worker.notifier.deliverQueuedDropFrames(
+          queuedJob({
+            chunk: 3,
+            drop: { ...drop, serial_no: undefined as unknown as number },
+            recipients: manyRecipients(2)
+          })
+        );
+
+        expect(typesSentTo(worker, 'c-0')).toEqual([WsMessageType.DROP_UPDATE]);
+        expect(warn).toHaveBeenCalledWith({
+          code: 'WAVE_FANOUT_DELETE_FOLLOW_UP_SKIPPED',
+          drop_id: drop.id,
+          chunk: 3,
+          recipients: 2
+        });
+      });
+
       it('goes on to the later batches after a batch with failed sends', async () => {
         const worker = harness({ online: [] });
         worker.appWebSockets.send.mockRejectedValueOnce(
