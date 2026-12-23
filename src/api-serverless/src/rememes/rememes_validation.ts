@@ -110,29 +110,33 @@ async function validateRememeAddBody(
   // Provider lookups start only after the signature check, and the
   // contract deployer is looked up only for a signer without enough TDH.
   const lookups = new RememeProviderLookups({ startedAt });
-  const submitter = await checkSubmitter(
-    value.address,
-    value.rememe.contract,
-    lookups
-  );
-  if (!submitter.eligible) {
-    return submitter.rejection;
+  try {
+    const submitter = await checkSubmitter(
+      value.address,
+      value.rememe.contract,
+      lookups
+    );
+    if (!submitter.eligible) {
+      return submitter.rejection;
+    }
+    // What is added is stored: tokens with an error are looked up once more
+    // with a provider metadata refresh.
+    const rememeValidation = await validateRememeBody(body.rememe, {
+      lookups,
+      knownContract: submitter.contract,
+      refreshOnError: true
+    });
+    if (!rememeValidation.valid) {
+      return rememeValidation;
+    }
+    return {
+      ...rememeValidation,
+      address: value.address,
+      references: value.rememe.references
+    };
+  } finally {
+    await lookups.flushCacheWrites();
   }
-  // What is added is stored: tokens with an error are looked up once more
-  // with a provider metadata refresh.
-  const rememeValidation = await validateRememeBody(body.rememe, {
-    lookups,
-    knownContract: submitter.contract,
-    refreshOnError: true
-  });
-  if (!rememeValidation.valid) {
-    return rememeValidation;
-  }
-  return {
-    ...rememeValidation,
-    address: value.address,
-    references: value.rememe.references
-  };
 }
 
 type SubmitterCheck =
@@ -148,14 +152,25 @@ async function checkSubmitter(
   contractAddress: string,
   lookups: RememeProviderLookups
 ): Promise<SubmitterCheck> {
-  if (await hasSubmissionTdh(address)) {
-    return { eligible: true };
+  let tdhError: unknown;
+  try {
+    if (await hasSubmissionTdh(address)) {
+      return { eligible: true };
+    }
+  } catch (error) {
+    tdhError = error;
   }
   const contract = await fetchContract(contractAddress, lookups);
   if (!contract) {
+    if (tdhError) {
+      throw tdhError;
+    }
     return { eligible: false, rejection: rejection('Invalid Contract') };
   }
   if (!isContractDeployer(address, contract.contractDeployer)) {
+    if (tdhError) {
+      throw tdhError;
+    }
     return { eligible: false, rejection: rejection('Insufficient TDH') };
   }
   return { eligible: true, contract };
@@ -212,33 +227,40 @@ async function validateRememeBody(
     };
   }
   const providerLookups = lookups ?? new RememeProviderLookups({ startedAt });
-  // /add passes the contract record its deployer check already fetched, so
-  // a request never looks the contract up twice.
-  const myContract =
-    knownContract ?? (await fetchContract(value.contract, providerLookups));
-  if (!myContract) {
-    return rejection('Invalid Contract');
+  try {
+    // /add passes the contract record its deployer check already fetched, so
+    // a request never looks the contract up twice.
+    const myContract =
+      knownContract ?? (await fetchContract(value.contract, providerLookups));
+    if (!myContract) {
+      return rejection('Invalid Contract');
+    }
+    const myNfts = await lookupTokens(
+      value.contract,
+      value.token_ids,
+      providerLookups,
+      refreshOnError
+    );
+    return {
+      valid: !myNfts.some((n: any) => n.raw?.error || n.metadataError),
+      contract: {
+        ...myContract,
+        address: myContract.address ?? value.contract
+      },
+      nfts: myNfts
+    };
+  } finally {
+    if (!lookups) {
+      await providerLookups.flushCacheWrites();
+    }
   }
-  const myNfts = await lookupTokens(
-    value.contract,
-    value.token_ids,
-    providerLookups,
-    refreshOnError
-  );
-  return {
-    valid: !myNfts.some((n: any) => n.raw?.error || n.metadataError),
-    contract: {
-      ...myContract,
-      address: myContract.address ?? value.contract
-    },
-    nfts: myNfts
-  };
 }
 
 /**
  * One result per token id as sent, in the same order: ids naming the same
- * token ("1", "01", "0x1") share one lookup and one result. Token metadata
- * comes in batch calls, so 100 tokens cost one provider call.
+ * token ("1", "01", "0x1") share one lookup, while each response item
+ * carries the id submitted at that position. Token metadata comes in batch
+ * calls, so 100 tokens cost one provider call.
  */
 async function lookupTokens(
   contract: string,
@@ -253,8 +275,15 @@ async function lookupTokens(
   if (refreshOnError) {
     await refreshFailedTokens(contract, uniqueIds, lookups, results);
   }
-  await markExistingRememes(contract, uniqueIds, results);
-  return canonicalIds.map((tokenId) => results.get(tokenId) as Nft);
+  await markExistingRememes(contract, uniqueIds, lookups, results);
+  await lookups.flushCacheWrites();
+  return tokenIds.map((submittedId, index) => {
+    const result = results.get(canonicalIds[index]) as Nft;
+    if (result.metadataError) {
+      return { ...result };
+    }
+    return { ...result, tokenId: submittedId };
+  });
 }
 
 function lookupFailure(tokenId: string, error: any): Nft {
@@ -319,10 +348,11 @@ async function refreshFailedTokens(
   }
 }
 
-/** Existing-rememe checks run a few at a time. */
+/** Existing-rememe checks run a few at a time, bounded by the request budget. */
 async function markExistingRememes(
   contract: string,
   tokenIds: string[],
+  lookups: RememeProviderLookups,
   results: Map<string, Nft>
 ): Promise<void> {
   const found = tokenIds.filter(
@@ -332,7 +362,7 @@ async function markExistingRememes(
     found,
     async (tokenId) => {
       try {
-        if (await rememeExists(contract, tokenId)) {
+        if (await lookups.withinBudget(rememeExists(contract, tokenId))) {
           const nftMeta = results.get(tokenId) as Nft;
           nftMeta.raw = nftMeta.raw ?? {};
           nftMeta.raw.error = 'Rememe already exists';

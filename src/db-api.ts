@@ -1,3 +1,4 @@
+import { canonicalTokenId } from '@/api/nft-identifiers';
 import {
   historyReadSource,
   HISTORY_PUBLIC_FIELDS
@@ -1538,11 +1539,12 @@ export async function addRememe(by: string, rememe: any) {
   const written = new Set<string>();
 
   for (const t of tokens) {
-    const token_id = t.tokenId;
-    if (written.has(String(token_id))) {
+    const rawTokenId = String(t.tokenId);
+    const token_id = canonicalTokenId(rawTokenId) ?? rawTokenId;
+    if (written.has(token_id)) {
       continue;
     }
-    written.add(String(token_id));
+    written.add(token_id);
     const tokenType = t.tokenType ?? rememe.contract.tokenType ?? '';
     const tokenUri = t.tokenUri ?? t.raw?.tokenUri ?? '';
     const media = t.image ?? {};

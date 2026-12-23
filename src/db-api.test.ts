@@ -51,6 +51,24 @@ describe('addRememe', () => {
     }
   });
 
+  it('canonicalizes and deduplicates different token id spellings when storing', async () => {
+    const original = sqlExecutor;
+    const execute = jest.fn().mockResolvedValue([]);
+    setSqlExecutor({ execute } as unknown as typeof sqlExecutor);
+    try {
+      await addRememe('0xsubmitter', {
+        contract: { address: '0xcontract' },
+        references: [1],
+        nfts: [{ tokenId: '1' }, { tokenId: '01' }, { tokenId: '0x1' }]
+      });
+
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute.mock.calls[0][1].token_id).toBe('1');
+    } finally {
+      setSqlExecutor(original);
+    }
+  });
+
   it('persists rememes when optional Alchemy metadata is missing', async () => {
     const executeSpy = jest.spyOn(sqlExecutor, 'execute').mockResolvedValue([]);
 
