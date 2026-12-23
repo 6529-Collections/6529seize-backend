@@ -10,10 +10,16 @@ import {
   processWaveFanoutBatch,
   registerWaveJobHandler
 } from '@/ws-delivery/wave-fanout-worker';
-import { asDropFramesJob } from '@/ws-delivery/wave-fanout-job';
+import {
+  asDropDeleteJob,
+  asDropFramesJob
+} from '@/ws-delivery/wave-fanout-job';
 
 registerWaveJobHandler('drop_frames', (job) =>
   wsListenersNotifier.deliverQueuedDropFrames(asDropFramesJob(job))
+);
+registerWaveJobHandler('drop_delete', (job) =>
+  wsListenersNotifier.deliverQueuedDropDelete(asDropDeleteJob(job))
 );
 
 const logger = Logger.get('WAVE_FANOUT_WORKER');

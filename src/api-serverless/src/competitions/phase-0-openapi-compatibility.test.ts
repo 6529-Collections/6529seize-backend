@@ -16,6 +16,25 @@ const RETIRED_DROP_GETS = new Map([
   ['/drops/{dropId}/boosts', '/v2/drops/{id}/boosts']
 ]);
 
+// xTDH is retired (December 2026). These four reads, which the web app no
+// longer calls, stay in the spec, deprecated, and answer only 423
+// XTDH_DISABLED. Their response schemas stay in the spec. The other xTDH
+// reads are still served and still checked against their baseline contract.
+const DISABLED_XTDH_GETS = new Set([
+  '/xtdh/stats',
+  '/xtdh/grants/{id}/tokens',
+  '/xtdh/tokens/{contract}/{token}/contributors',
+  '/xtdh/grantees'
+]);
+
+const SERVED_XTDH_GETS = [
+  '/xtdh/stats/{identity}',
+  '/xtdh/grants',
+  '/xtdh/grants/{id}',
+  '/xtdh/collections',
+  '/xtdh/tokens'
+];
+
 const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   // Native lifecycle causes are returned only when v2 clients explicitly set
   // include_competitions=true; default v1/v2 pages and unread counts stay legacy.
@@ -668,6 +687,24 @@ function assertOperationCompatible(
   }
 }
 
+function pathParameterKeys(operation: JsonObject): string[] {
+  return (operation.parameters ?? [])
+    .filter((parameter: JsonObject) => parameter.in === 'path')
+    .map(parameterKey);
+}
+
+function assertDisabledXTdhGet(baseline: JsonObject, current: JsonObject) {
+  expect(current.operationId).toBe(baseline.operationId);
+  expect(current.deprecated).toBe(true);
+  expect(pathParameterKeys(current)).toEqual(pathParameterKeys(baseline));
+  expect(Object.keys(current.responses)).toEqual(['423']);
+  expect(current.responses['423'].content).toEqual({
+    'application/json': {
+      schema: { $ref: '#/components/schemas/ApiXTdhDisabledError' }
+    }
+  });
+}
+
 describe('Phase 0 permanent OpenAPI GET compatibility', () => {
   const baseline = readJson('public-get-openapi-snapshot.json');
   const current = yaml.load(
@@ -694,6 +731,10 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
         continue;
       }
       expect(currentGet).toBeDefined();
+      if (DISABLED_XTDH_GETS.has(route)) {
+        assertDisabledXTdhGet(baselineGet, currentGet);
+        continue;
+      }
       assertOperationCompatible(baselineGet, currentGet, `GET ${route}`);
     }
     expect(operationCount).toBe(baseline.baseline.operation_count);
@@ -703,6 +744,20 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
   it('keeps the restored drop read deprecated in favour of the V2 read', () => {
     expect(current.paths['/drops/{dropId}'].get.deprecated).toBe(true);
     expect(current.paths['/v2/drops/{id}'].get).toBeDefined();
+  });
+
+  it('keeps every disabled xTDH read in the accepted snapshot', () => {
+    for (const route of Array.from(DISABLED_XTDH_GETS)) {
+      expect(baseline.paths[route]?.get).toBeDefined();
+    }
+  });
+
+  it('marks the xTDH reads still served as deprecated', () => {
+    for (const route of SERVED_XTDH_GETS) {
+      const currentGet = current.paths[route].get;
+      expect(currentGet.deprecated).toBe(true);
+      expect(currentGet.responses).toHaveProperty('200');
+    }
   });
 
   it('preserves the unversioned drop and boost writes', () => {

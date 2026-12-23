@@ -45,6 +45,8 @@ import * as Joi from 'joi';
 
 /** The search query as Express parsed it: validation works on a copy. */
 interface SearchIdentitiesRawQuery {
+  search?: string;
+  only_profile_owners?: boolean;
   handle?: string;
   limit?: string;
   wave_id?: string;
@@ -66,16 +68,48 @@ const IdentitySearchFiltersSchema = Joi.object<IdentitySearchFilters>({
   subclassification: Joi.string().trim().min(1).max(255).optional()
 });
 
+const IDENTITY_SEARCH_MIN_LENGTH = 3;
+const IDENTITY_SEARCH_MAX_LENGTH = 100;
+
+/**
+ * The text the request searches by: `search` (handle, ENS name or wallet
+ * address) or the older `handle` (handles only), never both.
+ */
+function getIdentitySearchText(query: SearchIdentitiesRawQuery): {
+  handle: string | null;
+  search: string | null;
+} {
+  const handle = query.handle?.trim() ?? null;
+  if (handle !== null && handle.length < IDENTITY_SEARCH_MIN_LENGTH) {
+    throw new BadRequestException(`Handle must be at least 3 characters.`);
+  }
+  const search = query.search?.trim() ?? null;
+  if (search === null) {
+    return { handle, search };
+  }
+  if (handle !== null) {
+    throw new BadRequestException(`Send search or handle, not both.`);
+  }
+  if (
+    search.length < IDENTITY_SEARCH_MIN_LENGTH ||
+    search.length > IDENTITY_SEARCH_MAX_LENGTH
+  ) {
+    throw new BadRequestException(
+      `Search must be between 3 and 100 characters.`
+    );
+  }
+  return { handle, search };
+}
+
 export async function handleSearchIdentities(
   req: SearchIdentitiesRequest
 ): Promise<SearchIdentitiesResponse> {
   const query = req.query as unknown as SearchIdentitiesRawQuery;
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req);
-  const handle = query.handle?.trim() ?? null;
-  if (handle !== null && handle.length < 3) {
-    throw new BadRequestException(`Handle must be at least 3 characters.`);
-  }
+  const { handle, search } = getIdentitySearchText(query);
+  // The spec types the flag as a boolean; the raw query value is a string.
+  const only_profile_owners = String(query.only_profile_owners) === 'true';
   const limit = numbers.parseIntOrNull(query.limit) ?? 20;
   if (limit < 1 || limit > 100) {
     throw new BadRequestException(`Limit must be between 1 and 100.`);
@@ -92,6 +126,8 @@ export async function handleSearchIdentities(
   const profiles = await identitiesService.searchIdentities(
     {
       handle,
+      search,
+      only_profile_owners,
       limit,
       wave_id,
       group_id,
@@ -100,12 +136,13 @@ export async function handleSearchIdentities(
     },
     { authenticationContext, timer }
   );
-  if (!query.ignore_authenticated_user) {
+  // A caller without a profile has none to leave out. Comparing ids anyway
+  // would drop every wallet that has no profile: its id is null too.
+  const callerProfileId = authenticationContext.authenticatedProfileId;
+  if (!query.ignore_authenticated_user || !callerProfileId) {
     return profiles;
   }
-  return profiles.filter(
-    (it) => it.id !== authenticationContext.authenticatedProfileId
-  );
+  return profiles.filter((it) => it.id !== callerProfileId);
 }
 
 export async function handleGetIdentityByKey(

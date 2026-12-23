@@ -422,6 +422,10 @@ const PROBES: Probe[] = [
     path: '/api/identities?handle=rebuild_&limit=20'
   },
   {
+    id: 'identity.identity-text-search',
+    path: '/api/identities?search=rebuild&limit=20'
+  },
+  {
     id: 'identity.community-members',
     path: '/api/community-members?param=rebuild'
   },

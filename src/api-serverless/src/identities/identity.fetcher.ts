@@ -1,4 +1,8 @@
-import { identitiesDb, IdentitiesDb } from '../../../identities/identities.db';
+import {
+  identitiesDb,
+  IdentitiesDb,
+  IdentityTextSearchFilters
+} from '../../../identities/identities.db';
 import { UUID_REGEX, WALLET_REGEX } from '@/constants';
 import { cicDb, CicDb } from '@/cic/cic.db';
 import { collections } from '@/collections';
@@ -818,6 +822,72 @@ export class IdentityFetcher {
     };
   }
 
+  /**
+   * The identities whose handle or ENS name contains `param`, best match
+   * first and cut to `limit`. A row found by ENS name carries that name as
+   * `ens`. GET /community-members and GET /identities' `search` share it;
+   * `filters` are the latter's.
+   */
+  async findClosestIdentityMatches({
+    param,
+    onlyProfileOwners,
+    limit,
+    sort,
+    filters
+  }: {
+    param: string;
+    onlyProfileOwners: boolean;
+    limit: number;
+    sort?: CommunityMemberMinimalSearchSort;
+    filters?: IdentityTextSearchFilters;
+  }): Promise<(IdentityEntity & { ens?: string | null })[]> {
+    // Fetch a wider source window because the ENS join can return multiple
+    // rows for one profile and the same profile can occur in both sources.
+    // The final comparator remains authoritative after source deduplication.
+    const candidateLimit = limit * COMMUNITY_MEMBER_SEARCH_CANDIDATE_MULTIPLIER;
+    const [membersByHandles, profilesByEnsNames] = await Promise.all([
+      this.identitiesDb.searchCommunityMembersWhereHandleLike({
+        handle: param,
+        limit: candidateLimit,
+        sortByLevel: sort === 'level',
+        onlyProfileOwners,
+        filters
+      }),
+      this.identitiesDb.searchCommunityMembersWhereEnsLike({
+        ensCandidate: param,
+        onlyProfileOwners,
+        limit: candidateLimit,
+        sortByLevel: sort === 'level',
+        filters
+      })
+    ]);
+    const dedupedMembers: (IdentityEntity & { ens?: string | null })[] = [];
+    const seenProfKeys = new Set<string>();
+    for (const prof of [...membersByHandles, ...profilesByEnsNames]) {
+      const profKey = String(
+        prof.consolidation_key ?? prof.profile_id ?? prof.primary_address
+      );
+      if (seenProfKeys.has(profKey)) {
+        continue;
+      }
+      seenProfKeys.add(profKey);
+      dedupedMembers.push(prof);
+    }
+
+    return dedupedMembers
+      .map((member) => ({
+        member,
+        rank: this.getCommunityMemberSearchRank(member, param)
+      }))
+      .sort((left, right) =>
+        sort === 'level'
+          ? this.compareCommunityMemberLevelMatches(left, right)
+          : this.compareCommunityMemberSearchMatches(left, right)
+      )
+      .slice(0, limit)
+      .map(({ member }) => member);
+  }
+
   async searchCommunityMemberMinimalsOfClosestMatches({
     param,
     onlyProfileOwners,
@@ -842,49 +912,12 @@ export class IdentityFetcher {
       );
       return communityMember ? [communityMember] : [];
     } else {
-      // Fetch a wider source window because the ENS join can return multiple
-      // rows for one profile and the same profile can occur in both sources.
-      // The final comparator remains authoritative after source deduplication.
-      const candidateLimit =
-        limit * COMMUNITY_MEMBER_SEARCH_CANDIDATE_MULTIPLIER;
-      const membersByHandles =
-        await this.identitiesDb.searchCommunityMembersWhereHandleLike({
-          handle: param,
-          limit: candidateLimit,
-          sortByLevel: sort === 'level'
-        });
-      const profilesByEnsNames =
-        await this.identitiesDb.searchCommunityMembersWhereEnsLike({
-          ensCandidate: param,
-          onlyProfileOwners,
-          limit: candidateLimit,
-          sortByLevel: sort === 'level'
-        });
-      const dedupedMembers: (IdentityEntity & { ens?: string | null })[] = [];
-      const seenProfKeys = new Set<string>();
-      for (const prof of [...membersByHandles, ...profilesByEnsNames]) {
-        const profKey = String(
-          prof.consolidation_key ?? prof.profile_id ?? prof.primary_address
-        );
-        if (seenProfKeys.has(profKey)) {
-          continue;
-        }
-        seenProfKeys.add(profKey);
-        dedupedMembers.push(prof);
-      }
-
-      const members = dedupedMembers
-        .map((member) => ({
-          member,
-          rank: this.getCommunityMemberSearchRank(member, param)
-        }))
-        .sort((left, right) =>
-          sort === 'level'
-            ? this.compareCommunityMemberLevelMatches(left, right)
-            : this.compareCommunityMemberSearchMatches(left, right)
-        )
-        .slice(0, limit)
-        .map(({ member }) => member);
+      const members = await this.findClosestIdentityMatches({
+        param,
+        onlyProfileOwners,
+        limit,
+        sort
+      });
       const chainIds = await this.identityChainIds.findByProfileIds(
         members.map((member) => member.profile_id),
         ctx

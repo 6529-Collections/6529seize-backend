@@ -283,6 +283,93 @@ describe('DeleteDropUseCase', () => {
     }
   );
 
+  it.each([
+    {
+      variant: "the author's delete",
+      model: { deleter_id: 'author', deletion_purpose: 'DELETE' as const },
+      actor: 'author'
+    },
+    {
+      variant: "a wave admin's delete",
+      model: { deleter_id: 'creator', deletion_purpose: 'DELETE' as const },
+      actor: 'creator'
+    },
+    {
+      variant: "the backend's delete",
+      model: { deletion_purpose: 'SYSTEM_DELETE' as const },
+      actor: null
+    },
+    {
+      variant: 'an edit',
+      model: { deleter_id: 'author', deletion_purpose: 'UPDATE' as const },
+      actor: undefined
+    }
+  ])(
+    'passes the locked entries to the entry delete step for $variant only when the drop is deleted for good',
+    async ({ model, actor }) => {
+      const connection = {} as any;
+      const { useCase } = createUseCase({
+        drop: {
+          id: 'drop-1',
+          wave_id: 'wave-1',
+          author_id: 'author',
+          serial_no: 7,
+          drop_type: DropType.PARTICIPATORY
+        },
+        wave: {
+          description_drop_id: 'description',
+          admin_drop_deletion_enabled: true,
+          created_by: 'creator'
+        }
+      });
+      const entries = [
+        {
+          id: 'entry',
+          competition_id: 'competition',
+          wave_id: 'wave-1',
+          drop_id: 'drop-1',
+          submitter_id: 'author',
+          status: CompetitionEntryStatus.ACTIVE
+        }
+      ] as Awaited<ReturnType<typeof competitionEntryDropHooks.lockForDelete>>;
+      const lock = jest
+        .mocked(competitionEntryDropHooks.lockForDelete)
+        .mockResolvedValue(entries);
+      const beforeDelete = jest.mocked(competitionEntryDropHooks.beforeDelete);
+      lock.mockClear();
+      beforeDelete.mockClear();
+      jest
+        .spyOn(
+          waveDropMetricsRefreshService,
+          'markWaveDropMetricsDirtyBestEffort'
+        )
+        .mockResolvedValue(undefined);
+      jest
+        .spyOn(waveScoreService, 'markWaveScoresDirtyBestEffort')
+        .mockResolvedValue(undefined);
+
+      await useCase.execute({ drop_id: 'drop-1', ...model }, { connection });
+
+      if (actor === undefined) {
+        // An edit replaces the drop's rows and keeps its entries.
+        expect(lock).not.toHaveBeenCalled();
+        expect(beforeDelete).not.toHaveBeenCalled();
+        return;
+      }
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(beforeDelete).toHaveBeenCalledTimes(1);
+      expect(beforeDelete).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'drop-1' }),
+        entries,
+        actor,
+        { timer: undefined, connection }
+      );
+      expect(lock.mock.invocationCallOrder[0]).toBeLessThan(
+        beforeDelete.mock.invocationCallOrder[0]
+      );
+    }
+  );
+
   it('allows backend deletes without a user deleter and records the original drop author', async () => {
     const connection = {} as any;
     const drop = {

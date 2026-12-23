@@ -1,5 +1,8 @@
 import {
+  asDropDeleteJob,
+  buildDropDeleteJobs,
   buildDropFramesJobs,
+  DropDeleteJob,
   DropFramesJob,
   jobByteLength,
   asDropFramesJob,
@@ -21,6 +24,18 @@ function base(
     drop: { id: 'drop-1', parts: [{ content }] } as never,
     hidden_drop_ids: [],
     author_ids_by_drop_id: []
+  };
+}
+
+function deleteBase(): Omit<
+  DropDeleteJob,
+  'v' | 'kind' | 'chunk' | 'recipients'
+> {
+  return {
+    fanout_id: 'fanout-1',
+    server_received_at: 1,
+    enqueued_at: 2,
+    drop: { drop_id: 'drop-1', wave_id: 'wave-1', drop_serial: 42 }
   };
 }
 
@@ -145,5 +160,102 @@ describe('wave fan-out jobs', () => {
     expect(() => asDropFramesJob({ v: 1, drop: {} })).toThrow('Malformed');
     expect(() => parseWaveJobEnvelope('[1]')).toThrow('not an object');
     expect(() => parseWaveJobEnvelope('not json')).toThrow();
+  });
+
+  describe('drop delete jobs', () => {
+    it('chunks recipients in order, numbers the chunks and repeats the deleted drop', () => {
+      const { jobs, unqueueable } = buildDropDeleteJobs(
+        deleteBase(),
+        recipients(10),
+        4
+      );
+      expect(unqueueable).toEqual([]);
+      expect(jobs.map((job) => job.recipients.length)).toEqual([4, 4, 2]);
+      expect(jobs.map((job) => job.chunk)).toEqual([0, 1, 2]);
+      expect(jobs.flatMap((job) => job.recipients)).toEqual(recipients(10));
+      for (const job of jobs) {
+        expect(job).toMatchObject({
+          v: WAVE_FANOUT_JOB_VERSION,
+          kind: 'drop_delete',
+          ...deleteBase()
+        });
+      }
+      expect(buildDropDeleteJobs(deleteBase(), [], 4)).toEqual({
+        jobs: [],
+        unqueueable: []
+      });
+    });
+
+    it('keeps a chunk of the largest size inside one SQS message', () => {
+      const longId = 'x'.repeat(128);
+      const { jobs, unqueueable } = buildDropDeleteJobs(
+        deleteBase(),
+        Array.from({ length: 500 }, (_, index) => ({
+          c: `${longId}-${index}`,
+          p: `${longId}-${index}`,
+          e: 4102444800
+        })),
+        500
+      );
+      expect(unqueueable).toEqual([]);
+      expect(jobs).toHaveLength(1);
+      expect(jobByteLength(jobs[0])).toBeLessThanOrEqual(
+        WAVE_FANOUT_MAX_MESSAGE_BYTES
+      );
+    });
+
+    it('survives the queue unchanged and is read by its kind', () => {
+      const [job] = buildDropDeleteJobs(deleteBase(), recipients(2), 10).jobs;
+      const envelope = parseWaveJobEnvelope(JSON.stringify(job));
+      expect(envelope.kind).toBe('drop_delete');
+      expect(asDropDeleteJob(envelope.job)).toEqual(job);
+    });
+
+    it('accepts a job without a request time', () => {
+      const [job] = buildDropDeleteJobs(
+        { ...deleteBase(), server_received_at: null },
+        recipients(1),
+        10
+      ).jobs;
+      expect(asDropDeleteJob({ ...job }).server_received_at).toBeNull();
+    });
+
+    it.each([
+      ['another version', { v: 2 }, 'version'],
+      ['no drop', { drop: undefined }, 'Malformed'],
+      [
+        'a drop without an id',
+        { drop: { wave_id: 'w', drop_serial: 1 } },
+        'Malformed'
+      ],
+      [
+        'a drop without a wave',
+        { drop: { drop_id: 'd', drop_serial: 1 } },
+        'Malformed'
+      ],
+      [
+        'a drop without a serial number',
+        { drop: { drop_id: 'd', wave_id: 'w' } },
+        'Malformed'
+      ],
+      ['no fan-out id', { fanout_id: undefined }, 'Malformed'],
+      ['an empty fan-out id', { fanout_id: '' }, 'Malformed'],
+      ['no chunk number', { chunk: undefined }, 'Malformed'],
+      ['no queue time', { enqueued_at: undefined }, 'Malformed'],
+      [
+        'a request time that is not a number',
+        { server_received_at: 'now' },
+        'Malformed'
+      ],
+      ['recipients that are not a list', { recipients: {} }, 'Malformed']
+    ])('rejects a job with %s', (_label, change, message) => {
+      const [job] = buildDropDeleteJobs(deleteBase(), recipients(1), 10).jobs;
+      expect(() => asDropDeleteJob({ ...job, ...change })).toThrow(message);
+    });
+
+    it('is not read as a drop frames job', () => {
+      const [job] = buildDropDeleteJobs(deleteBase(), recipients(1), 10).jobs;
+      expect(() => asDropFramesJob({ ...job })).toThrow('Malformed');
+    });
   });
 });

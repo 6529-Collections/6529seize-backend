@@ -513,6 +513,69 @@ index names it in `FORCE INDEX`. If the index is hidden or dropped under it,
 the first read gets MySQL's missing-key error, answers with the scanned read,
 and looks for the index again after a minute.
 
+### Competition Activity list
+
+Deploy `api`, then `dbMigrationsLoop` with
+`db_schema_scope=competition-vote-history-retained-indexes`, in staging and
+then in production. The scope only ensures two indexes on
+`competition_vote_history`:
+
+- `idx_competition_vote_history_retained_time` (`competition_id`,
+  `activity_only`, `activity_created_at`, `legacy_activity_id`)
+- `idx_competition_vote_history_retained_id` (`competition_id`,
+  `activity_only`, `legacy_activity_id`)
+
+It builds them in one statement through the online index helper:
+`ALGORITHM=INPLACE, LOCK=NONE`, a two-second metadata-lock wait, a full
+definition check, and in-place adoption of a matching invisible index. It
+skips synchronization, migrations and maintenance, and reports two changed
+indexes on the first run and zero on a repeat. A `full` run also ensures both
+indexes, after schema sync and the index steps before it, but run this scope
+first in every environment: a `full` run applies every other pending schema
+change too, and a failure in this step stops the steps that follow it.
+
+The table is small: about 167,000 rows in production on 22 December 2026,
+going by its newest sequence number. The build took about half a second per
+index on a local copy of that size. The table grows with every vote, so time
+the build on staging first. Vote writes use this table, and a statement that
+holds it when the `ALTER` asks for its metadata lock makes the two-second wait
+fail the run without changing anything. If the invocation fails that way,
+rerun the scope.
+
+`GET /waves/{id}/competitions/{competition_id}/activity` names both indexes in
+optimizer hints. MySQL ignores a hint while its index is missing, so the new
+`api` works without the indexes at about the earlier speed, and the old `api`
+works with them. Deploy `api` first: before this change the Activity read was
+the statement that read every row of a competition on each request. The new
+`api` leaves that scan as soon as the indexes exist, so it reads little from
+the readers that the DDL left cold. Read
+[DDL on a table the readers scan](#ddl-on-a-table-the-readers-scan) first.
+
+Verify on the writer and on the API read replica after it catches up.
+
+```sql
+SHOW INDEX FROM competition_vote_history
+WHERE Key_name LIKE 'idx_competition_vote_history_retained_%';
+```
+
+Expect four visible entries for the first index and three for the second, in
+the column orders above. Then check the route's request records for a
+competition with a long archive: on a local copy of production's size the
+Activity statement went from about 600 ms to about 5 ms for the first page.
+
+The fallback raises no error. A route that stays slow after the run has a
+missing or invisible index, or its competition holds retained logs without a
+stored id. Those are read and sorted in full on every request, because no
+index holds their order. The backfill stored every id, so expect none:
+
+```sql
+SELECT COUNT(*) FROM competition_vote_history
+WHERE competition_id = '<competition id>' AND activity_only = 1
+  AND legacy_activity_id IS NULL;
+```
+
+Keep these additive indexes during an API rollback.
+
 ### Retired membership materialisation
 
 The dedicated worker and dispatcher are no longer ordinary deployment choices.
