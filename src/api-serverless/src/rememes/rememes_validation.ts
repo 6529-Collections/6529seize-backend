@@ -152,23 +152,25 @@ async function checkSubmitter(
   contractAddress: string,
   lookups: RememeProviderLookups
 ): Promise<SubmitterCheck> {
+  let tdhFailed = false;
   let tdhError: unknown;
   try {
     if (await hasSubmissionTdh(address)) {
       return { eligible: true };
     }
   } catch (error) {
+    tdhFailed = true;
     tdhError = error;
   }
   const contract = await fetchContract(contractAddress, lookups);
   if (!contract) {
-    if (tdhError) {
+    if (tdhFailed) {
       throw tdhError;
     }
     return { eligible: false, rejection: rejection('Invalid Contract') };
   }
   if (!isContractDeployer(address, contract.contractDeployer)) {
-    if (tdhError) {
+    if (tdhFailed) {
       throw tdhError;
     }
     return { eligible: false, rejection: rejection('Insufficient TDH') };
@@ -276,7 +278,6 @@ async function lookupTokens(
     await refreshFailedTokens(contract, uniqueIds, lookups, results);
   }
   await markExistingRememes(contract, uniqueIds, lookups, results);
-  await lookups.flushCacheWrites();
   return tokenIds.map((submittedId, index) => {
     const result = results.get(canonicalIds[index]) as Nft;
     if (result.metadataError) {
