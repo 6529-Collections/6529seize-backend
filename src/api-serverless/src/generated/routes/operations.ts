@@ -3000,6 +3000,23 @@ export type UpdateDropForgeMetadataRequest = Request<
   Record<string, never>
 >;
 
+export interface GetDropForgeMuseumAirdropPathParams {
+  "contract": string;
+  "claim_id": number;
+}
+
+export type GetDropForgeMuseumAirdropQuery = Record<string, never>;
+
+export type GetDropForgeMuseumAirdropResponse = PhaseAirdrop;
+
+export type GetDropForgeMuseumAirdropRequest = Request<
+  GetDropForgeMuseumAirdropPathParams,
+  ApiResponse<GetDropForgeMuseumAirdropResponse>,
+  never,
+  GetDropForgeMuseumAirdropQuery,
+  Record<string, never>
+>;
+
 export interface ReadyDropForgeLaunchPathParams {
   "contract": string;
   "claim_id": number;

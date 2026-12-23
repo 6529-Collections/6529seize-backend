@@ -497,3 +497,5 @@ export const VALIDATOR_ACCOUNT_DAYS_TABLE = 'validator_account_days';
 export const VALIDATOR_ACCOUNTS_TABLE = 'validator_accounts';
 /** One row per 6529 Network roster day the validator roster job recorded. */
 export const VALIDATOR_ROSTER_DAYS_TABLE = 'validator_roster_days';
+
+export const DROP_FORGE_AIRDROPS_TABLE = 'drop_forge_airdrops';

@@ -1,5 +1,6 @@
 import { fetchDistributionOverview } from './api.distributions.db';
 import { GitHubDistributionService } from './github-distribution.service';
+import { MEMES_CONTRACT } from '@/constants';
 import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
 
 const mockSqlExecute = jest.fn();
@@ -55,6 +56,7 @@ describe('GitHub distribution publication receipt', () => {
   const publish = () => service.uploadDistributionForCard(CONTRACT, CARD_ID);
   const connection = {};
   let photos: { link: string }[];
+  let museumRows: { wallet: string; amount: number }[];
   let issuedRevision: number;
   let publishedRevision: number;
   let receipt: { folder: string; photos_hash: string } | null;
@@ -67,6 +69,7 @@ describe('GitHub distribution publication receipt', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     photos = [originalPhoto];
+    museumRows = [];
     issuedRevision = 0;
     publishedRevision = 0;
     receipt = null;
@@ -125,6 +128,7 @@ describe('GitHub distribution publication receipt', () => {
       if (query.includes('artist_addresses_count')) {
         return [{ artist_addresses_count: 1, artist_total_count: 1 }];
       }
+      if (query.startsWith('SELECT wallet, count as amount')) return museumRows;
       if (query.startsWith('SELECT phase, wallet')) return [];
       throw new Error(`Unexpected SQL: ${query}`);
     });
@@ -161,6 +165,22 @@ describe('GitHub distribution publication receipt', () => {
       }
       throw new Error(`Unexpected request: ${url}`);
     });
+  });
+
+  it('rejects publishing a Network Museum card with Artist airdrops but no Museum copy', async () => {
+    await expect(
+      service.uploadDistributionForCard(MEMES_CONTRACT, 595)
+    ).rejects.toThrow('Expected one Network Museum wallet with one copy');
+    expect(issuedRevision).toBe(0);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('continues to the normal publish checks when the Museum has one copy', async () => {
+    museumRows = [{ wallet: CONTRACT.toLowerCase(), amount: 1 }];
+    photos = [];
+    await expect(
+      service.uploadDistributionForCard(MEMES_CONTRACT, 595)
+    ).rejects.toThrow('No photos found');
   });
 
   it('uses the direct GitHub routes to read and update the ref', async () => {

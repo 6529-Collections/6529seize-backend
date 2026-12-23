@@ -1,3 +1,5 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import * as emma from '@/api/subscriptions/api.subscriptions.allowlist';
 import * as preparation from '@/drop-forge/drop-forge.preparation';
 import {
@@ -127,6 +129,24 @@ describe('checking a completed EMMA distribution at Launch', () => {
         'contract',
         582,
         [reserveRow, phaseRow, secondPhaseRow],
+        {}
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it('keeps the fixed Network Museum allocation outside EMMA subscription checkpoints', async () => {
+    const networkMuseum = {
+      ...reserveRow,
+      phase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+      wallet: NETWORK_MUSEUM_ALLOCATION.address,
+      count: 1,
+      count_airdrop: 1
+    };
+    await expect(
+      assertCompletedProcessUnchanged(
+        'contract',
+        595,
+        [networkMuseum, phaseRow, secondPhaseRow],
         {}
       )
     ).resolves.toBeUndefined();
