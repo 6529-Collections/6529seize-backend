@@ -156,6 +156,7 @@ export class RememeProviderLookups {
   private readonly deadline: number;
   private readonly signal: AbortSignal;
   private abortWait: Promise<void> | null = null;
+  private readonly pendingCacheWrites: Promise<void>[] = [];
 
   constructor(options: RememeProviderLookupsOptions = {}) {
     this.now = options.now ?? Date.now;
@@ -193,7 +194,7 @@ export class RememeProviderLookups {
       this.alchemy.nft.getContractMetadata(contract, { signal: this.signal })
     );
     if (isCacheableContract(value)) {
-      await this.cacheWrites([writeCache(key, value)]);
+      this.pendingCacheWrites.push(writeCache(key, value));
     }
     return value;
   }
@@ -300,7 +301,6 @@ export class RememeProviderLookups {
         answered.set(tokenId, nft);
       }
     }
-    const writes: Promise<void>[] = [];
     for (const tokenId of tokenIds) {
       const nft = answered.get(tokenId);
       if (!nft) {
@@ -310,9 +310,23 @@ export class RememeProviderLookups {
       delete nft.contract;
       results.set(tokenId, nft);
       if (isCacheableNft(nft)) {
-        writes.push(writeCache(keys.get(tokenId) as string, nft));
+        this.pendingCacheWrites.push(
+          writeCache(keys.get(tokenId) as string, nft)
+        );
       }
     }
+  }
+
+  /**
+   * Waits for any started cache writes, bounded by the total request budget.
+   * Writes are started without blocking intermediate lookups so a slow Redis
+   * write does not consume the start budget for follow-up refresh calls.
+   */
+  async flushCacheWrites(): Promise<void> {
+    if (this.pendingCacheWrites.length === 0) {
+      return;
+    }
+    const writes = this.pendingCacheWrites.splice(0);
     await this.cacheWrites(writes);
   }
 
@@ -351,8 +365,8 @@ export class RememeProviderLookups {
     }
   }
 
-  /** Waits for a cache operation, but never past the total budget. */
-  private async withinBudget<T>(operation: Promise<T>): Promise<T> {
+  /** Waits for an operation, but never past the total budget. */
+  async withinBudget<T>(operation: Promise<T>): Promise<T> {
     const settled = await Promise.race([
       operation.then((value) => ({ aborted: false, value })),
       this.abortReached().then(() => ({ aborted: true, value: undefined }))

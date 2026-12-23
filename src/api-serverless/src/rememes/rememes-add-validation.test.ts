@@ -1,9 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { getTdhForAddress, rememeExists } from '@/db-api';
 import { ethers } from 'ethers';
 import {
   isStructuredSignaturesRequired,
   verifyStructuredWalletSignature
 } from '@/api/wallet-signatures/structured-wallet-signatures';
+import {
+  REMEME_LOOKUP_BUDGET_EXCEEDED,
+  REMEME_LOOKUP_TOTAL_BUDGET_MS
+} from './rememe-provider-lookups';
 import {
   MAX_REMEME_TOKEN_IDS,
   REMEME_LOOKUP_CONCURRENCY,
@@ -382,9 +388,51 @@ describe('validateRememeAdd', () => {
     const result = await runAdd(addBody(['1', '01', '0x1']));
 
     expect(result.valid).toBe(true);
-    expect(result.nfts.map((nft: any) => nft.tokenId)).toEqual(['1', '1', '1']);
+    expect(result.nfts.map((nft: any) => nft.tokenId)).toEqual([
+      '1',
+      '01',
+      '0x1'
+    ]);
+    expect(result.nfts[0]).not.toBe(result.nfts[1]);
+    expect(result.nfts[0]).not.toBe(result.nfts[2]);
     expect(mockGetNftMetadata).toHaveBeenCalledTimes(1);
     expect(mockGetNftMetadata.mock.calls[0][1]).toBe('1');
+  });
+
+  it('falls back to contract deployer check when the TDH lookup fails', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
+    jest
+      .mocked(getTdhForAddress)
+      .mockRejectedValue(new Error('tdh db unavailable'));
+    mockGetContractMetadata.mockResolvedValue({
+      address: CONTRACT,
+      tokenType: 'ERC721',
+      contractDeployer: ADDRESS
+    });
+
+    const result = await runAdd(addBody(['1']));
+
+    expect(result.valid).toBe(true);
+    expect(mockGetContractMetadata).toHaveBeenCalledTimes(1);
+  });
+
+  it('rethrows the TDH error when the TDH lookup fails and signer is not the deployer', async () => {
+    jest.mocked(verifyStructuredWalletSignature).mockResolvedValue(ADDRESS);
+    jest
+      .mocked(getTdhForAddress)
+      .mockRejectedValue(new Error('tdh db unavailable'));
+    mockGetContractMetadata.mockResolvedValue({
+      address: CONTRACT,
+      tokenType: 'ERC721',
+      contractDeployer: '0x000000000000000000000000000000000000dead'
+    });
+
+    const req: any = { body: addBody(['1']) };
+    const next = jest.fn();
+    await expect(validateRememeAdd(req, {}, next)).rejects.toThrow(
+      'tdh db unavailable'
+    );
+    expect(next).not.toHaveBeenCalled();
   });
 
   it('answers an empty body without provider lookups', async () => {
@@ -446,10 +494,12 @@ describe('validateRememe token lookups', () => {
       '2',
       '1',
       '2',
-      '1',
+      '01',
       '3',
-      '1'
+      '0x1'
     ]);
+    expect(result.nfts[1]).not.toBe(result.nfts[3]);
+    expect(result.nfts[1]).not.toBe(result.nfts[5]);
     expect(mockGetNftMetadata.mock.calls.map(([, id]) => id)).toEqual([
       '2',
       '1',
@@ -609,5 +659,41 @@ describe('validateRememe token lookups', () => {
     expect(result.valid).toBe(false);
     expect(result.nfts[0].raw.error).toBe('Rememe already exists');
     expect(result.nfts[1].raw).toBeUndefined();
+  });
+
+  it('bounds duplicate rememe checks by the request lookup budget', async () => {
+    jest.useFakeTimers();
+    try {
+      jest.mocked(rememeExists).mockImplementation(() => new Promise(() => {}));
+
+      const req: any = {
+        body: { contract: CONTRACT, token_ids: ['1'], references: [] }
+      };
+      const next = jest.fn();
+      const validationPromise = validateRememe(req, {}, next);
+
+      await jest.advanceTimersByTimeAsync(REMEME_LOOKUP_TOTAL_BUDGET_MS + 1);
+      await validationPromise;
+
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(req.validatedBody.valid).toBe(false);
+      expect(req.validatedBody.nfts[0].metadataError).toContain(
+        REMEME_LOOKUP_BUDGET_EXCEEDED
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('documents the uint256 token_id ceiling in openapi.yaml', () => {
+    const openapi = readFileSync(
+      join(__dirname, '..', '..', 'openapi.yaml'),
+      'utf8'
+    );
+    const match = openapi.match(
+      /ApiRememePayload:[\s\S]*?token_ids:[\s\S]*?items:[\s\S]*?description:\s*([^\n]+)/
+    );
+    expect(match?.[1]).toContain('uint256');
+    expect(match?.[1]).toContain('2^256 - 1');
   });
 });
