@@ -5,13 +5,11 @@ import { Logger } from '@/logging';
 import { AREA_MANIFESTS } from '@/rebuild/manifests';
 import { childEnv } from '@/rebuild/stack/child-env';
 import {
-  areExemptBanners,
   avatarRefusal,
   checkedBanners,
   checkedStatements,
   DocChecks,
   ImportExemptions,
-  isExemptAvatar,
   NamedDocStatement,
   websiteRefusal
 } from './profile-doc-checks';
@@ -933,38 +931,23 @@ describe('isImportedProfileDoc', () => {
 });
 
 describe('import document format-check exemptions', () => {
-  it('compares avatar and banners as whole values (both banners must match)', () => {
-    const exempt: ImportExemptions = {
-      avatar: 'https://d3lqz0a4bldqgf.cloudfront.net/pfp/alice.png',
-      banners: { banner1: '#123', banner2: '#456' },
-      statements: []
+  it('never bypasses SAFETY checks on avatar or banners even when unchanged from the import document', () => {
+    const importFields: Record<string, string> = {
+      avatar: 'https://evil.example/pfp.png',
+      banner1: 'javascript:alert(1)',
+      banner2: '#456'
     };
-    expect(
-      isExemptAvatar(
-        'https://d3lqz0a4bldqgf.cloudfront.net/pfp/alice.png',
-        exempt
-      )
-    ).toBe(true);
-    expect(
-      isExemptAvatar(
-        'https://d3lqz0a4bldqgf.cloudfront.net/pfp/bob.png',
-        exempt
-      )
-    ).toBe(false);
-    expect(isExemptAvatar(null, exempt)).toBe(false);
-
-    expect(areExemptBanners({ banner1: '#123', banner2: '#456' }, exempt)).toBe(
-      true
-    );
-    expect(areExemptBanners({ banner1: '#123', banner2: '#789' }, exempt)).toBe(
-      false
-    );
-    expect(areExemptBanners({ banner1: '#999', banner2: '#456' }, exempt)).toBe(
-      false
-    );
-    expect(areExemptBanners({ banner1: '#123', banner2: null }, exempt)).toBe(
-      false
-    );
+    const exempt = toImportExemptions(importFields);
+    const problems: string[] = [];
+    const fields = toProfileDocFields(importFields, problems, {
+      imported: false,
+      exempt
+    });
+    expect(fields.pfp).toBeNull();
+    expect(fields.banner1).toBeNull();
+    expect(fields.banner2).toBe('#456');
+    expect(problems.some((p) => p.startsWith('avatar:'))).toBe(true);
+    expect(problems.some((p) => p.startsWith('banner1:'))).toBe(true);
   });
 
   it('exempts unchanged statements as a (group, type, value, comment) multiset regardless of position, while never bypassing SAFETY checks', () => {
@@ -1034,8 +1017,6 @@ describe('import document format-check exemptions', () => {
       comment: null
     };
     const exempt: ImportExemptions = {
-      avatar: null,
-      banners: { banner1: null, banner2: null },
       statements: exemptStatements.map(({ group, type, value, comment }) => ({
         group,
         type,
@@ -1079,8 +1060,6 @@ describe('import document format-check exemptions', () => {
       comment: null
     };
     const exempt: ImportExemptions = {
-      avatar: null,
-      banners: { banner1: null, banner2: null },
       statements: exemptStatements.map(({ group, type, value, comment }) => ({
         group,
         type,

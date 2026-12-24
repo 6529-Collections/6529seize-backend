@@ -491,11 +491,6 @@ export function toImportExemptions(
     });
   }
   return {
-    avatar: avatarUrl(nonEmpty(fields.avatar)),
-    banners: {
-      banner1: nonEmpty(fields.banner1),
-      banner2: nonEmpty(fields.banner2)
-    },
     statements
   };
 }

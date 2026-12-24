@@ -69,18 +69,15 @@ import type { ProfileDocStatement } from './profile-doc';
  * list, CID-checked). A value equal to its import-document counterpart is
  * exempt from FORMAT checks, never from SAFETY checks.
  *
- * Whole-value comparisons:
- * - avatar: exact match (`isExemptAvatar`);
- * - banners: the pair is exempt only when both match (`areExemptBanners`);
- * - statements: compared as `(group, type, value, comment)` multisets,
- *   ignoring position.
+ * Currently only statements have FORMAT checks (`avatar`, `banners`, and
+ * `website` only have SAFETY checks, which exemptions never bypass).
+ * Statements are compared as `(group, type, value, comment)` multisets,
+ * ignoring position.
  *
  * Known gap: values carried over from an identity that was merged away are
  * not exempt (only the surviving identity's own import document is used).
  */
 export interface ImportExemptions {
-  readonly avatar: string | null;
-  readonly banners: DocBanners;
   readonly statements: readonly ProfileDocStatement[];
 }
 
@@ -126,32 +123,6 @@ export interface DocBanners {
 }
 
 const UNSAFE_BANNER = 'not a hex colour or a URL on the media host';
-
-/**
- * True when `value` matches the import document's avatar (FORMAT-only;
- * SAFETY checks still apply).
- */
-export function isExemptAvatar(
-  value: string | null,
-  exempt?: ImportExemptions | null
-): boolean {
-  return value !== null && exempt != null && value === exempt.avatar;
-}
-
-/**
- * True when both banners match the import document's pair (FORMAT-only;
- * SAFETY checks still apply). Changing either banner removes the exemption.
- */
-export function areExemptBanners(
-  banners: DocBanners,
-  exempt?: ImportExemptions | null
-): boolean {
-  return (
-    exempt != null &&
-    banners.banner1 === exempt.banners.banner1 &&
-    banners.banner2 === exempt.banners.banner2
-  );
-}
 
 /**
  * The banners taken (SAFETY, any document): each safe one stays, alone or
