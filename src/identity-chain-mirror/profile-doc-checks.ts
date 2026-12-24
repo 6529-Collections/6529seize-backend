@@ -336,7 +336,10 @@ export function checkedStatements(
   const acceptedByIndex = new Map<number, ProfileDocStatement>();
 
   // Phase 1: safe exempt statements first so they count toward caps before
-  // any new statements are checked.
+  // any new statements are checked. Like `imported: true`, exempt statements
+  // skip all FORMAT checks (including per-type/100-statement caps and
+  // duplicate checks inside `statementRefusal`) so legacy imported rows are
+  // preserved, while occupying `kept` slots against Phase 2 new statements.
   for (const { index, item } of exemptItems) {
     const unsafe = unsafeStatement(item);
     if (unsafe !== null) {

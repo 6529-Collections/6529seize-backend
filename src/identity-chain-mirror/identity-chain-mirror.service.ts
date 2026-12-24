@@ -2133,9 +2133,15 @@ export class IdentityChainMirror {
       return undefined;
     }
     const imported = isImportedProfileDoc(identity, this.importDone);
-    const exempt = imported
-      ? null
-      : await this.importExemptionsOf(identity.principalId);
+    let exempt: ImportExemptions | null = null;
+    if (!imported) {
+      const lookup = await this.importExemptionsOf(identity.principalId);
+      if (!lookup.ok) {
+        report.docProblems.push(`${identity.principalId}: ${lookup.problem}`);
+        return undefined;
+      }
+      exempt = lookup.exempt;
+    }
     // A document that can't be decoded or checked is its own fault: it's
     // reported, and not tried again until the identity's next change.
     try {
@@ -2169,21 +2175,27 @@ export class IdentityChainMirror {
    * the document) and cached per principal. Throws if the import list or
    * import document cannot be read so the caller holds the identity back
    * with its rows untouched rather than falling back to format checks.
+   * A permanently undecodable import document is returned as a doc problem
+   * (consistent with undecodable current documents) so the profile rows
+   * stay untouched without retrying forever.
    *
    * Known gap: values carried over from an identity that was merged away
    * are not exempt.
    */
   private async importExemptionsOf(
     principalId: string
-  ): Promise<ImportExemptions | null> {
+  ): Promise<
+    | { readonly ok: true; readonly exempt: ImportExemptions | null }
+    | { readonly ok: false; readonly problem: string }
+  > {
     const key = principalId.toLowerCase();
     if (this.importExemptions.has(key)) {
-      return this.importExemptions.get(key) ?? null;
+      return { ok: true, exempt: this.importExemptions.get(key) ?? null };
     }
     const entry = await this.gateway.getImportedIdentity(principalId);
     if (!entry?.profileDocCid) {
       this.importExemptions.set(key, null);
-      return null;
+      return { ok: true, exempt: null };
     }
     const bytes = await this.gateway.getProfileDoc(entry.profileDocCid);
     if (!bytes) {
@@ -2191,9 +2203,16 @@ export class IdentityChainMirror {
         `import profile document ${entry.profileDocCid} not in the store`
       );
     }
-    const exemptions = toImportExemptions(decodeProfileDoc(bytes));
-    this.importExemptions.set(key, exemptions);
-    return exemptions;
+    try {
+      const exemptions = toImportExemptions(decodeProfileDoc(bytes));
+      this.importExemptions.set(key, exemptions);
+      return { ok: true, exempt: exemptions };
+    } catch (error) {
+      return {
+        ok: false,
+        problem: `import profile document ${entry.profileDocCid}: ${messageOf(error)}`
+      };
+    }
   }
 
   /**

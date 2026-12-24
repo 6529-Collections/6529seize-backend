@@ -6982,6 +6982,54 @@ describe('IdentityChainMirror', () => {
     expect(wDocFail.db.state?.retry.principals).toContain(
       wDocFail.alice.principalId.toLowerCase()
     );
+
+    // 4. Permanently undecodable import document is reported in docProblems
+    //    and leaves profile doc rows untouched (never falls back to format
+    //    checks) without poisoning the retry list forever.
+    const wCorrupt = world();
+    wCorrupt.chain.importDone = 60;
+    wCorrupt.chain.identities.set(wCorrupt.alice.principalId, {
+      ...wCorrupt.alice,
+      profile: { version: 2, docCid: 'b-post-1', updatedHeight: 70 } as never
+    });
+    wCorrupt.gateway.getImportedIdentity.mockImplementation((async (
+      principal: string
+    ) => {
+      if (principal === wCorrupt.alice.principalId) {
+        return {
+          principalId: wCorrupt.alice.principalId,
+          legacyId: ALICE_PROFILE,
+          handle: 'alice',
+          wallets: wCorrupt.alice.wallets,
+          primary: wCorrupt.alice.primary,
+          profileDocCid: 'b-import-corrupt'
+        };
+      }
+      return null;
+    }) as never);
+    wCorrupt.gateway.getProfileDoc.mockImplementation((async (cid: string) => {
+      if (cid === 'b-import-corrupt') return Buffer.from('not-valid-json');
+      return postImportDoc;
+    }) as never);
+    const corruptStatements: IdentityPlan['statements'][] = [];
+    const corruptApply = wCorrupt.db.applyIdentityPlan.bind(wCorrupt.db);
+    jest
+      .spyOn(wCorrupt.db, 'applyIdentityPlan')
+      .mockImplementation(async (plan: IdentityPlan) => {
+        if (plan.profile.external_id === ALICE_PROFILE) {
+          corruptStatements.push(plan.statements);
+        }
+        return corruptApply(plan);
+      });
+    const corruptReport = await wCorrupt.mirror.run({ budgetMs: 60_000 });
+    expect(corruptReport.failed).toEqual([]);
+    expect(corruptReport.docProblems).toEqual([
+      expect.stringContaining('import profile document b-import-corrupt')
+    ]);
+    expect(wCorrupt.db.state?.retry.principals).not.toContain(
+      wCorrupt.alice.principalId.toLowerCase()
+    );
+    expect(corruptStatements[0]).toBeNull();
   });
 
   it('keeps a long bio its column holds, and counts and logs one over it', async () => {
