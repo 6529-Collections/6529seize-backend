@@ -74,8 +74,10 @@ import {
   strictInteger,
   ProfileDocFields,
   ProfileDocTally,
+  toImportExemptions,
   toProfileDocFields
 } from './profile-doc';
+import { ImportExemptions } from './profile-doc-checks';
 
 const logger = Logger.get('IDENTITY_CHAIN_MIRROR');
 
@@ -476,6 +478,16 @@ function toNumber(value: string | number | null | undefined): number {
  */
 export class IdentityChainMirror {
   private readonly identities = new Map<string, ChainIdentity | null>();
+  /**
+   * Per-principal cache of format-check exemptions derived from each
+   * identity's own import document. The import list and import documents
+   * never change once import completes, so successful lookups are cached
+   * for the mirror's lifetime; failures are never cached.
+   */
+  private readonly importExemptions = new Map<
+    string,
+    ImportExemptions | null
+  >();
   private keyWidth = MAX_CONSOLIDATION_KEY_LENGTH;
   /** Keys a run failed to write, saved with the state. */
   private retry: RetrySets = emptyRetrySets();
@@ -2120,6 +2132,16 @@ export class IdentityChainMirror {
       );
       return undefined;
     }
+    const imported = isImportedProfileDoc(identity, this.importDone);
+    let exempt: ImportExemptions | null = null;
+    if (!imported) {
+      const lookup = await this.importExemptionsOf(identity.principalId);
+      if (!lookup.ok) {
+        report.docProblems.push(`${identity.principalId}: ${lookup.problem}`);
+        return undefined;
+      }
+      exempt = lookup.exempt;
+    }
     // A document that can't be decoded or checked is its own fault: it's
     // reported, and not tried again until the identity's next change.
     try {
@@ -2128,7 +2150,7 @@ export class IdentityChainMirror {
       const fields = toProfileDocFields(
         decodeProfileDoc(bytes),
         problems,
-        { imported: isImportedProfileDoc(identity, this.importDone) },
+        { imported, exempt },
         tally
       );
       if (tally.biosTooLong) {
@@ -2144,6 +2166,52 @@ export class IdentityChainMirror {
     } catch (error) {
       report.docProblems.push(`${identity.principalId}: ${messageOf(error)}`);
       return undefined;
+    }
+  }
+
+  /**
+   * Format-check exemptions from an identity's own import document, looked
+   * up strictly by the chain identity's principal (never by any value in
+   * the document) and cached per principal. Throws if the import list or
+   * import document cannot be read so the caller holds the identity back
+   * with its rows untouched rather than falling back to format checks.
+   * A permanently undecodable import document is returned as a doc problem
+   * (consistent with undecodable current documents) so the profile rows
+   * stay untouched without retrying forever.
+   *
+   * Known gap: values carried over from an identity that was merged away
+   * are not exempt.
+   */
+  private async importExemptionsOf(
+    principalId: string
+  ): Promise<
+    | { readonly ok: true; readonly exempt: ImportExemptions | null }
+    | { readonly ok: false; readonly problem: string }
+  > {
+    const key = principalId.toLowerCase();
+    if (this.importExemptions.has(key)) {
+      return { ok: true, exempt: this.importExemptions.get(key) ?? null };
+    }
+    const entry = await this.gateway.getImportedIdentity(principalId);
+    if (!entry?.profileDocCid) {
+      this.importExemptions.set(key, null);
+      return { ok: true, exempt: null };
+    }
+    const bytes = await this.gateway.getProfileDoc(entry.profileDocCid);
+    if (!bytes) {
+      throw new Error(
+        `import profile document ${entry.profileDocCid} not in the store`
+      );
+    }
+    try {
+      const exemptions = toImportExemptions(decodeProfileDoc(bytes));
+      this.importExemptions.set(key, exemptions);
+      return { ok: true, exempt: exemptions };
+    } catch (error) {
+      return {
+        ok: false,
+        problem: `import profile document ${entry.profileDocCid}: ${messageOf(error)}`
+      };
     }
   }
 

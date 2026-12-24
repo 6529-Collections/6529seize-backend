@@ -932,15 +932,43 @@ describe('docsFromFiles', () => {
     });
   });
 
-  it('leaves every other read to the gateway', async () => {
+  it('leaves every other read (including import-list lookups) to the gateway', async () => {
+    const imported = {
+      principalId: '0x01',
+      legacyId: 'legacy-1',
+      handle: 'alice',
+      wallets: [],
+      primary: null,
+      profileDocCid: cid
+    };
+    const gwWithImport = {
+      ...gateway,
+      calls: 0,
+      importCalls: 0,
+      getStatus() {
+        this.calls++;
+        return Promise.resolve({ import: {} });
+      },
+      getImportedIdentity(principalId: string) {
+        this.importCalls++;
+        return Promise.resolve(
+          principalId === imported.principalId ? imported : null
+        );
+      }
+    };
     const wrapped = docsFromFiles(
-      gateway as never,
+      gwWithImport as never,
       FILES,
       jest.fn() as never
     ) as never as {
       getStatus(): Promise<unknown>;
+      getImportedIdentity(principalId: string): Promise<unknown>;
     };
     await expect(wrapped.getStatus()).resolves.toEqual({ import: {} });
-    expect(gateway.calls).toBe(1);
+    await expect(wrapped.getImportedIdentity('0x01')).resolves.toEqual(
+      imported
+    );
+    expect(gwWithImport.calls).toBe(1);
+    expect(gwWithImport.importCalls).toBe(1);
   });
 });

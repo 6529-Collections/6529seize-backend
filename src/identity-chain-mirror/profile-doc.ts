@@ -6,6 +6,7 @@ import {
   checkedBanners,
   checkedStatements,
   DocChecks,
+  ImportExemptions,
   NamedDocStatement,
   websiteRefusal
 } from './profile-doc-checks';
@@ -456,6 +457,43 @@ export const EMPTY_PROFILE_DOC_FIELDS: ProfileDocFields = {
   statements: [],
   cms: null
 };
+
+/**
+ * Raw values from an identity's own import document, used to exempt
+ * unchanged values in post-import documents from FORMAT checks (never
+ * from SAFETY checks).
+ *
+ * Known gap: values carried over from an identity that was merged away are
+ * not exempt.
+ */
+export function toImportExemptions(
+  fields: Record<string, string>
+): ImportExemptions {
+  const statements: ProfileDocStatement[] = [];
+  if (fields.bio) {
+    statements.push({
+      group: CicStatementGroup.GENERAL,
+      type: 'BIO',
+      value: fields.bio,
+      comment: null
+    });
+  }
+  for (const [key, value] of Object.entries(fields)) {
+    const match = STATEMENT_KEY.exec(key);
+    if (!match || !value) continue;
+    const [, group, type] = match;
+    if (!STATEMENT_GROUPS.has(group)) continue;
+    statements.push({
+      group,
+      type,
+      value,
+      comment: nonEmpty(fields[`${key}.comment`])
+    });
+  }
+  return {
+    statements
+  };
+}
 
 /**
  * A height as the gateway writes it: a whole number from 0, or its digits;

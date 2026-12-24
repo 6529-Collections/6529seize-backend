@@ -517,10 +517,22 @@ chain read, so a recording of the chain does not hold it. It leaves out a
 document's values 6529.io's API checks refuse (SAFETY checks for every
 document, FORMAT checks too for the statements of documents written after
 the import, which it tells from the import's done height and each Profile
-record's version and height, chain reads both); the media host checks
-among them read `FILE_SERVER_URL`, which no step of a run inherits and no
-manifest sets, so the seed and the rebuilder check alike (the prod CDN);
-`profile-doc-checks.test.ts` pins it.
+record's version and height, chain reads both). For post-import documents,
+values unchanged from the identity's own import document are exempt from
+FORMAT checks (never from SAFETY checks): the mirror looks up the
+identity's import entry by its principal via the gateway's import list
+(`GET /v1/import/identities/<principal>`, recorded in the gateway
+recording alongside the other gateway reads) and reads that import
+document by CID from the files source (CID-checked). If the import list or
+import document cannot be read, the identity is held back with its rows
+untouched rather than falling back to format checks. Existing gateway
+recordings must include those import-list reads for post-import documents
+(re-record against the devnet if replaying an older capture). Known gap:
+values carried over from an identity that was merged away are not exempt
+because only the surviving identity's own import document is consulted.
+The media host checks among them read `FILE_SERVER_URL`, which no step of
+a run inherits and no manifest sets, so the seed and the rebuilder check
+alike (the prod CDN); `profile-doc-checks.test.ts` pins it.
 The identity
 world is a devnet's, captured in the shared gateway recording beside the
 waves area's world, with a files directory of the import's documents and an
