@@ -85,6 +85,7 @@ export function aChainWaveRow(
     post?: string | null;
     admin?: string | null;
     controller?: string;
+    version?: number;
     policyVersion?: number;
     metadataCid?: string | null;
   } = {}
@@ -100,6 +101,7 @@ export function aChainWaveRow(
     data: {
       waveId,
       controller: fields.controller ?? chainWord('11'),
+      version: fields.version ?? 1,
       policyVersion: fields.policyVersion ?? 1,
       metadataCid: fields.metadataCid ?? null
     }
