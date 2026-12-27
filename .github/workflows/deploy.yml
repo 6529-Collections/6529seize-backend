@@ -222,7 +222,7 @@ jobs:
                 (github.event.inputs.environment == 'prod' && vars.PROD_INTERNAL_SENTRY_ENABLED == 'true') }}
         run: |
           set -euo pipefail
-          if [[ "$INTERNAL_SENTRY" == true && ! "$SENTRY_DSN" =~ ^https://[a-zA-Z0-9]{16,64}@sentry\.6529\.io/[0-9]+$ ]]; then
+          if [[ "$INTERNAL_SENTRY" == true && ! "${SENTRY_DSN:-}" =~ ^https://[a-zA-Z0-9]{16,64}@sentry\.6529\.io/[0-9]+$ ]]; then
             echo "::error::The selected Sentry destination must be the internal HTTPS endpoint."
             exit 1
           fi
