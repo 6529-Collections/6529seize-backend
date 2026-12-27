@@ -1255,14 +1255,32 @@
                 {
                   "Effect": "Allow",
                   "Action": "ses:SendRawEmail",
-                  "Resource": {
-                    "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${MailDomain}"
-                  },
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${MailDomain}"
+                    },
+                    {
+                      "Fn::If": [
+                        "HasSandboxRecipient",
+                        {
+                          "Fn::Sub": "arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/${SandboxRecipientEmail}"
+                        },
+                        { "Ref": "AWS::NoValue" }
+                      ]
+                    }
+                  ],
                   "Condition": {
                     "StringEquals": {
                       "ses:FromAddress": {
                         "Ref": "MailFromAddress"
                       }
+                    },
+                    "ForAllValues:StringEqualsIgnoreCase": {
+                      "Fn::If": [
+                        "HasSandboxRecipient",
+                        { "ses:Recipients": { "Ref": "SandboxRecipientEmail" } },
+                        { "Ref": "AWS::NoValue" }
+                      ]
                     }
                   }
                 }

@@ -84,8 +84,11 @@ shellcheck -S warning host/*.sh scripts/*.sh
 - **Mail:** SES domain identity `sentry.6529.io` (Easy DKIM, 2048-bit), sending
   as `sentry@sentry.6529.io` through the bundled SMTP container's SES relay.
   The account is in the SES sandbox, so recipients must be verified identities.
-  The SMTP user may only send through that domain identity with that From
-  address. Its access key is created
+  The SMTP user is restricted to that From address. With a sandbox recipient
+  configured, the policy allows the recipient identity and limits all To, Cc
+  and Bcc destinations to that verified address. Verify SES delivery after an
+  update because local SMTP acceptance alone can hide a relay rejection.
+  Its access key is created
   by `scripts/rotate-ses-smtp-credentials.py` and stored only in SSM
   (`/sentry-selfhost/ses/smtp-username`, `/sentry-selfhost/ses/smtp-password`).
 - **Alarms** go to SNS topic `sentry-selfhost-alarms` (encrypted with the
