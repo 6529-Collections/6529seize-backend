@@ -168,6 +168,8 @@ function validateDispatch(
     timeout: 10000,
     env: {
       ...process.env,
+      INTERNAL_SENTRY: 'false',
+      SENTRY_DSN: '',
       INPUT_ENVIRONMENT: environment,
       INPUT_SERVICE: 'api',
       DB_SCHEMA_SCOPE: 'full',
@@ -225,6 +227,8 @@ aws() {
         timeout: 10_000,
         env: {
           ...process.env,
+          INTERNAL_SENTRY: 'false',
+          SENTRY_DSN: '',
           INPUT_ENVIRONMENT: 'prod',
           INPUT_SERVICE: 'dbMigrationsLoop',
           EXPECTED_SOURCE_SHA: sourceSha,
@@ -255,6 +259,27 @@ aws() {
 }
 
 describe('generated deployment source guard', () => {
+  it.each(['staging', 'prod'] as const)(
+    'requires the internal destination only when selected for %s',
+    (environment) => {
+      const internal = 'https://synthetic00000000@sentry.6529.io/42';
+      const hosted = 'https://synthetic00000000@o1.ingest.sentry.io/42';
+      const check = (enabled: boolean, dsn: string) =>
+        validateDispatch(sourceSha, environment, {
+          INTERNAL_SENTRY: String(enabled),
+          SENTRY_DSN: dsn
+        });
+      expect(check(false, hosted).status).toBe(0);
+      expect(check(true, internal).status).toBe(0);
+      for (const dsn of ['', hosted, internal.replace('.io/', '.io.test/')]) {
+        const result = check(true, dsn);
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain('internal HTTPS endpoint');
+        expect(result.stdout).not.toContain('synthetic00000000');
+      }
+    }
+  );
+
   it('binds the optional source input as data before checkout or credential configuration', () => {
     expect(workflow.on.workflow_dispatch.inputs.expected_source_sha).toEqual({
       type: 'string',
