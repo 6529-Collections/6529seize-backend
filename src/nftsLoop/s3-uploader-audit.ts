@@ -349,11 +349,16 @@ function resolveImageFormat(nft: QueueableNft): string | null {
     return nft.metadata?.image_details?.format ?? null;
   }
   if (equalIgnoreCase(nft.contract, GRADIENT_CONTRACT)) {
-    return (
-      gradientFormat(nft.contract, nft.id, nft.metadata) ??
-      nft.metadata?.image?.split?.('.').pop() ??
-      null
-    );
+    try {
+      return (
+        gradientFormat(nft.contract, nft.id, nft.metadata) ??
+        nft.metadata?.image?.split?.('.').pop() ??
+        null
+      );
+    } catch (err) {
+      logger.warn(`[SKIP INVALID GRADIENT IMAGE] [ID ${nft.id}]`, err);
+      return null;
+    }
   }
   return null;
 }

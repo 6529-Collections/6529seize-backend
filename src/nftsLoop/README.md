@@ -29,6 +29,9 @@ limit of 16,777,216 and a response limit above 5.5 MB. A provider error or
 hash mismatch fails the job. Monitor the uploader queue before treating a
 successful metadata refresh as evidence that the images are available.
 Stills use SVG originals and WebP previews. All four sizes of #50 use GIF.
+If the URI ever returns to the historical gateway, keep both workers on this
+version until refresh and audit finish. The gateway originals use lowercase
+`.png` and `.gif`. Scaled keys use uppercase `.WEBP` and `.GIF` on both paths.
 
 ## Modes
 

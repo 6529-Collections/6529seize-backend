@@ -139,9 +139,12 @@ function getContractInstance(
 }
 
 function getTokenPath(contract: string, tokenId: number, format: string) {
-  return format.toUpperCase() === 'GIF'
-    ? `${contract}/${tokenId}.${format}`
-    : `${contract}/${tokenId}.WEBP`;
+  if (format.toUpperCase() !== 'GIF') return `${contract}/${tokenId}.WEBP`;
+  // The Gradient original can be .gif, but the uploader always scales to .GIF.
+  const extension = equalIgnoreCase(contract, GRADIENT_CONTRACT)
+    ? 'GIF'
+    : format;
+  return `${contract}/${tokenId}.${extension}`;
 }
 
 function isValidUrl(uri: string): boolean {
