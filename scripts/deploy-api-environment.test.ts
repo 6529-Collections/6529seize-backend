@@ -194,6 +194,7 @@ function runDeployApi(
     openApiRequestValidation?: string;
     openApiSampleRate?: string;
     openApiDriftSentry?: string;
+    sentryDsn?: string;
   } = {}
 ) {
   const directory = mkdtempSync(path.join(tmpdir(), 'deploy-api-env-'));
@@ -266,7 +267,8 @@ function runDeployApi(
           overrides.openApiRequestValidation ?? '',
         OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE:
           overrides.openApiSampleRate ?? '',
-        OPENAPI_DRIFT_SENTRY_VALUE: overrides.openApiDriftSentry ?? ''
+        OPENAPI_DRIFT_SENTRY_VALUE: overrides.openApiDriftSentry ?? '',
+        SENTRY_DSN: overrides.sentryDsn ?? ''
       }
     });
     return {
@@ -289,6 +291,28 @@ function subcommands(calls: string[]) {
 }
 
 describe('API environment deployment', () => {
+  const hosted = 'https://synthetic00000000@o1.ingest.sentry.io/42';
+  const internal = 'https://synthetic00000000@sentry.6529.io/42';
+  it.each([
+    ['cutover', hosted, internal, internal],
+    ['rollback', internal, hosted, hosted],
+    ['empty setting', internal, '', internal],
+    ['existing hosted override', hosted, hosted + '1', hosted]
+  ])(
+    'handles Sentry %s without logging addresses',
+    (_, live, next, expected) => {
+      const result = runDeployApi({
+        environment: { ...currentEnvironment, SENTRY_DSN: live },
+        sentryDsn: next
+      });
+      expect(result.status).toBe(0);
+      expect(result.written.Variables.SENTRY_DSN).toBe(expected);
+      expect(
+        [result.stdout, result.stderr, ...result.calls].join('')
+      ).not.toContain('synthetic00000000');
+    }
+  );
+
   it('merges deploy-managed keys into the complete current environment', () => {
     const result = runDeployApi();
     expect(result.error).toBeUndefined();
