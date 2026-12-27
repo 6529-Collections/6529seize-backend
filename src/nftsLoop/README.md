@@ -9,6 +9,27 @@ This loop keeps NFT rows current and drives S3 media processing.
 - Audit precheck: `src/nftsLoop/s3-uploader-audit.ts`
 - Outbox publisher: `src/nftsLoop/s3-uploader-outbox.publisher.ts`
 
+## Gradient renderer
+
+The Gradient collection can opt into its [Ethereum reader](https://github.com/6529-Collections/6529-gradient/tree/f8eab0d684674a8867c9174cc6eb216e13b0e337/renderer).
+This code does not change the collection's base URI. Only its original contract,
+IDs 0â€“100 and the exact `web3://<reader>/tokenJSON/<id>` path select the reader.
+The decimal ID must match the token being refreshed.
+
+The loop reads the display document with `tokenJSON`. It keeps the top-level
+`metadata_contract` and `onchain:` image reference in the stored JSON.
+The image worker calls `metadata(id, "image")` on the fixed reader and checks
+the bytes before saving the original or resizing it. The audit and the worker
+use the same SHA-256 as the media tag. The [hash list](../media/gradient-image-sha256.json)
+follows token order and comes from the [art inventory](https://github.com/6529-Collections/6529-gradient/blob/f8eab0d684674a8867c9174cc6eb216e13b0e337/deployments/art.json).
+Use `gradient-svg/NNN.svg` for stills and `gradient-gif/050.gif` for the animation.
+
+The worker needs Ethereum mainnet RPC access. The full GIF call needs a gas
+limit of 16,777,216 and a response limit above 5.5 MB. A provider error or
+hash mismatch fails the job. Monitor the uploader queue before treating a
+successful metadata refresh as evidence that the images are available.
+Stills use SVG originals and WebP previews. All four sizes of #50 use GIF.
+
 ## Modes
 
 `nftsLoop` runs in three modes. The mode is passed in the Lambda event as `mode`.
