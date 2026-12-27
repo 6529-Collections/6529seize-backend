@@ -30,8 +30,13 @@ jest.mock('@/env', () => ({
 
 const CONTRACT = '0x00000000000000000000000000000000000000aB';
 const CARD_ID = 123;
-const GIT_API =
-  'https://api.github.com/repos/6529-Collections/thememecards/git';
+const REPO_API = 'https://api.github.com/repositories/508593097';
+const GIT_API = `${REPO_API}/git`;
+const distributionRepo = {
+  id: 508593097,
+  owner: { id: 108035322 },
+  private: false
+};
 const originalPhoto = { link: 'https://photos.example/card-123-original.png' };
 const replacementPhoto = {
   link: 'https://photos.example/card-123-replacement.png'
@@ -132,6 +137,7 @@ describe('GitHub distribution publication receipt', () => {
     jest.mocked(fetch).mockImplementation(async (input, init) => {
       const url = new URL(input.toString());
       if (url.hostname === 'photos.example') return new Response(fixturePng);
+      if (url.href === REPO_API) return Response.json(distributionRepo);
       if (url.pathname.includes('/contents/')) {
         return new Response(undefined, { status: 404 });
       }
@@ -170,7 +176,11 @@ describe('GitHub distribution publication receipt', () => {
       .mock.calls.filter(
         ([input]) => new URL(String(input)).hostname === 'api.github.com'
       );
-    for (const [, init] of calls) {
+    expect(String(calls[0][0])).toBe(REPO_API);
+    for (const [input, init] of calls) {
+      expect(
+        String(input) === REPO_API || String(input).startsWith(`${REPO_API}/`)
+      ).toBe(true);
       expect(init?.redirect).toBe('error');
     }
     const requests = calls.map(
@@ -178,6 +188,29 @@ describe('GitHub distribution publication receipt', () => {
     );
     expect(requests).toContain(`GET ${GIT_API}/ref/heads/main`);
     expect(requests).toContain(`PATCH ${GIT_API}/refs/heads/main`);
+  });
+
+  it.each([
+    { ...distributionRepo, id: 1 },
+    { ...distributionRepo, owner: { id: 1 } },
+    { ...distributionRepo, private: true }
+  ])('stops before writing if the repository changes (%j)', async (repo) => {
+    const existingTransport = jest.mocked(fetch).getMockImplementation()!;
+    jest.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input) === REPO_API) return Response.json(repo);
+      return existingTransport(input, init);
+    });
+    await expect(publish()).rejects.toThrow(
+      'Unexpected distribution repository'
+    );
+    expect(
+      jest
+        .mocked(fetch)
+        .mock.calls.some(
+          ([, init]) => init?.method === 'POST' || init?.method === 'PATCH'
+        )
+    ).toBe(false);
+    expect(receipt).toBeNull();
   });
 
   it('tracks photo changes and clears them only after a successful manual republish', async () => {
