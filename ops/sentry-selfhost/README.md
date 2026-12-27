@@ -35,8 +35,11 @@ shellcheck -S warning host/*.sh scripts/*.sh
 - **Storage:** the root volume holds only the OS. `/srv` is the encrypted data
   volume: Docker's data root, the self-hosted checkout and its configuration,
   and an 8 GiB swap file. DLM takes a crash-consistent snapshot set of both
-  volumes daily at 05:00 UTC and keeps 14. The data volume is snapshotted on
-  stack deletion or replacement.
+  volumes daily at 05:00 UTC and keeps 14 sets. The schedule sets the Project
+  and Owner tags explicitly. Keep volume tag copying off because duplicate
+  keys stop the policy. After a change, verify that the policy is enabled
+  and that the next scheduled run completes a snapshot of each volume.
+  The data volume is also snapshotted on stack deletion or replacement.
 - **Sentry:** a pinned release in errors-only mode (`COMPOSE_PROFILES=errors-only`)
   with 90-day event retention. Configuration overrides live in
   `host/sentry.conf.overrides.py` and `host/config.overrides.yml`;

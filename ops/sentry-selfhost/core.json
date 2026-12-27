@@ -937,7 +937,7 @@
           "Schedules": [
             {
               "Name": "daily",
-              "CopyTags": true,
+              "CopyTags": false,
               "TagsToAdd": [
                 {
                   "Key": "Project",
