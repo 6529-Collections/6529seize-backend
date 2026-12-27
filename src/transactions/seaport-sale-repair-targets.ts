@@ -1,4 +1,7 @@
-export interface SeaportSaleRepairTarget {
+import { MEMES_CONTRACT } from '@/constants';
+
+export interface SaleRepairTarget {
+  readonly contract: string;
   readonly hash: string;
   readonly block: number;
   readonly buyer: string;
@@ -13,8 +16,9 @@ export interface SeaportSaleRepairTarget {
 // Each listing price is its native consideration from OrderFulfilled,
 // verified against the ERC-1155 transfer and rounded to the indexer's
 // eight decimal places. The two transaction hashes identify the source receipts.
-export const SEAPORT_SALE_REPAIR_TARGETS: readonly SeaportSaleRepairTarget[] = [
+export const SEAPORT_SALE_REPAIR_TARGETS: readonly SaleRepairTarget[] = [
   {
+    contract: MEMES_CONTRACT.toLowerCase(),
     hash: '0xc035fa4d762759025c8ec53b4700a570ca403d9ce0efcf264024a078c46fdcb4',
     block: 26530738,
     buyer: '0xc7b72bb1acdce3eb45f9b38f43cd31e4927c725b',
@@ -57,6 +61,7 @@ export const SEAPORT_SALE_REPAIR_TARGETS: readonly SeaportSaleRepairTarget[] = [
     ]
   },
   {
+    contract: MEMES_CONTRACT.toLowerCase(),
     hash: '0x2a40ad8aa65cefd189dcf143ee4de4c0b38775d5ef8481347b70b89e8b029710',
     block: 25977606,
     buyer: '0x6daa633c23615a29471deafae351727867e7dad1',

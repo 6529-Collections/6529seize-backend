@@ -1,3 +1,5 @@
+import { GRADIENT_CONTRACT } from '@/constants';
+import { applyGradientSettlements } from '@/transactions/gradient-dutch-sales';
 import {
   transactionsDb,
   TransactionsDiscoveryDb
@@ -75,6 +77,12 @@ export class TransactionsDiscoveryService {
           (row, categories) => unverifiedPricing.set(row, categories),
           network
         );
+        if (
+          network === Network.ETH_MAINNET &&
+          contract.toLowerCase() === GRADIENT_CONTRACT
+        ) {
+          applyGradientSettlements(transactions);
+        }
         const savedRows = consolidateTransactions(transactions);
         const affected = collectUnverifiedMintPricing(
           savedRows,

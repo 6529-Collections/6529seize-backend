@@ -104,3 +104,33 @@ transaction. A repeat dry run should show an empty `changes` list.
 Verify the corrected rows through `/api/transactions`. Check the wallet
 activity totals after `aggregatedActivityLoop` processes the queued wallets,
 and card volume after the next successful Memes `marketStatsLoop` run.
+
+## Correcting the 13 Gradient Dutch auctions
+
+Deploy `transactionsLoop` first to preserve the settlement price on replay.
+Then deploy `customReplayLoop`. The API reads the transactions table directly.
+This repair needs no schema change or API deployment.
+
+Use the 13 hashes in [the repair targets](../src/transactions/gradient-dutch-sales.ts).
+Compare each preview with the [first transfer record](https://github.com/6529-Collections/gradient/blob/805d75b3a455660b2401a87538deafbdcba1c8dd/deployments/first-transfers.csv).
+The price comes from the Wyvern `OrdersMatched` event in the same transaction
+as the transfer. The buyer received the difference between the submitted
+ETH and the settlement. Prices in the index use eight decimal places.
+
+Invoke `customReplayLoop` once per hash in preview mode. For Gradient #35 use
+
+```json
+{
+  "job": "WYVERN_GRADIENT_DUTCH_PRICE_REPAIR",
+  "mode": "DRY_RUN",
+  "transaction_hash": "0x58eb6a17b75e4ce39b5d329621a877d819430fe47c0bf05eca6a1f2c23aad2c5"
+}
+```
+
+Expect one change from 2.49211043 to 1.22416991 ETH for #35, or no changes
+if the row already matches. Stop on a mismatch. After approval, repeat with
+`APPLY`. Each transaction locks the reviewed row, updates ETH and USD using
+the historical rate and queues both wallets for activity reconciliation.
+Retry the preview to confirm no changes remain. Check `/api/nft-activity`
+and `/api/transactions` by contract and token ID, matching the original hash.
+Check wallet totals after `aggregatedActivityLoop` processes the queue.
