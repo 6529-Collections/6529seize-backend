@@ -178,7 +178,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SENTRY_DSN: \${{ secrets.SENTRY_DSN }}
+  # Explicitly list each allowed secret. A missing internal DSN must never fall back to Cloud.
+  SENTRY_DSN: >-
+    \${{ (github.event.inputs.environment == 'staging' && vars.STAGING_INTERNAL_SENTRY_ENABLED == 'true' && secrets.STAGING_INTERNAL_SENTRY_DSN) ||
+        (github.event.inputs.environment == 'prod' && vars.PROD_INTERNAL_SENTRY_ENABLED == 'true' && secrets.PROD_INTERNAL_SENTRY_DSN) ||
+        (github.event.inputs.environment == 'staging' && vars.STAGING_INTERNAL_SENTRY_ENABLED != 'true' && secrets.SENTRY_DSN) ||
+        (github.event.inputs.environment == 'prod' && vars.PROD_INTERNAL_SENTRY_ENABLED != 'true' && secrets.SENTRY_DSN) || '' }}
   ATTACHMENTS_INGEST_S3_BUCKET_PROD: \${{ secrets.ATTACHMENTS_INGEST_S3_BUCKET_PROD }}
   ATTACHMENTS_INGEST_S3_BUCKET_STAGING: \${{ secrets.ATTACHMENTS_INGEST_S3_BUCKET_STAGING }}
   DROP_MEDIA_SANITIZE_IMAGES_PROD: \${{ vars.DROP_MEDIA_SANITIZE_IMAGES_PROD }}
@@ -233,8 +238,16 @@ jobs:
     steps:
       - name: Validate dispatch inputs before using credentials
         shell: bash
+        env:
+          INTERNAL_SENTRY: >-
+            \${{ (github.event.inputs.environment == 'staging' && vars.STAGING_INTERNAL_SENTRY_ENABLED == 'true') ||
+                (github.event.inputs.environment == 'prod' && vars.PROD_INTERNAL_SENTRY_ENABLED == 'true') }}
         run: |
           set -euo pipefail
+          if [[ "$INTERNAL_SENTRY" == true && ! "$SENTRY_DSN" =~ ^https://[a-zA-Z0-9]{16,64}@sentry\\.6529\\.io/[0-9]+$ ]]; then
+            echo "::error::The selected Sentry destination must be the internal HTTPS endpoint."
+            exit 1
+          fi
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(${serviceCasePattern})$ ]] || exit 1
           [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|profile-rating-rater-index|competition-outbox-created-entry-index|transactions-address-date-indexes|competition-vote-history-retained-indexes|distribution-normalized-phases-index|voting-credit-returns|validator-wallets|validator-accounts|identity-content|wave-peer-pilot-schema|wave-id-columns|wave-creator-follows|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1

@@ -156,13 +156,12 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Select the secret by name. A missing internal DSN must never fall back to Cloud.
+  # Explicitly list each allowed secret. A missing internal DSN must never fall back to Cloud.
   SENTRY_DSN: >-
-    ${{ secrets[
-      github.event.inputs.environment == 'staging' && vars.STAGING_INTERNAL_SENTRY_ENABLED == 'true' && 'STAGING_INTERNAL_SENTRY_DSN' ||
-      github.event.inputs.environment == 'prod' && vars.PROD_INTERNAL_SENTRY_ENABLED == 'true' && 'PROD_INTERNAL_SENTRY_DSN' ||
-      'SENTRY_DSN'
-    ] }}
+    ${{ (github.event.inputs.environment == 'staging' && vars.STAGING_INTERNAL_SENTRY_ENABLED == 'true' && secrets.STAGING_INTERNAL_SENTRY_DSN) ||
+        (github.event.inputs.environment == 'prod' && vars.PROD_INTERNAL_SENTRY_ENABLED == 'true' && secrets.PROD_INTERNAL_SENTRY_DSN) ||
+        (github.event.inputs.environment == 'staging' && vars.STAGING_INTERNAL_SENTRY_ENABLED != 'true' && secrets.SENTRY_DSN) ||
+        (github.event.inputs.environment == 'prod' && vars.PROD_INTERNAL_SENTRY_ENABLED != 'true' && secrets.SENTRY_DSN) || '' }}
   ATTACHMENTS_INGEST_S3_BUCKET_PROD: ${{ secrets.ATTACHMENTS_INGEST_S3_BUCKET_PROD }}
   ATTACHMENTS_INGEST_S3_BUCKET_STAGING: ${{ secrets.ATTACHMENTS_INGEST_S3_BUCKET_STAGING }}
   DROP_MEDIA_SANITIZE_IMAGES_PROD: ${{ vars.DROP_MEDIA_SANITIZE_IMAGES_PROD }}
