@@ -737,6 +737,45 @@ it('allows only the original owner to recover a dismissed prompt with no wallet 
   expect(ledger).toHaveLength(0);
   await expect(request(other, reserve)).resolves.toHaveProperty('lease_id');
 });
+it.each([
+  ['pending', 'Wallet activity changed'],
+  ['latest', 'Wallet activity needs review']
+])(
+  'keeps a hashless batch reserved if the wallet %s transaction count moved',
+  async (changedCount, message) => {
+    const lease_id = (await request(operator, reserve)).lease_id!;
+    nonce.mockImplementation(async (_wallet, tag) =>
+      tag === changedCount ? 1 : 0
+    );
+
+    await expect(
+      request(operator, { operation: Op.AbandonAirdrop, lease_id })
+    ).rejects.toThrow(message);
+    expect(airdropAttempts.release).not.toHaveBeenCalled();
+    await expect(request(other, reserve)).rejects.toThrow('already reserved');
+  }
+);
+
+it('keeps a hashless batch reserved when Launch already has evidence of a pending airdrop', async () => {
+  const lease_id = (await request(operator, reserve)).lease_id!;
+  const record = { data: testLaunchData() } as LaunchRecord;
+  record.data.manual_transactions = [
+    {
+      action: batch.action,
+      method: 'airdrop',
+      hash,
+      state: 'PENDING',
+      submitted_at: 1
+    }
+  ];
+  jest.mocked(dropForgeRepository.find).mockResolvedValue(record);
+
+  await expect(
+    request(operator, { operation: Op.AbandonAirdrop, lease_id })
+  ).rejects.toThrow('Wallet activity needs review');
+  expect(airdropAttempts.release).not.toHaveBeenCalled();
+});
+
 it('never abandons an already submitted batch', async () => {
   const { lease_id } = await submitForRecovery();
   await expect(

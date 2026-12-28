@@ -356,6 +356,10 @@ async function releaseUnsent(
     const latest = await rpcWithDeadline(
       provider.getTransactionCount(attempt.wallet, 'latest')
     );
+    const needsReview =
+      'Wallet activity needs review. Keep the reservation and register the transaction.';
+    if (latest !== attempt.nonce) throw new LaunchSafetyError(needsReview);
+
     const record = await dropForgeRepository.find(
       launchId(policy.chainId, policy.creator, claim),
       ctx
@@ -367,10 +371,7 @@ async function releaseUnsent(
         p.method === 'airdrop' &&
         (!p.action || actions.has(p.action))
     );
-    if (latest !== attempt.nonce || conflict)
-      throw new LaunchSafetyError(
-        'Wallet activity needs review. Keep the reservation and register the transaction.'
-      );
+    if (conflict) throw new LaunchSafetyError(needsReview);
   }
   await airdropAttempts.release(attempt.id, ctx);
 }
