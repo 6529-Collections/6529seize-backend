@@ -71,6 +71,13 @@ afterEach(() => {
   jest.restoreAllMocks();
   jest.clearAllMocks();
 });
+it('refuses extension work without an explicit transport before loading the V7 worker', async () => {
+  await expect(
+    runLaunchDelivery({ id: 'memes-extension:592', revision: 0 }, 'extension')
+  ).rejects.toThrow('Extension worker unavailable');
+  expect(tick).not.toHaveBeenCalled();
+});
+
 it('rejects early delivery before its committed revision without creating schedules or touching the signer', async () => {
   await expect(
     runLaunchDelivery({ id: current.id, revision: 6 }, messageId)

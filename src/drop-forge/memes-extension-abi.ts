@@ -25,6 +25,9 @@ export const extension = new Interface([
     ' rows,bytes32[] proof),bytes) payable',
   'function settle(uint256,bytes)',
   'function distribute(uint256)',
+  'event Minted(uint256 indexed tokenId,uint256 indexed phase,address indexed recipient,address payer,uint256 quantity,uint256 paid)',
+  'event Distributed(uint256 indexed tokenId,address indexed caller,uint256 amount,uint256 networkAmount,bool networkEscrowed,uint256 artistAmount,bool artistEscrowed)',
+  'event Settled(uint256 indexed tokenId,address indexed approver,uint32 issued,uint32 topUp)',
   'event Delivered(uint256 indexed tokenId,uint256 indexed phase,bytes32 indexed subject,uint32 index,address payer,uint256 value,' +
     rowsType +
     ' rows)'

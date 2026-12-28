@@ -150,7 +150,10 @@ export function reconcileSubscriptions(
 // reconciliation on pause, an expired window, a replaced plan or missing indexed evidence.
 export function deliveryQueue(
   plan: ReleasePlan,
-  ledger: ReturnType<typeof reconcileSubscriptions>,
+  ledger: Pick<
+    ReturnType<typeof reconcileSubscriptions>,
+    'reviewId' | 'pending' | 'sponsored' | 'paid' | 'fulfilled'
+  >,
   state: {
     now: number;
     paused: boolean;
