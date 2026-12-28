@@ -288,7 +288,7 @@ export class DropForgeRepository {
     }
   }
   async assertPrepared(
-    data: LaunchData,
+    data: Pick<LaunchData, 'contract' | 'claim_id' | 'phases'>,
     rows: DistributionRow[],
     ctx: RequestContext
   ): Promise<void> {
