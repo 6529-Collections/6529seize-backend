@@ -1,4 +1,7 @@
-import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
+import {
+  airdropPolicyForMint,
+  NETWORK_MUSEUM_AIRDROP_POLICY
+} from '@/minting-claims/memes-airdrop-policy';
 import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import type { MintingClaim } from '@/api/generated/models/MintingClaim';
 import type { MintingClaimRow } from '@/api/minting-claims/api.minting-claims.db';
@@ -18,15 +21,30 @@ function safeParseJson<T>(raw: string | null, fallback: T, label: string): T {
   }
 }
 
+function getClaimAirdropPolicy(
+  contract: string,
+  claimId: number
+): ApiMemesAirdropPolicy | undefined {
+  if (!isMemesContract(contract)) {
+    return undefined;
+  }
+  try {
+    return airdropPolicyForMint(claimId) === NETWORK_MUSEUM_AIRDROP_POLICY
+      ? ApiMemesAirdropPolicy.NetworkMuseum
+      : ApiMemesAirdropPolicy.Epoch1;
+  } catch (error) {
+    // A claim outside the mint calendar can still be displayed without a policy.
+    if (error instanceof RangeError) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
   const editionSize =
     row.edition_size == null ? undefined : Number(row.edition_size);
 
-  const isMemes = isMemesContract(row.contract);
-  const museumPolicy = isMemes && usesNetworkMuseumPolicy(Number(row.claim_id));
-  const policy = museumPolicy
-    ? ApiMemesAirdropPolicy.NetworkMuseum
-    : ApiMemesAirdropPolicy.Epoch1;
   return {
     collaboration_credit: row.collaboration_credit
       ? safeParseJson(
@@ -37,7 +55,7 @@ export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
       : undefined,
     drop_id: row.drop_id,
     contract: row.contract,
-    airdrop_policy: isMemes ? policy : undefined,
+    airdrop_policy: getClaimAirdropPolicy(row.contract, Number(row.claim_id)),
     claim_id: row.claim_id,
     image_location: row.image_location ?? undefined,
     animation_location: row.animation_location ?? undefined,
