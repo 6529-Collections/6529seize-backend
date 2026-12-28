@@ -3724,6 +3724,14 @@ claimed by the extension. A verified paid receipt drives the debit, including
 the identity journal when identity tables are authoritative. No new queue,
 schedule, deployed service or signer is enabled.
 
+**Schema first on any future rollout.** Run `dbMigrationsLoop` and verify
+the runs, holds and operations tables in that environment before updating
+`transactionsProcessingLoop`, `memesDistributionHandler`,
+`dropForgeLaunchHandler` or `api`. Existing redemption, draft and
+preparation queries require these tables even with the extension disabled.
+Check staging separately before considering production. Retain the tables
+during rollback until every dependent reader has been replaced.
+
 Four readiness schedules feed the Launch queue at 17:20, 18:28, 18:58 and
 19:22 Athens time, independently of any launch plan. The consumer resolves the
 claim through the shared mint calendar, reads Ethereum and completion evidence,

@@ -62,7 +62,13 @@ export function merkle(leaves: string[]) {
       next.push(
         i + 1 === level.length
           ? level[i]
-          : keccak256(concat([level[i], level[i + 1]].sort()))
+          : keccak256(
+              concat(
+                [level[i], level[i + 1]].sort((a, b) =>
+                  a === b ? 0 : a < b ? -1 : 1
+                )
+              )
+            )
       );
     levels.push(next);
   }

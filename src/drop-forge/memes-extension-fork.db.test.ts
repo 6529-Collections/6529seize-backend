@@ -107,11 +107,52 @@ describe('Drop Forge private fork', () => {
             continue;
           }
           if (next.state === 'COMPLETE') break;
+          if (next.state === 'CONFIRMED' && next.step === 'withdraw') {
+            // A different release can fund this same Works wallet before the next wake.
+            const { artistWallet } = await ext.releaseOf(token);
+            await fork.execute(fork.operator, {
+              target: artistWallet,
+              data: '0x',
+              value: BigInt(1)
+            });
+            await finalize();
+          }
           if (next.state === 'APPROVAL') {
             expect(approvals.has(next.subject)).toBe(false);
             approvals.add(next.subject);
             const approval = await fork.execute(fork.approver, next.call);
             usage['approve-' + approvals.size] = Number(approval.gasUsed);
+            if (approvals.size <= 2) {
+              await finalize();
+              // The finalized release is still open for initialization or reservation.
+              // The latest block has already reached the exact sale boundary.
+              const checkpoint = await rpc.send('evm_snapshot', []);
+              const revision = (await readRun(token)).revision;
+              await fork.warp(plan.release.phases[0].start);
+              await expect(worker().tick(token)).rejects.toThrow(
+                'Sale already started'
+              );
+              expect((await readRun(token)).revision).toBe(revision);
+              expect(await rpc.send('evm_revert', [checkpoint])).toBe(true);
+              if (approvals.size === 1) {
+                const beforePause = await rpc.send('evm_snapshot', []);
+                await rpc.send('anvil_setBalance', [
+                  wallet(26),
+                  '0x100000000000000000'
+                ]);
+                await fork.execute(wallet(26), {
+                  target: deployment.extension,
+                  data: ext.interface.encodeFunctionData('pause', []),
+                  value: BigInt(0)
+                });
+                await expect(worker().tick(token)).rejects.toThrow(
+                  'Release call failed preflight'
+                );
+                expect((await readRun(token)).operations).toHaveLength(0);
+                expect(await rpc.send('evm_revert', [beforePause])).toBe(true);
+              }
+              continue;
+            }
           } else if (next.state === 'RECOVERY') {
             expect(lost).toBeDefined();
             const partial = await readRun(token);
@@ -175,6 +216,9 @@ describe('Drop Forge private fork', () => {
           BigInt(179)
         );
         expect(await ext.supplyFinal(token)).toBe(true);
+        expect(
+          await rpc.getBalance((await ext.releaseOf(token)).artistWallet)
+        ).toBe(BigInt(1));
         expect(await rpc.getBalance(network)).toBe(parseEther('5.386425'));
         expect(await rpc.getBalance(plan.release.artistPayees[0].account)).toBe(
           parseEther('1.795475')

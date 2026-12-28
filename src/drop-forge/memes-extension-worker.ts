@@ -1,4 +1,11 @@
-import { Contract, Provider, ZeroAddress, id, toBeHex } from 'ethers';
+import {
+  Contract,
+  Provider,
+  ZeroAddress,
+  id,
+  toBeHex,
+  formatUnits
+} from 'ethers';
 import { MEMES_CONTRACT } from '@/constants';
 import { Call, artistWithdrawal, closeRelease } from './memes-extension-plan';
 import {
@@ -38,7 +45,11 @@ const views = [
 
 function digest(call: Call) {
   return id(
-    JSON.stringify([address(call.target), call.data, call.value.toString()])
+    JSON.stringify([
+      address(call.target),
+      call.data,
+      formatUnits(call.value, 0)
+    ])
   );
 }
 
@@ -140,6 +151,27 @@ async function verifySettlement(
   );
 }
 
+type ReleaseRead = {
+  releaseHash: string;
+  museum: string;
+  research: string;
+  networkRecipient: string;
+  settled: boolean;
+  closesAt: bigint;
+  reserved: bigint;
+  minted: bigint;
+  undistributed: bigint;
+  artistWallet: string;
+};
+
+type ReleaseContext = {
+  run: Run;
+  ext: Contract;
+  at: { blockTag: number };
+  now: number;
+  approved: (subject: string) => Promise<boolean>;
+};
+
 export type MemesStep =
   | { state: 'APPROVAL'; subject: string; call: Call }
   | { state: 'WAIT'; until: number }
@@ -160,6 +192,28 @@ export class MemesExtensionWorker {
     call: Call,
     batch?: Batch
   ): Promise<MemesStep> {
+    // Finality is authoritative for accounting, but it can lag the sale or a pause.
+    // Fail before claiming a send if the current head already rules it out.
+    const latest = await this.rpc.getBlock('latest');
+    check(latest?.hash, 'No current block');
+    if (step === 'initialize' || step.startsWith('reserve-')) {
+      check(
+        latest.timestamp < run.plan.release.phases[0].start,
+        'Sale already started'
+      );
+    }
+    try {
+      await this.rpc.call({
+        from: run.snapshot.payer,
+        to: call.target,
+        data: call.data,
+        value: call.value,
+        blockTag: latest.number
+      });
+    } catch {
+      // Provider errors can contain the full calldata and private RPC details.
+      check(false, 'Release call failed preflight');
+    }
     const hash = digest(call);
     await claimStep(run, step, hash, batch);
     const tx = await this.submit(call, step);
@@ -197,8 +251,7 @@ export class MemesExtensionWorker {
     const tx = await this.rpc.getTransaction(op.tx_hash);
     const block = await this.rpc.getBlock(receipt.blockNumber);
     check(
-      block &&
-        block.hash &&
+      block?.hash &&
         block.hash === receipt.blockHash &&
         tx &&
         tx.blockHash === block.hash &&
@@ -290,30 +343,14 @@ export class MemesExtensionWorker {
     const approved = async (subject: string) =>
       Boolean((await verifier.isApproved(subject, '0x', at))[0]);
     const now = head.timestamp;
-    const start = release.phases[0].start;
+    const context = { run, ext, at, now, approved };
     const initialized = Number(await ext.tokenIdOf(plan.hash, at));
-    if (!initialized) {
-      check(
-        (await ext.networkRecipient(at)) === release.networkRecipient &&
-          !(await ext.paused(at)) &&
-          now < start,
-        'Opening blocked'
-      );
-      if (!(await approved(plan.hash)))
-        return { state: 'APPROVAL', subject: plan.hash, call: plan.approval };
-      if (now < snapshot.input.initialize_at)
-        return { state: 'WAIT', until: snapshot.input.initialize_at };
-      check(
-        (await this.rpc.getBalance(snapshot.payer, blockTag)) >= plan.funding,
-        'Treasury underfunded'
-      );
-      return this.send(run, 'initialize', plan.initialize);
-    }
+    if (!initialized) return this.open(context);
     check(
       initialized === token && operations.some((o) => o.step === 'initialize'),
       'Untracked initialization'
     );
-    const state = await ext.releaseOf(token, at);
+    const state: ReleaseRead = await ext.releaseOf(token, at);
     check(
       state.releaseHash === plan.hash &&
         state.research === release.research &&
@@ -321,88 +358,148 @@ export class MemesExtensionWorker {
         state.networkRecipient === release.networkRecipient,
       'Wrong initialized release'
     );
+    return state.settled
+      ? this.payout(context, state)
+      : this.deliverOrSettle(context, state);
+  }
+
+  private async open({
+    run,
+    ext,
+    at,
+    now,
+    approved
+  }: ReleaseContext): Promise<MemesStep> {
+    const { plan, snapshot } = run;
+    const start = plan.release.phases[0].start;
+    check(
+      (await ext.networkRecipient(at)) === plan.release.networkRecipient &&
+        !(await ext.paused(at)) &&
+        now < start,
+      'Opening blocked'
+    );
+    if (!(await approved(plan.hash)))
+      return { state: 'APPROVAL', subject: plan.hash, call: plan.approval };
+    if (now < snapshot.input.initialize_at)
+      return { state: 'WAIT', until: snapshot.input.initialize_at };
+    check(
+      (await this.rpc.getBalance(snapshot.payer, at.blockTag)) >= plan.funding,
+      'Treasury underfunded'
+    );
+    return this.send(run, 'initialize', plan.initialize);
+  }
+
+  private async deliverOrSettle(
+    { run, ext, at, now, approved }: ReleaseContext,
+    state: ReleaseRead
+  ): Promise<MemesStep> {
+    const { plan, snapshot, token } = run;
+    const { release } = plan;
+    const start = release.phases[0].start;
     const book = ledger(run);
-    if (!state.settled) {
-      check(
-        !(await ext.paused(at)) && now < Number(state.closesAt),
-        'Paused or expired'
+    check(
+      !(await ext.paused(at)) && now < Number(state.closesAt),
+      'Paused or expired'
+    );
+    const phases = new Map();
+    for (const d of plan.deliveries) {
+      const [manifest, remaining, subject] = await ext.deliveryOf(
+        token,
+        d.phase,
+        at
       );
-      const phases = new Map();
-      for (const d of plan.deliveries) {
-        const [manifest, remaining, subject] = await ext.deliveryOf(
-          token,
-          d.phase,
-          at
-        );
-        if (!Number(manifest.revision)) {
-          check(now < start, 'Reservation missing at sale');
-          if (!(await approved(d.subject)))
-            return { state: 'APPROVAL', subject: d.subject, call: d.approval };
-          return this.send(run, 'reserve-' + d.phase, d.reserve);
-        }
-        check(subject === d.subject, 'Reservation replaced');
-        phases.set(d.phase, {
-          subject,
-          remaining: Number(remaining),
-          approved: await approved(subject),
-          delivered: await Promise.all(
-            d.batches.map((b) => ext.delivered(subject, b.index, at))
-          )
-        });
+      if (!Number(manifest.revision)) {
+        check(now < start, 'Reservation missing at sale');
+        if (!(await approved(d.subject)))
+          return { state: 'APPROVAL', subject: d.subject, call: d.approval };
+        return this.send(run, 'reserve-' + d.phase, d.reserve);
       }
-      const queue = deliveryQueue(
-        plan,
-        book,
-        {
-          hash: state.releaseHash,
-          now,
-          paused: false,
-          settled: false,
-          reserved: Number(state.reserved),
-          phases
-        },
-        await this.rpc.getBalance(snapshot.payer, blockTag)
-      );
-      if (queue.length) {
-        const next = deliveries(run).find((d) => d.batch.send === queue[0])!;
-        return this.send(run, next.step, next.batch.send, next.batch);
-      }
-      const until =
-        release.phases[release.phases.length - 1].end + RESEARCH_DELAY_SECONDS;
-      if (now < until) return { state: 'WAIT', until };
-      const subject = await ext.hashSettlement(token, at);
-      const close = closeRelease(
-        plan,
-        {
-          hash: state.releaseHash,
-          research: state.research,
-          minted: Number(state.minted),
-          reserved: Number(state.reserved),
-          settled: false,
-          subject
-        },
-        now,
-        book
-      );
-      if (!(await approved(subject)))
-        return { state: 'APPROVAL', subject, call: close.approval };
-      return this.send(run, 'settle', close.settle);
+      check(subject === d.subject, 'Reservation replaced');
+      phases.set(d.phase, {
+        subject,
+        remaining: Number(remaining),
+        approved: await approved(subject),
+        delivered: await Promise.all(
+          d.batches.map((b) => ext.delivered(subject, b.index, at))
+        )
+      });
     }
+    const queue = deliveryQueue(
+      plan,
+      book,
+      {
+        hash: state.releaseHash,
+        now,
+        paused: false,
+        settled: false,
+        reserved: Number(state.reserved),
+        phases
+      },
+      await this.rpc.getBalance(snapshot.payer, at.blockTag)
+    );
+    if (queue.length) {
+      const next = deliveries(run).find((d) => d.batch.send === queue[0])!;
+      return this.send(run, next.step, next.batch.send, next.batch);
+    }
+    const until =
+      release.phases[release.phases.length - 1].end + RESEARCH_DELAY_SECONDS;
+    if (now < until) return { state: 'WAIT', until };
+    const subject = await ext.hashSettlement(token, at);
+    const close = closeRelease(
+      plan,
+      {
+        hash: state.releaseHash,
+        research: state.research,
+        minted: Number(state.minted),
+        reserved: Number(state.reserved),
+        settled: false,
+        subject
+      },
+      now,
+      book
+    );
+    if (!(await approved(subject)))
+      return { state: 'APPROVAL', subject, call: close.approval };
+    return this.send(run, 'settle', close.settle);
+  }
+
+  private async payout(
+    { run, at }: ReleaseContext,
+    state: ReleaseRead
+  ): Promise<MemesStep> {
+    const { plan, snapshot } = run;
+    const { release } = plan;
+    const { blockTag } = at;
+    const book = ledger(run);
     check(
       book.complete && Number(state.reserved) === 0,
       'Outstanding delivery evidence'
     );
-    if (state.undistributed > BigInt(0))
+    if (state.undistributed > BigInt(0)) {
+      check(
+        !run.operations.some((o) => o.step === 'distribute'),
+        'Unexpected proceeds after settled distribution'
+      );
       return this.send(run, 'distribute', plan.distribute);
+    }
     await verifySettlement(this.rpc, run, blockTag, Number(state.minted));
     const [create, withdraw] = artistWithdrawal(
       plan,
       snapshot.factory,
       state.artistWallet
     );
-    if (release.networkShare < 100000) {
-      if ((await this.rpc.getCode(state.artistWallet, blockTag)) === '0x')
+    // A later deposit to the same wallet belongs to a different payout.
+    const withdrawn = run.operations.some(
+      (o) => o.step === 'withdraw' && o.block_hash
+    );
+    if (!withdrawn && release.networkShare < 100000) {
+      if ((await this.rpc.getCode(state.artistWallet, blockTag)) === '0x') {
+        check(
+          !run.operations.some((o) => o.step === 'wallet'),
+          'Confirmed wallet missing'
+        );
         return this.send(run, 'wallet', create);
+      }
       const split = new Contract(
         state.artistWallet,
         ['function releasable(address,uint256) view returns(uint256)'],

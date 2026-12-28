@@ -88,7 +88,8 @@ It freezes one run per mainnet Memes token. The operator provides the
 reviewed split factory and treasury separately. The review ID does not
 authenticate those two inputs. Register the three
 [entities](../src/entities/IDropForgeMemes.ts) through the normal schema
-sync before any consumer uses the new queries.
+sync before any consumer uses the new queries. Follow the
+[service rollout order](architecture.md#drop-forge-automated-launch).
 
 | Table | Durable state |
 | --- | --- |
@@ -103,6 +104,13 @@ The queue message carries the ID and revision. It carries no calldata,
 balances or credentials. Every tick checks finalized history. A stale
 worker cannot claim an action twice because every transition compares the
 locked revision. There is at most one unresolved action per release.
+
+Before claiming a send the worker simulates the exact call from the payer
+at the latest block. It refuses initialization and reservation once the
+first phase starts, even when the finalized block still precedes the sale.
+A failed simulation leaves the SQL revision unchanged. State can still
+change between simulation and inclusion. Keep a margin for finality and
+transaction inclusion when scheduling the opening.
 
 | Result | Operator response |
 | --- | --- |
@@ -121,21 +129,33 @@ hold removal and receipt evidence together. In identity mode the same
 transaction appends the existing subscription journal and runs its money
 rules. Each charge identifies the paying account. Its mint count covers
 the full transfer to the destination, including other accounts sharing
-that wallet. Legacy mode requests a coverage refresh after commit.
-Both automatic redemption readers exclude zero-value mints for an extension
-card once the worker claims initialization.
+that wallet. Legacy mode writes the coverage refresh request in the debit transaction.
+Before submitting, an account must cover all holds. After finality the
+current batch must still be affordable. Other holds remain in place and
+block further sends if another service has reduced the available balance.
+
+Both automatic redemption readers skip confirmed extension cards. Before
+confirmation they skip only the recorded initialization transaction.
+A claim without a transaction hash stops the cursor if that card has a
+zero-value mint. Recover the original hash or investigate the outcome
+before resuming. A reverted initialization with a recorded hash cannot
+suppress another transaction. The worker counts exclusions in the log.
 
 The worker compares direct sales, paid deliveries, final issuance and
 the Research amount. It checks each distribution against the creator
 fraction rounded down in wei, including distributions by other callers.
 An escrow flag stops completion for review. The single fixed payee may
 share a Works wallet with other releases. A withdrawal releases the
-wallet's available amount. Use the per-card distribution logs for attribution.
+wallet's available amount. A confirmed withdrawal ends this card's claim
+on the shared balance. A later deposit stays available for a separate
+withdrawal. Use the per-card distribution logs for attribution.
 
 ## Rehearse without live writes
 
 Use Docker with Linux containers, Foundry 1.7.1, cached Solc 0.8.37 and
-the paired Memes checkout with top-level submodules. Set
+the paired Memes checkout with top-level submodules. The scripts use
+`~/.foundry/bin` by default. For another installation, set
+`MEMES_FOUNDRY_BIN` to the absolute trusted binary directory. Set
 `MEMES_EXTENSION_DIR` to its absolute `extension` directory. Supply a
 read-only Ethereum archive endpoint privately in `MAINNET_RPC_URL`.
 Run from the backend root.

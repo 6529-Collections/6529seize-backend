@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { foundryBinary } from './memes-foundry';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -37,7 +38,7 @@ function replay(data?: string): string[] {
     });
   try {
     const result = spawnSync(
-      'forge',
+      foundryBinary('forge'),
       [
         'test',
         '--offline',
@@ -95,7 +96,7 @@ const [
   creator,
   payer,
   timestamp
-] = abi.decode([...Array(7).fill('address'), 'uint256'], probe);
+] = abi.decode([...new Array(7).fill('address'), 'uint256'], probe);
 const { config, source, final } = syntheticRelease();
 source.rows.find((r) => r.phase === 'Airdrop - Artist')!.wallet = creator;
 Object.assign(config, {

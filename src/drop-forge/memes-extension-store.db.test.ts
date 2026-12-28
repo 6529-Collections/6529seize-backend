@@ -1,6 +1,7 @@
 import { sqlExecutor } from '@/sql-executor';
 import {
   MEMES_CONTRACT,
+  SUBSCRIPTION_COVERAGE_REFRESH_REQUESTS_TABLE,
   SUBSCRIPTIONS_ID_CURSORS_TABLE,
   SIGNED_RECORD_LOG_ENTRIES_TABLE,
   SUBSCRIPTIONS_ID_STATE_TABLE,
@@ -22,7 +23,8 @@ import {
 } from '@/subscriptions-identity/identity/identity-switch';
 import { wallet } from './memes-extension-fixture';
 import { finalizeDistribution } from './drop-forge.preparation';
-import { id } from 'ethers';
+import { id, Provider } from 'ethers';
+import { MemesExtensionWorker } from './memes-extension-worker';
 import { dropForgeRepository, launchId } from './drop-forge.repository';
 import { testLaunchData } from './drop-forge.test-fixtures';
 
@@ -71,6 +73,137 @@ describe('Extension accounting', () => {
       ).toHaveLength(0);
     }
   );
+
+  it('never resubmits an ambiguous action or confirms a different block', async () => {
+    const { arm } = await seedMemes();
+    await arm();
+    const first = await readRun(592);
+    const { target, data, value } = first.plan.initialize;
+    const digest = id(JSON.stringify([target, data, '0']));
+    const hash = id('original');
+    const canonical = id('canonical');
+    const getTransaction = jest.fn().mockResolvedValue({
+      from: first.snapshot.payer,
+      chainId: BigInt(1),
+      to: target,
+      data,
+      value,
+      blockHash: canonical
+    });
+    const getTransactionReceipt = jest.fn().mockResolvedValue(null);
+    const rpc = {
+      getNetwork: async () => ({ chainId: BigInt(1) }),
+      getTransaction,
+      getTransactionReceipt,
+      getBlock: async () => ({
+        number: 100,
+        hash: canonical,
+        timestamp: 1800000000
+      })
+    } as unknown as Provider;
+    const submit = jest.fn();
+    const worker = new MemesExtensionWorker(rpc, submit);
+    await claimStep(first, 'initialize', digest);
+    expect(await worker.tick(592)).toEqual({
+      state: 'RECOVERY',
+      step: 'initialize'
+    });
+    getTransaction.mockResolvedValueOnce({
+      from: first.snapshot.payer,
+      chainId: BigInt(1),
+      to: target,
+      data,
+      value: BigInt(1)
+    });
+    await expect(worker.recover(592, id('different'))).rejects.toThrow(
+      'Recovery transaction differs'
+    );
+    await worker.recover(592, hash);
+    expect(await worker.tick(592)).toEqual({
+      state: 'RECEIPT',
+      step: 'initialize'
+    });
+    getTransactionReceipt.mockResolvedValueOnce({
+      status: 1,
+      blockHash: id('orphan'),
+      blockNumber: 100
+    });
+    await expect(worker.tick(592)).rejects.toThrow('reorganized');
+    expect((await readRun(592)).operations[0].block_hash).toBeNull();
+    getTransactionReceipt.mockResolvedValueOnce({
+      status: 1,
+      blockHash: canonical,
+      blockNumber: 100
+    });
+    expect(await worker.tick(592)).toEqual({
+      state: 'CONFIRMED',
+      step: 'initialize'
+    });
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('honors the paid batch when an outside debit leaves a future hold unfunded', async () => {
+    const { arm, t } = await seedMemes();
+    await arm();
+    const first = await readRun(592);
+    const batch = first.plan.deliveries[3].batches[0];
+    const { key, allocation } = batch.debits[0];
+    const digest = id('call');
+    const tx = id('paid');
+    await sqlExecutor.execute(
+      'INSERT INTO ' +
+        MEMES_HOLDS +
+        ' (token,allocation,account,wei) SELECT 593,allocation,account,wei FROM ' +
+        MEMES_HOLDS +
+        ' WHERE allocation=:allocation',
+      { allocation }
+    );
+    const setBalance = (balance: number) =>
+      sqlExecutor.execute(
+        'UPDATE ' +
+          t.balances +
+          ' SET balance=:balance WHERE consolidation_key=:key',
+        { key, balance }
+      );
+    await setBalance(0.2);
+    await expect(claimStep(first, 'delivery', digest, batch)).rejects.toThrow(
+      'Insufficient unreserved balance'
+    );
+    await setBalance(1);
+    await claimStep(first, 'delivery', digest, batch);
+    await recordHash(await readRun(592), 'delivery', digest, tx);
+    const sent = await readRun(592);
+    const apply = () =>
+      confirmStep(
+        sent,
+        sent.operations[0],
+        { number: 900, hash: id('block'), time: 1800000000 },
+        batch
+      );
+    await setBalance(0.1);
+    await expect(apply()).rejects.toThrow('Negative subscription balance');
+    await setBalance(0.2);
+    await apply();
+    const [row] = await sqlExecutor.execute(
+      'SELECT balance FROM ' + t.balances + ' WHERE consolidation_key=:key',
+      { key }
+    );
+    expect(row.balance).toBe(0.06942);
+    expect(
+      await sqlExecutor.execute(
+        'SELECT token FROM ' + MEMES_HOLDS + ' WHERE allocation=:allocation',
+        { allocation }
+      )
+    ).toEqual([{ token: 593 }]);
+    expect(
+      await sqlExecutor.execute(
+        'SELECT reason FROM ' +
+          SUBSCRIPTION_COVERAGE_REFRESH_REQUESTS_TABLE +
+          ' WHERE consolidation_key=:key',
+        { key }
+      )
+    ).toEqual([{ reason: 'MEMES_DELIVERY' }]);
+  });
 
   it('rolls back the debit on a conflicting redemption, then commits exactly once', async () => {
     const { arm, t } = await seedMemes();

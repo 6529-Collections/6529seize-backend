@@ -51,10 +51,7 @@ export function subscribers(
   final: FinalAllocation[]
 ) {
   const ranked = source.subscriptions;
-  check(
-    ranked && ranked.length === final.length,
-    'Missing final subscriptions'
-  );
+  check(ranked?.length === final.length, 'Missing final subscriptions');
   const ids = new Set<number>();
   const keys = new Set<string>();
   const phases = new Map<string, Map<string, Destination>>();

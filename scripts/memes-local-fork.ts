@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { AddressInfo } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { foundryBinary } from './memes-foundry';
 import { strict as assert } from 'node:assert';
 import {
   Interface,
@@ -58,7 +59,7 @@ export async function onMemesFork(run: (fork: LocalFork) => Promise<void>) {
       }
       for (let attempt = 0; attempt <= 4; attempt++) {
         const due = Math.max(Date.now(), nextRead);
-        nextRead = due + 120;
+        nextRead = due + 210;
         await new Promise((resolve) => setTimeout(resolve, due - Date.now()));
         const upstream = await fetch(archive, {
           method: 'POST',
@@ -67,7 +68,10 @@ export async function onMemesFork(run: (fork: LocalFork) => Promise<void>) {
           redirect: 'error',
           signal: AbortSignal.timeout(30000)
         });
-        if (upstream.status === 429 && attempt < 4) {
+        if (
+          (upstream.status === 429 || upstream.status >= 500) &&
+          attempt < 4
+        ) {
           await upstream.body?.cancel();
           nextRead = Math.max(nextRead, Date.now() + 1000 * 2 ** attempt);
           continue;
@@ -85,7 +89,7 @@ export async function onMemesFork(run: (fork: LocalFork) => Promise<void>) {
   await once(bridge, 'listening');
   const remote = 'http://127.0.0.1:' + (bridge.address() as AddressInfo).port;
   const child = spawn(
-    'anvil',
+    foundryBinary('anvil'),
     [
       '--host',
       '127.0.0.1',
@@ -97,6 +101,8 @@ export async function onMemesFork(run: (fork: LocalFork) => Promise<void>) {
       String(pin),
       '--fork-chain-id',
       '1',
+      '--timeout',
+      '120000',
       '--accounts',
       '0',
       '--slots-in-an-epoch',
@@ -106,21 +112,25 @@ export async function onMemesFork(run: (fork: LocalFork) => Promise<void>) {
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   );
-  child.stderr.resume();
+  let archiveError = false;
+  child.stderr.on('data', (chunk) => {
+    if (/429|backend error|Max retries|timeout|HTTP error/i.test(String(chunk)))
+      archiveError = true;
+  });
   let rpc: JsonRpcProvider | undefined;
   try {
     const port = await new Promise<number>((resolve, reject) => {
       const timeout = setTimeout(
-        () => reject(Error('Local fork startup timeout')),
+        () => reject(new Error('Local fork startup timeout')),
         90000
       );
       child.once('error', () => {
         clearTimeout(timeout);
-        reject(Error('Cannot start Anvil'));
+        reject(new Error('Cannot start Anvil'));
       });
       child.once('exit', () => {
         clearTimeout(timeout);
-        reject(Error('Local fork exited'));
+        reject(new Error('Local fork exited'));
       });
       let buffer = '';
       child.stdout.on('data', (chunk) => {
@@ -142,6 +152,12 @@ export async function onMemesFork(run: (fork: LocalFork) => Promise<void>) {
     assert.equal((await rpc.getBlock(pin))?.hash, blockHash);
     assert.equal(await rpc.getBlockNumber(), pin);
     await run(new LocalFork(rpc));
+  } catch (error) {
+    if (archiveError)
+      throw new Error(
+        'Anvil reported an archive failure. Check archive availability and retry the rehearsal.'
+      );
+    throw error;
   } finally {
     rpc?.destroy();
     if (child.exitCode === null && child.pid) {
@@ -196,7 +212,7 @@ class LocalFork {
       receipt = await this.rpc.getTransactionReceipt(hash);
     }
     assert(
-      receipt && receipt.status === 1,
+      receipt?.status === 1,
       'Local fork transaction failed for ' + data.slice(0, 10)
     );
     return receipt;
