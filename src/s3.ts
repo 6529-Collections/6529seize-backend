@@ -1,3 +1,8 @@
+import {
+  gradientImageTag,
+  gradientFormat,
+  readGradientImage
+} from '@/media/gradient-renderer';
 import { LabNFT, NFT } from '@/entities/INFT';
 import { s3ObjectExists, s3UploadObject } from './helpers/s3_helpers';
 import {
@@ -194,9 +199,11 @@ async function processNftImages(
   }
 
   const { format, imageUrl, requestedVariants } = imageDetails;
-  const imageTxId = getTxId(imageUrl, `${n.contract}-${n.id}`);
+  const imageTxId =
+    gradientImageTag(n.contract, n.id, imageUrl) ??
+    getTxId(imageUrl, `${n.contract}-${n.id}`);
   const imageKey = `images/original/${n.contract}/${n.id}.${format}`;
-  const getImageBlob = createImageBlobProvider(imageUrl);
+  const getImageBlob = createImageBlobProvider(imageUrl, n);
 
   await maybeHandleOriginalImage({
     requestedVariants,
@@ -263,12 +270,16 @@ function resolveNftImageFormat(n: ProcessableNft): string | null {
     return n.metadata?.image_details?.format ?? null;
   }
   if (equalIgnoreCase(n.contract, GRADIENT_CONTRACT)) {
-    return n.metadata?.image?.split?.('.').pop() ?? null;
+    return (
+      gradientFormat(n.contract, n.id, n.metadata) ??
+      n.metadata?.image?.split?.('.').pop() ??
+      null
+    );
   }
   return null;
 }
 
-function createImageBlobProvider(imageUrl: string) {
+function createImageBlobProvider(imageUrl: string, n: ProcessableNft) {
   let cachedBlob: Buffer | null = null;
   let inFlightPromise: Promise<Buffer> | null = null;
   return async () => {
@@ -278,7 +289,9 @@ function createImageBlobProvider(imageUrl: string) {
 
     inFlightPromise ??= (async () => {
       try {
-        const blob = await downloadImageBuffer(imageUrl);
+        const blob = gradientImageTag(n.contract, n.id, imageUrl)
+          ? await readGradientImage(n.contract, n.id, n.metadata)
+          : await downloadImageBuffer(imageUrl);
         cachedBlob = blob;
         return blob;
       } catch (err) {
@@ -328,7 +341,8 @@ async function maybeHandleOriginalImage({
     s3Key: imageKey,
     height: null,
     toWEBP: false,
-    contentType: `image/${format.toLowerCase()}`,
+    contentType:
+      format === 'SVG' ? 'image/svg+xml' : `image/${format.toLowerCase()}`,
     imageTxId,
     myBucket,
     sourceBlobProvider: getImageBlob
