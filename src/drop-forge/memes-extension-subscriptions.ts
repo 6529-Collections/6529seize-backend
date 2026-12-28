@@ -30,7 +30,7 @@ export type FinalAllocation = Pick<
   | 'subscribed_count'
   | 'redeemed_count'
   | 'balance'
->;
+> & { identity_key?: string };
 export interface Debit {
   allocation: number;
   key: string;
@@ -138,7 +138,7 @@ export function subscribers(
     dest.quantity = uint32(dest.quantity + amount);
     dest.debits.push({
       allocation: row.id!,
-      key: row.consolidation_key,
+      key: row.identity_key ?? row.consolidation_key,
       copies: amount,
       wei
     });

@@ -1,6 +1,7 @@
 import {
   MEMES_CONTRACT,
   MEMES_MINT_PRICE,
+  MEMES_OPERATIONS,
   NULL_ADDRESS,
   SUBSCRIPTIONS_ID_BALANCES_TABLE,
   SUBSCRIPTIONS_ID_CURSORS_TABLE,
@@ -340,10 +341,14 @@ export async function redeemIdentityAirdrops(
     `SELECT * FROM ${TRANSACTIONS_TABLE}
       WHERE block > :after AND block <= :through
         AND from_address = :nullAddress AND value = 0 AND token_count > 0
+    AND NOT EXISTS (SELECT 1 FROM ${MEMES_OPERATIONS} op
+      WHERE op.token = ${TRANSACTIONS_TABLE}.token_id AND op.step = 'initialize'
+      AND ${TRANSACTIONS_TABLE}.contract = :memesContract)
       ORDER BY block ASC`,
     {
       after: Number(cursor.block),
       through,
+      memesContract: MEMES_CONTRACT,
       nullAddress: NULL_ADDRESS
     }
   );

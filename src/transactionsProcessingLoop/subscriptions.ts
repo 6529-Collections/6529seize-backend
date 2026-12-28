@@ -4,6 +4,7 @@ import {
   DISTRIBUTION_TABLE,
   MEMES_CONTRACT,
   MEMES_MINT_PRICE,
+  MEMES_OPERATIONS,
   NULL_ADDRESS,
   RESEARCH_6529_ADDRESS,
   SUBSCRIPTIONS_NFTS_FINAL_TABLE,
@@ -101,10 +102,14 @@ export const redeemSubscriptions = async (reset?: boolean) => {
     AND from_address = :nullAddress
     AND value = 0
     AND token_count > 0
+    AND NOT EXISTS (SELECT 1 FROM ${MEMES_OPERATIONS} op
+      WHERE op.token = ${TRANSACTIONS_TABLE}.token_id AND op.step = 'initialize'
+      AND ${TRANSACTIONS_TABLE}.contract = :memesContract)
     ORDER BY block asc;`,
     {
       lastProcessingBlock,
       maxBlock: maxBlockTransaction.block,
+      memesContract: MEMES_CONTRACT,
       nullAddress: NULL_ADDRESS
     }
   );

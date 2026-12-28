@@ -347,6 +347,7 @@ export { PushNotificationOutboxEntity } from './IPushNotificationOutbox';
 export { SubscriptionCacheInvalidationEntity } from './ISubscriptionCacheInvalidation';
 
 export * from './IDropForgeLaunch';
+export * from './IDropForgeMemes';
 export * from './IDropForgeEvidence';
 export * from './IDropForgeSettings';
 export * from './IDropForgeReadinessCheck';
