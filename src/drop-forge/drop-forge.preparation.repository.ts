@@ -1,4 +1,6 @@
 import {
+  MEMES_RUNS,
+  MEMES_CONTRACT,
   DROP_FORGE_LAUNCHES_TABLE,
   DROP_FORGE_JOBS_TABLE,
   DROP_FORGE_PREPARATIONS_TABLE,
@@ -178,7 +180,15 @@ export class DropForgePreparationRepository {
       );
       if (
         !allowArmedRead &&
-        launches.some((launch) => launch.state !== 'DRAFT')
+        (launches.some((launch) => launch.state !== 'DRAFT') ||
+          (contract.toLowerCase() === MEMES_CONTRACT.toLowerCase() &&
+            (await sqlExecutor.oneOrNull(
+              'SELECT token FROM ' +
+                MEMES_RUNS +
+                ' WHERE token=:claim FOR UPDATE',
+              { claim },
+              { wrappedConnection: ctx.connection }
+            ))))
       )
         throw new LaunchSafetyError(
           'Distribution is frozen for an armed or terminal launch'

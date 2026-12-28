@@ -403,6 +403,18 @@ export const mintManifest: AreaManifest = {
       class: 'EXEMPT',
       why: "Each launch's state machine: the frozen calendar and phase times, its actions and their transactions, and the reports still to post; the worker's own record, no public source holds it; kept by the database's backups, not by the rebuild"
     },
+    drop_forge_memes_runs: {
+      class: 'EXEMPT',
+      why: 'Private release inputs and worker revisions exist only in the database. Restore them from the same backup as holds and operations.'
+    },
+    drop_forge_memes_holds: {
+      class: 'EXEMPT',
+      why: 'Pending subscription reservations have no public record. Recover them alongside the subscription ledger to avoid spending reserved funds twice.'
+    },
+    drop_forge_memes_operations: {
+      class: 'EXEMPT',
+      why: 'Receipts cannot reconstruct in-flight sends or unacknowledged claims. Restore the action journal from backup and reconcile before resuming.'
+    },
     drop_forge_signers: {
       class: 'EXEMPT',
       why: "The operational wallet's coordination row: which launch and action hold it while a transaction is outstanding; losing it could let a second transaction go out; no public source holds it; kept by the database's backups, not by the rebuild"

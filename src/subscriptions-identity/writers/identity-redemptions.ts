@@ -1,3 +1,4 @@
+import { legacyAirdrops } from '@/drop-forge/memes-extension-origin';
 import {
   MEMES_CONTRACT,
   MEMES_MINT_PRICE,
@@ -336,7 +337,7 @@ export async function redeemIdentityAirdrops(
   if (through === null || through <= Number(cursor.block)) {
     return nothing;
   }
-  const airdrops: Transaction[] = await sqlExecutor.execute(
+  const candidates: Transaction[] = await sqlExecutor.execute(
     `SELECT * FROM ${TRANSACTIONS_TABLE}
       WHERE block > :after AND block <= :through
         AND from_address = :nullAddress AND value = 0 AND token_count > 0
@@ -347,6 +348,7 @@ export async function redeemIdentityAirdrops(
       nullAddress: NULL_ADDRESS
     }
   );
+  const airdrops = await legacyAirdrops(candidates);
   const batch = boundedBatch(airdrops, through);
   let charged = 0;
   let unmatched = 0;
