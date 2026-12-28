@@ -1,10 +1,10 @@
+import { legacyAirdrops } from '@/drop-forge/memes-extension-origin';
 import { EntityManager } from 'typeorm';
 import { DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES } from '@/airdrop-phases';
 import {
   DISTRIBUTION_TABLE,
   MEMES_CONTRACT,
   MEMES_MINT_PRICE,
-  MEMES_OPERATIONS,
   NULL_ADDRESS,
   RESEARCH_6529_ADDRESS,
   SUBSCRIPTIONS_NFTS_FINAL_TABLE,
@@ -95,24 +95,21 @@ export const redeemSubscriptions = async (reset?: boolean) => {
   // memes loop commits in a later block after the read above is left
   // to the next run, which starts after that block. Unbounded, it was
   // charged now and again by the next run.
-  const airdrops: Transaction[] = await sqlExecutor.execute(
+  const candidates: Transaction[] = await sqlExecutor.execute(
     `SELECT * FROM ${TRANSACTIONS_TABLE}
     WHERE block > :lastProcessingBlock
     AND block <= :maxBlock
     AND from_address = :nullAddress
     AND value = 0
     AND token_count > 0
-    AND NOT EXISTS (SELECT 1 FROM ${MEMES_OPERATIONS} op
-      WHERE op.token = ${TRANSACTIONS_TABLE}.token_id AND op.step = 'initialize'
-      AND ${TRANSACTIONS_TABLE}.contract = :memesContract)
     ORDER BY block asc;`,
     {
       lastProcessingBlock,
       maxBlock: maxBlockTransaction.block,
-      memesContract: MEMES_CONTRACT,
       nullAddress: NULL_ADDRESS
     }
   );
+  const airdrops = await legacyAirdrops(candidates);
 
   if (airdrops.length === 0) {
     logger.info(`[NO AIRDROPS TO PROCESS]`);

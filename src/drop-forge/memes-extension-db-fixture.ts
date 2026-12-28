@@ -2,6 +2,7 @@ import {
   DROP_FORGE_PREPARATIONS_TABLE,
   MINTING_MERKLE_ROOTS_TABLE,
   MINTING_MERKLE_PROOFS_TABLE,
+  SUBSCRIPTION_COVERAGE_REFRESH_REQUESTS_TABLE,
   SIGNED_RECORD_LOG_ENTRIES_TABLE,
   SUBSCRIPTIONS_ID_CURSORS_TABLE,
   MEMES_CONTRACT,
@@ -32,7 +33,7 @@ import { subscriptionsIdentitySwitch } from '@/subscriptions-identity/identity/i
 const contract = MEMES_CONTRACT.toLowerCase();
 export async function clearMemesTest() {
   if (!process.env.DB_NAME?.includes('_jest_worker_'))
-    throw Error('Disposable Jest database required');
+    throw new Error('Disposable Jest database required');
   await sqlExecutor.execute(
     'DELETE FROM ' +
       MINTING_MERKLE_PROOFS_TABLE +
@@ -58,6 +59,11 @@ export async function clearMemesTest() {
     SUBSCRIPTIONS_ID_STATE_TABLE
   ])
     await sqlExecutor.execute('DELETE FROM ' + table);
+  await sqlExecutor.execute(
+    'DELETE FROM ' +
+      SUBSCRIPTION_COVERAGE_REFRESH_REQUESTS_TABLE +
+      " WHERE consolidation_key LIKE 'synthetic-%'"
+  );
   for (const t of [LEGACY_SUBSCRIPTION_TABLES, IDENTITY_SUBSCRIPTION_TABLES]) {
     await sqlExecutor.execute(
       'DELETE FROM ' +

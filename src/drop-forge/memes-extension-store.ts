@@ -22,7 +22,7 @@ import {
   subscriptionTables,
   SubscriptionTables
 } from '@/subscriptions-identity/identity/subscription-tables';
-import { markSubscriptionCoverageDirty } from '@/subscription-coverage/subscription-coverage-dirty';
+import { subscriptionCoverageRepository } from '@/subscription-coverage/subscription-coverage.repository';
 import {
   WRITES_CLOSED_ID,
   SWITCH_CUT_WINDOW_MS,
@@ -110,9 +110,12 @@ async function lockAuthority(t: SubscriptionTables, options: DbQueryOptions) {
 async function lockedFunds(
   t: SubscriptionTables,
   items: Debit[],
-  options: DbQueryOptions
+  options: DbQueryOptions,
+  stage: 'reserve' | 'claim' | 'confirm'
 ) {
-  const keys = Array.from(new Set(items.map((d) => d.key))).sort();
+  const keys = Array.from(new Set(items.map((d) => d.key))).sort((a, b) =>
+    a.localeCompare(b)
+  );
   const balances = new Map<string, bigint>();
   if (!keys.length) return balances;
   const rows = await sqlExecutor.execute<{ owner: string; balance: number }>(
@@ -130,6 +133,15 @@ async function lockedFunds(
   );
   for (const row of rows)
     balances.set(row.owner, exactEthToWei(String(row.balance)));
+  // A finalized delivery takes precedence over unsent holds. confirmStep
+  // checks every debit against this locked balance without allowing overdrafts.
+  if (stage === 'confirm') {
+    check(
+      keys.every((key) => balances.has(key)),
+      'Missing subscription balance'
+    );
+    return balances;
+  }
   const holds = await sqlExecutor.execute<{ account: string; wei: string }>(
     'SELECT account,wei FROM ' +
       MEMES_HOLDS +
@@ -222,7 +234,7 @@ export async function armExtension(
     );
     const items = debits(plan);
     // Serialize reservations by payer, including across different releases.
-    await lockedFunds(t, items, options);
+    await lockedFunds(t, items, options, 'reserve');
     await sqlExecutor.bulkInsert(
       MEMES_HOLDS,
       items.map((d) => ({
@@ -234,7 +246,7 @@ export async function armExtension(
       ['token', 'allocation', 'account', 'wei'],
       { connection }
     );
-    await lockedFunds(t, items, options);
+    await lockedFunds(t, items, options, 'reserve');
     await sqlExecutor.execute(
       'INSERT INTO ' +
         MEMES_RUNS +
@@ -293,8 +305,7 @@ async function advance(
     const options = { wrappedConnection: connection };
     const row = await lockedRun(run.token, options);
     check(
-      row &&
-        row.revision === run.revision &&
+      row?.revision === run.revision &&
         !row.completed &&
         row.review_id === run.plan.reviewId,
       'Run changed; reload'
@@ -316,7 +327,8 @@ async function lockBatch(
   run: Run,
   batch: Batch,
   t: SubscriptionTables,
-  options: DbQueryOptions
+  options: DbQueryOptions,
+  stage: 'claim' | 'confirm'
 ) {
   const token = run.token;
   check(t.identity === run.snapshot.identity, 'Subscription authority changed');
@@ -331,7 +343,7 @@ async function lockBatch(
   );
   const byId = new Map(rows.map((r) => [r.id, r]));
   const frozen = new Map(run.snapshot.final.map((r) => [r.id, r]));
-  const balances = await lockedFunds(t, batch.debits, options);
+  const balances = await lockedFunds(t, batch.debits, options, stage);
   const holds = await sqlExecutor.execute<{
     allocation: number;
     account: string;
@@ -378,7 +390,7 @@ export async function claimStep(
   const t = await tables();
   return advance(run, async (options) => {
     check(!run.operations.some((op) => !op.block_hash), 'Unconfirmed action');
-    if (batch) await lockBatch(run, batch, t, options);
+    if (batch) await lockBatch(run, batch, t, options, 'claim');
     await sqlExecutor.execute(
       'INSERT INTO ' +
         MEMES_OPERATIONS +
@@ -447,7 +459,13 @@ export async function confirmStep(
       'Unconfirmed transaction required'
     );
     if (batch) {
-      const { balances, byId } = await lockBatch(run, batch, t, options);
+      const { balances, byId } = await lockBatch(
+        run,
+        batch,
+        t,
+        options,
+        'confirm'
+      );
       const ids = batch.debits.map((d) => d.allocation);
       const before = t.identity
         ? await journalBefore(
@@ -515,6 +533,13 @@ export async function confirmStep(
         { token, ids },
         options
       );
+      if (!t.identity) {
+        await subscriptionCoverageRepository.markDirty(
+          batch.debits.map((d) => d.key),
+          'MEMES_DELIVERY',
+          { connection: options.wrappedConnection }
+        );
+      }
       if (before) {
         const inserted = await sqlExecutor.execute<{ id: number }>(
           'SELECT id FROM ' +
@@ -573,11 +598,6 @@ export async function confirmStep(
       options
     );
   });
-  if (batch && !t.identity)
-    await markSubscriptionCoverageDirty(
-      batch.debits.map((d) => d.key),
-      'MEMES_DELIVERY'
-    );
 }
 
 export function finishRun(run: Run) {
