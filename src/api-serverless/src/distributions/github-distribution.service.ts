@@ -161,6 +161,15 @@ export class GitHubDistributionService {
       );
     }
 
+    if (
+      overview.airdrop_policy === ApiMemesAirdropPolicy.Epoch1 &&
+      (overview.network_museum_airdrops_count ?? 0) > 0
+    ) {
+      throw new BadRequestException(
+        'Epoch 1 does not allow a Network Museum airdrop. Remove the allocation before publishing.'
+      );
+    }
+
     if (overview.airdrop_policy === ApiMemesAirdropPolicy.NetworkMuseum) {
       const museumRows = await fetchDistributionPhaseAirdrops(
         contract,

@@ -131,7 +131,16 @@ describe('GitHub distribution publication receipt', () => {
         return [{ wallet: CONTRACT, count: 1 }];
       }
       if (query.includes('artist_addresses_count')) {
-        return [{ artist_addresses_count: 1, artist_total_count: 1 }];
+        return [
+          {
+            artist_addresses_count: 1,
+            artist_total_count: 1,
+            museum_total_count: museumRows.reduce(
+              (total, row) => total + row.amount,
+              0
+            )
+          }
+        ];
       }
       if (query.startsWith('SELECT wallet, count as amount')) return museumRows;
       if (query.startsWith('SELECT phase, wallet')) return [];
@@ -171,6 +180,24 @@ describe('GitHub distribution publication receipt', () => {
       }
       throw new Error(`Unexpected request: ${url}`);
     });
+  });
+
+  it('rejects publishing an Epoch 1 card with a saved Museum allocation', async () => {
+    museumRows = [{ wallet: CONTRACT.toLowerCase(), amount: 1 }];
+
+    await expect(
+      service.uploadDistributionForCard(MEMES_CONTRACT, 594)
+    ).rejects.toThrow('Epoch 1 does not allow a Network Museum airdrop');
+    expect(issuedRevision).toBe(0);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('continues to the normal publish checks for Epoch 1 without a Museum allocation', async () => {
+    photos = [];
+
+    await expect(
+      service.uploadDistributionForCard(MEMES_CONTRACT, 594)
+    ).rejects.toThrow('No photos found');
   });
 
   it('rejects publishing a Network Museum card with Artist airdrops but no Museum copy', async () => {
