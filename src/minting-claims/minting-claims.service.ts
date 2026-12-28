@@ -8,6 +8,7 @@ import {
 } from '@/competitions/competition-event.repository';
 import {
   DISTRIBUTION_PHASE_AIRDROP_TEAM,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_ARTIST
 } from '@/airdrop-phases';
 import { MEMES_CONTRACT, TEAM_TABLE } from '@/constants';
@@ -46,6 +47,12 @@ import {
   memeCardDropMappingsDb,
   MemeCardDropMappingsDb
 } from '@/minting-claims/meme-card-drop-mappings.db';
+
+import {
+  airdropPolicyForMint,
+  NETWORK_MUSEUM_AIRDROP_POLICY,
+  resolveNetworkMuseumAllocation
+} from './memes-airdrop-policy';
 
 async function resolveAnimationDetails(
   animationUrl: string,
@@ -192,6 +199,7 @@ export class MintingClaimsService {
 
   async createClaimForDrop(dropId: string, ctx: RequestContext): Promise<void> {
     const nextClaimId = await this.resolveNextClaimId(ctx);
+    const policy = airdropPolicyForMint(nextClaimId);
     const [mediasByDrop, metadatas] = await Promise.all([
       this.dropsDb.getDropMedia([dropId], ctx.connection),
       this.dropsDb.findMetadataByDropIds([dropId], ctx.connection)
@@ -220,12 +228,16 @@ export class MintingClaimsService {
         Object.assign(row, collaboration.artwork);
     }
     const enriched = await this.enrichRowWithComputedDetails(row);
+    // The unique (contract, claim_id) insert must succeed before the ENS call.
+    // Resolution failure rolls back the claim along with its allocations.
     await this.mintingClaimsDb.createMintingClaim([enriched], ctx);
+    const museum =
+      policy === NETWORK_MUSEUM_AIRDROP_POLICY
+        ? await resolveNetworkMuseumAllocation()
+        : null;
     await this.saveMemeCardMappingIfMainStageWinner(dropId, nextClaimId, ctx);
 
-    const teamWalletRows = await fetchTeamWalletRows();
     const airdropConfigEntries = parseAirdropConfigFromMetadatas(metadatas);
-    const teamAirdrops = buildTeamAirdrops(teamWalletRows);
 
     const artistWalletCountMap = new Map<string, number>();
     for (const { address, count } of airdropConfigEntries) {
@@ -253,8 +265,10 @@ export class MintingClaimsService {
     await upsertAutomaticAirdropsForPhase(
       MEMES_CONTRACT,
       nextClaimId,
-      DISTRIBUTION_PHASE_AIRDROP_TEAM,
-      teamAirdrops,
+      museum
+        ? DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+        : DISTRIBUTION_PHASE_AIRDROP_TEAM,
+      museum ? [museum] : buildTeamAirdrops(await fetchTeamWalletRows()),
       ctx.connection,
       true
     );

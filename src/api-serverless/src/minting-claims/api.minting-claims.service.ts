@@ -1,6 +1,8 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import {
   fetchMaxSeasonId,
   fetchMintingClaimByClaimId,
+  hasSavedMuseumAllocation,
   updateMintingClaimIfEditable,
   updateMintingClaim,
   type MintingClaimRow
@@ -524,7 +526,12 @@ export async function patchMintingClaim(
     return null;
   }
 
-  if (isMemesContract && body.edition_size !== undefined) {
+  if (
+    isMemesContract &&
+    body.edition_size !== undefined &&
+    !usesNetworkMuseumPolicy(Number(claimId)) &&
+    !(await hasSavedMuseumAllocation(contract, claimId, options))
+  ) {
     logger.info(
       `[MINTING_CLAIM_EDITION_SIZE_CHANGED] [CONTRACT ${contract}] [CLAIM_ID ${claimId}] [PREVIOUS ${existing.edition_size}] [UPDATED ${updated.edition_size}]`
     );
