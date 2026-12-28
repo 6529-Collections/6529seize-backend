@@ -1,9 +1,10 @@
 # Drop Forge · proposed Memes extension
 
-This is an unsigned integration and local fork rehearsal. The existing
-[Manifold launch worker](drop-forge-auto-launch.md) remains the only wired
-production path. No scheduler, signer, API, migration or balance write uses
-this module. Do not feed these calls to the Manifold signer.
+Drop Forge can prepare, arm and run a Memes V2 release against a local
+Ethereum fork and a disposable MySQL database. The existing
+[Manifold worker](drop-forge-auto-launch.md) remains the only launch path
+with a production transport. No deployed scheduler, API or signing key
+enables extension payments. Keep all rehearsals local.
 
 ## From today's inputs to a reviewed release
 
@@ -78,40 +79,117 @@ opening snapshot, deduplicates the same receipt and stops on conflicting
 evidence. Another payer can fulfill a valid batch. Hold that exception for
 review without charging subscribers or sending it again.
 
-Before live use, bind the frozen review ID to durable reservations, resolve
-identity merges under lock and check the current balances. Record confirmed
-redemptions and debits in one database transaction with durable uniqueness
-per chain, extension, subject and batch. Provide canonical block checks,
-reorg recovery and expiry or refund handling. Exclude registered extension
-cards from legacy redemption, earnings, Research and payment logic. Route
-the mint UI, claims, proof service, statistics and TDH readers by token
-origin. Validate those changes in an isolated environment before enabling
-any signer. The current preview deliberately makes no durable mutations.
+## Database and worker
+
+[armExtension](../src/drop-forge/memes-extension-store.ts) takes the same
+preparation lock as Process and Finalize, checks for pending jobs and a
+competing Manifold launch, re-reads the inputs and verifies the review ID.
+It freezes one run per mainnet Memes token. The operator provides the
+reviewed split factory and treasury separately. The review ID does not
+authenticate those two inputs. Register the three
+[entities](../src/entities/IDropForgeMemes.ts) through the normal schema
+sync before any consumer uses the new queries.
+
+| Table | Durable state |
+| --- | --- |
+| `drop_forge_memes_runs` | Private inputs, revision and completion. Workers reconstruct and recheck the plan on every wake. |
+| `drop_forge_memes_holds` | One allocation per token and final row ID, with an account digest and exact wei. A hold reserves funds across extension runs. It never moves ETH. |
+| `drop_forge_memes_operations` | One row per token and action. The digest binds target, calldata and value. A unique transaction hash, block height and block hash record execution. |
+
+The [launch handler](../src/dropForgeLaunchHandler/index.ts) dispatches
+`memes-extension:<token>` only with an explicit
+[worker](../src/drop-forge/memes-extension-worker.ts) and result handler.
+The queue message carries the ID and revision. It carries no calldata,
+balances or credentials. Every tick checks finalized history. A stale
+worker cannot claim an action twice because every transition compares the
+locked revision. There is at most one unresolved action per release.
+
+| Result | Operator response |
+| --- | --- |
+| APPROVAL | Independently verify the subject and obtain approval outside the payer. Recheck after finality. |
+| WAIT | Wake at the indicated UTC second. Recheck the finalized time and inventory. |
+| SUBMITTED or RECEIPT | Await a successful canonical receipt at or below the finalized block. Never resubmit on timeout. |
+| RECOVERY | Find the original transaction. Call `recover(token, hash)` only after checking the sender and nonce. The worker checks chain, sender and exact call. An unknown outcome requires manual reconciliation. |
+| CONFIRMED | Read the next committed revision and continue. |
+| COMPLETE | Check final balances and archive the release evidence. Repeated wakes are harmless. |
+
+Before sending a paid batch and again before charging, the worker locks
+the allocation, account and holds. It checks the identity switch, wallet,
+phase, ranking, quantity and balance. It rejects shadow mode and changed
+assignments. A confirmed delivery commits debits, redemption counts,
+hold removal and receipt evidence together. In identity mode the same
+transaction appends the existing subscription journal and runs its money
+rules. Each charge identifies the paying account. Its mint count covers
+the full transfer to the destination, including other accounts sharing
+that wallet. Legacy mode requests a coverage refresh after commit.
+Both automatic redemption readers exclude zero-value mints for an extension
+card once the worker claims initialization.
+
+The worker compares direct sales, paid deliveries, final issuance and
+the Research amount. It checks each distribution against the creator
+fraction rounded down in wei, including distributions by other callers.
+An escrow flag stops completion for review. The single fixed payee may
+share a Works wallet with other releases. A withdrawal releases the
+wallet's available amount. Use the per-card distribution logs for attribution.
 
 ## Rehearse without live writes
 
-Use the paired Memes checkout with its top-level submodules, Foundry 1.7.1
-and cached Solc 0.8.37. Set `MEMES_EXTENSION_DIR` to its absolute
-`extension` directory. Supply a read-only archive endpoint privately via
-`MAINNET_RPC_URL`. From the backend root run
+Use Docker with Linux containers, Foundry 1.7.1, cached Solc 0.8.37 and
+the paired Memes checkout with top-level submodules. Set
+`MEMES_EXTENSION_DIR` to its absolute `extension` directory. Supply a
+read-only Ethereum archive endpoint privately in `MAINNET_RPC_URL`.
+Run from the backend root.
 
 ```bash
 ./bin/6529 ci
 (cd src/api-serverless && ../../bin/6529 ci)
-./bin/6529 run test -- --runInBand src/drop-forge/memes-extension
-./bin/6529 exec ts-node -r tsconfig-paths/register scripts/rehearse-memes-extension.ts
+(cd "$MEMES_EXTENSION_DIR" && forge build --offline && forge build --offline rehearsal/ForkAuthority.sol)
+NODE_OPTIONS=--max-old-space-size=12288 MEMES_WORKER_REHEARSAL=1 ./bin/6529 run test -- --runInBand --runTestsByPath \
+  src/drop-forge/memes-extension-store.db.test.ts \
+  src/drop-forge/memes-extension-fork.db.test.ts
 ```
 
-The standard Jest environment needs Docker for its database setup.
-The two focused suites mock the repository boundary. The
-[manual runner](../scripts/rehearse-memes-extension.ts) passes synthetic
-calldata to the paired Foundry harness via temporary binary files.
-It uses card 592 on the fork at 26,696,629 and calendar slot 600 for a
-January 2027 example. The paired run observes actual reservation state and
-mint logs. The receipt identifiers and finality flags are synthetic.
-Expected issuance is 21 opening, 106 subscription, four direct and 179
-Research copies. The 110 paid copies yield 7.1819 ETH. The 25% example
-pays 1.795475 ETH to the creator and 5.386425 ETH to the network.
+The [fork test](../src/drop-forge/memes-extension-fork.db.test.ts) skips
+unless explicitly enabled. The [runner](../scripts/memes-local-fork.ts)
+starts its own Anvil and exposes only read methods upstream. It checks
+the local client, chain and block 26,696,629 against the expected hash.
+Only that loopback node receives transactions. It uses impersonation,
+two-slot epochs and local time jumps. Testcontainers runs the backend
+schema and migrations on disposable MySQL 8.3. The test seeds synthetic
+Craft metadata, balances, unassigned subscriptions and frozen EMMA results.
+It runs Process, Public fallback, Finalize, review, arming and the launch
+handler. It creates a fresh worker per wake and drops the acknowledgement
+of the first paid batch. It rejects a different hash, recovers the original
+and compares every journal charge with the fork's ERC-1155 transfers.
+
+The fixture pairs token 592 with calendar slot 600 in January 2027. Expect
+21 opening copies, 106 subscription copies for 105 accounts, four purchases
+and 179 Research copies. The 110 paid copies yield 7.1819 ETH. At 25% the
+creator withdraws 1.795475 ETH and the network receives 5.386425 ETH.
+All 105 holds clear. The 105 ETH opening balance falls to 98.07926 ETH.
+No live subscriptions, deposits, Safe signatures, hosted queues or
+external EMMA requests participate.
+
+For a separate deterministic calldata replay, run
+`./bin/6529 exec ts-node -r tsconfig-paths/register scripts/rehearse-memes-extension.ts`.
+That [Foundry runner](../scripts/rehearse-memes-extension.ts) uses
+synthetic receipt identifiers and finality flags.
+
+## Before enabling any live transport
+
+- Review schema rollout and retention. Restrict access to frozen records.
+  Coordinate other balance writers with the holds. They can still change
+  balances between submission and finality. A mismatch stops accounting.
+  Test identity changes, restore and operational recovery at production scale.
+- Schedule approvals, reservations and batches with actual Ethereum finality
+  and fee headroom. This worker waits for finality serially. The two-hour
+  synthetic opening lead is no assurance that a production release will fit.
+- Define a reviewed path for rejected transactions, missing hashes, sponsored
+  deliveries, reorgs, cancellations, escrow recovery and expired holds.
+  Never infer a refund or charge solely from the passage of time.
+- Review the treasury, nonce handling and approval transport. Route proofs,
+  receipts, reporting, manual payments, Research, earnings and TDH by
+  token origin. Check deployed dependencies and the actual recipient accounts.
 
 ## Future validator authority
 
