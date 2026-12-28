@@ -1,4 +1,9 @@
 import {
+  gradientFormat,
+  isGradientUri,
+  readGradientDocument
+} from '@/media/gradient-renderer';
+import {
   GRADIENT_CONTRACT,
   MANIFOLD,
   MEME_8_EDITION_BURN_ADJUSTMENT,
@@ -134,9 +139,12 @@ function getContractInstance(
 }
 
 function getTokenPath(contract: string, tokenId: number, format: string) {
-  return format.toUpperCase() === 'GIF'
-    ? `${contract}/${tokenId}.${format}`
-    : `${contract}/${tokenId}.WEBP`;
+  if (format.toUpperCase() !== 'GIF') return `${contract}/${tokenId}.WEBP`;
+  // The Gradient original can be .gif, but the uploader always scales to .GIF.
+  const extension = equalIgnoreCase(contract, GRADIENT_CONTRACT)
+    ? 'GIF'
+    : format;
+  return `${contract}/${tokenId}.${extension}`;
 }
 
 function isValidUrl(uri: string): boolean {
@@ -152,7 +160,14 @@ function isValidUrl(uri: string): boolean {
 
 const METADATA_FETCH_TIMEOUT_MS = 10000;
 
-async function fetchMetadata(uri: string): Promise<any> {
+async function fetchMetadata(
+  uri: string,
+  contract: string,
+  id: number
+): Promise<any> {
+  if (isGradientUri(contract, id, uri))
+    return readGradientDocument(contract, id, uri);
+  if (/^web3:/i.test(uri)) throw new Error('Invalid URI for renderer');
   const url = normalizeMetadataUri(uri) ?? uri;
   try {
     return await withArweaveFallback(url, (u, signal) =>
@@ -580,9 +595,9 @@ async function discoverForContract(
         () => instance[method](nextId),
         'nfts.discover.uri'
       );
-      validateUri(uri);
+      validateUri(uri, contract, nextId);
 
-      const metadata = await fetchMetadata(uri);
+      const metadata = await fetchMetadata(uri, contract, nextId);
       validateMetadata(metadata);
 
       const baseNft = await buildBaseNft(
@@ -595,6 +610,7 @@ async function discoverForContract(
       );
 
       const discoveredNft = Object.assign(new EntityClass(), baseNft);
+      if (isGradientUri(contract, nextId, uri)) discoveredNft.uri = uri;
       nftMap.set(`${contract.toLowerCase()}-${nextId}`, {
         nft: discoveredNft,
         changed: true,
@@ -657,8 +673,8 @@ async function announceNewMemeDiscoveries(newlyDiscoveredNfts: NFT[]) {
   }
 }
 
-function validateUri(uri: string) {
-  if (!isValidUrl(uri)) {
+function validateUri(uri: string, contract: string, id: number) {
+  if (!isGradientUri(contract, id, uri) && !isValidUrl(uri)) {
     throw new Error('Invalid URI');
   }
 }
@@ -738,7 +754,10 @@ async function buildBaseNft(
   const normalizedMetadata = normalizeMetadataStructuredFieldsForNft(
     metadata
   ) as MetaObject;
-  const format = normalizedMetadata.image_details?.format ?? 'WEBP';
+  const format =
+    gradientFormat(contract, id, normalizedMetadata) ??
+    normalizedMetadata.image_details?.format ??
+    'WEBP';
   const tokenPathOriginal = `${contract}/${id}.${format}`;
   const tokenPath = getTokenPath(contract, id, format);
   const { animation, compressedAnimation } = getAnimationPaths(
@@ -859,7 +878,10 @@ function rehydrateFromMetadata(entry: NftProcessingEntry) {
   nft.metadata = metadata;
 
   // media paths
-  const format: MediaFormat = metadata.image_details?.format ?? 'WEBP';
+  const format =
+    gradientFormat(nft.contract, nft.id, metadata) ??
+    metadata.image_details?.format ??
+    'WEBP';
   const tokenPathOriginal = `${nft.contract}/${nft.id}.${format}`;
   const tokenPath = getTokenPath(nft.contract, nft.id, format);
 
@@ -932,7 +954,7 @@ async function refreshExistingNFTs(
 
       try {
         await Promise.all([
-          updateUri(entry, contract, method, health),
+          updateUri(entry, (id) => contract[method](id), health),
           updateMintDate(entry),
           updateMintPrice(entry)
         ]);
@@ -944,22 +966,24 @@ async function refreshExistingNFTs(
   );
 }
 
-async function updateUri(
+export async function updateUri(
   entry: NftProcessingEntry,
-  contract: any,
-  method: 'tokenURI' | 'uri',
+  readUri: (id: number) => Promise<string>,
   health?: NftsLoopHealth
 ) {
   const { nft } = entry;
   const uri = await withTransientRpcRetry<string>(
-    () => contract[method](nft.id),
+    () => readUri(nft.id),
     'nfts.refresh.uri'
   );
   const shouldFetch =
-    (uri && uri !== nft.uri && isValidUrl(uri)) || !nft.metadata;
+    (uri &&
+      uri !== nft.uri &&
+      (isGradientUri(nft.contract, nft.id, uri) || isValidUrl(uri))) ||
+    !nft.metadata;
   if (!shouldFetch) return;
 
-  const metadata = await fetchMetadata(uri);
+  const metadata = await fetchMetadata(uri, nft.contract, nft.id);
   if (!metadata) {
     health?.notCompleted();
     return;

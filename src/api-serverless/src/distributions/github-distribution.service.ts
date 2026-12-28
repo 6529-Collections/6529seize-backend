@@ -44,13 +44,14 @@ interface GitHubFileInfo {
   type: 'file' | 'dir';
 }
 
-const API_BASE = 'https://api.github.com/repos';
+// Address every Git operation by ID so a rename cannot redirect a write.
+const DISTRIBUTION_REPO_ID = 508593097;
+const DISTRIBUTION_OWNER_ID = 108035322;
+const API_BASE = `https://api.github.com/repositories/${DISTRIBUTION_REPO_ID}`;
 const REQUEST_TIMEOUT_MS = 15_000;
 
 export class GitHubDistributionService {
   private readonly logger = Logger.get(this.constructor.name);
-  private readonly owner = '6529-Collections';
-  private readonly repo = 'thememecards';
   private readonly branch = 'main';
 
   private getToken(): string {
@@ -273,7 +274,31 @@ export class GitHubDistributionService {
         ...extraHeaders
       }
     };
-    return fetch(`${API_BASE}/${this.owner}/${this.repo}${path}`, init);
+    return fetch(`${API_BASE}${path}`, init);
+  }
+
+  private async verifyDistributionRepository(): Promise<void> {
+    const response = await this.api('');
+    if (!response.ok) {
+      await discardResponseBody(response);
+      throw new Error(
+        `Failed to verify distribution repository: ${response.status}`
+      );
+    }
+    const repo = (await response.json()) as {
+      id?: number;
+      owner?: { id?: number };
+      private?: boolean;
+    };
+    if (
+      repo?.id !== DISTRIBUTION_REPO_ID ||
+      repo?.owner?.id !== DISTRIBUTION_OWNER_ID ||
+      repo?.private !== false
+    ) {
+      throw new Error(
+        'Unexpected distribution repository identity or visibility'
+      );
+    }
   }
 
   private async uploadDistributionFiles(
@@ -285,6 +310,7 @@ export class GitHubDistributionService {
     phaseCsvFiles: PhaseCsvFiles[]
   ): Promise<{ uploadedFiles: string[]; deletedFiles: string[] }> {
     const folderPath = `card${cardId}`;
+    await this.verifyDistributionRepository();
     const existingFiles = await this.listFolderContents(folderPath);
     const deletedFiles = existingFiles
       .filter((f) => f.type === 'file')

@@ -4,12 +4,12 @@ import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { buildTransaction } from '@/tests/test.transactions.helpers';
 import {
-  parseSeaportSalePriceRepairRequest,
-  repairSeaportSalePrices
-} from '@/transactions/seaport-sale-repair';
+  parseSalePriceRepairRequest,
+  repairSalePrices
+} from '@/transactions/sale-price-repair';
 import {
   SEAPORT_SALE_REPAIR_TARGETS,
-  type SeaportSaleRepairTarget
+  type SaleRepairTarget
 } from '@/transactions/seaport-sale-repair-targets';
 import { transferReconciliationDb } from '@/transactions/transfer-reconciliation.db';
 
@@ -36,7 +36,7 @@ const seeds = SEAPORT_SALE_REPAIR_TARGETS.flatMap((target) =>
   }))
 );
 
-function storedSales(target: SeaportSaleRepairTarget): Promise<Transaction[]> {
+function storedSales(target: SaleRepairTarget): Promise<Transaction[]> {
   return sqlExecutor.execute(
     `SELECT * FROM ${TRANSACTIONS_TABLE}
      WHERE transaction = :hash ORDER BY token_id`,
@@ -44,9 +44,13 @@ function storedSales(target: SeaportSaleRepairTarget): Promise<Transaction[]> {
   );
 }
 
-function run(target: SeaportSaleRepairTarget, mode: 'DRY_RUN' | 'APPLY') {
-  return repairSeaportSalePrices(
-    parseSeaportSalePriceRepairRequest({ mode, transaction_hash: target.hash })
+function run(target: SaleRepairTarget, mode: 'DRY_RUN' | 'APPLY') {
+  return repairSalePrices(
+    parseSalePriceRepairRequest({
+      job: 'SEAPORT_MEMES_SALE_PRICE_REPAIR',
+      mode,
+      transaction_hash: target.hash
+    })
   );
 }
 
@@ -120,8 +124,8 @@ describeWithSeed(
     });
 
     it.each([
-      [55, 'Duplicate Memes sale token'],
-      [461, 'Unexpected Memes sale']
+      [55, 'Duplicate sale token'],
+      [461, 'Unexpected sale']
     ])(
       'refuses a replacement token ID of %i even when the row count matches',
       async (replacementId, error) => {
