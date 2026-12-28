@@ -97,6 +97,15 @@ sync before any consumer uses the new queries. Follow the
 | `drop_forge_memes_holds` | One allocation per token and final row ID, with an account digest and exact wei. A hold reserves funds across extension runs. It never moves ETH. |
 | `drop_forge_memes_operations` | One row per token and action. The digest binds target, calldata and value. A unique transaction hash, block height and block hash record execution. |
 
+The [rebuild registry](../src/rebuild/manifests/mint.manifest.ts) keeps
+these tables as `EXEMPT`. Public data cannot reconstruct private inputs,
+pending holds or sends that lack a recorded hash. Before recovery, stop
+all senders and balance writers. Restore the three tables and subscription
+ledger to a consistent point. Reconcile every open release with finalized
+receipts, signer history and account debits, including activity since the
+backup. Keep sends disabled until every ambiguous action and reservation
+has an explanation. A missing row alone never authorizes a retry.
+
 The [launch handler](../src/dropForgeLaunchHandler/index.ts) dispatches
 `memes-extension:<token>` only with an explicit
 [worker](../src/drop-forge/memes-extension-worker.ts) and result handler.
