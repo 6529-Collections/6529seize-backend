@@ -58,18 +58,17 @@ export function merkle(leaves: string[]) {
   while (levels[levels.length - 1].length > 1) {
     const level = levels[levels.length - 1];
     const next: string[] = [];
-    for (let i = 0; i < level.length; i += 2)
-      next.push(
-        i + 1 === level.length
-          ? level[i]
-          : keccak256(
-              concat(
-                [level[i], level[i + 1]].sort((a, b) =>
-                  a === b ? 0 : a < b ? -1 : 1
-                )
-              )
-            )
-      );
+    for (let i = 0; i < level.length; i += 2) {
+      const left = level[i];
+      const right = level[i + 1];
+      if (right === undefined) {
+        next.push(left);
+        continue;
+      }
+      // Fixed-width lowercase hashes sort in byte order.
+      const pair = left < right ? [left, right] : [right, left];
+      next.push(keccak256(concat(pair)));
+    }
     levels.push(next);
   }
   return {
