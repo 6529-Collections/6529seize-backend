@@ -1,3 +1,6 @@
+import { reconcileAirdrops } from './drop-forge.airdrops';
+import { airdropAttempts } from './drop-forge.airdrops.repository';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import {
   dueActions,
   reportActionFailure,
@@ -24,7 +27,9 @@ import {
 } from '@/drop-forge/drop-forge.completion';
 import {
   assertManualProofCanonical,
-  reconcileManual
+  MuseumTransferEvidenceError,
+  reconcileManual,
+  verifiedMuseumReverts
 } from '@/drop-forge/drop-forge.manual';
 import { recordWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
 import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
@@ -324,13 +329,10 @@ export class DropForgeWorker {
           : await this.repository.active(await this.chain.now(), ctx);
         for (const candidate of candidates) {
           const record = await this.repository.lockLaunch(candidate.id, ctx);
-          if (await this.reconcileDisabled(record, ctx, settings, targeted))
+          if (
+            !(await this.canReserveCandidate(record, ctx, settings, targeted))
+          )
             continue;
-          if (!runnable(record)) {
-            await this.reconcileInactive(record, ctx, targeted);
-            continue;
-          }
-          if (record.data.events.some(isPendingLaunchReport)) continue;
           const reserved = await this.reserveCandidate(
             record,
             pending,
@@ -358,6 +360,39 @@ export class DropForgeWorker {
       await this.sign(walletId, work);
     }
     await this.reconcile(walletId, work.record.id);
+  }
+
+  private async canReserveCandidate(
+    record: LaunchRecord,
+    ctx: RequestContext,
+    settings: DropForgeSettingsEntity,
+    targeted: boolean
+  ): Promise<boolean> {
+    if (await this.reconcileAirdropReservations(record, ctx)) return false;
+    if (await this.reconcileDisabled(record, ctx, settings, targeted))
+      return false;
+    if (!runnable(record)) {
+      await this.reconcileInactive(record, ctx, targeted);
+      return false;
+    }
+    return !record.data.events.some(isPendingLaunchReport);
+  }
+
+  private async reconcileAirdropReservations(
+    record: LaunchRecord,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    const attempts = await airdropAttempts.list(record.id, ctx);
+    const { changed, held } = await reconcileAirdrops(
+      attempts,
+      this.config,
+      record.data.claim_id,
+      record,
+      (...args) => this.chain.inspectTransaction!(...args),
+      ctx
+    );
+    if (changed) await this.repository.save(record, ctx);
+    return held;
   }
 
   private async reconcileDisabled(
@@ -673,6 +708,13 @@ export class DropForgeWorker {
         this.expireAction(record, action, now, attempt);
         return null;
       }
+      if (action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM)
+        await verifiedMuseumReverts(
+          this.config,
+          this.chain,
+          record.data.claim_id,
+          ctx
+        );
       attempt.enter('check_supply');
       const remaining = await this.eligibleAirdropCapacity(record, action, now);
       if (remaining === null || this.deferAction(record, action, now, attempt))
@@ -1488,6 +1530,13 @@ export class DropForgeWorker {
     attempt: LaunchAttempt
   ): Promise<boolean> {
     try {
+      if (action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM)
+        await verifiedMuseumReverts(
+          this.config,
+          this.chain,
+          record.data.claim_id,
+          ctx
+        );
       await this.chain.verify(record.data, action, false, artistPaymentCap);
     } catch (error) {
       // Finality and indexing reads can cross the cutoff while we wait.
@@ -1496,7 +1545,10 @@ export class DropForgeWorker {
         if (await this.stopExpiredBroadcast(record, action, ctx, checkedAt))
           return false;
         this.deferBeforeSubmission(record, action, error, checkedAt);
-      } else if (error instanceof LaunchWalletBlockError) {
+      } else if (
+        error instanceof LaunchWalletBlockError ||
+        error instanceof MuseumTransferEvidenceError
+      ) {
         const attempted = { ...action };
         if (action.broadcast_possible === false)
           clearUnsubmittedAction(action, pending);

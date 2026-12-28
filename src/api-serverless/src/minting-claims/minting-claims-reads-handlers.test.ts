@@ -53,10 +53,6 @@ jest.mock('@/api/minting-claims/api.minting-claims.db', () => ({
   fetchMintingMerkleProofs: jest.fn(),
   fetchMintingMerkleRoots: jest.fn()
 }));
-jest.mock('@/api/minting-claims/api.minting-claims.mappers', () => ({
-  ...jest.requireActual('@/api/minting-claims/api.minting-claims.mappers'),
-  rowToMintingClaim: jest.fn()
-}));
 jest.mock('@/api/minting-claims/minting-claim-actions.authorization', () => ({
   assertMintingClaimActionAccess: jest.fn()
 }));
@@ -83,7 +79,8 @@ import {
   fetchMintingMerkleProofs,
   fetchMintingMerkleRoots
 } from '@/api/minting-claims/api.minting-claims.db';
-import { rowToMintingClaim } from '@/api/minting-claims/api.minting-claims.mappers';
+import type { MintingClaimRow } from '@/api/minting-claims/api.minting-claims.db';
+import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import { assertMintingClaimActionAccess } from '@/api/minting-claims/minting-claim-actions.authorization';
 import {
   getMintingClaimActionTypesResponse,
@@ -123,6 +120,27 @@ const MEMBER = '0x0000000000000000000000000000000000000123';
 const claims = `/minting-claims/${MEMES_CONTRACT}/claims`;
 const types = `/minting-claims/actions/${MEMES_CONTRACT}/types`;
 const actions = `/minting-claims/actions/${MEMES_CONTRACT}/42`;
+
+function mintingClaimRow(claimId: number): MintingClaimRow {
+  return {
+    drop_id: 'drop-1',
+    contract: MEMES_CONTRACT,
+    claim_id: claimId,
+    name: 'Test card',
+    description: 'A card',
+    attributes: '[]',
+    media_uploading: false,
+    edition_size: null,
+    image_location: null,
+    animation_location: null,
+    metadata_location: null,
+    image_url: null,
+    external_url: null,
+    image_details: null,
+    animation_url: null,
+    animation_details: null
+  };
+}
 
 describe('minting claim reads on the generated router', () => {
   const validationEnv = {
@@ -187,6 +205,34 @@ describe('minting claim reads on the generated router', () => {
         20,
         null
       );
+    });
+
+    it('includes claims outside the mint calendar range without a policy', async () => {
+      mockWallet.mockReturnValue(ADMIN);
+      jest.mocked(fetchMintingClaimsPage).mockResolvedValue(
+        [100_001, 100_000].map((claimId) => ({
+          ...mintingClaimRow(claimId),
+          has_auto_launch_plan: 0
+        }))
+      );
+      jest.mocked(fetchMintingClaimsTotalCount).mockResolvedValue(2);
+
+      const response = await get(claims);
+
+      expect(response).toMatchObject({
+        status: 200,
+        body: {
+          claims: [
+            { claim_id: 100_001, name: 'Test card' },
+            {
+              claim_id: 100_000,
+              airdrop_policy: ApiMemesAirdropPolicy.NetworkMuseum
+            }
+          ],
+          count: 2
+        }
+      });
+      expect(response.body).not.toHaveProperty('claims.0.airdrop_policy');
     });
 
     it.each([
@@ -442,40 +488,51 @@ describe('minting claim reads on the generated router', () => {
       expect(fetchMintingClaimByClaimId).not.toHaveBeenCalled();
     });
 
-    it('reads one claim for a distribution admin', async () => {
+    it.each([
+      [594, ApiMemesAirdropPolicy.Epoch1],
+      [595, ApiMemesAirdropPolicy.NetworkMuseum],
+      [100_000, ApiMemesAirdropPolicy.NetworkMuseum],
+      [100_001, undefined]
+    ])('reads claim %i for a distribution admin', async (claimId, policy) => {
       mockWallet.mockReturnValue(ADMIN);
-      const row = { claim_id: 42 } as NonNullable<
-        Awaited<ReturnType<typeof fetchMintingClaimByClaimId>>
-      >;
-      const mapped = {
-        drop_id: 'drop-1',
-        contract: MEMES_CONTRACT,
-        claim_id: 42,
-        description: 'A card',
-        name: 'Card 42',
-        attributes: []
-      };
-      jest.mocked(fetchMintingClaimByClaimId).mockResolvedValue(row);
-      jest.mocked(rowToMintingClaim).mockReturnValue(mapped as never);
+      jest
+        .mocked(fetchMintingClaimByClaimId)
+        .mockResolvedValue(mintingClaimRow(claimId));
 
-      await expect(get(claim)).resolves.toEqual({ status: 200, body: mapped });
+      const response = await get(`${claims}/${claimId}`);
+
+      expect(response).toEqual({
+        status: 200,
+        body: {
+          drop_id: 'drop-1',
+          contract: MEMES_CONTRACT,
+          claim_id: claimId,
+          description: 'A card',
+          name: 'Test card',
+          attributes: [],
+          media_uploading: false,
+          ...(policy === undefined ? {} : { airdrop_policy: policy })
+        }
+      });
       expect(lastAnswerCached).toBe(false);
       expect(fetchMintingClaimByClaimId).toHaveBeenCalledWith(
         MEMES_CONTRACT,
-        42
+        claimId
       );
-      expect(rowToMintingClaim).toHaveBeenCalledWith(row);
     });
 
-    it('answers 404 for a missing claim', async () => {
-      mockWallet.mockReturnValue(ADMIN);
-      jest.mocked(fetchMintingClaimByClaimId).mockResolvedValue(null);
+    it.each([42, 100_002])(
+      'answers 404 for missing claim %i',
+      async (claimId) => {
+        mockWallet.mockReturnValue(ADMIN);
+        jest.mocked(fetchMintingClaimByClaimId).mockResolvedValue(null);
 
-      await expect(get(claim)).resolves.toEqual({
-        status: 404,
-        body: { error: 'Claim not found' }
-      });
-    });
+        await expect(get(`${claims}/${claimId}`)).resolves.toEqual({
+          status: 404,
+          body: { error: 'Claim not found' }
+        });
+      }
+    );
 
     it('refuses a claim id that is not a whole number for an admin', async () => {
       mockWallet.mockReturnValue(ADMIN);

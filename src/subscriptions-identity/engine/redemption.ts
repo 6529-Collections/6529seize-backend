@@ -72,7 +72,7 @@ export interface RedemptionParams {
   readonly balances: ReadonlyMap<string, number>;
   /**
    * The distribution table's count for a wallet in the automatic airdrop
-   * phases (Airdrop, Airdrop - Artist, Airdrop - Team) of a card.
+   * distribution phases of a card, including Network Museum.
    */
   readonly distributionAirdropCount: (
     wallet: string,

@@ -5,6 +5,7 @@ import { isMemesContract } from '@/minting-claims/external-url';
 export const MEMES_MINTING_CLAIM_ACTION_TYPES = [
   'ARTIST_AIRDROP',
   'TEAM_AIRDROP',
+  'NETWORK_MUSEUM_AIRDROP',
   'PHASE0_AIRDROP',
   'PHASE1_AIRDROP',
   'PHASE2_AIRDROP',

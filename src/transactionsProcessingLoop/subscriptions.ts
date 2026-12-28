@@ -202,17 +202,13 @@ export async function validateNonSubscriptionAirdrop(
   const distributionAirdrop = (
     await entityManager.query(
       `SELECT COALESCE(SUM(count), 0) as count FROM ${DISTRIBUTION_TABLE} 
-        WHERE LOWER(wallet) = ?
-        AND LOWER(phase) IN (${DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map(() => '?').join(', ')})
-        AND LOWER(contract) = ?
-        AND card_id = ?;`,
+        WHERE contract = ? AND card_id = ? AND phase IN (${DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map(() => '?').join(', ')})
+        AND wallet = ?;`,
       [
-        transaction.to_address.toLowerCase(),
-        ...DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map((phase) =>
-          phase.toLowerCase()
-        ),
         transaction.contract.toLowerCase(),
-        transaction.token_id
+        transaction.token_id,
+        ...DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
+        transaction.to_address.toLowerCase()
       ]
     )
   )[0];

@@ -1,13 +1,17 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
+import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import { RequestContext } from '@/request.context';
 import {
   CONSOLIDATED_WALLETS_TDH_TABLE,
   DISTRIBUTION_NORMALIZED_TABLE,
-  DISTRIBUTION_TABLE
+  DISTRIBUTION_TABLE,
+  MEMES_CONTRACT
 } from '@/constants';
 import {
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
   DISTRIBUTION_PHASE_AIRDROP,
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
 import { fetchDistributionPhotoLinks } from '@/api/distribution-photos/api.distribution_photos.db';
@@ -187,6 +191,7 @@ export async function fetchDistributionPhaseAirdrops(
   phase:
     | typeof DISTRIBUTION_PHASE_AIRDROP_ARTIST
     | typeof DISTRIBUTION_PHASE_AIRDROP_TEAM
+    | typeof DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
 ): Promise<PhaseAirdrop[]> {
   return sqlExecutor.execute<PhaseAirdrop>(
     `SELECT wallet, count as amount 
@@ -256,12 +261,14 @@ export async function fetchDistributionOverview(
     artist_total_count: number;
     team_addresses_count: number;
     team_total_count: number;
+    museum_total_count: number;
   }>(
     `SELECT
        COUNT(DISTINCT CASE WHEN phase = :artistPhase THEN wallet END) as artist_addresses_count,
        COALESCE(SUM(CASE WHEN phase = :artistPhase THEN count ELSE 0 END), 0) as artist_total_count,
        COUNT(DISTINCT CASE WHEN phase = :teamPhase THEN wallet END) as team_addresses_count,
-       COALESCE(SUM(CASE WHEN phase = :teamPhase THEN count ELSE 0 END), 0) as team_total_count
+       COALESCE(SUM(CASE WHEN phase = :teamPhase THEN count ELSE 0 END), 0) as team_total_count,
+       COALESCE(SUM(CASE WHEN phase = :museumPhase THEN count ELSE 0 END), 0) as museum_total_count
      FROM ${DISTRIBUTION_TABLE}
      WHERE contract = :contract
        AND card_id = :cardId`,
@@ -269,7 +276,8 @@ export async function fetchDistributionOverview(
       contract: contractLower,
       cardId,
       artistPhase: DISTRIBUTION_PHASE_AIRDROP_ARTIST,
-      teamPhase: DISTRIBUTION_PHASE_AIRDROP_TEAM
+      teamPhase: DISTRIBUTION_PHASE_AIRDROP_TEAM,
+      museumPhase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
     }
   );
   const artist_airdrops_addresses =
@@ -280,7 +288,17 @@ export async function fetchDistributionOverview(
     automaticAirdropsResult[0]?.team_addresses_count || 0;
   const team_airdrops_count = automaticAirdropsResult[0]?.team_total_count || 0;
 
+  const museumCount = Number(
+    automaticAirdropsResult[0]?.museum_total_count ?? 0
+  );
+  const isMemes = contractLower === MEMES_CONTRACT.toLowerCase();
+  const museumPolicy = isMemes && usesNetworkMuseumPolicy(Number(cardId));
+  const airdropPolicy = museumPolicy
+    ? ApiMemesAirdropPolicy.NetworkMuseum
+    : ApiMemesAirdropPolicy.Epoch1;
   const overview = {
+    airdrop_policy: isMemes ? airdropPolicy : undefined,
+    network_museum_airdrops_count: isMemes ? museumCount : undefined,
     photos_count: photos.length,
     github_publication: publication
       ? {

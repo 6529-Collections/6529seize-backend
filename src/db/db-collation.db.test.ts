@@ -4,6 +4,7 @@ import {
   TDH_NFT_TABLE,
   USER_GROUPS_TABLE,
   WAVE_VOTING_CREDIT_NFTS_TABLE,
+  DISTRIBUTION_TABLE,
   WAVES_TABLE
 } from '@/constants';
 import { legacyGetView } from '@/competitions/legacy-competition-get-facade';
@@ -16,6 +17,9 @@ import { DB_TEXT_COLLATION } from './db-collation';
  * into conversions (no index use) or "Illegal mix of collations" errors.
  */
 const COMPARED_COLUMNS: ReadonlyArray<readonly [string, string]> = [
+  [DISTRIBUTION_TABLE, 'wallet'],
+  [DISTRIBUTION_TABLE, 'contract'],
+  [DISTRIBUTION_TABLE, 'phase'],
   [WAVES_TABLE, 'id'],
   [WAVES_TABLE, 'visibility_group_id'],
   [WAVES_TABLE, 'parent_wave_id'],
