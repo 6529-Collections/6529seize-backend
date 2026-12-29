@@ -24,7 +24,7 @@ The code uses a 5-minute acceptance window for phases and the reminder, so if th
 
 ## Sellout verification
 
-The first check that confirms the cap was reached posts a single sellout message. Elapsed time runs from scheduled Phase 0 to the indexed mint block timestamp. The previous block must show the same positive cap with editions remaining, and the mint block must show a full claim. This prevents an administrative cap reduction from triggering the announcement. A full claim without confirmation waits for indexing until 20 minutes after close, then falls back to the ordinary closing message.
+The first check that confirms the cap was reached posts a single sellout message. Elapsed time runs from scheduled Phase 0 to the indexed mint block timestamp. The service checks up to four recent distinct mint blocks in case another transfer follows the final claim. The previous block must show the same positive cap with editions remaining, and the mint block must show a full claim. This prevents an administrative cap reduction from triggering the announcement. A full claim without confirmation waits for indexing until 20 minutes after close, then falls back to the ordinary closing message.
 
 ## One-Time Markers (Per Meme Token)
 
@@ -58,7 +58,7 @@ Phase 1/2/Public use the same format with their phase name and close time.
 
 ### 2) Confirmed sellout
 
-If `remaining <= 0` during a phase run:
+When a mint fills the edition:
 
 ```text
 Meme #467 - Liberate Art

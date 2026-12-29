@@ -1,4 +1,3 @@
-import { dateFromMintNumber } from '@/memes-calendar/calendar';
 import { mintWindow, selloutTime } from './sellout';
 import { CommittedDropSignatures } from '@/api/device-signing/bot-device-signer';
 import { Logger } from '@/logging';
@@ -115,8 +114,15 @@ export class AnnounceMintStateChangeUseCase {
       if (!mintingMeme?.id) {
         throw new Error('No meme tokens found');
       }
-      if (dateFromMintNumber(mintingMeme.id).getTime() !== window.start * 1000)
+      if (mintingMeme.id !== window.id) {
+        this.logger.warn(
+          'Skipping mint announcement: newest card ' +
+            mintingMeme.id +
+            ' does not match calendar card ' +
+            window.id
+        );
         return;
+      }
       const phaseAnnouncementsDoneForThisToken = await this.isAnnouncementDone(
         MINT_ANNOUNCEMENTS_DONE_MEME_TOKENS_TABLE,
         mintingMeme.id
@@ -144,7 +150,10 @@ export class AnnounceMintStateChangeUseCase {
           ctx
         );
       const waves = this.env.getStringArray('DEPLOYER_ANNOUNCEMENTS_WAVE_IDS');
-      if (!waves.length) return;
+      if (!waves.length) {
+        this.logger.warn('No mint announcement waves configured');
+        return;
+      }
       const capped = total > 0 && minted === total && remaining === 0;
       const elapsed = capped
         ? await selloutTime(
@@ -153,7 +162,14 @@ export class AnnounceMintStateChangeUseCase {
             window,
             this.manifoldClaimService,
             ctx
-          )
+          ).catch(() => {
+            this.logger.warn(
+              'Cannot confirm sellout for card ' +
+                mintingMeme.id +
+                ' from indexed block history'
+            );
+            return null;
+          })
         : null;
       if (
         !elapsed &&
