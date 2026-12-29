@@ -164,6 +164,7 @@ it.each([
   'keeps %s in the document without publishing active content to S3',
   async (format, mime) => {
     const item = entry();
+    jest.mocked(s3ObjectExists).mockResolvedValue({ exists: false });
     const metadata = {
       ...doc,
       animation_url: 'onchain:' + mime + '?key=' + videoKey,
@@ -177,13 +178,14 @@ it.each([
     expect(item.nft.metadata.animation_url).toBe(metadata.animation_url);
     expect(item.nft.animation).toBeFalsy();
     expect(memesTag(item.nft, 'animation')).toBe(hash(video));
-    jest.mocked(s3ObjectExists).mockResolvedValue({ exists: false });
     const audit = await selectAuditJobsToEnqueueForNft({
       nft: item.nft,
       collectionType: S3UploaderCollectionType.NFT,
       bucket: 'test'
     });
-    expect(audit.jobsToEnqueue).toHaveLength(1);
+    expect(audit.jobsToEnqueue).toMatchObject([
+      { jobType: S3UploaderJobType.IMAGE }
+    ]);
   }
 );
 it('rejects altered file descriptors, RPC targets and incomplete results', async () => {
@@ -297,3 +299,37 @@ it.each([true, false])(
     expect(uploaded.get(original)).toEqual(video);
   }
 );
+
+it('limits concurrent Ethereum calls across simultaneous refreshes', async () => {
+  let active = 0;
+  let peak = 0;
+  call.mockImplementation(async ({ data }) => {
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    active--;
+    return data.length === 138
+      ? documentResult({ ...doc, animation_url: undefined })
+      : info(png);
+  });
+  await Promise.all(
+    Array.from({ length: 6 }, () => readMemesDocument(contract, 10, uri))
+  );
+  expect(peak).toBe(2);
+  expect(call).toHaveBeenCalledTimes(12);
+});
+it('stops before fetching another range after the file budget expires', async () => {
+  const now = jest.spyOn(Date, 'now').mockReturnValue(0);
+  try {
+    call.mockResolvedValueOnce(info(video)).mockImplementationOnce(async () => {
+      now.mockReturnValue(301000);
+      return data(video.subarray(0, 16 * 24575));
+    });
+    await expect(readMemesFile(token, 'animation')).rejects.toThrow(
+      'budget exhausted'
+    );
+    expect(call).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+  }
+});

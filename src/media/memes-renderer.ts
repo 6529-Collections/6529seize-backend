@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import pLimit from 'p-limit';
 import { Interface } from 'ethers';
 import { MEMES_CONTRACT } from '@/constants';
 import { isPlainObject } from '@/metadata-payload';
@@ -56,10 +57,17 @@ export function isMemesUri(contract: string, id: number, uri: string) {
   return uri.startsWith(base + '/') && address.test(uri.slice(base.length + 1));
 }
 
+// Share the limit across discovery, refresh and uploads in this process.
+const limitReads = pLimit(2);
+const fileReadBudgetMs = 5 * 60 * 1000;
+
 async function call(method: string, args: (number | string)[]) {
   const data = abi.encodeFunctionData(method, args);
   const result = await withTransientRpcRetry(
-    () => getRpcProvider().call({ to: MEMES_READER, data, gasLimit: 3000000 }),
+    () =>
+      limitReads(() =>
+        getRpcProvider().call({ to: MEMES_READER, data, gasLimit: 3000000 })
+      ),
     'memes.' + method
   );
   return abi.decodeFunctionResult(method, result);
@@ -162,10 +170,13 @@ export function memesTag(token: Token, field: Field) {
 export async function readMemesFile(token: Token, field: Field) {
   const file = media(token, field);
   if (!file) throw new Error('Missing card file');
+  const deadline = Date.now() + fileReadBudgetMs;
   await verifyInfo(token.id, file);
   const output = Buffer.alloc(file.size);
   const parts = Math.ceil(file.size / chunkSize);
   for (let first = 0; first < parts; first += 16) {
+    if (Date.now() >= deadline)
+      throw new Error('Card file read budget exhausted');
     const count = Math.min(parts - first, 16);
     const [hex] = await call('chunks', [token.id, file.key, first, count]);
     const offset = first * chunkSize;
