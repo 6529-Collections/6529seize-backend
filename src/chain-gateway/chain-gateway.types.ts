@@ -208,7 +208,7 @@ export interface ChainHandleClaim {
    * currency is $fake6529), `wait`, `tdh`, or `tdh_unchecked` (the node
    * couldn't read the TDH, which the claim checks when it runs).
    */
-  readonly reason: 'short' | 'wait' | 'tdh' | 'tdh_unchecked' | null;
+  readonly reason: 'short' | 'wait' | 'tdh' | 'tdh_unchecked' | 'level' | null;
 }
 
 /**
