@@ -100,13 +100,11 @@ describe('Network Museum EMMA preparation', () => {
     const resolveName = mockEns()
       .mockRejectedValueOnce(new Error('RPC unavailable'))
       .mockResolvedValue(museum);
-    jest
-      .spyOn(emma, 'validateDistribution')
-      .mockResolvedValue({
-        valid: true,
-        statusText: 'OK',
-        allowlist_id: 'plan'
-      });
+    jest.spyOn(emma, 'validateDistribution').mockResolvedValue({
+      valid: true,
+      statusText: 'OK',
+      allowlist_id: 'plan'
+    });
     jest.spyOn(emma, 'fetchDistributionPhases').mockResolvedValue([
       { id: 'zero', name: 'Phase 0' },
       { id: 'one', name: 'Phase 1' },
@@ -131,7 +129,7 @@ describe('Network Museum EMMA preparation', () => {
           updated_at: Date.now()
         }),
         {},
-        'auth'
+        'Bearer operator-token'
       );
     const run = (id: string) =>
       dropForgeJobsRepository.processOne(
