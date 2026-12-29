@@ -37435,7 +37435,6 @@ components:
       type: object
       required:
         - amount
-        - category
       properties:
         amount:
           type: number
@@ -43187,7 +43186,11 @@ components:
         reply_to:
           $ref: "#/components/schemas/ApiReplyToDrop"
         drop_type:
-          $ref: "#/components/schemas/ApiDropType"
+          allOf:
+            - $ref: "#/components/schemas/ApiDropType"
+          description: >-
+            Optional. Defaults to CHAT when omitted. Only CHAT and PARTICIPATORY
+            are accepted here; WINNER is assigned by the backend.
         is_additional_action_promised:
           type: boolean
         mentioned_groups:
