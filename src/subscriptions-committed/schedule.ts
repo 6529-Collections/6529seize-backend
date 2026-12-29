@@ -44,11 +44,7 @@ function firstOpenDay(now: number) {
   throw new Error('No upcoming Meme release');
 }
 
-// The trial projects protocol times. Legacy calendar hours and flex cutoffs stay unchanged.
-export function committedRange(
-  now: number,
-  { cards, seasons, season_number }: RangeSelection
-) {
+function validateSelection({ cards, seasons, season_number }: RangeSelection) {
   const selectors = [cards, seasons, season_number].filter(
     (n) => n !== undefined
   );
@@ -64,7 +60,12 @@ export function committedRange(
   if (seasons !== undefined && seasons > MAX_SEASONS) {
     throw new BadRequestException('Choose 1 to 16 rolling seasons.');
   }
+}
 
+// The trial projects protocol times. Legacy calendar hours and flex cutoffs stay unchanged.
+export function committedRange(now: number, selection: RangeSelection) {
+  validateSelection(selection);
+  const { cards, seasons, season_number } = selection;
   const first = firstOpenDay(now);
   const start = new Date(first);
   const index = getSeasonIndexForDate(new Date(Math.max(now, LAUNCH_DAY)));

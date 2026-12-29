@@ -46,6 +46,8 @@ function trialQuote(
   }
   const range = committedRange(issued, selection);
   const dates = range.mint_dates;
+  const lastMint = dates.at(-1);
+  if (!lastMint) throw new Error('No mint dates in trial term.');
   const cutoff = commitmentCutoff(dates[0]);
   const total = BigInt(dates.length * quantity) * PRICE;
   const terms = {
@@ -58,7 +60,7 @@ function trialQuote(
     quantity,
     card_count: dates.length,
     first_mint_at: dates[0],
-    last_mint_at: dates[dates.length - 1],
+    last_mint_at: lastMint,
     cutoff_at: new Date(cutoff).toISOString(),
     expires_at: new Date(
       Math.min(state?.expiresAtMs ?? cutoff, cutoff, issued + QUOTE_MS)
@@ -217,7 +219,7 @@ export class SubscriptionTrial {
 
   public async reset(wallet: string, commitmentId: string) {
     const state = await this.read(wallet);
-    if (!state?.commitment || state.commitment.id !== commitmentId) stale();
+    if (!commitmentId || state?.commitment?.id !== commitmentId) stale();
     const written = await this.store.compareAndSet(
       wallet,
       state.revision,
