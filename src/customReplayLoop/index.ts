@@ -8,10 +8,10 @@ import {
   parseRepRatingsRemovalRequest
 } from '@/rep-ratings-removal/rep-ratings-removal.request';
 import {
-  isSeaportSalePriceRepairEvent,
-  parseSeaportSalePriceRepairRequest,
-  repairSeaportSalePrices
-} from '@/transactions/seaport-sale-repair';
+  isSalePriceRepairEvent,
+  parseSalePriceRepairRequest,
+  repairSalePrices
+} from '@/transactions/sale-price-repair';
 
 const logger = Logger.get('CUSTOM_REPLAY_LOOP');
 
@@ -21,9 +21,9 @@ const logger = Logger.get('CUSTOM_REPLAY_LOOP');
  */
 export const handler = sentryContext.wrapLambdaHandler(
   async (event: unknown, context?: Context) => {
-    if (isSeaportSalePriceRepairEvent(event)) {
-      const request = parseSeaportSalePriceRepairRequest(event);
-      return doInDbContext(() => repairSeaportSalePrices(request), {
+    if (isSalePriceRepairEvent(event)) {
+      const request = parseSalePriceRepairRequest(event);
+      return doInDbContext(() => repairSalePrices(request), {
         logger,
         skipRedis: true
       });
