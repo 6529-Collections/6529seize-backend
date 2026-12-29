@@ -1,12 +1,16 @@
 import { NULL_ADDRESS } from '@/constants';
-import type { ChainTransfer } from './chain-transfers';
+import {
+  type ChainTransfer,
+  compareText,
+  compareTokenIds
+} from './chain-transfers';
 import type { Discrepancy, LedgerRow, OwnerRow } from './state-audit.manifest';
 
 /** Wallets the derived check will replay in one run; more is reported, not read. */
 export const MAX_OWNER_CHECK_WALLETS = 250;
 
 export const OWNER_CHECK_ASSUMPTIONS = [
-  'Ledger rows outside the audited window are assumed correct; only in-window rows are replaced by chain edges.',
+  'Chain edges replace all stored rows for those transaction hashes. Remaining history outside the window is assumed correct.',
   'Balances follow the owners consumer: recipients are credited, senders debited, and the zero address is never debited.',
   'nft_owners is compared at its current MAX(block_reference) for the contract, which must be at or above the window end.',
   'The zero address is excluded. Verifying burn totals requires checking it separately.',
@@ -55,9 +59,11 @@ export function expectedBalances(args: {
 }): Map<string, number> {
   const wallets = new Set(args.wallets);
   const balances = new Map<string, number>();
+  const replaced = new Set(args.chain.map((edge) => edge.transaction));
   args.history
     .filter(
       (row) =>
+        !replaced.has(row.transaction) &&
         row.block <= args.blockReference &&
         (row.block < args.fromBlock || row.block > args.toBlock)
     )
@@ -95,7 +101,13 @@ export function compareOwnerBalances(
   );
   const keys = Array.from(
     new Set(Array.from(expected.keys()).concat(Array.from(storedByKey.keys())))
-  ).sort((a, b) => a.localeCompare(b));
+  ).sort((left, right) => {
+    const a = parseBalanceKey(left);
+    const b = parseBalanceKey(right);
+    return (
+      compareText(a.wallet, b.wallet) || compareTokenIds(a.token_id, b.token_id)
+    );
+  });
   const discrepancies: Discrepancy[] = [];
   keys.forEach((key) => {
     const expectedBalance = Math.max(expected.get(key) ?? 0, 0);

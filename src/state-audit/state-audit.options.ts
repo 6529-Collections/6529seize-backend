@@ -165,7 +165,7 @@ function parseWallets(flags: Map<string, string>): string[] {
       `--wallets accepts at most ${MAX_WALLET_FILTER} distinct addresses.`
     );
   }
-  return unique.sort((a, b) => a.localeCompare(b));
+  return unique.sort();
 }
 
 function parseFormat(flags: Map<string, string>): 'json' {

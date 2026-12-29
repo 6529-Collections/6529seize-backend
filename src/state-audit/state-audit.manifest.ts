@@ -18,6 +18,7 @@ export type InconclusiveReasonCode =
   | 'unparsed_log'
   | 'foreign_log'
   | 'amount_overflow'
+  | 'owner_snapshot_unstable'
   | 'owner_check_truncated';
 
 export interface InconclusiveReason {

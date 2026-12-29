@@ -331,7 +331,7 @@ describeWithSeed(
         });
         expect(manifest.status).toBe('inconclusive');
         expect(manifest.inconclusive_reasons).toEqual([
-          { code: 'rpc_error', detail: 'rate limited' }
+          { code: 'rpc_error', detail: 'RPC request failed' }
         ]);
         expect(manifest.discrepancies).toEqual([]);
         expect(guard().statements).toEqual([]);
@@ -392,6 +392,30 @@ describeWithSeed(
         guard().statements.forEach((sql) =>
           expect(sql).toMatch(/^\s*SELECT\b/i)
         );
+      });
+
+      it('finds a misplaced sale outside the window without doubling balances', async () => {
+        // The sale remains in the ledger at 1005 but the synthetic chain puts it at 1006.
+        const logs = chainLogs()
+          .map((log) =>
+            log.transactionHash === SALE_TX
+              ? { ...log, blockNumber: 1006, blockHash: blockHashOf(1006) }
+              : log
+          )
+          .filter((log) => log.blockNumber >= 1006);
+        const manifest = await runStateAudit(
+          { ...request, fromBlock: 1006 },
+          {
+            rpc: rpcWith(() => logs),
+            db: new StateAuditDb(() => guard()),
+            chainId: 1
+          }
+        );
+        expect(manifest.ledger_before_image.row_count).toBe(2);
+        expect(manifest.derived_checks.owner_balance.status).toBe('evaluated');
+        expect(manifest.discrepancies).toMatchObject([
+          { type: 'block_mismatch', transaction: SALE_TX }
+        ]);
       });
 
       it('skips the derived check when owners have not published the window yet', async () => {

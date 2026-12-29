@@ -1,12 +1,15 @@
 import {
   NFT_OWNERS_TABLE,
   NULL_ADDRESS,
+  TRANSFER_RECONCILIATIONS_TABLE,
   TRANSACTIONS_TABLE
 } from '@/constants';
 import { DbPoolName } from '@/db-query.options';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import type { LedgerRow, OwnerRow } from './state-audit.manifest';
+import { compareText, compareTokenIds } from './chain-transfers';
 
+const HASH_BATCH = 250;
 const WALLET_BATCH = 250;
 const READ_ONLY = { forcePool: DbPoolName.READ };
 
@@ -53,16 +56,17 @@ function normalizeOwnerRow(row: RawOwnerRow): OwnerRow {
 function compareLedgerRows(a: LedgerRow, b: LedgerRow): number {
   return (
     a.block - b.block ||
-    a.transaction.localeCompare(b.transaction) ||
-    a.from_address.localeCompare(b.from_address) ||
-    a.to_address.localeCompare(b.to_address) ||
-    a.token_id.localeCompare(b.token_id)
+    compareText(a.transaction, b.transaction) ||
+    compareText(a.from_address, b.from_address) ||
+    compareText(a.to_address, b.to_address) ||
+    compareTokenIds(a.token_id, b.token_id) ||
+    a.token_count - b.token_count
   );
 }
 
 function compareOwnerRows(a: OwnerRow, b: OwnerRow): number {
   return (
-    a.wallet.localeCompare(b.wallet) || a.token_id.localeCompare(b.token_id)
+    compareText(a.wallet, b.wallet) || compareTokenIds(a.token_id, b.token_id)
   );
 }
 
@@ -71,11 +75,12 @@ function compareOwnerRows(a: OwnerRow, b: OwnerRow): number {
  * write method, so the audit is read-only by construction.
  */
 export class StateAuditDb extends LazyDbAccessCompatibleService {
-  /** Before-image of the ledger rows inside the audited window. */
+  /** Include misplaced rows for every audited transaction, keeping the two reads disjoint. */
   async readLedgerRows(
     contract: string,
     fromBlock: number,
-    toBlock: number
+    toBlock: number,
+    transactions: readonly string[]
   ): Promise<LedgerRow[]> {
     const rows = await this.db.execute<RawLedgerRow>(
       `SELECT transaction, block, from_address, to_address, contract, token_id, token_count
@@ -84,6 +89,25 @@ export class StateAuditDb extends LazyDbAccessCompatibleService {
       { contract, fromBlock, toBlock },
       READ_ONLY
     );
+    const hashes = Array.from(
+      new Set(transactions.map((hash) => hash.toLowerCase()))
+    );
+    for (let offset = 0; offset < hashes.length; offset += HASH_BATCH) {
+      const misplaced = await this.db.execute<RawLedgerRow>( // NOSONAR -- Limit concurrent work on the read replica.
+        `SELECT transaction, block, from_address, to_address, contract, token_id, token_count
+         FROM ${TRANSACTIONS_TABLE}
+         WHERE contract = :contract AND transaction IN (:hashes)
+         AND (block < :fromBlock OR block > :toBlock)`,
+        {
+          contract,
+          fromBlock,
+          toBlock,
+          hashes: hashes.slice(offset, offset + HASH_BATCH)
+        },
+        READ_ONLY
+      );
+      misplaced.forEach((row) => rows.push(row));
+    }
     return rows.map(normalizeLedgerRow).sort(compareLedgerRows);
   }
 
@@ -115,6 +139,17 @@ export class StateAuditDb extends LazyDbAccessCompatibleService {
       rows.forEach((row) => result.push(normalizeLedgerRow(row)));
     }
     return result.sort(compareLedgerRows);
+  }
+
+  /** The caller limits the owner check to 250 wallets. */
+  async hasPendingOwners(wallets: string[]): Promise<boolean> {
+    const rows = await this.db.execute<{ wallet: string }>(
+      `SELECT wallet FROM ${TRANSFER_RECONCILIATIONS_TABLE}
+       WHERE consumer = 'owners' AND wallet IN (:wallets) LIMIT 1`,
+      { wallets },
+      READ_ONLY
+    );
+    return rows.length > 0;
   }
 
   /** The block the owners consumer last published for this contract. */

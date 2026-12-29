@@ -51,8 +51,8 @@ export const RECONCILIATION_CONSUMERS: TransferConsumer[] = [
 const DATA_SOURCES = [
   'eth_getLogs on the contract address filtered to ERC-721 Transfer, ERC-1155 TransferSingle and TransferBatch topics, via the configured Ethereum RPC',
   'eth_getBlockByNumber for the window ends and the finalized head (block anchors)',
-  'SELECT from the transactions table (read pool) for the contract and block window',
-  'SELECT from the transactions and nft_owners tables (read pool) for the derived owner-balance check'
+  'SELECT from the transactions table (read pool) for the block window and matching contract transaction hashes outside it',
+  'SELECT from the transactions, transfer_reconciliations and nft_owners tables (read pool) for the derived owner-balance check'
 ];
 
 const VERIFICATION_ASSUMPTIONS = [
@@ -103,11 +103,6 @@ export function resolveAuditContract(requested: string): ContractResolution {
       ? `contract ${address} is a NextGen core contract; its ledger rows are written by nextgenContractLoop and are not audited by this tool`
       : `contract ${address} is not Memes, Gradients or Meme Lab; external and unknown collections are not audited by this tool`
   };
-}
-
-export function describeError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  return message.replace(/https?:\/\/\S+/gi, '<url>').slice(0, 300);
 }
 
 function createDraft(
@@ -186,6 +181,8 @@ function finalize(manifest: StateAuditManifest): StateAuditManifest {
     manifest.inconclusive_reasons,
     manifest.discrepancies
   );
+  if (manifest.status === 'inconclusive')
+    manifest.inspected_scope.complete = false;
   manifest.summary = emptySummary();
   manifest.discrepancies.forEach((discrepancy) => {
     manifest.summary[discrepancy.type] += 1;
@@ -220,7 +217,11 @@ async function runOwnerBalanceCheck(
   chain: ChainTransfer[],
   wallets: string[],
   deps: StateAuditDeps
-): Promise<{ check: OwnerBalanceCheck; discrepancies: Discrepancy[] }> {
+): Promise<{
+  check: OwnerBalanceCheck;
+  discrepancies: Discrepancy[];
+  problem?: InconclusiveReason;
+}> {
   const check: OwnerBalanceCheck = {
     status: 'not_applicable',
     reason: null,
@@ -249,10 +250,30 @@ async function runOwnerBalanceCheck(
     check.reason = `nft_owners block_reference ${blockReference} is below the window end ${request.toBlock}; the owners consumer has not published this window yet`;
     return { check, discrepancies: [] };
   }
-  const [history, stored] = await Promise.all([
-    deps.db.readLedgerHistoryForWallets(contract, wallets, blockReference),
-    deps.db.readOwnerRows(contract, wallets)
-  ]);
+  const unstable = (detail: string) => ({
+    check: { ...check, status: 'skipped' as const, reason: detail },
+    discrepancies: [],
+    problem: { code: 'owner_snapshot_unstable' as const, detail }
+  });
+  const pending = 'Selected wallets have pending ownership refreshes';
+  if (await deps.db.hasPendingOwners(wallets)) return unstable(pending);
+  const stored = await deps.db.readOwnerRows(contract, wallets);
+  const history = await deps.db.readLedgerHistoryForWallets(
+    contract,
+    wallets,
+    blockReference
+  );
+  // A rebuild can change a balance without moving the contract high-water mark.
+  const after = await deps.db.readOwnerRows(contract, wallets);
+  if (await deps.db.hasPendingOwners(wallets)) return unstable(pending);
+  const finalReference = await deps.db.readOwnersBlockReference(contract);
+  if (
+    finalReference !== blockReference ||
+    stored.some((row) => row.block_reference > blockReference) ||
+    digestOf(stored) !== digestOf(after)
+  ) {
+    return unstable('Owner rows or block reference changed during the audit');
+  }
   const expected = expectedBalances({
     wallets,
     history,
@@ -279,15 +300,16 @@ async function readLedger(
     const rows = await deps.db.readLedgerRows(
       contract,
       request.fromBlock,
-      request.toBlock
+      request.toBlock,
+      manifest.inspected.transactions.map((tx) => tx.transaction)
     );
     manifest.ledger_before_image = { row_count: rows.length };
     manifest.digests.ledger_before_image = digestOf(rows);
     return rows;
-  } catch (error) {
+  } catch {
     manifest.inconclusive_reasons.push({
       code: 'database_error',
-      detail: describeError(error)
+      detail: 'Ledger read failed'
     });
     return null;
   }
@@ -342,12 +364,13 @@ async function auditSupportedContract(
       });
       return;
     }
+    if (fetched.problems.length) return;
     chain = fetched.transfers;
   } catch (error) {
     manifest.inconclusive_reasons.push(
       error instanceof WindowNotFinalizedError
         ? { code: 'window_not_finalized', detail: error.message }
-        : { code: 'rpc_error', detail: describeError(error) }
+        : { code: 'rpc_error', detail: 'RPC request failed' }
     );
     return;
   }
@@ -358,6 +381,7 @@ async function auditSupportedContract(
   diff.problems.forEach((problem) =>
     manifest.inconclusive_reasons.push(problem)
   );
+  if (diff.problems.length) return;
   manifest.discrepancies = diff.discrepancies;
 
   try {
@@ -369,6 +393,7 @@ async function auditSupportedContract(
       deps
     );
     manifest.derived_checks.owner_balance = owners.check;
+    if (owners.problem) manifest.inconclusive_reasons.push(owners.problem);
     manifest.discrepancies = manifest.discrepancies.concat(
       owners.discrepancies
     );
@@ -378,10 +403,10 @@ async function auditSupportedContract(
         detail: owners.check.reason ?? 'owner check truncated'
       });
     }
-  } catch (error) {
+  } catch {
     manifest.inconclusive_reasons.push({
       code: 'database_error',
-      detail: describeError(error)
+      detail: 'Owner check read failed'
     });
   }
 }

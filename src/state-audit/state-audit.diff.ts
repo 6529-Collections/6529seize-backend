@@ -213,7 +213,7 @@ export function affectedWalletsOf(discrepancies: Discrepancy[]): string[] {
       wallets.add(wallet.toLowerCase())
     )
   );
-  return Array.from(wallets).sort((a, b) => a.localeCompare(b));
+  return Array.from(wallets).sort();
 }
 
 /**
@@ -233,7 +233,7 @@ export function diffLedger(
     new Set(
       Array.from(expectedByTx.keys()).concat(Array.from(storedByTx.keys()))
     )
-  ).sort((a, b) => a.localeCompare(b));
+  ).sort();
   const discrepancies: Discrepancy[] = [];
   transactions.forEach((transaction) => {
     const expectedRows = expectedByTx.get(transaction) ?? [];

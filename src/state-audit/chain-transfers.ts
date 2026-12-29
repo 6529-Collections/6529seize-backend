@@ -66,13 +66,18 @@ export function blockChunks(
   return chunks;
 }
 
+export function compareText(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 function compareTransfers(a: ChainTransfer, b: ChainTransfer): number {
   return (
     a.block - b.block ||
     a.transaction_index - b.transaction_index ||
-    a.transaction.localeCompare(b.transaction) ||
-    a.from_address.localeCompare(b.from_address) ||
-    a.to_address.localeCompare(b.to_address) ||
+    compareText(a.transaction, b.transaction) ||
+    compareText(a.from_address, b.from_address) ||
+    compareText(a.to_address, b.to_address) ||
     compareTokenIds(a.token_id, b.token_id)
   );
 }
@@ -192,7 +197,7 @@ export function summarizeTransferLogs(
       (a, b) =>
         a.block - b.block ||
         a.transaction_index - b.transaction_index ||
-        a.transaction.localeCompare(b.transaction)
+        compareText(a.transaction, b.transaction)
     );
   return { transfers, inspected, problems };
 }

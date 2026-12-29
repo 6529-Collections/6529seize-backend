@@ -11,11 +11,7 @@ import type { StateAuditRpc } from './block-anchors';
 import type { StateAuditDb } from './state-audit.db';
 import { computePlanDigest } from './state-audit.manifest';
 import type { StateAuditRequest } from './state-audit.options';
-import {
-  describeError,
-  resolveAuditContract,
-  runStateAudit
-} from './state-audit.service';
+import { resolveAuditContract, runStateAudit } from './state-audit.service';
 
 const MEMES = '0x33fd426905f149f8376e227d0c9d3340aad17af1';
 const A = '0x2222222222222222222222222222222222222222';
@@ -75,6 +71,7 @@ function dbWith(
     readLedgerRows: jest.fn().mockResolvedValue([]),
     readLedgerHistoryForWallets: jest.fn().mockResolvedValue([]),
     readOwnersBlockReference: jest.fn().mockResolvedValue(null),
+    hasPendingOwners: jest.fn().mockResolvedValue(false),
     readOwnerRows: jest.fn().mockResolvedValue([]),
     ...overrides
   } as unknown as StateAuditDb & Record<string, jest.Mock>;
@@ -109,18 +106,128 @@ describe('resolveAuditContract', () => {
   });
 });
 
-describe('describeError', () => {
-  it('redacts URLs and truncates', () => {
-    const described = describeError(
-      new Error(`failed https://user:key@rpc.example/v1 ${'x'.repeat(400)}`)
-    );
-    expect(described).not.toContain('rpc.example');
-    expect(described.startsWith('failed <url>')).toBe(true);
-    expect(described.length).toBeLessThanOrEqual(300);
-  });
-});
-
 describe('runStateAudit', () => {
+  const position = {
+    blockNumber: 101,
+    transactionHash: txHashOf(1),
+    logIndex: 0
+  };
+  const owner = {
+    wallet: B,
+    token_id: '7',
+    balance: 1,
+    contract: MEMES,
+    block_reference: 120
+  };
+
+  it.each([99, 111])(
+    'matches stored block %i and replays the transaction once',
+    async (block) => {
+      const row = {
+        transaction: position.transactionHash,
+        block,
+        from_address: A,
+        to_address: B,
+        contract: MEMES,
+        token_id: '7',
+        token_count: 1
+      };
+      const db = dbWith({
+        readLedgerRows: jest.fn().mockResolvedValue([row]),
+        readLedgerHistoryForWallets: jest.fn().mockResolvedValue([row]),
+        readOwnersBlockReference: jest.fn().mockResolvedValue(120),
+        readOwnerRows: jest.fn().mockResolvedValue([owner])
+      });
+      const rpc = rpcWith({
+        logs: () => [erc1155TransferSingleLog(MEMES, A, B, 7, 1, position)]
+      });
+      const result = await runStateAudit(request(), {
+        rpc,
+        db,
+        chainId: 1,
+        now
+      });
+      expect(db.readLedgerRows).toHaveBeenCalledWith(MEMES, 100, 110, [
+        position.transactionHash
+      ]);
+      expect(result.status).toBe('differences_found');
+      expect(result.derived_checks.owner_balance.status).toBe('evaluated');
+      expect(result.discrepancies).toMatchObject([
+        { type: 'block_mismatch', stored_row: { block } }
+      ]);
+    }
+  );
+
+  it.each([
+    'advanced',
+    'missing',
+    'ahead',
+    'same height',
+    'pending before',
+    'pending after'
+  ])('discards unstable owner results (%s)', async (mode) => {
+    const reference =
+      mode === 'missing' ? null : mode === 'advanced' ? 121 : 120;
+    const first = mode === 'ahead' ? { ...owner, block_reference: 121 } : owner;
+    const db = dbWith({
+      readOwnersBlockReference: jest
+        .fn()
+        .mockResolvedValueOnce(120)
+        .mockResolvedValue(reference),
+      readOwnerRows: jest
+        .fn()
+        .mockResolvedValueOnce([first])
+        .mockResolvedValue(mode === 'same height' ? [] : [first]),
+      hasPendingOwners: jest
+        .fn()
+        .mockResolvedValueOnce(mode === 'pending before')
+        .mockResolvedValue(mode === 'pending after')
+    });
+    const result = await runStateAudit(request({ wallets: [B] }), {
+      rpc: rpcWith({}),
+      db,
+      chainId: 1,
+      now
+    });
+    expect(result.status).toBe('inconclusive');
+    expect(result.inspected_scope.complete).toBe(false);
+    expect(result.derived_checks.owner_balance.status).toBe('skipped');
+    expect(result.inconclusive_reasons).toMatchObject([
+      { code: 'owner_snapshot_unstable' }
+    ]);
+    expect(result.discrepancies).toEqual([]);
+    expect(result.reconciliation_plan.wallets).toEqual([]);
+    expect(result.plan_digest).toBe(computePlanDigest(result));
+  });
+
+  it('marks an overflowing diff incomplete before deriving balances', async () => {
+    const rpc = rpcWith({
+      logs: () => [
+        erc1155TransferSingleLog(
+          MEMES,
+          A,
+          B,
+          7,
+          BigInt(Number.MAX_SAFE_INTEGER) + BigInt(1),
+          position
+        )
+      ]
+    });
+    const db = dbWith();
+    const result = await runStateAudit(request({ wallets: [B] }), {
+      rpc,
+      db,
+      chainId: 1,
+      now
+    });
+    expect(result.inconclusive_reasons).toMatchObject([
+      { code: 'amount_overflow' }
+    ]);
+    expect(result.inspected_scope.complete).toBe(false);
+    expect(result.discrepancies).toEqual([]);
+    expect(db.readOwnersBlockReference).not.toHaveBeenCalled();
+  });
+
   it.each([
     { ids: [7, 8], amounts: [2] },
     { ids: [7], amounts: [2, 3] }
@@ -177,6 +284,7 @@ describe('runStateAudit', () => {
       { rpc, db, chainId: 1, now }
     );
     expect(manifest.status).toBe('inconclusive');
+    expect(manifest.inspected_scope.complete).toBe(false);
     expect(manifest.inconclusive_reasons).toEqual([
       {
         code: 'unsupported_contract',
@@ -197,6 +305,7 @@ describe('runStateAudit', () => {
       now
     });
     expect(manifest.status).toBe('inconclusive');
+    expect(manifest.inspected_scope.complete).toBe(false);
     expect(manifest.inconclusive_reasons[0].code).toBe('chain_id_mismatch');
     expect(rpc.getBlock).not.toHaveBeenCalled();
   });
@@ -209,13 +318,16 @@ describe('runStateAudit', () => {
       now
     });
     expect(manifest.status).toBe('inconclusive');
+    expect(manifest.inspected_scope.complete).toBe(false);
     expect(manifest.inconclusive_reasons[0].code).toBe('window_not_finalized');
   });
 
   it('reports RPC failures as inconclusive and never reads the ledger', async () => {
     const rpc = rpcWith({
       logs: () => {
-        throw new Error('getLogs failed at https://rpc.example/secret');
+        throw new Error(
+          'getLogs failed at wss://rpc.example/private-token Authorization: Bearer synthetic-value'
+        );
       }
     });
     const db = dbWith();
@@ -226,8 +338,12 @@ describe('runStateAudit', () => {
       now
     });
     expect(manifest.status).toBe('inconclusive');
+    expect(manifest.inspected_scope.complete).toBe(false);
+    expect(JSON.stringify(manifest)).not.toMatch(
+      /private-token|synthetic-value/
+    );
     expect(manifest.inconclusive_reasons).toEqual([
-      { code: 'rpc_error', detail: 'getLogs failed at <url>' }
+      { code: 'rpc_error', detail: 'RPC request failed' }
     ]);
     expect(db.readLedgerRows).not.toHaveBeenCalled();
   });
@@ -247,6 +363,7 @@ describe('runStateAudit', () => {
       now
     });
     expect(manifest.status).toBe('inconclusive');
+    expect(manifest.inspected_scope.complete).toBe(false);
     expect(manifest.inconclusive_reasons.map((r) => r.code)).toEqual([
       'anchors_changed'
     ]);
@@ -264,8 +381,9 @@ describe('runStateAudit', () => {
       now
     });
     expect(manifest.status).toBe('inconclusive');
+    expect(manifest.inspected_scope.complete).toBe(false);
     expect(manifest.inconclusive_reasons).toEqual([
-      { code: 'database_error', detail: 'read replica down' }
+      { code: 'database_error', detail: 'Ledger read failed' }
     ]);
   });
 
@@ -332,9 +450,10 @@ describe('runStateAudit', () => {
     const manifest = await runStateAudit(request(), deps);
     expect(manifest.discrepancies).toEqual([]);
     expect(manifest.status).toBe('inconclusive');
+    expect(manifest.inspected_scope.complete).toBe(false);
     expect(manifest.inconclusive_reasons.map((r) => r.code)).toEqual([
       'log_response_capped'
     ]);
-    expect(manifest.inspected_scope.complete).toBe(false);
+    expect(deps.db.readLedgerRows).not.toHaveBeenCalled();
   });
 });
