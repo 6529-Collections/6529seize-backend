@@ -9,7 +9,12 @@ import { s3ObjectExists, s3UploadObject } from '@/helpers/s3_helpers';
 import { downloadImageBuffer } from '@/media/image-download';
 import { selectAuditJobsToEnqueueForNft } from '@/nftsLoop/s3-uploader-audit';
 import { processS3UploaderJob } from '@/s3';
-import { S3UploaderCollectionType } from '@/s3Uploader/s3-uploader.jobs';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import {
+  S3UploaderCollectionType,
+  S3UploaderJobType,
+  S3UploaderVideoVariant
+} from '@/s3Uploader/s3-uploader.jobs';
 import {
   isMemesUri,
   MEMES_READER,
@@ -18,6 +23,25 @@ import {
   memesTag
 } from './memes-renderer';
 
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn() }));
+jest.mock('@/s3.client', () => ({ getS3: jest.fn() }));
+jest.mock('@/media/video-scale-output', () => ({
+  ...jest.requireActual('@/media/video-scale-output'),
+  collectVideoScaleOutput: jest.fn(async () => Buffer.from('scaled'))
+}));
+const mockOptions = jest.fn().mockReturnThis();
+jest.mock('fluent-ffmpeg', () =>
+  Object.assign(
+    jest.fn(() => ({
+      videoCodec: jest.fn().mockReturnThis(),
+      audioCodec: jest.fn().mockReturnThis(),
+      inputFormat: jest.fn().mockReturnThis(),
+      outputFormat: jest.fn().mockReturnThis(),
+      outputOptions: mockOptions
+    })),
+    { setFfmpegPath: jest.fn() }
+  )
+);
 jest.mock('@/helpers/s3_helpers', () => ({
   s3ObjectExists: jest.fn(),
   s3UploadObject: jest.fn()
@@ -229,3 +253,47 @@ it('uploads verified originals and previews with the same hashes as the audit', 
     (await selectAuditJobsToEnqueueForNft(request)).jobsToEnqueue
   ).toHaveLength(1);
 });
+
+it.each([true, false])(
+  'restores a verified video before a scale-only retry (signing succeeds: %s)',
+  async (succeeds) => {
+    const nft = Object.assign(new NFT(), { ...token, id: 30 });
+    const original = 'videos/' + contract + '/30.MP4';
+    const uploaded = new Map<string, unknown>();
+    jest.mocked(s3ObjectExists).mockImplementation(async (_, key, tag) => ({
+      exists: uploaded.has(key) && tag === hash(video)
+    }));
+    jest.mocked(s3UploadObject).mockImplementation(async ({ key, body }) => {
+      uploaded.set(key, body);
+      return { ETag: 'ok', $metadata: {} };
+    });
+    call
+      .mockResolvedValueOnce(info(video))
+      .mockResolvedValueOnce(data(video.subarray(0, 16 * 24575)))
+      .mockResolvedValueOnce(data(video.subarray(16 * 24575)));
+    mockOptions.mockClear();
+    if (succeeds)
+      jest.mocked(getSignedUrl).mockResolvedValueOnce('https://example.org/30');
+    else jest.mocked(getSignedUrl).mockRejectedValueOnce(Error('Unavailable'));
+    const job = processS3UploaderJob(nft, {
+      jobType: S3UploaderJobType.VIDEO,
+      collectionType: S3UploaderCollectionType.NFT,
+      reason: 'audit',
+      tokenId: 30,
+      contract,
+      variants: [S3UploaderVideoVariant.SCALED_750]
+    });
+    if (succeeds) {
+      await job;
+      expect(mockOptions).toHaveBeenCalledWith(['-filter:v scale=750:-1']);
+      expect(uploaded.size).toBe(2);
+    } else {
+      await expect(job).rejects.toThrow(
+        'Verified video unavailable for scaling'
+      );
+      expect(mockOptions).not.toHaveBeenCalled();
+      expect(uploaded.size).toBe(1);
+    }
+    expect(uploaded.get(original)).toEqual(video);
+  }
+);
