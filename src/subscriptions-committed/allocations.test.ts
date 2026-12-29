@@ -1,6 +1,9 @@
 import { SubscriptionTrial } from './trial';
 import type { TrialState } from './trial-store';
-import { ApiCommittedSubscriptionQuoteStatusEnum } from '@/api/generated/models/ApiCommittedSubscriptionQuote';
+import {
+  ApiCommittedSubscriptionQuoteStatusEnum,
+  ApiCommittedSubscriptionQuotePlanEnum as Plan
+} from '@/api/generated/models/ApiCommittedSubscriptionQuote';
 import type { ApiCommittedSubscriptionReceipt as Receipt } from '@/api/generated/models/ApiCommittedSubscriptionReceipt';
 import * as fc from 'fast-check';
 import {
@@ -10,7 +13,11 @@ import {
   reconcileCommittedCard,
   remainingFlexible
 } from './allocations';
-import { committedSchedule, commitmentCutoff } from './schedule';
+import {
+  committedRange,
+  committedSchedule,
+  commitmentCutoff
+} from './schedule';
 
 const price = BigInt('65290000000000000');
 const first = '2027-01-01T15:40:00.000Z';
@@ -51,6 +58,25 @@ function receipt(
     }
   };
 }
+function byCards(wallet: string, quantity: number, cards: number): Receipt {
+  const r = receipt(wallet, quantity);
+  const { mint_dates } = committedRange(Date.parse(confirmed), { cards });
+  return {
+    ...r,
+    quote: {
+      ...r.quote,
+      plan: Plan.Committed,
+      cards,
+      seasons: undefined,
+      priority: cards >= 39,
+      mint_dates,
+      last_mint_at: mint_dates[cards - 1],
+      card_count: cards,
+      total_wei: wei(quantity * cards)
+    }
+  };
+}
+
 function account(id: string, updates: Partial<CardAccount> = {}): CardAccount {
   return {
     accountId: id,
@@ -306,22 +332,283 @@ describe('trial card allocation', () => {
   });
 });
 
+function inMemoryTrial() {
+  let state: TrialState | null = null;
+  return new SubscriptionTrial(
+    {
+      async get() {
+        return state;
+      },
+      async compareAndSet(_wallet, revision, next) {
+        if ((state?.revision ?? null) !== revision) return false;
+        state = next;
+        return true;
+      }
+    },
+    () => Date.parse(confirmed)
+  );
+}
+
+describe('prepaid priority and ordinary funding', () => {
+  it('qualifies per original copy term, including the last covered card', () => {
+    const a = byCards('a', 2, 20);
+    const b = byCards('b', 1, 39);
+    const input = card([
+      account('a', { receipt: a }),
+      account('b', { receipt: b })
+    ]);
+    const firstPlan = planCommittedCard(input);
+    expect(firstPlan).toMatchObject({ committed: 1, ordinaryPrepaid: 2 });
+    expect(deliveryTrace(firstPlan)).toEqual([
+      [1, 'b', 'committed', 1],
+      [3, 'a', 'committed', 2]
+    ]);
+    expect(firstPlan.phases[3].deliveries[0]).toMatchObject({
+      priorityUntil: '',
+      funding: 'ORDINARY_PREPAID'
+    });
+    const lastPlan = planCommittedCard({
+      ...input,
+      mintAt: b.quote.last_mint_at
+    });
+    expect(deliveryTrace(lastPlan)).toEqual([[1, 'b', 'committed', 1]]);
+    expect(lastPlan.ordinaryPrepaid).toBeUndefined();
+    const legacy = receipt('c', 1, 1, '2027-02-08T00:00:00.000Z');
+    expect(legacy.quote.card_count).toBe(38);
+    expect(
+      planCommittedCard({
+        ...card([account('c', { receipt: legacy })]),
+        mintAt: legacy.quote.first_mint_at
+      })
+    ).toMatchObject({
+      committed: 0,
+      ordinaryPrepaid: 1
+    });
+    for (const bad of [
+      { priority: true },
+      { plan: Plan.Flexible },
+      { priority: undefined },
+      { cards: 39 },
+      { seasons: 1 }
+    ]) {
+      expect(() =>
+        projectCommittedTerm({ ...a, quote: { ...a.quote, ...bad } })
+      ).toThrow();
+    }
+  });
+
+  it('preserves seniority only for converted copies and disambiguates equal clipped quantities', () => {
+    const prior = '2026-12-01T00:00:00.000Z';
+    const midway = '2026-12-02T00:00:00.000Z';
+    const later = '2026-12-30T21:00:00.000Z';
+    const a = account('a', {
+      receipt: byCards('a', 2, 38),
+      flexible: 1,
+      flexibleSince: prior
+    });
+    const b = account('b', { flexible: 1, flexibleSince: midway });
+    const plan = planCommittedCard(card([a, b]));
+    const rows = plan.phases[3].deliveries;
+    expect(rows.map((d) => [d.accountId, d.seniority, d.quantity])).toEqual([
+      ['a', prior, 1],
+      ['b', midway, 1],
+      ['a', confirmed, 1]
+    ]);
+    expect(new Set(rows.map((d) => d.key)).size).toBe(3);
+    const soldOut = planCommittedCard(
+      card([a, account('d', { receipt: receipt('d', 289) })])
+    );
+    const clipped = soldOut.phases[3].deliveries;
+    expect(clipped.map((row) => row.quantity)).toEqual([0, 0]);
+    expect(clipped[0].key).not.toBe(clipped[1].key);
+    const converted = planCommittedCard(
+      card([
+        { ...a, flexible: 3 },
+        account('d', { receipt: receipt('d', 287) })
+      ])
+    );
+    expect(
+      converted.phases[3].deliveries.map((d) => [
+        d.receiptId,
+        d.seniority,
+        d.quantity
+      ])
+    ).toEqual([
+      ['trial-a', prior, 2],
+      [null, prior, 0]
+    ]);
+    expect(planCommittedCard(card([b, a])).phases).toEqual(plan.phases);
+    const newer = planCommittedCard(
+      card([{ ...a, flexible: 3, flexibleSince: later }])
+    );
+    expect(
+      newer.phases[3].deliveries.map((d) => [
+        d.receiptId,
+        d.seniority,
+        d.quantity
+      ])
+    ).toEqual([
+      ['trial-a', confirmed, 2],
+      [null, later, 1]
+    ]);
+    expect(
+      deliveryTrace(planCommittedCard(card([{ ...a, flexible: 0 }])))
+    ).toEqual([[3, 'a', 'committed', 2]]);
+  });
+
+  it('confirms a short trial quote and credits missed copies once after final reconciliation', async () => {
+    const trial = inMemoryTrial();
+    const selection = { cards: 20, quantity: 3 };
+    const { quote } = await trial.preview('b', selection);
+    expect(quote.priority).toBe(false);
+    const body = {
+      ...selection,
+      quote_id: quote.quote_id,
+      accept_terms: true,
+      idempotency_key: '96b87ace-877b-466d-bf68-3ed71b78464d'
+    };
+    const r = await trial.confirm('b', body);
+    expect(await trial.confirm('b', body)).toEqual(r);
+    const a = account('z', {
+      flexible: 1,
+      flexibleSince: '2026-12-25T00:00:00.000Z'
+    });
+    const b = account('b', {
+      receipt: r,
+      flexible: 3,
+      flexibleWei: r.remaining_wei
+    });
+    const c = account('c', {
+      receipt: byCards('c', 2, 1),
+      deliveryAddress: 'b'
+    });
+    // Earlier priority deliveries leave two copies for the ordinary queue.
+    const earlier = account('d', { receipt: receipt('d', 287) });
+    const snapshot = card([b, c, a, earlier]);
+    const plan = planCommittedCard(snapshot);
+    const [priority, flex, partial, missed] = plan.phases.flatMap(
+      (p) => p.deliveries
+    );
+    expect([
+      priority.quantity,
+      flex.quantity,
+      partial.quantity,
+      missed.quantity
+    ]).toEqual([287, 1, 1, 0]);
+    expect([flex.accountId, partial.accountId, missed.accountId]).toEqual([
+      'z',
+      'b',
+      'c'
+    ]);
+    const events = [priority, flex, partial].map((d) => ({
+      key: d.key,
+      outcome: 'DELIVERED' as const
+    }));
+    const final = { final: true };
+    expect(() => reconcileCommittedCard(plan, events.slice(1), final)).toThrow(
+      'Unsettled'
+    );
+    expect(() =>
+      reconcileCommittedCard(
+        plan,
+        [...events, { key: missed.key, outcome: 'DELIVERED' }],
+        final
+      )
+    ).toThrow('Unknown');
+    expect(
+      reconcileCommittedCard(plan, events).every(
+        (d) => d.simulatedCreditWei === BigInt(0)
+      )
+    ).toBe(true);
+    const result = reconcileCommittedCard(plan, events, final);
+    expect(
+      reconcileCommittedCard(
+        planCommittedCard(snapshot),
+        [...events, ...events],
+        final
+      )
+    ).toEqual(result);
+    expect(result[1]).toMatchObject({ flexibleDebitWei: price });
+    expect(result[2]).toMatchObject({
+      receiptId: r.id,
+      clipped: 2,
+      deliveredWei: price,
+      flexibleDebitWei: BigInt(0),
+      simulatedCreditWei: price * BigInt(2)
+    });
+    expect(result[3]).toMatchObject({
+      receiptId: c.receipt!.id,
+      status: 'UNFILLED',
+      clipped: 2,
+      deliveredWei: BigInt(0),
+      simulatedCreditWei: price * BigInt(2)
+    });
+    expect(
+      reconcileCommittedCard(
+        plan,
+        [...events.slice(0, 2), { key: partial.key, outcome: 'FAILED_FINAL' }],
+        final
+      )[2].simulatedCreditWei
+    ).toEqual(price * BigInt(3));
+    expect(() =>
+      planCommittedCard({ ...snapshot, accounts: [...snapshot.accounts, b] })
+    ).toThrow('duplicate');
+  });
+
+  it('keeps TDH, creator and public placement identical when only the funding source changes', () => {
+    fc.assert(
+      fc.property(
+        fc.constantFrom(null, 0 as const, 1 as const, 2 as const),
+        fc.integer({ min: 1, max: 38 }),
+        fc.integer({ min: 1, max: 30 }),
+        fc.integer({ min: 0, max: 10 }),
+        fc.boolean(),
+        fc.boolean(),
+        (basePhase, cards, quantity, seasonSets, guest1, guest2) => {
+          const a = account('a', {
+            basePhase,
+            baseQuantity: Number(basePhase !== null),
+            seasonSets,
+            flexible: quantity,
+            creatorPhase1: Number(guest1),
+            creatorPhase2: Number(guest2)
+          });
+          const pressure = account('b', { receipt: receipt('b', 282) });
+          const flex = planCommittedCard(card([a, pressure]));
+          const paid = planCommittedCard(
+            card([{ ...a, receipt: byCards('a', quantity, cards) }, pressure])
+          );
+          expect(paid.phase0Budget).toBe(flex.phase0Budget);
+          expect(paid.allowances).toEqual(flex.allowances);
+          const positions = (plan: ReturnType<typeof planCommittedCard>) =>
+            plan.phases.map((p) =>
+              p.deliveries.map((d) => [d.accountId, d.requested, d.quantity])
+            );
+          expect(positions(paid)).toEqual(positions(flex));
+          const events = paid.phases.flatMap((p) =>
+            p.deliveries
+              .filter((d) => d.quantity)
+              .map((d) => ({ key: d.key, outcome: 'DELIVERED' as const }))
+          );
+          const statement = reconcileCommittedCard(paid, events, {
+            final: true
+          }).filter((d) => d.accountId === 'a');
+          expect(
+            statement.reduce(
+              (sum, d) => sum + d.deliveredWei + d.simulatedCreditWei,
+              BigInt(0)
+            )
+          ).toEqual(price * BigInt(quantity));
+        }
+      ),
+      { seed: 3901, numRuns: 128 }
+    );
+  });
+});
+
 describe('trial settlement', () => {
   it('runs a trial quote and confirmation through a split delivery and terminal credit', async () => {
-    let state: TrialState | null = null;
-    const trial = new SubscriptionTrial(
-      {
-        async get() {
-          return state;
-        },
-        async compareAndSet(_wallet, revision, next) {
-          if ((state?.revision ?? null) !== revision) return false;
-          state = next;
-          return true;
-        }
-      },
-      () => Date.parse(confirmed)
-    );
+    const trial = inMemoryTrial();
     const { quote } = await trial.preview('a', { seasons: 1, quantity: 3 });
     const body = {
       quote_id: quote.quote_id,
