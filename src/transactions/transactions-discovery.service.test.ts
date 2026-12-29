@@ -1,3 +1,4 @@
+import { GRADIENT_CONTRACT } from '@/constants';
 import { Alchemy, AssetTransfersWithMetadataResult } from '@/alchemy-sdk';
 import { Transaction } from '@/entities/ITransaction';
 import { Network } from '@/ethereum-rpc/ethereum-rpc-network';
@@ -90,6 +91,39 @@ describe('TransactionsDiscoveryService', () => {
   beforeEach(() => {
     jest.mocked(isConfigured).mockReturnValue(false);
   });
+  it('preserves the Gradient #35 settlement when discovery replays the submitted ETH', async () => {
+    const transfer = {
+      ...makeErc1155Transfer('event', [], '0x' + (13710945).toString(16)),
+      hash: '0x58eb6a17b75e4ce39b5d329621a877d819430fe47c0bf05eca6a1f2c23aad2c5',
+      rawContract: { address: GRADIENT_CONTRACT },
+      from: '0xfd22004806a6846ea67ad883356be810f0428793',
+      to: '0xbbdd72fcce73c2626719be00259ddffef0d5673d',
+      erc721TokenId: '0x23'
+    };
+    const { service, enhanceTransactionValues, batchUpsertTransactions } =
+      createService([[transfer]]);
+    enhanceTransactionValues.mockImplementationOnce(async (rows) =>
+      rows.map((row) => ({
+        ...row,
+        value: 2.49211043,
+        eth_price_usd: 4000,
+        value_usd: 2.49211043 * 4000
+      }))
+    );
+    await service.getAndSaveTransactionsForContract(
+      GRADIENT_CONTRACT,
+      13710945,
+      13710945
+    );
+    expect(batchUpsertTransactions.mock.calls[0][0]).toEqual([
+      expect.objectContaining({
+        token_id: 35,
+        value: 1.22416991,
+        value_usd: 1.22416991 * 4000
+      })
+    ]);
+  });
+
   it('queues unverified prices on the scan chain in the mint write', async () => {
     jest.mocked(isConfigured).mockReturnValue(true);
     const transfer = makeErc1155Transfer('event', [

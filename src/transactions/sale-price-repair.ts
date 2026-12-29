@@ -1,23 +1,24 @@
-import { MEMES_CONTRACT, TRANSACTIONS_TABLE } from '@/constants';
+import { TRANSACTIONS_TABLE } from '@/constants';
 import { DbPoolName } from '@/db-query.options';
 import type { Transaction } from '@/entities/ITransaction';
 import type { RequestContext } from '@/request.context';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import {
   SEAPORT_SALE_REPAIR_TARGETS,
-  type SeaportSaleRepairTarget
+  type SaleRepairTarget
 } from '@/transactions/seaport-sale-repair-targets';
 import { transferReconciliationDb } from '@/transactions/transfer-reconciliation.db';
+import { GRADIENT_DUTCH_SALES } from '@/transactions/gradient-dutch-sales';
 
 const REPAIR_JOB = 'SEAPORT_MEMES_SALE_PRICE_REPAIR';
-const CONTRACT = MEMES_CONTRACT.toLowerCase();
+const GRADIENT_JOB = 'WYVERN_GRADIENT_DUTCH_PRICE_REPAIR';
 // One tenth of the smallest value the indexer records in ETH. Use the same
 // absolute threshold in USD to allow negligible variation in the conversion.
 const STORED_AMOUNT_TOLERANCE = 1e-9;
 
 interface RepairRequest {
   readonly mode: 'DRY_RUN' | 'APPLY';
-  readonly target: SeaportSaleRepairTarget;
+  readonly target: SaleRepairTarget;
 }
 
 type StoredSale = Pick<
@@ -47,41 +48,46 @@ interface RepairResult {
   readonly changes: SaleCorrection[];
 }
 
-export function isSeaportSalePriceRepairEvent(
+export function isSalePriceRepairEvent(
   event: unknown
 ): event is Record<string, unknown> {
   return (
     !!event &&
     typeof event === 'object' &&
     'job' in event &&
-    event.job === REPAIR_JOB
+    (event.job === REPAIR_JOB || event.job === GRADIENT_JOB)
   );
 }
 
-export function parseSeaportSalePriceRepairRequest(
+export function parseSalePriceRepairRequest(
   event: Record<string, unknown>
 ): RepairRequest {
+  if (!isSalePriceRepairEvent(event))
+    throw new Error('Unknown sale repair job');
   const { mode, transaction_hash: hash } = event;
   if (mode !== 'DRY_RUN' && mode !== 'APPLY') {
-    throw new Error('Seaport sale price repair mode must be DRY_RUN or APPLY');
+    throw new Error('Sale price repair mode must be DRY_RUN or APPLY');
   }
+  const targets =
+    event.job === GRADIENT_JOB
+      ? GRADIENT_DUTCH_SALES
+      : SEAPORT_SALE_REPAIR_TARGETS;
   const target =
     typeof hash === 'string'
-      ? SEAPORT_SALE_REPAIR_TARGETS.find(
-          (entry) => entry.hash === hash.toLowerCase()
-        )
+      ? targets.find((entry) => entry.hash === hash.toLowerCase())
       : undefined;
   if (!target) {
-    throw new Error(
-      'Seaport sale price repair requires a known transaction_hash'
-    );
+    throw new Error('Sale price repair requires a known transaction_hash');
   }
   return { mode, target };
 }
 
-class SeaportSaleRepairDb extends LazyDbAccessCompatibleService {
-  async readSales(hash: string, ctx: RequestContext): Promise<StoredSale[]> {
-    const timerName = 'SeaportSaleRepairDb->readSales';
+class SaleRepairDb extends LazyDbAccessCompatibleService {
+  async readSales(
+    { hash, contract }: SaleRepairTarget,
+    ctx: RequestContext
+  ): Promise<StoredSale[]> {
+    const timerName = 'SaleRepairDb->readSales';
     ctx.timer?.start(timerName);
     try {
       return await this.db.execute<StoredSale>(
@@ -91,7 +97,7 @@ class SeaportSaleRepairDb extends LazyDbAccessCompatibleService {
          WHERE transaction = :hash AND contract = :contract
          ORDER BY token_id, from_address, to_address
          ${ctx.connection ? 'FOR UPDATE' : ''}`,
-        { hash, contract: CONTRACT },
+        { hash, contract },
         { forcePool: DbPoolName.WRITE, wrappedConnection: ctx.connection }
       );
     } finally {
@@ -100,11 +106,11 @@ class SeaportSaleRepairDb extends LazyDbAccessCompatibleService {
   }
 
   async updateSalePrices(
-    target: SeaportSaleRepairTarget,
+    target: SaleRepairTarget,
     sales: SaleCorrection[],
     ctx: RequestContext
   ): Promise<void> {
-    const timerName = 'SeaportSaleRepairDb->updateSalePrices';
+    const timerName = 'SaleRepairDb->updateSalePrices';
     ctx.timer?.start(timerName);
     try {
       for (const { tokenId, seller, priceEth, priceUsd } of sales) {
@@ -117,7 +123,7 @@ class SeaportSaleRepairDb extends LazyDbAccessCompatibleService {
              AND to_address = :buyer`,
           {
             hash: target.hash,
-            contract: CONTRACT,
+            contract: target.contract,
             tokenId,
             seller,
             buyer: target.buyer,
@@ -133,24 +139,24 @@ class SeaportSaleRepairDb extends LazyDbAccessCompatibleService {
   }
 }
 
-const repairDb = new SeaportSaleRepairDb(dbSupplier);
+const repairDb = new SaleRepairDb(dbSupplier);
 
 function matchesStoredAmount(actual: number, expected: number): boolean {
   return Math.abs(actual - expected) <= STORED_AMOUNT_TOLERANCE;
 }
 
 function planCorrections(
-  target: SeaportSaleRepairTarget,
+  target: SaleRepairTarget,
   rows: StoredSale[]
 ): SaleCorrection[] {
   if (rows.length !== target.listings.length) {
     throw new Error(
-      `Expected ${target.listings.length} Memes sales for ${target.hash}, found ${rows.length}`
+      `Expected ${target.listings.length} sales for ${target.hash}, found ${rows.length}`
     );
   }
   const byToken = new Map(rows.map((row) => [Number(row.token_id), row]));
   if (byToken.size !== rows.length) {
-    throw new Error(`Duplicate Memes sale token for ${target.hash}`);
+    throw new Error(`Duplicate sale token for ${target.hash}`);
   }
   return target.listings.flatMap(([tokenId, seller, priceEth]) => {
     const row = byToken.get(tokenId);
@@ -161,9 +167,7 @@ function planCorrections(
       row.to_address.toLowerCase() !== target.buyer ||
       row.token_count !== 1
     ) {
-      throw new Error(
-        `Unexpected Memes sale for ${target.hash} token ${tokenId}`
-      );
+      throw new Error(`Unexpected sale for ${target.hash} token ${tokenId}`);
     }
     const matchesCorrectedPrice = matchesStoredAmount(row.value, priceEth);
     if (
@@ -195,12 +199,12 @@ function planCorrections(
   });
 }
 
-export async function repairSeaportSalePrices({
+export async function repairSalePrices({
   target,
   mode
 }: RepairRequest): Promise<RepairResult> {
   const plan = async (ctx: RequestContext) =>
-    planCorrections(target, await repairDb.readSales(target.hash, ctx));
+    planCorrections(target, await repairDb.readSales(target, ctx));
 
   if (mode === 'DRY_RUN') {
     return { mode, transactionHash: target.hash, changes: await plan({}) };

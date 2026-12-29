@@ -1,5 +1,7 @@
 # Drop Forge automated launch operations
 
+For the separate unsigned rehearsal, see the [proposed Memes extension](drop-forge-memes-extension.md).
+
 For environment values, wave/profile access, AWS KMS/IAM provisioning and the
 initial rollout without on-chain admin permission, use the maintained
 [setup guide](drop-forge-auto-launch-setup.md). Update that guide alongside any
