@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createClient } from 'redis';
+import { createClient, RedisClientType } from 'redis';
 import { GenericContainer, StartedTestContainer } from 'testcontainers';
 import { runBoundedCommand } from '@/redis';
 import { trialRedisStore } from './trial-redis';
@@ -9,7 +9,7 @@ jest.mock('@/redis', () => ({ runBoundedCommand: jest.fn() }));
 
 describe('Redis trial atomicity', () => {
   let container: StartedTestContainer;
-  let redis: ReturnType<typeof createClient>;
+  let redis: RedisClientType;
   const wallet = '0x' + 'f'.repeat(40);
   const selection = { seasons: 1, quantity: 1 } as const;
   const service = new SubscriptionTrial(trialRedisStore);
