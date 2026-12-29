@@ -1,3 +1,5 @@
+import { memesTag } from '@/media/memes-renderer';
+import { gradientImageTag, gradientFormat } from '@/media/gradient-renderer';
 import {
   MEMELAB_CONTRACT,
   MEMES_CONTRACT,
@@ -270,7 +272,10 @@ function getImageAuditChecks(
     return [];
   }
 
-  const imageTxId = getTxId(imageUrl, `${nft.contract}-${nft.id}`);
+  const imageTxId =
+    memesTag(nft, 'image') ??
+    gradientImageTag(nft.contract, nft.id, imageUrl) ??
+    getTxId(imageUrl, `${nft.contract}-${nft.id}`);
   const requested = new Set(variants);
   const checks: Array<{ key: string; txId: string }> = [];
 
@@ -320,7 +325,9 @@ function getVideoAuditChecks(
   }
 
   const requested = new Set(variants);
-  const videoTxId = getTxId(videoUrl, `${nft.contract}-${nft.id}`);
+  const videoTxId =
+    memesTag(nft, 'animation') ??
+    getTxId(videoUrl, `${nft.contract}-${nft.id}`);
   const checks: Array<{ key: string; txId: string }> = [];
 
   if (requested.has(S3UploaderVideoVariant.ORIGINAL)) {
@@ -346,7 +353,16 @@ function resolveImageFormat(nft: QueueableNft): string | null {
     return nft.metadata?.image_details?.format ?? null;
   }
   if (equalIgnoreCase(nft.contract, GRADIENT_CONTRACT)) {
-    return nft.metadata?.image?.split?.('.').pop() ?? null;
+    try {
+      return (
+        gradientFormat(nft.contract, nft.id, nft.metadata) ??
+        nft.metadata?.image?.split?.('.').pop() ??
+        null
+      );
+    } catch (err) {
+      logger.warn(`[SKIP INVALID GRADIENT IMAGE] [ID ${nft.id}]`, err);
+      return null;
+    }
   }
   return null;
 }
