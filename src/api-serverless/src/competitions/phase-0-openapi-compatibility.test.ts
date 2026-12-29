@@ -285,12 +285,42 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   // a collector with no TDH record.
   ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.type', 'number'],
   ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.format', 'double'],
-  // REP category contributors take the categories the code's pattern takes:
-  // any letter or digit and the apostrophe. The double quote stays allowed,
-  // since dropping it would tighten the contract.
+  // REP paths allow an internal hyphen while preserving each prior alphabet.
   [
     'GET /profiles/{identity}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
-    '^[\\p{L}\\p{N}?!,.\\x27"() ]{1,100}$'
+    '^[\\p{L}\\p{N}?!,.\\x27"() ][\\p{L}\\p{N}?!,.\\x27"() -]{0,99}$'
+  ],
+  [
+    'GET /rep/categories/{category}/overview.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
+  ],
+  [
+    'GET /rep/categories/{category}/ratings.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
+  ],
+  [
+    'GET /rep/categories/{category}/recipients.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
+  ],
+  [
+    'GET /rep/categories/{category}/givers.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
+  ],
+  [
+    'GET /rep/categories/{category}/wave-overview.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
+  ],
+  [
+    'GET /rep/categories/{category}/waves.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
+  ],
+  [
+    'GET /rep/categories/{category}/wave-contributors.parameters.path:category.schema.pattern',
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
+  ],
+  [
+    'GET /waves/{id}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
+    '^[a-zA-Z0-9?!,."() ][a-zA-Z0-9?!,."() -]{0,99}$'
   ],
   // The two ratings-by-rater lists never refuse a query value: order and
   // order_by fall back to descending and last_modified, a page below 1 reads
