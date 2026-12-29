@@ -1639,6 +1639,27 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     return ctx;
   }
 
+  it('only describes a testnet name as free after the gateway accepts it', async () => {
+    const { reads, gateway } = limited();
+    gateway.getHandle.mockResolvedValueOnce({
+      handle: 't-riverboat',
+      valid: false,
+      available: false,
+      status: 'invalid',
+      principalId: null,
+      since: null,
+      reservedUntil: null
+    });
+    expect(await reads.handleAvailability('t-riverboat')).toEqual({
+      available: false,
+      message: expect.stringContaining('not opened')
+    });
+    expect(await reads.handleAvailability('t-riverboat')).toEqual({
+      available: true,
+      message: ANYONE
+    });
+  });
+
   it('refuses a free 3 or 4 character handle while short names are closed, for anyone', async () => {
     const { reads, gateway } = limited();
     for (const handle of ['abc', 'abcd']) {
@@ -1715,7 +1736,7 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     const none = limited();
     expect(await none.reads.handleAvailability('newname', W(9))).toEqual({
       available: true,
-      message: ANYONE
+      message: expect.stringContaining('wallet linked to an active identity')
     });
     expect(none.gateway.getIdentityByWallet).toHaveBeenCalledWith(W(9));
     expect(none.gateway.getHandle).toHaveBeenCalledWith('newname', undefined);
@@ -1726,7 +1747,7 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     );
     expect(await merged.reads.handleAvailability('newname', W(2))).toEqual({
       available: true,
-      message: ANYONE
+      message: expect.stringContaining('wallet linked to an active identity')
     });
     expect(merged.gateway.getHandle).toHaveBeenCalledWith('newname', undefined);
   });

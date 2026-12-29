@@ -38,6 +38,7 @@ import {
 import { ProfilePictureUrlSchema } from '@/api/profiles/profile-picture-url';
 import {
   chainIdentityReads,
+  TESTNET_HANDLE_PATTERN,
   identityReadsFromChain
 } from '@/identity-chain-mirror/chain-identity-reads';
 import { identityReadsShadow } from '@/identity-chain-mirror/identity-reads-shadow';
@@ -94,7 +95,7 @@ router.get(
     const proposedHandle = req.params.handle.toLowerCase();
     // The Network decides when the testnet namespace opens.
     const network = identityReadsFromChain();
-    const testnetName = network && /^t-[a-z0-9_]{8,13}$/.test(proposedHandle);
+    const testnetName = network && TESTNET_HANDLE_PATTERN.test(proposedHandle);
     if (!testnetName && !proposedHandle.match(PROFILE_HANDLE_REGEX)) {
       return res.status(200).send({
         available: false,
