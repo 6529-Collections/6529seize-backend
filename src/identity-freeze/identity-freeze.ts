@@ -42,7 +42,9 @@ export const IDENTITY_FROZEN_NOMINATION_MESSAGE =
 
 export const IDENTITY_ON_CHAIN_MESSAGE =
   `Profiles, handles, REP and NIC now live on the 6529 Network. ` +
-  `Change them on the 6529 Network, through this site.`;
+  `Open https://6529.io/network/identity with your wallet. ` +
+  `You can create an identity without a custom handle or TDH. ` +
+  `If you just created one, wait for it to appear before signing again.`;
 
 export const IDENTITY_ON_CHAIN_NOMINATION_MESSAGE =
   `This wallet has no identity on the 6529 Network yet. ` +
