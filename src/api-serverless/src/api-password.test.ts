@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { timingSafeEqual } from 'node:crypto';
+import { Logger } from '@/logging';
 import {
   apiPasswords,
   MAX_API_PASSWORD_BYTES,
@@ -58,6 +59,26 @@ describe('matchesApiPassword', () => {
     expect(matchesApiPassword(`${longest}r`, apiPasswords(tooLong))).toBe(
       false
     );
+  });
+
+  it('warns and ignores configured passwords longer than the maximum byte length', () => {
+    const warnSpy = jest
+      .spyOn(Logger.get('API_PASSWORD'), 'warn')
+      .mockImplementation(() => {});
+    try {
+      const tooLong = 's'.repeat(MAX_API_PASSWORD_BYTES + 1);
+      const parsed = apiPasswords(`valid-secret,${tooLong}`);
+
+      expect(parsed).toHaveLength(1);
+      expect(matchesApiPassword('valid-secret', parsed)).toBe(true);
+      expect(matchesApiPassword(tooLong, parsed)).toBe(false);
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const warning = String(warnSpy.mock.calls[0][0]);
+      expect(warning).toContain(String(MAX_API_PASSWORD_BYTES));
+      expect(warning).not.toContain(tooLong);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it('matches exactly the configured passwords', () => {
