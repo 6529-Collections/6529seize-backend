@@ -9,6 +9,7 @@ import {
   checkedBanners,
   checkedStatements,
   DocChecks,
+  ImportExemptions,
   NamedDocStatement,
   websiteRefusal
 } from './profile-doc-checks';
@@ -16,6 +17,7 @@ import {
   isImportedProfileDoc,
   ProfileDocFields,
   strictInteger,
+  toImportExemptions,
   toProfileDocFields
 } from './profile-doc';
 
@@ -925,5 +927,158 @@ describe('isImportedProfileDoc', () => {
     expect(isImportedProfileDoc(at(1, 121), DONE)).toBe(false);
     expect(isImportedProfileDoc({ profile: null }, DONE)).toBe(false);
     expect(isImportedProfileDoc(at(1, 110), null)).toBe(false);
+  });
+});
+
+describe('import document format-check exemptions', () => {
+  it('never bypasses SAFETY checks on avatar or banners even when unchanged from the import document', () => {
+    const importFields: Record<string, string> = {
+      avatar: 'https://evil.example/pfp.png',
+      banner1: 'javascript:alert(1)',
+      banner2: '#456'
+    };
+    const exempt = toImportExemptions(importFields);
+    const problems: string[] = [];
+    const fields = toProfileDocFields(importFields, problems, {
+      imported: false,
+      exempt
+    });
+    expect(fields.pfp).toBeNull();
+    expect(fields.banner1).toBeNull();
+    expect(fields.banner2).toBe('#456');
+    expect(problems.some((p) => p.startsWith('avatar:'))).toBe(true);
+    expect(problems.some((p) => p.startsWith('banner1:'))).toBe(true);
+  });
+
+  it('exempts unchanged statements as a (group, type, value, comment) multiset regardless of position, while never bypassing SAFETY checks', () => {
+    const importFields: Record<string, string> = {
+      'statement.CONTACT.FAX.0': '+1 555 0100',
+      'statement.CONTACT.FAX.0.comment': 'office',
+      'statement.SOCIAL_MEDIA_ACCOUNT.X.99': 'javascript:alert(1)'
+    };
+    const exempt = toImportExemptions(importFields);
+    const problems: string[] = [];
+    const fields = toProfileDocFields(
+      {
+        // Moved from index 0 to index 9, same (group, type, value, comment): exempt.
+        'statement.CONTACT.FAX.9': '+1 555 0100',
+        'statement.CONTACT.FAX.9.comment': 'office',
+        // Second identical copy exceeds multiset multiplicity (1 in import): checked and refused.
+        'statement.CONTACT.FAX.10': '+1 555 0100',
+        'statement.CONTACT.FAX.10.comment': 'office',
+        // Changed comment breaks whole-value exemption: checked and refused.
+        'statement.CONTACT.FAX.11': '+1 555 0100',
+        'statement.CONTACT.FAX.11.comment': 'home',
+        // Unsafe javascript: link is NEVER exempt from SAFETY checks.
+        'statement.SOCIAL_MEDIA_ACCOUNT.X.99': 'javascript:alert(1)',
+        // New valid statement still passes.
+        'statement.SOCIAL_MEDIA_ACCOUNT.X.0': 'https://x.com/alice'
+      },
+      problems,
+      { imported: false, exempt }
+    );
+    expect(fields.statements).toEqual([
+      {
+        group: 'CONTACT',
+        type: 'FAX',
+        value: '+1 555 0100',
+        comment: 'office'
+      },
+      {
+        group: 'SOCIAL_MEDIA_ACCOUNT',
+        type: 'X',
+        value: 'https://x.com/alice',
+        comment: null
+      }
+    ]);
+    expect(problems).toEqual([
+      expect.stringContaining('statement.SOCIAL_MEDIA_ACCOUNT.X.99'),
+      expect.stringContaining('statement.CONTACT.FAX.10'),
+      expect.stringContaining('statement.CONTACT.FAX.11')
+    ]);
+  });
+
+  it('counts exempt statements toward the NFT-account per-type cap before new statements, regardless of document order', () => {
+    const exemptStatements: NamedDocStatement[] = Array.from(
+      { length: 20 },
+      (_, i) => ({
+        name: `statement.NFT_ACCOUNTS.SUPER_RARE.${i + 1}`,
+        group: 'NFT_ACCOUNTS',
+        type: 'SUPER_RARE',
+        value: `https://superrare.com/legacy-${i + 1}`,
+        comment: null
+      })
+    );
+    const newStatement: NamedDocStatement = {
+      name: 'statement.NFT_ACCOUNTS.SUPER_RARE.0',
+      group: 'NFT_ACCOUNTS',
+      type: 'SUPER_RARE',
+      value: 'https://superrare.com/newcomer',
+      comment: null
+    };
+    const exempt: ImportExemptions = {
+      statements: exemptStatements.map(({ group, type, value, comment }) => ({
+        group,
+        type,
+        value,
+        comment
+      }))
+    };
+    const problems: string[] = [];
+    // New statement appears FIRST in the document, but the 20 exempt
+    // statements count toward MAX_NFT_ACCOUNT_STATEMENTS (20) before it.
+    const kept = checkedStatements(
+      [newStatement, ...exemptStatements],
+      problems,
+      { imported: false, exempt }
+    );
+    expect(kept).toHaveLength(20);
+    expect(kept.map((s) => s.value)).toEqual(
+      exemptStatements.map((s) => s.value)
+    );
+    expect(problems).toEqual([
+      expect.stringContaining('statement.NFT_ACCOUNTS.SUPER_RARE.0')
+    ]);
+  });
+
+  it('counts exempt statements toward the 100-statement cap before new statements, regardless of document order', () => {
+    const exemptStatements: NamedDocStatement[] = Array.from(
+      { length: 100 },
+      (_, i) => ({
+        name: `statement.CONTACT.FAX.${i + 1}`,
+        group: 'CONTACT',
+        type: 'FAX',
+        value: `+1 555 ${String(i).padStart(4, '0')}`,
+        comment: null
+      })
+    );
+    const newStatement: NamedDocStatement = {
+      name: 'statement.SOCIAL_MEDIA_ACCOUNT.X.0',
+      group: 'SOCIAL_MEDIA_ACCOUNT',
+      type: 'X',
+      value: 'https://x.com/newcomer',
+      comment: null
+    };
+    const exempt: ImportExemptions = {
+      statements: exemptStatements.map(({ group, type, value, comment }) => ({
+        group,
+        type,
+        value,
+        comment
+      }))
+    };
+    const problems: string[] = [];
+    // New statement appears FIRST, before all 100 exempt statements,
+    // yet the 100 exempt statements fill the cap first and refuse it.
+    const kept = checkedStatements(
+      [newStatement, ...exemptStatements],
+      problems,
+      { imported: false, exempt }
+    );
+    expect(kept).toHaveLength(100);
+    expect(kept.every((s) => s.type === 'FAX')).toBe(true);
+    expect(problems).toEqual([
+      expect.stringContaining('statement.SOCIAL_MEDIA_ACCOUNT.X.0')
+    ]);
   });
 });
