@@ -11,7 +11,8 @@ import { RequestContext } from '@/request.context';
 export class ManifoldClaimService {
   async getMintStatsFromMemeClaim(
     tokenId: number,
-    ctx: RequestContext
+    ctx: RequestContext,
+    blockTag?: number
   ): Promise<{ minted: number; total: number; remaining: number }> {
     try {
       ctx.timer?.start(
@@ -27,7 +28,8 @@ export class ManifoldClaimService {
 
       const [, claim] = await contract.getClaimForToken(
         MEMES_CONTRACT,
-        tokenId
+        tokenId,
+        { blockTag }
       );
       const minted = numbers.parseIntOrThrow(claim.total);
       const total = numbers.parseIntOrThrow(claim.totalMax);
