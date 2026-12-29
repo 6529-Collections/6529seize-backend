@@ -23,16 +23,18 @@ const wei = (n: number) => (price * BigInt(n)).toString();
 function receipt(
   wallet: string,
   quantity = 1,
-  seasons: 1 | 4 | 16 = 1
+  seasons: 1 | 4 | 16 = 1,
+  confirmedAt = confirmed
 ): Receipt {
-  const dates = committedSchedule(Date.parse(confirmed), seasons);
+  const start = Date.parse(confirmedAt);
+  const dates = committedSchedule(start, seasons);
   return {
     id: 'trial-' + wallet,
     wallet,
-    confirmed_at: confirmed,
+    confirmed_at: confirmedAt,
     simulation: true,
     remaining_wei: wei(200),
-    expires_at: '2026-12-31T20:00:00.000Z',
+    expires_at: new Date(start + 86_400_000).toISOString(),
     quote: {
       quote_id: 'quote-' + wallet,
       seasons,
@@ -40,8 +42,8 @@ function receipt(
       card_count: dates.length,
       first_mint_at: dates[0],
       last_mint_at: dates[dates.length - 1],
-      cutoff_at: cutoff,
-      expires_at: '2026-12-30T21:00:00.000Z',
+      cutoff_at: new Date(commitmentCutoff(dates[0])).toISOString(),
+      expires_at: new Date(start + 600_000).toISOString(),
       price_wei: wei(1),
       total_wei: wei(quantity * dates.length),
       status: ApiCommittedSubscriptionQuoteStatusEnum.Available,
@@ -194,6 +196,26 @@ describe('trial card allocation', () => {
       'c',
       'a',
       'b'
+    ]);
+  });
+
+  it('prioritizes a later last mint even when the overlapping term is shorter and newer', () => {
+    const year = receipt('a', 1, 4);
+    const autumn = '2027-10-29T20:00:00.000Z';
+    const season = receipt('b', 1, 1, autumn);
+    const laterYear = receipt('c', 1, 4, autumn);
+    const mintAt = '2027-11-01T15:40:00.000Z';
+    expect(year.quote.last_mint_at).toBe('2027-12-31T15:40:00.000Z');
+    expect(season.quote.first_mint_at).toBe(mintAt);
+    expect(season.quote.last_mint_at).toBe('2028-01-31T15:40:00.000Z');
+    const accounts = [year, season, laterYear].map((r) =>
+      account(r.wallet, { receipt: r })
+    );
+    const plan = planCommittedCard({ ...card(accounts), mintAt });
+    expect(plan.phases[1].deliveries.map((d) => d.accountId)).toEqual([
+      'c',
+      'b',
+      'a'
     ]);
   });
 
