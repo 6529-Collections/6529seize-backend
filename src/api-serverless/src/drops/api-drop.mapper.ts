@@ -1,3 +1,4 @@
+import { getDropEditableUntil } from '@/drops/drop-editability';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
 import { mapDropMedia } from './drop-media.mapper';
 import {
@@ -685,6 +686,10 @@ export class ApiDropMapper {
       }
     };
     const updatedAt = numbers.parseIntOrNull(drop.updated_at);
+    apiDrop.editable_until = getDropEditableUntil({
+      createdAt: drop.created_at,
+      updatedAt
+    });
     if (updatedAt !== null) {
       apiDrop.updated_at = updatedAt;
     }

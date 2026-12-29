@@ -397,6 +397,71 @@ describe('contractMetadata', () => {
     ).rejects.toThrow('unavailable');
     expect(redisSetJson).not.toHaveBeenCalled();
   });
+
+  it('decouples slow cache writes from refresh admission and flushes them later', async () => {
+    let now = 1_000;
+    let releaseCacheWrite!: () => void;
+    const cacheWritePending = new Promise<void>((resolve) => {
+      releaseCacheWrite = resolve;
+    });
+    jest.mocked(redisSetJson).mockImplementationOnce(async (key, value) => {
+      await cacheWritePending;
+      mockCache.set(key, JSON.stringify(value));
+    });
+    mockGetNftMetadataBatch
+      .mockResolvedValueOnce({
+        nfts: [
+          { tokenId: '1', raw: { metadata: { name: 'ok' } } },
+          { tokenId: '2', raw: { error: 'stale' } }
+        ]
+      })
+      .mockResolvedValueOnce({
+        nfts: [{ tokenId: '2', raw: { metadata: { name: 'fresh' } } }]
+      });
+
+    const lookups = new RememeProviderLookups({
+      startedAt: now,
+      now: () => now
+    });
+
+    // Returns before token 1's slow Redis cache write finishes.
+    const initial = await lookups.nftMetadataBatch(CONTRACT, ['1', '2']);
+    expect((initial.get('2') as any)?.raw?.error).toBe('stale');
+
+    // Still inside the start budget, so token 2's refresh is admitted even
+    // while token 1's cache write is still in flight.
+    now += REMEME_LOOKUP_START_BUDGET_MS - 1;
+    const refreshed = await lookups.nftMetadataBatch(CONTRACT, ['2'], {
+      refresh: true
+    });
+    expect((refreshed.get('2') as any)?.raw?.metadata).toEqual({
+      name: 'fresh'
+    });
+    expect(mockGetNftMetadataBatch).toHaveBeenCalledTimes(2);
+
+    let flushed = false;
+    const flushPromise = lookups.flushCacheWrites().then(() => {
+      flushed = true;
+    });
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+
+    releaseCacheWrite();
+    await flushPromise;
+    expect(flushed).toBe(true);
+  });
+
+  it('rejects operations that exceed the remaining request budget via withinBudget', async () => {
+    const controller = new AbortController();
+    const lookups = new RememeProviderLookups({
+      signal: controller.signal
+    });
+
+    controller.abort();
+    await expect(lookups.withinBudget(new Promise(() => {}))).rejects.toThrow(
+      REMEME_LOOKUP_BUDGET_EXCEEDED
+    );
+  });
 });
 
 describe('rememe lookup cache keys', () => {
