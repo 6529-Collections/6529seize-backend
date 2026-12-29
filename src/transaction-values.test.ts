@@ -131,6 +131,23 @@ function mockTransactionValueRpc(
 }
 
 describe('reconcileTransactionTokenCounts', () => {
+  it.each([
+    { ids: [473, 474], amounts: [4] },
+    { ids: [473], amounts: [4, 5] }
+  ])(
+    'leaves quantities unchanged for malformed batches %j',
+    ({ ids, amounts }) => {
+      const row = makeTransaction(473, 8);
+      const receipt: ReceiptLike = {
+        logs: [makeLog('TransferBatch', [FROM, FROM, TO, ids, amounts])]
+      };
+      expect(() => reconcileTransactionTokenCounts([row], receipt)).toThrow(
+        'No matching NFT transfer log'
+      );
+      expect(row.token_count).toBe(8);
+    }
+  );
+
   it('corrects duplicate provider candidates from the receipt', () => {
     const row = makeTransaction(473, 2);
     const receipt: ReceiptLike = {
