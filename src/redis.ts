@@ -51,7 +51,7 @@ export function failFastReconnectDelayMs(
   return Math.min(RECONNECT_BASE_DELAY_MS * 2 ** retries, maxDelayMs);
 }
 
-async function runBoundedCommand<T>(
+export async function runBoundedCommand<T>(
   operation: string,
   command: (client: Redis) => Promise<T>
 ): Promise<T> {

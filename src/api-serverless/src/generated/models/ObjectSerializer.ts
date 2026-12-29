@@ -257,6 +257,12 @@ export * from '../models/ApiCollectedStats';
 export * from '../models/ApiCollectedStatsSeason';
 export * from '../models/ApiCollectionGasRow';
 export * from '../models/ApiCollectionRoyaltyRow';
+export * from '../models/ApiCommittedSubscriptionConfirm';
+export * from '../models/ApiCommittedSubscriptionPreview';
+export * from '../models/ApiCommittedSubscriptionQuote';
+export * from '../models/ApiCommittedSubscriptionReceipt';
+export * from '../models/ApiCommittedSubscriptionReset';
+export * from '../models/ApiCommittedSubscriptionResetResult';
 export * from '../models/ApiCommunityMemberMinimal';
 export * from '../models/ApiCommunityMemberOverview';
 export * from '../models/ApiCommunityMembersPage';
@@ -1468,6 +1474,12 @@ import { ApiCollectedStats } from '../models/ApiCollectedStats';
 import { ApiCollectedStatsSeason } from '../models/ApiCollectedStatsSeason';
 import { ApiCollectionGasRow } from '../models/ApiCollectionGasRow';
 import { ApiCollectionRoyaltyRow } from '../models/ApiCollectionRoyaltyRow';
+import { ApiCommittedSubscriptionConfirm , ApiCommittedSubscriptionConfirmSeasonsEnum      } from '../models/ApiCommittedSubscriptionConfirm';
+import { ApiCommittedSubscriptionPreview } from '../models/ApiCommittedSubscriptionPreview';
+import { ApiCommittedSubscriptionQuote , ApiCommittedSubscriptionQuoteSeasonsEnum          , ApiCommittedSubscriptionQuoteStatusEnum    } from '../models/ApiCommittedSubscriptionQuote';
+import { ApiCommittedSubscriptionReceipt } from '../models/ApiCommittedSubscriptionReceipt';
+import { ApiCommittedSubscriptionReset } from '../models/ApiCommittedSubscriptionReset';
+import { ApiCommittedSubscriptionResetResult } from '../models/ApiCommittedSubscriptionResetResult';
 import { ApiCommunityMemberMinimal } from '../models/ApiCommunityMemberMinimal';
 import { ApiCommunityMemberOverview } from '../models/ApiCommunityMemberOverview';
 import { ApiCommunityMembersPage } from '../models/ApiCommunityMembersPage';
@@ -2544,6 +2556,9 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiCollectTdhTargetSearchEvaluationLimitEnum",
     "ApiCollectTdhTargetSearchWorkLimitEnum",
     "ApiCollectTdhTargetSearchStopReasonEnum",
+    "ApiCommittedSubscriptionConfirmSeasonsEnum",
+    "ApiCommittedSubscriptionQuoteSeasonsEnum",
+    "ApiCommittedSubscriptionQuoteStatusEnum",
     "ApiCommunityMembersSortOption",
     "ApiCompetitionCapability",
     "ApiCompetitionComputedPhase",
@@ -3064,6 +3079,12 @@ let typeMap: {[index: string]: any} = {
     "ApiCollectedStatsSeason": ApiCollectedStatsSeason,
     "ApiCollectionGasRow": ApiCollectionGasRow,
     "ApiCollectionRoyaltyRow": ApiCollectionRoyaltyRow,
+    "ApiCommittedSubscriptionConfirm": ApiCommittedSubscriptionConfirm,
+    "ApiCommittedSubscriptionPreview": ApiCommittedSubscriptionPreview,
+    "ApiCommittedSubscriptionQuote": ApiCommittedSubscriptionQuote,
+    "ApiCommittedSubscriptionReceipt": ApiCommittedSubscriptionReceipt,
+    "ApiCommittedSubscriptionReset": ApiCommittedSubscriptionReset,
+    "ApiCommittedSubscriptionResetResult": ApiCommittedSubscriptionResetResult,
     "ApiCommunityMemberMinimal": ApiCommunityMemberMinimal,
     "ApiCommunityMemberOverview": ApiCommunityMemberOverview,
     "ApiCommunityMembersPage": ApiCommunityMembersPage,
