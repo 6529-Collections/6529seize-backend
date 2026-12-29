@@ -723,10 +723,12 @@ export class ChainIdentityReads {
    * TDH days in the identity; an imported binding always is. So a free
    * short handle is not available to anyone. For a signed-in wallet in a
    * live identity the handle is read for that identity (`for`), and its
-   * wait or too little TDH makes the handle not available yet. Anyone else
-   * is told the TDH a claim needs and the wait. With no rules (before rule
-   * version 8) or none to read (a node older than the route answers 404),
-   * the handle's status alone answers, as before.
+   * wait, insufficient TDH or level blocks a positive answer. When rules
+   * are present, a missing personalized check (including an older node
+   * ignoring `for`) or tdh_unchecked also blocks the claim to avoid a fee
+   * for a failed transaction. Without a live identity we report only
+   * whether the name is free. Nodes without the rules endpoint retain
+   * their status-only response.
    */
   async handleAvailability(
     handle: string,
@@ -763,6 +765,13 @@ export class ChainIdentityReads {
       handle,
       principalId === null ? undefined : { for: principalId }
     );
+    if ((!answer || !answer.valid) && TESTNET_HANDLE_PATTERN.test(handle)) {
+      return {
+        available: false,
+        message:
+          'The Network has not opened T- handles yet. You can use your identity without a custom handle.'
+      };
+    }
     if (!answer || !answer.valid) {
       return {
         available: false,
@@ -778,7 +787,25 @@ export class ChainIdentityReads {
     if (rules === null) return { available: true, message: HANDLE_FREE };
     if (short) return shortHandleAnswer(rules);
     const claim = principalId === null ? undefined : answer.handleClaim;
-    return claim ? claimAnswer(claim, rules) : anyoneAnswer(rules);
+    if (
+      principalId &&
+      (!claim || (answer.claimable === false && claim.eligible))
+    ) {
+      return {
+        available: false,
+        message:
+          'This name is free, but we could not confirm that you can claim it. Check again before signing.'
+      };
+    }
+    if (claim) return claimAnswer(claim, rules);
+    if (wallet) {
+      return {
+        available: true,
+        message:
+          'This name is free. Use a wallet linked to an active identity or create an identity to check whether you can claim it.'
+      };
+    }
+    return anyoneAnswer();
   }
 
   /**
@@ -804,6 +831,8 @@ export class ChainIdentityReads {
 }
 
 type HandleAvailability = { available: boolean; message: string };
+
+export const TESTNET_HANDLE_PATTERN = /^t-[a-z0-9_]{8,13}$/;
 
 const HANDLE_FREE = 'Username is available.';
 
@@ -867,12 +896,19 @@ function claimAnswer(
       });
     case 'wait':
       return { available: false, message: waitMessage(claim, rules) };
+    case 'level':
+      return {
+        available: false,
+        message:
+          'Regular handles need Level 6. Once T- handles open, they are available at any level.'
+      };
     case 'tdh':
       return { available: false, message: tdhLowMessage(claim, rules) };
     case 'tdh_unchecked':
       return {
-        available: true,
-        message: `${HANDLE_FREE} Your identity's TDH can't be checked right now, so the 6529 Network checks it when the claim runs. ${tdhBar(claim, rules)} With less, the claim fails.`
+        available: false,
+        message:
+          'This name is free, but the Network could not check your TDH. Try again before signing to avoid paying for a failed claim.'
       };
     default:
       // An unknown reason from a newer node: what it says of this handle.
@@ -886,10 +922,10 @@ function claimAnswer(
 }
 
 /** A free handle for anyone not signed in with a wallet in an identity. */
-function anyoneAnswer(rules: ChainHandleRules): HandleAvailability {
+function anyoneAnswer(): HandleAvailability {
   return {
     available: true,
-    message: `${HANDLE_FREE} An identity can claim one username per ${rules.claimWaitDays} days, and needs ${grouped(rules.minTdh)} TDH from wallets that have been in it for ${rules.seasonDays} days or were imported with it.`
+    message: `${HANDLE_FREE} Create an identity or sign in to check whether you can claim this name. You can post without a custom handle.`
   };
 }
 
@@ -912,7 +948,7 @@ function tdhLowMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
     claim.seasonedTdh === null
       ? ''
       : ` Your identity has ${grouped(claim.seasonedTdh)} TDH from those wallets.`;
-  return `${tdhBar(claim, rules)}${have}`;
+  return `${tdhBar(claim, rules)}${have} You can use your identity without a custom handle.`;
 }
 
 /** Rule version 8's check c, for any name but a take-back (see waitMessage). */

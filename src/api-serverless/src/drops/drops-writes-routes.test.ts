@@ -99,6 +99,24 @@ beforeEach(() => {
 });
 
 describe('drop writes on the generated router', () => {
+  it('guides a wallet awaiting its identity without asking it to claim a handle', async () => {
+    const before = process.env.FEATURE_IDENTITY_ON_CHAIN;
+    process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
+    try {
+      jest
+        .mocked(getAuthenticationContext)
+        .mockResolvedValue(context({ profileId: null }));
+      const result = await send('POST', '/drops', {});
+      expect(result.status).toBe(403);
+      expect(result.json).toMatchObject({
+        error: expect.stringContaining('without a custom handle')
+      });
+    } finally {
+      if (before === undefined) delete process.env.FEATURE_IDENTITY_ON_CHAIN;
+      else process.env.FEATURE_IDENTITY_ON_CHAIN = before;
+    }
+  });
+
   it('deletes a drop as an unsigned tombstone and answers {}', async () => {
     const remove = jest
       .spyOn(dropCreationService, 'deleteDropById')
