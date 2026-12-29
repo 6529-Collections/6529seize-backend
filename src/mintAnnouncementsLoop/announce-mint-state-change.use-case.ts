@@ -162,14 +162,7 @@ export class AnnounceMintStateChangeUseCase {
             window,
             this.manifoldClaimService,
             ctx
-          ).catch(() => {
-            this.logger.warn(
-              'Cannot confirm sellout for card ' +
-                mintingMeme.id +
-                ' from indexed block history'
-            );
-            return null;
-          })
+          )
         : null;
       if (
         !elapsed &&

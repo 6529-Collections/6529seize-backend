@@ -1,3 +1,4 @@
+import { Logger } from '@/logging';
 import {
   mintStartInstantUtcForMintDay,
   mintEndInstantUtcForMintDay,
@@ -55,11 +56,42 @@ export async function selloutTime(
       last.atSeconds >= window.close
     )
       return null;
-    const [before, after] = await Promise.all(
+    const snapshots = await Promise.all(
       [last.block - 1, last.block].map((block) =>
         claims.getMintStatsFromMemeClaim(id, ctx, block)
       )
-    );
+    ).catch((error: unknown) => {
+      // Provider error messages can include request URLs. Only report known categories.
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? error.code
+          : undefined;
+      const category =
+        typeof code === 'string' &&
+        [
+          'NETWORK_ERROR',
+          'SERVER_ERROR',
+          'CALL_EXCEPTION',
+          'TIMEOUT',
+          'BAD_DATA',
+          'UNKNOWN_ERROR',
+          'UNSUPPORTED_OPERATION'
+        ].includes(code)
+          ? code
+          : 'OTHER';
+      Logger.get('SelloutTime').warn(
+        'Historical claim read failed for card ' +
+          id +
+          ' at block ' +
+          last.block +
+          ' (' +
+          category +
+          ')'
+      );
+      return null;
+    });
+    if (!snapshots) return null;
+    const [before, after] = snapshots;
     if (before.total === total && before.minted === total) {
       upper = last.block;
       continue;
