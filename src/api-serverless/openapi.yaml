@@ -58362,6 +58362,7 @@ components:
             minLength: 1
             maxLength: 100
             pattern: ^(\d{1,78}|0x[0-9a-fA-F]{1,64})$
+            description: Decimal or 0x-prefixed hex uint256 token ID (0 to 2^256 - 1).
         references:
           type: array
           description: Referenced Meme IDs. The array may be empty.
