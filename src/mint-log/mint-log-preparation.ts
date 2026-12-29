@@ -3,6 +3,7 @@ import {
   resetDistributionPreparation
 } from '@/drop-forge/drop-forge.preparation.repository';
 import type { RequestContext } from '@/request.context';
+import { ensureNetworkMuseumAllocation } from '@/drop-forge/drop-forge.museum-preparation';
 import { sqlExecutor } from '@/sql-executor';
 import {
   MintLogRecorder,
@@ -40,8 +41,18 @@ export async function loggedPreparationWrite<T>(args: {
       dropForgePreparationRepository.run(
         args.contract,
         args.claim,
-        (_, txCtx) =>
-          recorder.writeWithin(args.spec, connection, () => args.write(txCtx)),
+        async (_, txCtx) => {
+          if (args.start === 'MANUAL')
+            await ensureNetworkMuseumAllocation(
+              args.contract,
+              args.claim,
+              txCtx,
+              recorder
+            );
+          return recorder.writeWithin(args.spec, connection, () =>
+            args.write(txCtx)
+          );
+        },
         { ...args.ctx, connection },
         args.allowPending ?? false,
         false,

@@ -449,6 +449,11 @@ export async function coordinateAirdrop(
     const response = await dropForgeRepository.wallet(
       lock,
       async (pending, tx) => {
+        if (
+          request.operation === 'RESERVE_AIRDROP' &&
+          request.batches?.some((batch) => batch.action === museum)
+        )
+          await dropForgeRepository.lockClaim(policy.creator, claim, tx);
         const attempts = await airdropAttempts.list(id, tx);
         if (request.operation === 'RESERVE_AIRDROP') {
           if (pending.launch_id === id)

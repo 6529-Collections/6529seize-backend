@@ -8,7 +8,6 @@ import {
 } from '@/competitions/competition-event.repository';
 import {
   DISTRIBUTION_PHASE_AIRDROP_TEAM,
-  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_ARTIST
 } from '@/airdrop-phases';
 import { MEMES_CONTRACT, TEAM_TABLE } from '@/constants';
@@ -50,8 +49,7 @@ import {
 
 import {
   airdropPolicyForMint,
-  NETWORK_MUSEUM_AIRDROP_POLICY,
-  resolveNetworkMuseumAllocation
+  EPOCH_1_AIRDROP_POLICY
 } from './memes-airdrop-policy';
 
 async function resolveAnimationDetails(
@@ -228,13 +226,7 @@ export class MintingClaimsService {
         Object.assign(row, collaboration.artwork);
     }
     const enriched = await this.enrichRowWithComputedDetails(row);
-    // The unique (contract, claim_id) insert must succeed before the ENS call.
-    // Resolution failure rolls back the claim along with its allocations.
     await this.mintingClaimsDb.createMintingClaim([enriched], ctx);
-    const museum =
-      policy === NETWORK_MUSEUM_AIRDROP_POLICY
-        ? await resolveNetworkMuseumAllocation()
-        : null;
     await this.saveMemeCardMappingIfMainStageWinner(dropId, nextClaimId, ctx);
 
     const airdropConfigEntries = parseAirdropConfigFromMetadatas(metadatas);
@@ -262,16 +254,16 @@ export class MintingClaimsService {
       ctx.connection,
       true
     );
-    await upsertAutomaticAirdropsForPhase(
-      MEMES_CONTRACT,
-      nextClaimId,
-      museum
-        ? DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
-        : DISTRIBUTION_PHASE_AIRDROP_TEAM,
-      museum ? [museum] : buildTeamAirdrops(await fetchTeamWalletRows()),
-      ctx.connection,
-      true
-    );
+    if (policy === EPOCH_1_AIRDROP_POLICY) {
+      await upsertAutomaticAirdropsForPhase(
+        MEMES_CONTRACT,
+        nextClaimId,
+        DISTRIBUTION_PHASE_AIRDROP_TEAM,
+        buildTeamAirdrops(await fetchTeamWalletRows()),
+        ctx.connection,
+        true
+      );
+    }
   }
 
   private async resolveSeasonForClaimBuild(

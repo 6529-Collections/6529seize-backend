@@ -345,10 +345,12 @@ allocation returns 400, including for an unknown claim ID. A 404 on the
 correct URL means the route is unavailable, as on an older API. Update
 `memesDistributionHandler` and
 `transactionsProcessingLoop` before the claim writer. Release
-`claimsBuilder` last, before preparation of Meme 595. The writer needs mainnet
-ENS access for `thememes.networkmuseum.6529.eth`. If the name has no valid
-address, resolve the ENS issue and retry claim creation. Do not substitute
-the parent name.
+`claimsBuilder` last, before Meme 595 is created. The API and distribution
+worker need Ethereum mainnet access to resolve
+`thememes.networkmuseum.6529.eth` during EMMA preparation. If the lookup fails,
+correct the ENS record or restore RPC access, then retry preparation on the
+same claim. Reset Subscriptions clears the Museum allocation before launch,
+so the next preparation resolves the name again.
 
 The shared-calendar foundation is a separately merged prerequisite. Confirm its
 rollout in the target environment using [calendar maintenance](shared-memes-calendar.md).

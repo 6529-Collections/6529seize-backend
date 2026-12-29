@@ -74,6 +74,7 @@ beforeEach(() => {
     getCode: async () => '0x'
   } as unknown as JsonRpcProvider);
   jest.spyOn(dropForgeRepository, 'source').mockResolvedValue(testSource);
+  jest.spyOn(dropForgeRepository, 'lockClaim').mockResolvedValue(true);
   jest.spyOn(dropForgeRepository, 'find').mockResolvedValue(null);
   jest
     .spyOn(dropForgeRepository, 'wallet')
