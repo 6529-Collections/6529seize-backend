@@ -96,6 +96,30 @@ it('binds generated subscription routes and trial receipts to the direct authent
     const preview = 'preview?seasons=1&quantity=1';
     expect((await call(preview)).status).toBe(401);
     expect(await redis.dbSize()).toBe(0);
+    const flexible = 'preview?plan=FLEXIBLE&cards=39&quantity=1';
+    const estimate = await call(flexible, wallet);
+    expect(estimate.status).toBe(200);
+    expect(await estimate.json()).toMatchObject({
+      quote: {
+        plan: 'FLEXIBLE',
+        priority: false,
+        status: 'PREVIEW_ONLY',
+        card_count: 39
+      }
+    });
+    expect(await redis.dbSize()).toBe(0);
+    for (const rejected of [
+      'cards=1&seasons=1',
+      'seasons=17',
+      'cards=0',
+      'cards=99999',
+      'plan=INVALID&cards=1',
+      'season_number=1'
+    ]) {
+      expect(
+        (await call('preview?quantity=1&' + rejected, wallet)).status
+      ).toBe(400);
+    }
     const response = await call(preview, wallet);
     expect(response.status).toBe(200);
     expect(response.headers.get('cache-control')).toContain('no-store');
@@ -120,6 +144,8 @@ it('binds generated subscription routes and trial receipts to the direct authent
     expect(await (await call(preview, other)).json()).not.toHaveProperty(
       'commitment'
     );
+    const comparison = await call(flexible, wallet);
+    expect(await comparison.json()).not.toHaveProperty('commitment');
     const reset = { commitment_id: receipt.id };
     expect((await call('reset', other, reset)).status).toBe(409);
     expect(await (await call(preview, wallet)).json()).toMatchObject({
@@ -127,6 +153,35 @@ it('binds generated subscription routes and trial receipts to the direct authent
     });
     expect((await call('reset', wallet, reset)).status).toBe(200);
     expect((await call('confirm', wallet, request)).status).toBe(409);
+    const shortPreview = await call(
+      'preview?plan=COMMITTED&quantity=2&cards=38',
+      wallet
+    );
+    const short =
+      (await shortPreview.json()) as ApiCommittedSubscriptionPreview;
+    expect(short.quote).toMatchObject({
+      cards: 38,
+      quantity: 2,
+      priority: false,
+      status: 'AVAILABLE'
+    });
+    const pay = {
+      cards: 38,
+      quantity: 2,
+      quote_id: short.quote.quote_id,
+      idempotency_key: randomUUID(),
+      accept_terms: true
+    };
+    expect((await call('confirm', wallet, { ...pay, seasons: 1 })).status).toBe(
+      400
+    );
+    expect((await call('confirm', wallet, { ...pay, cards: 39 })).status).toBe(
+      409
+    );
+    expect((await call('confirm', wallet, pay)).status).toBe(200);
+    expect(await (await call(preview, wallet)).json()).toMatchObject({
+      commitment: { quote: short.quote }
+    });
   } finally {
     process.env = env;
     if (server) {
