@@ -1242,6 +1242,7 @@ export const openApiPropertyNames: ReadonlySet<string> = new Set([
   "edit_credit_rules",
   "edit_modules",
   "edit_rules_after_activity",
+  "editable_until",
   "edition_id",
   "edition_size",
   "edition_size_cleaned",

@@ -44711,6 +44711,14 @@ components:
           type: number
           format: int64
           nullable: true
+        editable_until:
+          description: >-
+            Last millisecond of the standard author edit window since the Unix
+            epoch, or null when disabled. Wave descriptions are exempt. Other
+            editing restrictions still apply.
+          type: integer
+          format: int64
+          nullable: true
         title:
           type: string
           maxLength: 250
@@ -46308,6 +46316,14 @@ components:
         updated_at:
           type: integer
           format: int64
+        editable_until:
+          description: >-
+            Last millisecond of the standard author edit window since the Unix
+            epoch, or null when disabled. Wave descriptions are exempt. Other
+            editing restrictions still apply.
+          type: integer
+          format: int64
+          nullable: true
         is_signed:
           type: boolean
         is_author_signed:
@@ -46655,6 +46671,14 @@ components:
             Time when the drop was updated in milliseconds since 1-1-1970
             00:00:00.0 UTC
           type: number
+          format: int64
+          nullable: true
+        editable_until:
+          description: >-
+            Last millisecond of the standard author edit window since the Unix
+            epoch, or null when disabled. Wave descriptions are exempt. Other
+            editing restrictions still apply.
+          type: integer
           format: int64
           nullable: true
         title:

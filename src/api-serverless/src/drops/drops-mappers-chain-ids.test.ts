@@ -1,3 +1,4 @@
+import { env } from '@/env';
 import { memeCollaborationsDb } from '@/meme-collaborations/meme-collaborations.db';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import { AuthenticationContext } from '@/auth-context';
@@ -196,6 +197,14 @@ describe('DropsMappers chain ids', () => {
     );
     expect(parent.chain_id).toBe(PARENT_CHAIN_ID);
     expect(rootPlain.chain_id).toBeNull();
+  });
+
+  it('reports the standard edit deadline on roots and quoted drops', async () => {
+    jest.spyOn(env, 'getIntOrNull').mockReturnValue(300_000);
+    const { mapper } = createMapper();
+    const [reply] = await mapRoots(mapper);
+    expect(reply.editable_until).toBe(300_001);
+    expect(reply.parts[0].quoted_drop?.drop?.editable_until).toBe(300_001);
   });
 
   it('looks up only the entries, once per response', async () => {
