@@ -103,7 +103,10 @@ describe('staging commitment handlers', () => {
       { quantity: 0 },
       { wallet },
       { quantity: 1.1 },
-      { seasons: 2 },
+      { seasons: 17 },
+      { cards: 39 },
+      { season_number: 18 },
+      { plan: 'FLEXIBLE' },
       { idempotency_key: 'abc' }
     ]) {
       await expect(confirm(request({ ...body, ...patch }))).rejects.toThrow();
