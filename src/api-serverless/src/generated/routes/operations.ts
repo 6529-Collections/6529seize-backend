@@ -103,6 +103,11 @@ import { ApiCollectTdhRankingRequest } from '@/api/generated/models/ApiCollectTd
 import { ApiCollectTdhRequest } from '@/api/generated/models/ApiCollectTdhRequest';
 import { ApiCollectTdhTargetPlan } from '@/api/generated/models/ApiCollectTdhTargetPlan';
 import { ApiCollectTdhTargetRequest } from '@/api/generated/models/ApiCollectTdhTargetRequest';
+import { ApiCommittedSubscriptionConfirm } from '@/api/generated/models/ApiCommittedSubscriptionConfirm';
+import { ApiCommittedSubscriptionPreview } from '@/api/generated/models/ApiCommittedSubscriptionPreview';
+import { ApiCommittedSubscriptionReceipt } from '@/api/generated/models/ApiCommittedSubscriptionReceipt';
+import { ApiCommittedSubscriptionReset } from '@/api/generated/models/ApiCommittedSubscriptionReset';
+import { ApiCommittedSubscriptionResetResult } from '@/api/generated/models/ApiCommittedSubscriptionResetResult';
 import { ApiCommunityMemberMinimal } from '@/api/generated/models/ApiCommunityMemberMinimal';
 import { ApiCommunityMembersPage } from '@/api/generated/models/ApiCommunityMembersPage';
 import { ApiCommunityMetrics } from '@/api/generated/models/ApiCommunityMetrics';
@@ -7672,6 +7677,51 @@ export type GetSignedRecordsOwnersRequest = Request<
   ApiResponse<GetSignedRecordsOwnersResponse>,
   never,
   GetSignedRecordsOwnersQuery,
+  Record<string, never>
+>;
+
+export type ConfirmCommittedSubscriptionPathParams = Record<string, never>;
+
+export type ConfirmCommittedSubscriptionQuery = Record<string, never>;
+
+export type ConfirmCommittedSubscriptionResponse = ApiCommittedSubscriptionReceipt;
+
+export type ConfirmCommittedSubscriptionRequest = Request<
+  ConfirmCommittedSubscriptionPathParams,
+  ApiResponse<ConfirmCommittedSubscriptionResponse>,
+  ApiCommittedSubscriptionConfirm,
+  ConfirmCommittedSubscriptionQuery,
+  Record<string, never>
+>;
+
+export type PreviewCommittedSubscriptionPathParams = Record<string, never>;
+
+export interface PreviewCommittedSubscriptionQuery {
+  "seasons": 1 | 4 | 16;
+  "quantity": number;
+}
+
+export type PreviewCommittedSubscriptionResponse = ApiCommittedSubscriptionPreview;
+
+export type PreviewCommittedSubscriptionRequest = Request<
+  PreviewCommittedSubscriptionPathParams,
+  ApiResponse<PreviewCommittedSubscriptionResponse>,
+  never,
+  PreviewCommittedSubscriptionQuery,
+  Record<string, never>
+>;
+
+export type ResetCommittedSubscriptionPathParams = Record<string, never>;
+
+export type ResetCommittedSubscriptionQuery = Record<string, never>;
+
+export type ResetCommittedSubscriptionResponse = ApiCommittedSubscriptionResetResult;
+
+export type ResetCommittedSubscriptionRequest = Request<
+  ResetCommittedSubscriptionPathParams,
+  ApiResponse<ResetCommittedSubscriptionResponse>,
+  ApiCommittedSubscriptionReset,
+  ResetCommittedSubscriptionQuery,
   Record<string, never>
 >;
 
