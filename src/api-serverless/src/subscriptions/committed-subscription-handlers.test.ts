@@ -39,6 +39,7 @@ describe('staging commitment handlers', () => {
     process.env = {
       ...original,
       NODE_ENV: 'development',
+      DISABLE_COMMITTED_TRIAL: '',
       DROP_FORGE_STAGE: 'staging'
     };
     proxy = false;
@@ -60,6 +61,13 @@ describe('staging commitment handlers', () => {
     proxy = true;
     await expect(preview(read())).rejects.toThrow('directly');
     proxy = false;
+    process.env.DISABLE_COMMITTED_TRIAL = '1';
+    await expect(preview(read())).rejects.toThrow('disabled');
+    await expect(confirm(request({}))).rejects.toThrow('disabled');
+    await expect(
+      reset({} as ResetCommittedSubscriptionRequest)
+    ).rejects.toThrow('disabled');
+    delete process.env.DISABLE_COMMITTED_TRIAL;
     delete process.env.DROP_FORGE_STAGE;
     await expect(preview(read())).rejects.toThrow('disabled');
     process.env.DROP_FORGE_STAGE = 'staging';

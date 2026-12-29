@@ -19,7 +19,7 @@ The initial projections use **0.06529 ETH per copy**. Each total below assumes o
 
 ## API and retry behavior
 
-The [API contract](../src/api-serverless/openapi.yaml) defines the three authenticated operations. All amounts are decimal wei strings. Responses carry private, no-store cache instructions. The signed-in wallet comes from the session.
+The [API contract](../src/api-serverless/openapi.yaml) defines the three authenticated operations. All amounts are decimal wei strings. Responses carry private, no-store cache instructions. The signed-in wallet comes from the session. The same schema generates clients and routes for every environment, so seeing these operations in a client does not imply availability. A missing or invalid session can return a plain HTTP 401 from authentication middleware before any trial code runs. With an authenticated session, a disabled trial returns 404. The trial reports validation, ownership, conflict and availability errors as JSON.
 
 - `GET /subscriptions/committed/preview?seasons=1&quantity=1` shows the current receipt if there is one and quotes a selection. Quantities range from 1 through 999. A preview can initialize an empty trial. Only confirmation spends trial credit.
 - `POST /subscriptions/committed/confirm` takes the same numeric selection, the quoted `quote_id`, a fresh UUID `idempotency_key` and literal `accept_terms: true`. Preserve the original payload for retries. Confirmation checks the wallet, state revision, dates, cutoff, eligibility, price, arithmetic and expiry again. A quote lasts at most ten minutes and never beyond the cutoff or trial expiry.
@@ -32,7 +32,7 @@ The [Redis store](../src/subscriptions-committed/trial-redis.ts) checks the revi
 The [offline projection](../src/subscriptions-committed/allocations.ts) consumes a frozen account snapshot, the accepted term, the funded flexible balance and observed direct mint counts. It assumes that upstream selection has already consolidated accounts, assigned TDH slots and checked creator nominations. It does not run inside a live mint worker.
 
 - Subtract 21 opening copies from the edition limit to get paid stock A. For C prepaid copies, the Phase 0 budget is the smaller of floor(A / 2) and A − C. Reject a snapshot that exceeds this budget. This leaves room for commitments even if Phase 0 uses every grant.
-- Apply commitments to Phase 0 grants first. Deliver the rest at the beginning of Phase 1. Advancing a Phase 2 entitlement consumes it. Creator slots remain additive. Within a phase, longer commitments precede shorter ones, then earlier confirmations precede later ones. Account ID breaks ties.
+- Apply commitments to Phase 0 grants first. Deliver the rest at the beginning of Phase 1. Advancing a Phase 2 entitlement consumes it. Creator slots remain additive. Within each phase, committed requests precede flexible ones. Sort commitments by the last covered mint, latest first, then by confirmation time, earliest first. Sort flexible requests by seniority, earliest first. Account ID breaks ties.
 - Treat a flexible quantity as the collector's target total. Two committed copies against a flexible target of three leave one flexible request. Fund it from remaining credit only. Airdrops precede direct mints in each phase. Clip orders to available stock and carry actual remaining stock forward.
 - Recompute the statement from final delivery observations. A delivered prepaid copy incurs no second debit. A terminally failed prepaid copy earns a credit at the quoted price. Missing observations stay pending. A failed transaction alone does not establish a final failure. Only delivered flexible copies incur a debit. Replays cannot add a second charge or credit.
 
@@ -43,11 +43,11 @@ The [MySQL rehearsal](../src/subscriptions-committed/rehearsal/sql-store.ts) exe
 With dependencies installed in the root and API packages and Docker running, run the following from the repository root.
 
 ```sh
-./bin/6529 run test -- --runInBand src/subscriptions-committed src/api-serverless/src/subscriptions/committed-subscription-handlers.test.ts
+./bin/6529 run test -- --runInBand src/subscriptions-committed src/api-serverless/src/subscriptions/committed-subscription
 ./bin/6529 run build:ci
 (cd src/api-serverless && ../../bin/6529 run build)
 ```
 
-Only the API service needs staging deployment. Roll back by redeploying the previous API and hiding the trial in the client. Temporary records expire independently. No financial rollback applies.
+Only the API service needs staging deployment. To disable the trial independently, set `DISABLE_COMMITTED_TRIAL` to any nonempty value on that service. All three operations return 404 for authenticated callers while disabled. Leave this variable unset to allow the staging trial. It cannot enable the trial on another environment. To roll back, redeploy the previous API and hide the trial in the client. Temporary records expire independently. No financial rollback applies.
 
 Before taking funds, define who owns an order after a wallet consolidation, which cleared deposits can pay for it, when a missed card becomes final, and how calendar changes and credits affect the term. A durable ledger must isolate committed funds from flexible spending, preserve terms across restarts and reconcile each delivery with the mint and payment records. The existing single-phase fulfillment and debit paths cannot infer prepaid status from an airdrop. Production needs a separate integration and independent review of those controls.
