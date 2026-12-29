@@ -33,7 +33,7 @@
     "image-size": "^2.3.0",
     "jpeg-js": "^0.4.4",
     "js-sha256": "^0.11.0",
-    "js-yaml": "^4.3.3",
+    "js-yaml": "^5.6.1",
     "jsonwebtoken": "^9.0.3",
     "mcache": "^0.4.0",
     "merkletreejs": "^0.6.0",
