@@ -24,9 +24,13 @@ jest.mock('@/api/app-initialization', () => ({
   }
 }));
 // The OpenAPI documents are read relative to the API package directory.
-jest.mock('yamljs', () => ({
-  load: () => ({ openapi: '3.0.3', info: { title: 'test' }, paths: {} })
-}));
+jest.mock('@/api/openapi-spec-loader', () => {
+  const document = { openapi: '3.0.3', info: { title: 'test' }, paths: {} };
+  return {
+    parseOpenApiDocument: () => document,
+    loadOpenApiSpec: () => ({ raw: '', document })
+  };
+});
 jest.mock('node:fs', () => {
   const actual = jest.requireActual('node:fs');
   return {

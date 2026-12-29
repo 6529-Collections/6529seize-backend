@@ -32,13 +32,17 @@ jest.mock('@/api/app-initialization', () => ({
 
 // The OpenAPI documents are read relative to the API package directory: the
 // real files are served, and every parse is counted.
-jest.mock('yamljs', () => {
-  const actual = jest.requireActual('yamljs');
+jest.mock('@/api/openapi-spec-loader', () => {
+  const actual = jest.requireActual('@/api/openapi-spec-loader');
   return {
     ...actual,
-    load: (file: string) => {
+    parseOpenApiDocument: (raw: string, file = 'openapi.yaml') => {
       mockParsedFiles.push(file);
-      return actual.load(`${mockApiDir}/${file}`);
+      return actual.parseOpenApiDocument(raw, file);
+    },
+    loadOpenApiSpec: (file: string) => {
+      mockParsedFiles.push(file);
+      return actual.loadOpenApiSpec(`${mockApiDir}/${file}`);
     }
   };
 });
