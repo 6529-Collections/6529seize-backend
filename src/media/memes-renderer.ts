@@ -29,7 +29,12 @@ const formats = new Map([
   ['WEBP', 'image/webp'],
   ['AVIF', 'image/avif'],
   ['MP4', 'video/mp4'],
-  ['MOV', 'video/quicktime']
+  ['MOV', 'video/quicktime'],
+  ['WEBM', 'video/webm'],
+  ['HTML', 'text/html'],
+  ['MP3', 'audio/mpeg'],
+  ['WAV', 'audio/wav'],
+  ['GLB', 'model/gltf-binary']
 ]);
 
 type Field = 'image' | 'animation';
@@ -69,9 +74,10 @@ function mediaKey(id: number, field: Field, uri: string, format: unknown) {
     throw new Error('Unexpected original card media');
   }
   const key = uri.slice(prefix.length + 5);
-  const type = field === 'image' ? 'image/' : 'video/';
+
   if (
-    !mime?.startsWith(type) ||
+    !mime ||
+    mime.startsWith('image/') !== (field === 'image') ||
     !address.test(key) ||
     uri !== prefix + '?key=' + key
   ) {

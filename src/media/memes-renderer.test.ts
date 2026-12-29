@@ -130,6 +130,38 @@ it('checks both file indexes before accepting a later card and supports rollback
   expect(item.nft.image).toMatch(/10\.JPEG$/);
   expect(memesTag(item.nft, 'image')).toBeUndefined();
 });
+it.each([
+  ['HTML', 'text/html'],
+  ['GLB', 'model/gltf-binary'],
+  ['MP3', 'audio/mpeg'],
+  ['WAV', 'audio/wav'],
+  ['WEBM', 'video/webm']
+])(
+  'keeps %s in the document without publishing active content to S3',
+  async (format, mime) => {
+    const item = entry();
+    const metadata = {
+      ...doc,
+      animation_url: 'onchain:' + mime + '?key=' + videoKey,
+      animation_details: { ...doc.animation_details, format }
+    };
+    call
+      .mockResolvedValueOnce(documentResult(metadata))
+      .mockResolvedValueOnce(info(png))
+      .mockResolvedValueOnce(info(video));
+    await updateUri(item, async () => uri);
+    expect(item.nft.metadata.animation_url).toBe(metadata.animation_url);
+    expect(item.nft.animation).toBeFalsy();
+    expect(memesTag(item.nft, 'animation')).toBe(hash(video));
+    jest.mocked(s3ObjectExists).mockResolvedValue({ exists: false });
+    const audit = await selectAuditJobsToEnqueueForNft({
+      nft: item.nft,
+      collectionType: S3UploaderCollectionType.NFT,
+      bucket: 'test'
+    });
+    expect(audit.jobsToEnqueue).toHaveLength(1);
+  }
+);
 it('rejects altered file descriptors, RPC targets and incomplete results', async () => {
   for (const bad of [
     { metadata_contract: key },
