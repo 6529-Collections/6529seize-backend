@@ -47,6 +47,7 @@ async function trialOwner(
 ) {
   req.res?.set('Cache-Control', 'private, no-store');
   if (
+    process.env.DISABLE_COMMITTED_TRIAL ||
     process.env.DROP_FORGE_STAGE !== 'staging' ||
     process.env.NODE_ENV !== 'development'
   ) {
