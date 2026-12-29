@@ -107,10 +107,10 @@ describe('AbusivenessCheckService.probeRepPhrase', () => {
 
   it('keeps the REP text validation', async () => {
     await expect(service.probeRepPhrase('r'.repeat(101))).rejects.toThrow(
-      'Text must be 1-100 characters'
+      'Category is 101 characters long - the maximum is 100.'
     );
     await expect(service.probeRepPhrase('Hey%you')).rejects.toThrow(
-      'invalid characters'
+      'Category contains disallowed characters: "%".'
     );
     expect(reviews.find).not.toHaveBeenCalled();
   });
