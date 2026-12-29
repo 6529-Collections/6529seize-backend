@@ -54,7 +54,7 @@ describe('AbusivenessCheckService durable moderation', () => {
     'retains REP length validation',
     async (text) => {
       await expect(service.checkRepPhrase(text)).rejects.toThrow(
-        'Text must be 1-100 characters'
+        text.trim() ? 'maximum is 100' : "can't be empty"
       );
       expect(reviews.start).not.toHaveBeenCalled();
     }
@@ -63,10 +63,18 @@ describe('AbusivenessCheckService durable moderation', () => {
     'retains REP character validation',
     async (text) => {
       await expect(service.checkRepPhrase(text)).rejects.toThrow(
-        'invalid characters'
+        'disallowed characters'
       );
     }
   );
+  it('checks trimmed categories before moderation', async () => {
+    await expect(service.checkRepPhrase('  -builder')).rejects.toThrow(
+      "can't start with a dash"
+    );
+    expect(reviews.start).not.toHaveBeenCalled();
+    await service.checkRepPhrase('Solidity-Dev');
+    expect(reviews.start).toHaveBeenCalledTimes(1);
+  });
   it('captures normalized Unicode text before calling the classifier', async () => {
     await service.checkRepPhrase('  建設者 реп 123  ');
     expect(reviews.start).toHaveBeenCalledWith(

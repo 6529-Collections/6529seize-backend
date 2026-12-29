@@ -4,10 +4,8 @@ import {
 } from '@/abusiveness/ai-based-abusiveness.detector';
 import { abusivenessCheckDb, AbusivenessCheckDb } from './abusiveness-check.db';
 import { BadRequestException } from '@/exceptions';
-import {
-  AbusivenessDetectionResult,
-  REP_CATEGORY_PATTERN
-} from '@/entities/IAbusivenessDetectionResult';
+import { explainRepCategoryViolation } from './rep-category-rules';
+import { AbusivenessDetectionResult } from '@/entities/IAbusivenessDetectionResult';
 import { RequestContext } from '@/request.context';
 import {
   moderationReviewDb,
@@ -127,12 +125,8 @@ export class AbusivenessCheckService {
 
   private validRepText(text: string): string {
     const txt = text.trim();
-    if (!txt.length || txt.length > 100)
-      throw new BadRequestException('Text must be 1-100 characters');
-    if (!REP_CATEGORY_PATTERN.test(txt))
-      throw new BadRequestException(
-        'Rep statement contains invalid characters'
-      );
+    const violation = explainRepCategoryViolation(txt);
+    if (violation) throw new BadRequestException(violation);
     return txt;
   }
 
