@@ -113,7 +113,10 @@ describe('Network Museum EMMA preparation', () => {
     jest.spyOn(emma, 'fetchPhaseResults').mockResolvedValue([]);
     const split = jest
       .spyOn(emma, 'splitAllowlistResults')
-      .mockResolvedValue(phaseOutput);
+      .mockImplementation(async (_contract, _claim, phase) => ({
+        ...phaseOutput,
+        allowlists: [{ wallet: '0x' + phase.slice(-1).repeat(40), amount: 1 }]
+      }));
     jest
       .spyOn(emma, 'getPublicSubscriptions')
       .mockResolvedValue({ airdrops: [] });
