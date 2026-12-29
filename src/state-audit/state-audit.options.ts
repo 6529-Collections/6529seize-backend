@@ -3,6 +3,7 @@ import {
   MEMELAB_CONTRACT,
   MEMES_CONTRACT
 } from '@/constants';
+import { compareText } from './state-audit.order';
 
 /** Inclusive block span one audit may cover; larger windows are rejected. */
 export const MAX_AUDIT_BLOCKS = 2000;
@@ -165,7 +166,7 @@ function parseWallets(flags: Map<string, string>): string[] {
       `--wallets accepts at most ${MAX_WALLET_FILTER} distinct addresses.`
     );
   }
-  return unique.sort();
+  return unique.sort(compareText);
 }
 
 function parseFormat(flags: Map<string, string>): 'json' {

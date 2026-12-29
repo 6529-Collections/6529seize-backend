@@ -38,23 +38,28 @@ function transfer(overrides: Partial<ChainTransfer>): ChainTransfer {
 }
 
 describe('expectedBalances', () => {
-  it('replays outside-window history plus in-window chain edges with owners rules', () => {
+  it('replaces matching hashes and retains unrelated in-window history', () => {
     const balances = expectedBalances({
       wallets: [A, B],
       history: [
         row({ block: 50 }),
         // In-window stored row is ignored in favour of the chain edge.
-        row({ block: 100, from_address: A, to_address: B, token_count: 99 }),
+        row({
+          transaction: transfer({}).transaction,
+          block: 100,
+          from_address: A,
+          to_address: B,
+          token_count: 99
+        }),
+        row({ transaction: `0x${'3'.repeat(64)}`, block: 101, token_count: 1 }),
         // Beyond the owners block reference: not yet published.
         row({ block: 500, from_address: A, to_address: B, token_count: 1 })
       ],
       chain: [transfer({})],
-      fromBlock: 100,
-      toBlock: 120,
       blockReference: 300
     });
     expect(Array.from(balances.entries())).toEqual([
-      [`${A}:1`, 3],
+      [`${A}:1`, 4],
       [`${B}:1`, 2]
     ]);
   });
@@ -64,8 +69,6 @@ describe('expectedBalances', () => {
       wallets: [ZERO, A],
       history: [row({})],
       chain: [],
-      fromBlock: 100,
-      toBlock: 120,
       blockReference: 300
     });
     expect(balances.get(`${ZERO}:1`)).toBeUndefined();

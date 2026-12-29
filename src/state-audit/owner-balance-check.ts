@@ -1,16 +1,13 @@
 import { NULL_ADDRESS } from '@/constants';
-import {
-  type ChainTransfer,
-  compareText,
-  compareTokenIds
-} from './chain-transfers';
+import type { ChainTransfer } from './chain-transfers';
+import { compareText, compareTokenIds } from './state-audit.order';
 import type { Discrepancy, LedgerRow, OwnerRow } from './state-audit.manifest';
 
 /** Wallets the derived check will replay in one run; more is reported, not read. */
 export const MAX_OWNER_CHECK_WALLETS = 250;
 
 export const OWNER_CHECK_ASSUMPTIONS = [
-  'Chain edges replace all stored rows for those transaction hashes. Remaining history outside the window is assumed correct.',
+  'Chain edges replace all stored rows for those transaction hashes. Other stored history is assumed correct.',
   'Balances follow the owners consumer: recipients are credited, senders debited, and the zero address is never debited.',
   'nft_owners is compared at its current MAX(block_reference) for the contract, which must be at or above the window end.',
   'The zero address is excluded. Verifying burn totals requires checking it separately.',
@@ -46,15 +43,13 @@ function applyEdge(
 }
 
 /**
- * Expected per-wallet balances at `blockReference`: stored history outside the
- * window plus chain edges inside it, replayed with the owners consumer's rules.
+ * Expected per-wallet balances at `blockReference`: chain edges replace only
+ * history for the corresponding transactions, regardless of the stored block.
  */
 export function expectedBalances(args: {
   wallets: string[];
   history: LedgerRow[];
   chain: ChainTransfer[];
-  fromBlock: number;
-  toBlock: number;
   blockReference: number;
 }): Map<string, number> {
   const wallets = new Set(args.wallets);
@@ -63,9 +58,7 @@ export function expectedBalances(args: {
   args.history
     .filter(
       (row) =>
-        !replaced.has(row.transaction) &&
-        row.block <= args.blockReference &&
-        (row.block < args.fromBlock || row.block > args.toBlock)
+        !replaced.has(row.transaction) && row.block <= args.blockReference
     )
     .forEach((row) => applyEdge(balances, wallets, row));
   args.chain

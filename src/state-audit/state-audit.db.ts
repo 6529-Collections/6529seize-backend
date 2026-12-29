@@ -7,7 +7,7 @@ import {
 import { DbPoolName } from '@/db-query.options';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import type { LedgerRow, OwnerRow } from './state-audit.manifest';
-import { compareText, compareTokenIds } from './chain-transfers';
+import { compareText, compareTokenIds } from './state-audit.order';
 
 const HASH_BATCH = 250;
 const WALLET_BATCH = 250;

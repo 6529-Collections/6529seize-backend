@@ -1,4 +1,5 @@
 import { getNftTransferKey } from '@/nft-transfer-edges';
+import { compareText } from './state-audit.order';
 import type { ChainTransfer } from './chain-transfers';
 import type {
   Discrepancy,
@@ -41,7 +42,7 @@ export function expectedRowOf(
   if (transfer.amount > MAX_SAFE_AMOUNT) {
     problems.push({
       code: 'amount_overflow',
-      detail: `transfer ${transfer.transaction} token ${transfer.token_id} moves ${transfer.amount.toString()} units, above the ledger's integer range`
+      detail: `transfer ${transfer.transaction} token ${transfer.token_id} moves ${transfer.amount.toString(10)} units, above the ledger's integer range`
     });
   }
   return {
@@ -213,7 +214,7 @@ export function affectedWalletsOf(discrepancies: Discrepancy[]): string[] {
       wallets.add(wallet.toLowerCase())
     )
   );
-  return Array.from(wallets).sort();
+  return Array.from(wallets).sort(compareText);
 }
 
 /**
@@ -233,7 +234,7 @@ export function diffLedger(
     new Set(
       Array.from(expectedByTx.keys()).concat(Array.from(storedByTx.keys()))
     )
-  ).sort();
+  ).sort(compareText);
   const discrepancies: Discrepancy[] = [];
   transactions.forEach((transaction) => {
     const expectedRows = expectedByTx.get(transaction) ?? [];
@@ -247,9 +248,11 @@ export function diffLedger(
         expected_rows: expectedRows
       });
     } else if (!expectedRows.length) {
-      storedRows.forEach((row) =>
-        discrepancies.push(unexpectedRow(row, 'no_chain_transaction'))
-      );
+      // An in-window row can belong to a transfer mined outside the requested range.
+      problems.push({
+        code: 'unverified_transaction',
+        detail: `No transfer log for stored transaction ${transaction} in this window. Verify its receipt or expand the window.`
+      });
     } else {
       diffTransaction(transaction, expectedRows, storedRows, discrepancies);
     }

@@ -197,7 +197,7 @@ function chainEdgeDigest(transfers: ChainTransfer[]): string {
   return digestOf(
     transfers.map((transfer) => ({
       ...transfer,
-      amount: transfer.amount.toString()
+      amount: transfer.amount.toString(10)
     }))
   );
 }
@@ -278,8 +278,6 @@ async function runOwnerBalanceCheck(
     wallets,
     history,
     chain,
-    fromBlock: request.fromBlock,
-    toBlock: request.toBlock,
     blockReference
   });
   check.status = 'evaluated';

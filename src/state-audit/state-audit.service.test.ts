@@ -120,6 +120,39 @@ describe('runStateAudit', () => {
     block_reference: 120
   };
 
+  it('does not plan a deletion or owner correction for a hash absent from this window', async () => {
+    const row = {
+      transaction: position.transactionHash,
+      block: 101,
+      from_address: A,
+      to_address: B,
+      contract: MEMES,
+      token_id: '7',
+      token_count: 1
+    };
+    const db = dbWith({
+      readLedgerRows: jest.fn().mockResolvedValue([row]),
+      readOwnersBlockReference: jest.fn().mockResolvedValue(120),
+      readOwnerRows: jest.fn().mockResolvedValue([owner])
+    });
+    const result = await runStateAudit(request({ wallets: [B] }), {
+      rpc: rpcWith({}),
+      db,
+      chainId: 1,
+      now
+    });
+    expect(result.status).toBe('inconclusive');
+    expect(result.inconclusive_reasons).toMatchObject([
+      { code: 'unverified_transaction' }
+    ]);
+    expect(result.inspected_scope.complete).toBe(false);
+    expect(result.discrepancies).toEqual([]);
+    expect(result.reconciliation_plan.wallets).toEqual([]);
+    expect(result.ledger_before_image.row_count).toBe(1);
+    expect(db.readOwnersBlockReference).not.toHaveBeenCalled();
+    expect(result.plan_digest).toBe(computePlanDigest(result));
+  });
+
   it.each([99, 111])(
     'matches stored block %i and replays the transaction once',
     async (block) => {

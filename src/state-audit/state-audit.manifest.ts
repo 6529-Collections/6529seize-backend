@@ -15,6 +15,7 @@ export type InconclusiveReasonCode =
   | 'anchors_changed'
   | 'log_response_capped'
   | 'conflicting_log'
+  | 'unverified_transaction'
   | 'unparsed_log'
   | 'foreign_log'
   | 'amount_overflow'
@@ -69,10 +70,7 @@ export interface ExpectedOwnerRow {
   balance: number;
 }
 
-export type UnexpectedRowDetail =
-  | 'no_chain_transaction'
-  | 'no_chain_edge'
-  | 'duplicate_normalized_key';
+export type UnexpectedRowDetail = 'no_chain_edge' | 'duplicate_normalized_key';
 
 export type Discrepancy =
   | {

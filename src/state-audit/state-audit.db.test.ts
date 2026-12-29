@@ -394,6 +394,38 @@ describeWithSeed(
         );
       });
 
+      it('leaves a stored sale unverified when the actual transfer precedes the window', async () => {
+        const fromBlock = 1005;
+        const logs = chainLogs().map((log) =>
+          log.transactionHash === SALE_TX
+            ? {
+                ...log,
+                blockNumber: fromBlock - 1,
+                blockHash: blockHashOf(fromBlock - 1)
+              }
+            : log
+        );
+        const manifest = await runStateAudit(
+          { ...request, fromBlock, wallets: [ALICE, BOB] },
+          {
+            rpc: rpcWith(() =>
+              logs.filter((log) => log.blockNumber >= fromBlock)
+            ),
+            db: new StateAuditDb(() => guard()),
+            chainId: 1
+          }
+        );
+        expect(manifest.status).toBe('inconclusive');
+        expect(manifest.inconclusive_reasons).toMatchObject([
+          {
+            code: 'unverified_transaction',
+            detail: expect.stringContaining(SALE_TX)
+          }
+        ]);
+        expect(manifest.discrepancies).toEqual([]);
+        expect(manifest.reconciliation_plan.wallets).toEqual([]);
+      });
+
       it('finds a misplaced sale outside the window without doubling balances', async () => {
         // The sale remains in the ledger at 1005 but the synthetic chain puts it at 1006.
         const logs = chainLogs()

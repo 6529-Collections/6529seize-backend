@@ -9,6 +9,8 @@ const IFACE = new ethers.Interface([
 
 export const FIXTURE_OPERATOR = '0x9999999999999999999999999999999999999999';
 
+type UintInput = bigint | number | string;
+
 export interface LogPosition {
   blockNumber: number;
   blockHash?: string;
@@ -49,7 +51,7 @@ export function erc721TransferLog(
   address: string,
   from: string,
   to: string,
-  tokenId: bigint | number | string,
+  tokenId: UintInput,
   position: LogPosition
 ): Log {
   return logOf(
@@ -63,8 +65,8 @@ export function erc1155TransferSingleLog(
   address: string,
   from: string,
   to: string,
-  tokenId: bigint | number | string,
-  amount: bigint | number | string,
+  tokenId: UintInput,
+  amount: UintInput,
   position: LogPosition
 ): Log {
   return logOf(
@@ -84,8 +86,8 @@ export function erc1155TransferBatchLog(
   address: string,
   from: string,
   to: string,
-  tokenIds: (bigint | number | string)[],
-  amounts: (bigint | number | string)[],
+  tokenIds: UintInput[],
+  amounts: UintInput[],
   position: LogPosition
 ): Log {
   return logOf(
@@ -94,8 +96,8 @@ export function erc1155TransferBatchLog(
       FIXTURE_OPERATOR,
       from,
       to,
-      tokenIds.map((id) => BigInt(id)),
-      amounts.map((amount) => BigInt(amount))
+      tokenIds.map(BigInt),
+      amounts.map(BigInt)
     ]),
     position
   );

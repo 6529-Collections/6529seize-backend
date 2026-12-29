@@ -49,18 +49,18 @@ Exit codes: `0` clean, `3` differences found, `4` inconclusive, `2` usage error,
   - `block_mismatch` indicates a matching transfer recorded at a different block, including outside the window. A quantity mismatch on that edge is reported separately.
   - `token_count_mismatch`: the stored quantity differs from the summed chain quantity for the edge.
   - `token_id_mismatch`: the only unmatched stored row and the only unmatched chain edge of a transaction share endpoints but differ in token id.
-  - `unexpected_row`: a stored row with no chain counterpart. `detail` says whether the whole transaction is absent on chain, only the edge is, or the row is a case-variant duplicate of another row's normalized key.
+  - `unexpected_row`: a stored edge absent from an observed chain transaction or a duplicate of a normalized edge.
   - `owner_balance_mismatch`: the derived check (below) disagrees with `nft_owners`.
 - `affected_wallets`: every wallet endpoint of a discrepancy, lowercased.
 - `reconciliation_plan`: the wallets and consumers (`owners`, `activity`) that an apply step would enqueue through `transferReconciliationDb.enqueue(...)` in the same transaction as the ledger correction. The audit enqueues nothing.
 - `plan_digest`: SHA-256 of the canonical JSON of the plan portion (version, chain, contract, inspected scope, anchors, status, input digests, discrepancies and reconciliation plan). A future apply step re-derives the plan and refuses to act if the digest differs.
 - `data_sources` and `verification_assumptions`: the exact sources read and the assumptions the result rests on. Read them before relying on a result.
 
-The audit reads the contract’s stored rows in the requested window. It also looks for rows outside the window for the same contract and chain transaction hashes in batches of up to 250. The before-image includes both sets. A transaction stored in the window with no corresponding log may require checking adjacent windows before drawing conclusions about its origin.
+The audit reads the contract’s stored rows in the requested window. It also looks for rows outside the window for the same contract and chain transaction hashes in batches of up to 250. The before-image includes both sets. If a stored transaction has no matching log in the window, verify its receipt or expand the window. The audit cannot establish whether its block was recorded incorrectly.
 
 ## The derived owner check
 
-`derived_checks.owner_balance` is a derived comparison, not a direct chain fact. For each checked wallet it excludes all stored rows in the window and all stored rows with an audited transaction hash, then replays the remaining history and the chain edges, applies the owners consumer's rules (recipients credited, senders debited, the zero address never debited), and compares the result with `nft_owners` at the contract's current `MAX(block_reference)`. Its `assumptions` are embedded in every manifest.
+`derived_checks.owner_balance` is a derived comparison, not a direct chain fact. For each checked wallet it excludes only stored rows whose transaction hashes are replaced by chain edges, then replays the remaining history and the chain edges, applies the owners consumer's rules (recipients credited, senders debited, the zero address never debited), and compares the result with `nft_owners` at the contract's current `MAX(block_reference)`. Its `assumptions` are embedded in every manifest.
 
 The audit checks for pending ownership refreshes before and after reading balances and compares owner rows on either side of history replay. A changed maximum block reference, a row ahead of that reference, changed balances or a pending refresh makes the result inconclusive (`owner_snapshot_unstable`). These checks use separate read-pool queries and cannot guarantee a single database snapshot.
 
@@ -74,6 +74,7 @@ Every inconclusive run sets `inspected_scope.complete` to `false` before calcula
 
 The following always produce `inconclusive`, never `clean`:
 
+- A stored transaction without a matching transfer log in the window (`unverified_transaction`). The audit stops before owner replay and produces no repair entries.
 - RPC errors, including retries exhausted (`rpc_error`).
 - A chunk returning 10,000 or more logs, the common provider cap (`log_response_capped`), or logs outside the chunk or from another address (`foreign_log`).
 - Conflicting copies of a transaction hash and log index (`conflicting_log`). Identical copies count once before batch expansion. Raw log counts still include every delivery for provider cap checks.

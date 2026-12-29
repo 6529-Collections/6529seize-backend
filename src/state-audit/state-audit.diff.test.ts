@@ -134,20 +134,35 @@ describe('diffLedger', () => {
     ).toEqual(['missing_edge', 'missing_edge', 'unexpected_row']);
   });
 
-  it('reports stored rows for transactions the chain does not have', () => {
+  it('flags an unverified transaction once without proposing a deletion', () => {
     const result = diffLedger(
       [transfer({})],
-      [row({}), row({ transaction: TX2 })]
+      [
+        row({}),
+        row({ transaction: TX2 }),
+        row({ transaction: TX2, token_id: '2' })
+      ]
     );
-    expect(result.discrepancies).toEqual([
-      {
-        type: 'unexpected_row',
-        transaction: TX2,
-        detail: 'no_chain_transaction',
-        stored_row: row({ transaction: TX2 }),
-        expected_row: null
-      }
+    expect(result.problems).toMatchObject([
+      { code: 'unverified_transaction', detail: expect.stringContaining(TX2) }
     ]);
+    expect(result.discrepancies).toEqual([]);
+    expect(result.affected_wallets).toEqual([]);
+  });
+
+  it('orders transaction hashes and affected wallets independently of delivery order', () => {
+    const result = diffLedger(
+      [
+        transfer({ transaction: TX2, from_address: C }),
+        transfer({ transaction: TX1 })
+      ],
+      []
+    );
+    expect(result.discrepancies).toMatchObject([
+      { transaction: TX1 },
+      { transaction: TX2 }
+    ]);
+    expect(result.affected_wallets).toEqual([A, B, C]);
   });
 
   it('reports case-variant duplicates of one normalized edge', () => {

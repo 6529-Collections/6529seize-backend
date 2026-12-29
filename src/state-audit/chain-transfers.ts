@@ -2,8 +2,10 @@ import type { Log } from '@/ethereum-rpc/ethereum-rpc-types';
 import {
   extractNftTransferEdgesFromLog,
   getNftTransferKey,
+  type NftTransferEdge,
   NFT_TRANSFER_TOPICS
 } from '@/nft-transfer-edges';
+import { compareText, compareTokenIds } from './state-audit.order';
 import type { StateAuditRpc } from './block-anchors';
 import type {
   InconclusiveReason,
@@ -66,11 +68,6 @@ export function blockChunks(
   return chunks;
 }
 
-export function compareText(a: string, b: string): number {
-  if (a === b) return 0;
-  return a < b ? -1 : 1;
-}
-
 function compareTransfers(a: ChainTransfer, b: ChainTransfer): number {
   return (
     a.block - b.block ||
@@ -80,13 +77,6 @@ function compareTransfers(a: ChainTransfer, b: ChainTransfer): number {
     compareText(a.to_address, b.to_address) ||
     compareTokenIds(a.token_id, b.token_id)
   );
-}
-
-export function compareTokenIds(a: string, b: string): number {
-  const left = BigInt(a);
-  const right = BigInt(b);
-  if (left === right) return 0;
-  return left < right ? -1 : 1;
 }
 
 function sameLogPayload(a: Log, b: Log): boolean {
@@ -158,28 +148,7 @@ export function summarizeTransferLogs(
       continue;
     }
     recordInspected(inspectedByTx, log);
-    for (const edge of edges) {
-      const key = `${transaction}|${getNftTransferKey(edge.from, edge.to, edge.contract, edge.tokenId)}`;
-      const existing = byKey.get(key);
-      if (existing) {
-        existing.amount += edge.amount;
-        if (!existing.log_indexes.includes(log.logIndex))
-          existing.log_indexes.push(log.logIndex);
-        continue;
-      }
-      byKey.set(key, {
-        transaction,
-        block: log.blockNumber,
-        block_hash: log.blockHash,
-        transaction_index: log.transactionIndex,
-        from_address: edge.from.toLowerCase(),
-        to_address: edge.to.toLowerCase(),
-        contract: contractLower,
-        token_id: edge.tokenId,
-        amount: edge.amount,
-        log_indexes: [log.logIndex]
-      });
-    }
+    accumulateEdges(byKey, log, transaction, edges);
   }
 
   const transfers = Array.from(byKey.values())
@@ -200,6 +169,36 @@ export function summarizeTransferLogs(
         compareText(a.transaction, b.transaction)
     );
   return { transfers, inspected, problems };
+}
+
+function accumulateEdges(
+  byKey: Map<string, ChainTransfer>,
+  log: Log,
+  transaction: string,
+  edges: NftTransferEdge[]
+): void {
+  for (const edge of edges) {
+    const key = `${transaction}|${getNftTransferKey(edge.from, edge.to, edge.contract, edge.tokenId)}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.amount += edge.amount;
+      if (!existing.log_indexes.includes(log.logIndex))
+        existing.log_indexes.push(log.logIndex);
+      continue;
+    }
+    byKey.set(key, {
+      transaction,
+      block: log.blockNumber,
+      block_hash: log.blockHash,
+      transaction_index: log.transactionIndex,
+      from_address: edge.from.toLowerCase(),
+      to_address: edge.to.toLowerCase(),
+      contract: edge.contract.toLowerCase(),
+      token_id: edge.tokenId,
+      amount: edge.amount,
+      log_indexes: [log.logIndex]
+    });
+  }
 }
 
 function recordInspected(
