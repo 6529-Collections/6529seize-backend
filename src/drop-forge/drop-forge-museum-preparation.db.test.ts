@@ -125,6 +125,7 @@ describe('Network Museum EMMA preparation', () => {
           claim_id: claim,
           kind: 'PROCESS_ALL',
           plan_id: 'plan',
+          phase_id: null,
           phase_ids: ['zero', 'one', 'two'],
           updated_at: Date.now()
         }),
