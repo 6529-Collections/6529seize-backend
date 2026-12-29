@@ -1,3 +1,5 @@
+import { dateFromMintNumber } from '@/memes-calendar/calendar';
+import { mintWindow, selloutTime } from './sellout';
 import { CommittedDropSignatures } from '@/api/device-signing/bot-device-signer';
 import { Logger } from '@/logging';
 import { RequestContext } from '@/request.context';
@@ -39,7 +41,8 @@ interface AnnouncementSchedule {
 type AnnouncementWindow =
   | { readonly type: 'PHASE'; readonly phase: PhaseConfig }
   | { readonly type: 'PUBLIC_PHASE_ENDING_SOON' }
-  | { readonly type: 'MINT_END' };
+  | { readonly type: 'MINT_END' }
+  | { readonly type: 'CHECK' };
 
 const EUROPE_TZ = 'Europe/Athens'; // EET/EEST
 
@@ -104,19 +107,16 @@ export class AnnounceMintStateChangeUseCase {
   async handle(ctx: RequestContext): Promise<void> {
     try {
       ctx.timer?.start(`${this.constructor.name}->handle`);
-      const announcementWindow = this.findAnnouncementWindow();
-
-      if (!announcementWindow) {
-        this.logger.info(
-          'No active announcement window found within the allowed time window'
-        );
-        return;
-      }
-
+      const now = Time.nowInTimezone(EUROPE_TZ);
+      const window = mintWindow(now);
+      if (!window) return;
+      const announcementWindow = this.findAnnouncementWindow(now, window.close);
       const mintingMeme = await getNewestMeme();
       if (!mintingMeme?.id) {
         throw new Error('No meme tokens found');
       }
+      if (dateFromMintNumber(mintingMeme.id).getTime() !== window.start * 1000)
+        return;
       const phaseAnnouncementsDoneForThisToken = await this.isAnnouncementDone(
         MINT_ANNOUNCEMENTS_DONE_MEME_TOKENS_TABLE,
         mintingMeme.id
@@ -125,44 +125,44 @@ export class AnnounceMintStateChangeUseCase {
         MINT_END_ANNOUNCEMENTS_DONE_MEME_TOKENS_TABLE,
         mintingMeme.id
       );
-      const publicPhaseEndingSoonAnnouncementDoneForThisToken =
-        await this.isAnnouncementDone(
-          PUBLIC_PHASE_ENDING_SOON_ANNOUNCEMENTS_DONE_MEME_TOKENS_TABLE,
-          mintingMeme.id
-        );
       if (
-        announcementWindow.type === 'PHASE' &&
-        phaseAnnouncementsDoneForThisToken
-      ) {
-        this.logger.info(
-          `All phase mint announcements are already done for token #${mintingMeme.id}`
-        );
-        return;
-      }
-      if (
-        announcementWindow.type === 'MINT_END' &&
+        phaseAnnouncementsDoneForThisToken ||
         mintEndAnnouncementDoneForThisToken
-      ) {
-        this.logger.info(
-          `End-of-mint announcement is already done for token #${mintingMeme.id}`
-        );
+      )
         return;
-      }
       if (
         announcementWindow.type === 'PUBLIC_PHASE_ENDING_SOON' &&
-        publicPhaseEndingSoonAnnouncementDoneForThisToken
-      ) {
-        this.logger.info(
-          `Public phase ending soon announcement is already done for token #${mintingMeme.id}`
-        );
+        (await this.isAnnouncementDone(
+          PUBLIC_PHASE_ENDING_SOON_ANNOUNCEMENTS_DONE_MEME_TOKENS_TABLE,
+          mintingMeme.id
+        ))
+      )
         return;
-      }
       const { minted, total, remaining } =
         await this.manifoldClaimService.getMintStatsFromMemeClaim(
           mintingMeme.id,
           ctx
         );
       const waves = this.env.getStringArray('DEPLOYER_ANNOUNCEMENTS_WAVE_IDS');
+      if (!waves.length) return;
+      const capped = total > 0 && minted === total && remaining === 0;
+      const elapsed = capped
+        ? await selloutTime(
+            mintingMeme.id,
+            total,
+            window,
+            this.manifoldClaimService,
+            ctx
+          )
+        : null;
+      if (
+        !elapsed &&
+        (announcementWindow.type === 'CHECK' ||
+          (capped &&
+            (announcementWindow.type !== 'MINT_END' ||
+              now.unix() < window.close + 1200)))
+      )
+        return;
       let message = `Meme #${mintingMeme.id}`;
       if (mintingMeme.name) {
         message += ` - ${mintingMeme.name}`;
@@ -173,14 +173,25 @@ export class AnnounceMintStateChangeUseCase {
         'https://6529.io/the-memes/{cardNo}'
       ).replace('{cardNo}', mintingMeme.id.toString());
       message += `\n\n${cardPage}`;
-      const cardSoldOut = remaining <= 0;
-      if (announcementWindow.type === 'PUBLIC_PHASE_ENDING_SOON') {
-        if (cardSoldOut) {
-          this.logger.info(
-            `Skipping public phase ending soon announcement for token #${mintingMeme.id} because mint is already complete`
-          );
-          return;
+      if (elapsed) {
+        message +=
+          '\n\nMinted out!\nEdition Size: ' +
+          total +
+          '\nTime from Phase 0: ' +
+          elapsed;
+        const handles = (mintingMeme.artist_seize_handle ?? '')
+          .split(',')
+          .map((h) => h.trim())
+          .filter(Boolean);
+        if (mintingMeme.artist) message += '\nArtist: ' + mintingMeme.artist;
+        if (handles.length) {
+          message +=
+            '\nGG ' +
+            handles.map((h) => '@[' + h + ']').join(', ') +
+            ' and all the minters :sgt_pinched_fingers:';
+          mentionedUsers.push(...handles);
         }
+      } else if (announcementWindow.type === 'PUBLIC_PHASE_ENDING_SOON') {
         message += `\n\nPublic Phase ends in 1 hour!`;
         message += `\nEdition Size: ${total}`;
         message += `\nRemaining: ${remaining}`;
@@ -188,17 +199,7 @@ export class AnnounceMintStateChangeUseCase {
       } else if (announcementWindow.type === 'MINT_END') {
         message += `\n\nMinting Completed`;
         message += `\nClosing Edition Size: ${minted}`;
-      } else if (cardSoldOut) {
-        message += `\n\nMint Complete!`;
-        message += `\n\nEdition fully minted 🚀🚀🚀`;
-        const artistHandles = mintingMeme.artist_seize_handle
-          .split(',')
-          .map((it) => it.trim());
-        message += `\n\nGG ${artistHandles
-          .map((it) => `@[${it}]`)
-          .join(', ')} and all the minters :sgt_pinched_fingers:`;
-        mentionedUsers.push(...artistHandles);
-      } else {
+      } else if (announcementWindow.type === 'PHASE') {
         message += `\n\n${announcementWindow.phase.name} is Live!`;
         message += `\nEdition Size: ${total}`;
         message += `\nRemaining: ${remaining}`;
@@ -217,21 +218,20 @@ export class AnnounceMintStateChangeUseCase {
               ctxWithConnection,
               signatures
             );
-            if (announcementWindow.type === 'PHASE' && cardSoldOut) {
+            if (elapsed) {
               await sqlExecutor.execute(
                 `insert into ${MINT_ANNOUNCEMENTS_DONE_MEME_TOKENS_TABLE} (id) values (:id)`,
                 { id: mintingMeme.id },
                 { wrappedConnection: connection }
               );
             }
-            if (announcementWindow.type === 'MINT_END') {
+            if (elapsed || announcementWindow.type === 'MINT_END') {
               await sqlExecutor.execute(
                 `insert into ${MINT_END_ANNOUNCEMENTS_DONE_MEME_TOKENS_TABLE} (id) values (:id)`,
                 { id: mintingMeme.id },
                 { wrappedConnection: connection }
               );
-            }
-            if (announcementWindow.type === 'PUBLIC_PHASE_ENDING_SOON') {
+            } else if (announcementWindow.type === 'PUBLIC_PHASE_ENDING_SOON') {
               await sqlExecutor.execute(
                 `insert into ${PUBLIC_PHASE_ENDING_SOON_ANNOUNCEMENTS_DONE_MEME_TOKENS_TABLE} (id) values (:id)`,
                 { id: mintingMeme.id },
@@ -265,23 +265,24 @@ export class AnnounceMintStateChangeUseCase {
     );
   }
 
-  private findAnnouncementWindow(): AnnouncementWindow | null {
-    const phase = this.findCurrentPhase();
-    if (phase) {
-      return { type: 'PHASE', phase };
-    }
-    if (this.isPublicPhaseEndingSoonWindow()) {
+  private findAnnouncementWindow(
+    now: ReturnType<typeof Time.nowInTimezone>,
+    close: number
+  ): AnnouncementWindow {
+    if (now.unix() >= close) return { type: 'MINT_END' };
+    const phase = [1, 3, 5].includes(now.day())
+      ? this.findCurrentPhase(now)
+      : null;
+    if (phase) return { type: 'PHASE', phase };
+    if (this.isScheduledWindow(PUBLIC_PHASE_ENDING_SOON_SCHEDULE, now))
       return { type: 'PUBLIC_PHASE_ENDING_SOON' };
-    }
-    if (this.isMintEndWindow()) {
-      return { type: 'MINT_END' };
-    }
-    return null;
+    return { type: 'CHECK' };
   }
 
-  private findCurrentPhase(): PhaseConfig | null {
-    const now = Time.nowInTimezone(EUROPE_TZ);
-    const todayMidnightTz = Time.todayMidnightInTimezone(EUROPE_TZ);
+  private findCurrentPhase(
+    now: ReturnType<typeof Time.nowInTimezone>
+  ): PhaseConfig | null {
+    const todayMidnightTz = now.clone().startOf('day');
     let matchedPhase: PhaseConfig | null = null;
     let smallestDiffMs: number | null = null;
     const maxMinutesAfterPhaseStartMs =
@@ -309,16 +310,10 @@ export class AnnounceMintStateChangeUseCase {
     return matchedPhase;
   }
 
-  private isPublicPhaseEndingSoonWindow(): boolean {
-    return this.isScheduledWindow(PUBLIC_PHASE_ENDING_SOON_SCHEDULE);
-  }
-
-  private isMintEndWindow(): boolean {
-    return this.isScheduledWindow(MINT_END_SCHEDULE);
-  }
-
-  private isScheduledWindow(schedule: AnnouncementSchedule): boolean {
-    const now = Time.nowInTimezone(EUROPE_TZ);
+  private isScheduledWindow(
+    schedule: AnnouncementSchedule,
+    now: ReturnType<typeof Time.nowInTimezone>
+  ): boolean {
     if (!schedule.daysOfWeek.includes(now.day())) {
       return false;
     }
