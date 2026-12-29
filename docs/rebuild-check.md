@@ -750,3 +750,5 @@ API: two compare its answers before and after the rebuild, and one reads
 an owned column whose owner is absent. Its home is `.rebuild/self-check`
 unless `REBUILD_SELF_CHECK_HOME` names another; `REBUILD_SELF_CHECK_PORT`
 sets the `mysqld` port (default 3407). Each run takes a minute or two.
+
+<!-- CI retrigger: shard 12 flake (unrelated SQL budget timeout) 2026-12-29 -->
