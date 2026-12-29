@@ -92,6 +92,14 @@ describe('handle availability with the flag on', () => {
     expect(availability).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects testnet handles when chain reads are off', async () => {
+    process.env.FEATURE_IDENTITY_READS_FROM_CHAIN = 'false';
+    expect((await ask('t-riverboat', WALLET)).body).toMatchObject({
+      available: false
+    });
+    expect(availability).not.toHaveBeenCalled();
+  });
+
   it('answers an invalid handle without asking the chain', async () => {
     expect(await ask('ab', WALLET)).toEqual({
       status: 200,

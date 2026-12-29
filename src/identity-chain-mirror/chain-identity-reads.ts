@@ -723,10 +723,12 @@ export class ChainIdentityReads {
    * TDH days in the identity; an imported binding always is. So a free
    * short handle is not available to anyone. For a signed-in wallet in a
    * live identity the handle is read for that identity (`for`), and its
-   * wait or too little TDH makes the handle not available yet. Anyone else
-   * is told the TDH a claim needs and the wait. With no rules (before rule
-   * version 8) or none to read (a node older than the route answers 404),
-   * the handle's status alone answers, as before.
+   * wait, insufficient TDH or level blocks a positive answer. When rules
+   * are present, a missing personalized check (including an older node
+   * ignoring `for`) or tdh_unchecked also blocks the claim to avoid a fee
+   * for a failed transaction. Without a live identity we report only
+   * whether the name is free. Nodes without the rules endpoint retain
+   * their status-only response.
    */
   async handleAvailability(
     handle: string,
@@ -763,7 +765,7 @@ export class ChainIdentityReads {
       handle,
       principalId === null ? undefined : { for: principalId }
     );
-    if ((!answer || !answer.valid) && /^t-[a-z0-9_]{8,13}$/.test(handle)) {
+    if ((!answer || !answer.valid) && TESTNET_HANDLE_PATTERN.test(handle)) {
       return {
         available: false,
         message:
@@ -796,12 +798,13 @@ export class ChainIdentityReads {
       };
     }
     if (claim) return claimAnswer(claim, rules);
-    if (handle.startsWith('t-'))
+    if (wallet) {
       return {
         available: true,
         message:
-          'This testnet handle is free. Sign in to check whether you can claim it.'
+          'This name is free. Use a wallet linked to an active identity or create an identity to check whether you can claim it.'
       };
+    }
     return anyoneAnswer();
   }
 
@@ -828,6 +831,8 @@ export class ChainIdentityReads {
 }
 
 type HandleAvailability = { available: boolean; message: string };
+
+export const TESTNET_HANDLE_PATTERN = /^t-[a-z0-9_]{8,13}$/;
 
 const HANDLE_FREE = 'Username is available.';
 
@@ -895,7 +900,7 @@ function claimAnswer(
       return {
         available: false,
         message:
-          'Regular handles need Level 6. You can claim a T- handle at any level.'
+          'Regular handles need Level 6. Once T- handles open, they are available at any level.'
       };
     case 'tdh':
       return { available: false, message: tdhLowMessage(claim, rules) };
