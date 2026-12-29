@@ -343,7 +343,8 @@ export function planCommittedCard(card: CardInput) {
   let inventory = paid;
   const phases = queues.map((queue, i) => {
     count(queue.reduce((n, row) => n + row.requested, 0));
-    const deliveries = queue.sort(compareOrders).map((row) => {
+    queue.sort(compareOrders);
+    const deliveries = queue.map((row) => {
       const quantity = Math.min(inventory, row.requested);
       inventory -= quantity;
       const key = JSON.stringify([
