@@ -1459,9 +1459,9 @@ import { ApiCollectedStats } from '../models/ApiCollectedStats';
 import { ApiCollectedStatsSeason } from '../models/ApiCollectedStatsSeason';
 import { ApiCollectionGasRow } from '../models/ApiCollectionGasRow';
 import { ApiCollectionRoyaltyRow } from '../models/ApiCollectionRoyaltyRow';
-import { ApiCommittedSubscriptionConfirm , ApiCommittedSubscriptionConfirmSeasonsEnum      } from '../models/ApiCommittedSubscriptionConfirm';
+import { ApiCommittedSubscriptionConfirm } from '../models/ApiCommittedSubscriptionConfirm';
 import { ApiCommittedSubscriptionPreview } from '../models/ApiCommittedSubscriptionPreview';
-import { ApiCommittedSubscriptionQuote , ApiCommittedSubscriptionQuoteSeasonsEnum          , ApiCommittedSubscriptionQuoteStatusEnum    } from '../models/ApiCommittedSubscriptionQuote';
+import { ApiCommittedSubscriptionQuote , ApiCommittedSubscriptionQuotePlanEnum                 , ApiCommittedSubscriptionQuoteStatusEnum    } from '../models/ApiCommittedSubscriptionQuote';
 import { ApiCommittedSubscriptionReceipt } from '../models/ApiCommittedSubscriptionReceipt';
 import { ApiCommittedSubscriptionReset } from '../models/ApiCommittedSubscriptionReset';
 import { ApiCommittedSubscriptionResetResult } from '../models/ApiCommittedSubscriptionResetResult';
@@ -2526,8 +2526,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiCollectTdhTargetSearchEvaluationLimitEnum",
     "ApiCollectTdhTargetSearchWorkLimitEnum",
     "ApiCollectTdhTargetSearchStopReasonEnum",
-    "ApiCommittedSubscriptionConfirmSeasonsEnum",
-    "ApiCommittedSubscriptionQuoteSeasonsEnum",
+    "ApiCommittedSubscriptionQuotePlanEnum",
     "ApiCommittedSubscriptionQuoteStatusEnum",
     "ApiCommunityMembersSortOption",
     "ApiCompetitionCapability",
