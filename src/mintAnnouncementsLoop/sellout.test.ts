@@ -162,10 +162,12 @@ it('waits for the indexed final block at closing time', async () => {
 });
 
 it('checks earlier blocks if a non-claim mint followed the final claim', async () => {
-  (sqlExecutor.oneOrNull as jest.Mock)
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce({ ...last, block: 202 });
+  (sqlExecutor.oneOrNull as jest.Mock).mockImplementation(
+    async (sql: string, { upper }: { upper: number }) => {
+      if (!sql.includes('atSeconds')) return null;
+      return upper > 202 ? { ...last, block: 202 } : last;
+    }
+  );
   await handle();
   expect(drop).toHaveBeenCalledTimes(1);
   expect(read).toHaveBeenCalledWith(593, {}, 199);
