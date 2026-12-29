@@ -285,7 +285,7 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   // a collector with no TDH record.
   ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.type', 'number'],
   ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.format', 'double'],
-  // REP paths allow an internal hyphen while preserving each prior alphabet.
+  // REP paths follow the Joi category alphabet, including internal hyphens.
   [
     'GET /profiles/{identity}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
     '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
@@ -320,7 +320,7 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   ],
   [
     'GET /waves/{id}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
-    '^[a-zA-Z0-9?!,."() ][a-zA-Z0-9?!,."() -]{0,99}$'
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
   ],
   // The two ratings-by-rater lists never refuse a query value: order and
   // order_by fall back to descending and last_modified, a page below 1 reads
