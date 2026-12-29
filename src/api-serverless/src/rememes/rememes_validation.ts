@@ -363,6 +363,7 @@ async function markExistingRememes(
     found,
     async (tokenId) => {
       try {
+        lookups.assertNotAborted();
         if (await lookups.withinBudget(rememeExists(contract, tokenId))) {
           const nftMeta = results.get(tokenId) as Nft;
           nftMeta.raw = nftMeta.raw ?? {};

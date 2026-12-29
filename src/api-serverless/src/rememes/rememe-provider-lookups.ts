@@ -341,7 +341,7 @@ export class RememeProviderLookups {
     return results;
   }
 
-  private assertNotAborted() {
+  assertNotAborted() {
     if (this.signal.aborted) {
       throw budgetExceeded();
     }

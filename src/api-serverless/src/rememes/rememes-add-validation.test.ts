@@ -685,6 +685,39 @@ describe('validateRememe token lookups', () => {
     }
   });
 
+  it('stops starting duplicate checks at the deadline and marks every outstanding token', async () => {
+    const controller = new AbortController();
+    const timeout = jest
+      .spyOn(AbortSignal, 'timeout')
+      .mockReturnValue(controller.signal);
+    try {
+      jest.mocked(rememeExists).mockImplementation(() => new Promise(() => {}));
+      const ids = Array.from({ length: MAX_REMEME_TOKEN_IDS }, (_, i) =>
+        String(i)
+      );
+      const req: any = { body: addBody(ids).rememe };
+      const next = jest.fn();
+      const validation = validateRememe(req, {}, next);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(timeout.mock.calls[0][0]).toBeLessThanOrEqual(
+        REMEME_LOOKUP_TOTAL_BUDGET_MS
+      );
+      expect(rememeExists).toHaveBeenCalledTimes(REMEME_LOOKUP_CONCURRENCY);
+      controller.abort();
+      await validation;
+
+      expect(next).toHaveBeenCalledTimes(1);
+      expect(req.validatedBody.valid).toBe(false);
+      expect(rememeExists).toHaveBeenCalledTimes(REMEME_LOOKUP_CONCURRENCY);
+      expect(req.validatedBody.nfts).toHaveLength(ids.length);
+      for (const nft of req.validatedBody.nfts) {
+        expect(nft.metadataError).toContain(REMEME_LOOKUP_BUDGET_EXCEEDED);
+      }
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('documents the uint256 token_id ceiling in openapi.yaml', () => {
     const openapi = readFileSync(
       join(__dirname, '..', '..', 'openapi.yaml'),
