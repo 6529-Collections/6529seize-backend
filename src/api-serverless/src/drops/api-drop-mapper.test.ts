@@ -1,3 +1,4 @@
+import { env } from '@/env';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import { AuthenticationContext } from '@/auth-context';
 import {
@@ -390,6 +391,13 @@ describe('ApiDropMapper', () => {
     expect(
       deps.dropsDb.findAuthorWaveParticipationByDropContexts
     ).toHaveBeenCalledWith([], {});
+  });
+
+  it('reports the edit deadline from the last change', async () => {
+    jest.spyOn(env, 'getIntOrNull').mockReturnValue(300_000);
+    const { mapper } = createMapper();
+    const result = await mapper.mapDrops([makeDrop({ updated_at: 500 })], {});
+    expect(result['drop-1'].editable_until).toBe(300_500);
   });
 
   it('maps part one content and omits missing optional fields', async () => {
