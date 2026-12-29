@@ -1,5 +1,5 @@
 import type { ApiCommittedSubscriptionReceipt as TrialReceipt } from '@/api/generated/models/ApiCommittedSubscriptionReceipt';
-import { committedSchedule, commitmentCutoff } from './schedule';
+import { committedRange, commitmentCutoff, hasPriority } from './schedule';
 import { isMintEligibleUtcDay } from '@/memes-calendar/calendar';
 import { compareText } from '@/subscriptions-identity/engine/text-order';
 
@@ -71,7 +71,17 @@ export function projectCommittedTerm(receipt: TrialReceipt) {
       q.mint_dates[q.card_count - 1] === q.last_mint_at,
     'Term dates do not reconcile'
   );
-  const frozen = committedSchedule(confirmed, q.seasons);
+  // The original rolling-only receipt format did not carry plan metadata.
+  const legacy =
+    q.plan === undefined &&
+    q.priority === undefined &&
+    (q.seasons === 1 || q.seasons === 4 || q.seasons === 16);
+  check(
+    legacy ||
+      (q.plan === 'COMMITTED' && q.priority === hasPriority(q.card_count)),
+    'Invalid prepaid plan or priority'
+  );
+  const frozen = committedRange(confirmed, q).mint_dates;
   check(
     frozen.length === q.card_count &&
       frozen.every((date, i) => date === q.mint_dates[i]),
@@ -107,6 +117,7 @@ export interface CardAccount {
   seasonSets: number;
   creatorPhase1: number;
   creatorPhase2: number;
+  /** A single unchanged target lot. Split histories require a richer snapshot. */
   flexible: number;
   flexibleSince: string;
   /** Available trial balance after all commitments, before any flex deliveries. */
@@ -131,6 +142,7 @@ interface Order {
   requested: number;
   priorityUntil: string;
   seniority: string;
+  funding?: 'ORDINARY_PREPAID';
 }
 
 function prepaid(account: CardAccount, card: CardInput) {
@@ -158,19 +170,53 @@ function phase1Room(
   return phase === 1 ? season : 0;
 }
 
+// A conversion preserves the old request time for the overlapping copies only.
+// Any additional copies start at confirmation. A later flex change cannot
+// move an existing prepayment to a later position.
+function ordinaryLots(a: CardAccount, paid: number, flexible: number) {
+  const lots: {
+    quantity: number;
+    seniority: string;
+    receiptId: string | null;
+  }[] = [];
+  if (paid && a.receipt) {
+    const { id: receiptId, confirmed_at } = a.receipt;
+    const converted =
+      a.flexibleSince < confirmed_at ? Math.min(a.flexible, paid) : 0;
+    if (converted)
+      lots.push({ quantity: converted, seniority: a.flexibleSince, receiptId });
+    if (paid > converted)
+      lots.push({
+        quantity: paid - converted,
+        seniority: confirmed_at,
+        receiptId
+      });
+  }
+  if (flexible)
+    lots.push({
+      quantity: flexible,
+      seniority: a.flexibleSince,
+      receiptId: null
+    });
+  return lots;
+}
+
 function routes(a: CardAccount, card: CardInput, price: bigint) {
-  const committed = prepaid(a, card);
-  const target = remainingFlexible(a.flexible, committed);
+  const paid = prepaid(a, card);
+  const committed =
+    a.receipt && hasPriority(a.receipt.quote.card_count) ? paid : 0;
+  const ordinaryPrepaid = paid - committed;
+  const target = remainingFlexible(a.flexible, paid);
   const credit = wei(a.flexibleWei);
   if (a.receipt)
     check(credit <= wei(a.receipt.remaining_wei), 'Unfunded flexible balance');
   const affordable = credit / price;
-  let flexible = affordable < BigInt(target) ? Number(affordable) : target;
+  const flexible = affordable < BigInt(target) ? Number(affordable) : target;
   check([null, 0, 1, 2].includes(a.basePhase), 'Invalid TDH phase');
   const g = count(a.baseQuantity);
   check(
     a.basePhase === 0
-      ? g > 0 && g <= Math.max(1, committed + flexible)
+      ? g > 0 && g <= Math.max(1, paid + flexible)
       : g === Number(a.basePhase !== null),
     'Invalid base route'
   );
@@ -184,35 +230,57 @@ function routes(a: CardAccount, card: CardInput, price: bigint) {
   const guests = [0, count(a.creatorPhase1), count(a.creatorPhase2)];
   const early = Math.min(first, committed);
   const orders: Order[] = [];
-  function queue(phase: Phase, requested: number, receipt?: TrialReceipt) {
+  function enqueue(
+    phase: Phase,
+    requested: number,
+    receiptId: string | null,
+    seniority: string,
+    priorityUntil = ''
+  ) {
     if (!requested) return;
     orders.push({
       phase,
       requested,
       accountId: a.accountId,
       deliveryAddress: a.deliveryAddress,
-      receiptId: receipt?.id ?? null,
-      priorityUntil: receipt?.quote.last_mint_at ?? '',
-      seniority: receipt?.confirmed_at ?? a.flexibleSince
+      receiptId,
+      priorityUntil,
+      seniority,
+      ...(receiptId && !priorityUntil
+        ? { funding: 'ORDINARY_PREPAID' as const }
+        : {})
     });
   }
-  queue(0, early, a.receipt);
-  queue(1, committed - early, a.receipt);
+  if (committed && a.receipt) {
+    const { id, confirmed_at, quote } = a.receipt;
+    enqueue(0, early, id, confirmed_at, quote.last_mint_at);
+    enqueue(1, committed - early, id, confirmed_at, quote.last_mint_at);
+  }
+  const lots = ordinaryLots(a, ordinaryPrepaid, flexible);
+  let ordinary = ordinaryPrepaid + flexible;
+  function queueOrdinary(phase: Phase, quantity: number) {
+    ordinary -= quantity;
+    for (const lot of lots) {
+      const requested = Math.min(quantity, lot.quantity);
+      enqueue(phase, requested, lot.receiptId, lot.seniority);
+      quantity -= requested;
+      lot.quantity -= requested;
+    }
+  }
   const direct = allowance.map((capacity, phase) => {
     // A P2 subscription advanced to P1 still consumes its P2 entitlement.
     const used = Math.min(capacity, phase === 0 ? early : committed - early);
-    const normal = Math.min(flexible, capacity - used);
-    const guest = Math.min(guests[phase], flexible - normal);
-    queue(phase as Phase, normal + guest);
-    flexible -= normal + guest;
+    const normal = Math.min(ordinary, capacity - used);
+    const guest = Math.min(guests[phase], ordinary - normal);
+    queueOrdinary(phase as Phase, normal + guest);
     return (
       Number(a.basePhase === phase && used + normal === 0) +
       guests[phase] -
       guest
     );
   });
-  queue(3, flexible);
-  return { committed, orders, direct, first };
+  queueOrdinary(3, ordinary);
+  return { committed, ordinaryPrepaid, orders, direct, first };
 }
 
 function unique(set: Set<string>, key: string) {
@@ -239,6 +307,7 @@ function collect(card: CardInput, price: bigint) {
   const permits = [0, 0, 0];
   let first = 0;
   let committed = 0;
+  let ordinaryPrepaid = 0;
   let nominations1 = 0;
   let nominations2 = 0;
   const allowances = card.accounts.map((a) => {
@@ -250,6 +319,7 @@ function collect(card: CardInput, price: bigint) {
     const route = routes(a, card, price);
     first += route.first;
     committed += route.committed;
+    ordinaryPrepaid += route.ordinaryPrepaid;
     nominations1 += a.creatorPhase1;
     nominations2 += a.creatorPhase2;
     for (const order of route.orders) queues[order.phase].push(order);
@@ -259,23 +329,22 @@ function collect(card: CardInput, price: bigint) {
     return { accountId: a.accountId, direct: route.direct };
   });
   check(nominations1 <= 50 && nominations2 <= 200, 'Creator quota exceeded');
-  return { first, committed, queues, permits, allowances };
+  return { first, committed, ordinaryPrepaid, queues, permits, allowances };
 }
 
 export function planCommittedCard(card: CardInput) {
   checkMint(card.mintAt);
   const price = unitPrice(card.unitPriceWei);
   const paid = count(card.editionLimit, 310) - 21;
-  const { first, committed, queues, permits, allowances } = collect(
-    card,
-    price
-  );
+  const { first, committed, ordinaryPrepaid, queues, permits, allowances } =
+    collect(card, price);
   const phase0Budget = Math.min(Math.floor(paid / 2), paid - committed);
   check(first <= phase0Budget, 'Insufficient capacity for commitments');
   let inventory = paid;
   const phases = queues.map((queue, i) => {
     count(queue.reduce((n, row) => n + row.requested, 0));
-    const deliveries = queue.sort(compareOrders).map((row) => {
+    queue.sort(compareOrders);
+    const deliveries = queue.map((row) => {
       const quantity = Math.min(inventory, row.requested);
       inventory -= quantity;
       const key = JSON.stringify([
@@ -285,7 +354,8 @@ export function planCommittedCard(card: CardInput) {
         row.receiptId,
         row.deliveryAddress,
         quantity,
-        card.unitPriceWei
+        card.unitPriceWei,
+        ...(row.funding ? [row.funding, row.seniority, row.requested] : [])
       ]);
       return { ...row, quantity, key };
     });
@@ -301,6 +371,7 @@ export function planCommittedCard(card: CardInput) {
     mintAt: card.mintAt,
     phase0Budget,
     committed,
+    ...(ordinaryPrepaid ? { ordinaryPrepaid } : {}),
     allowances,
     phases,
     price
@@ -313,11 +384,15 @@ type TrialOutcome = 'DELIVERED' | 'FAILED_FINAL';
 /**
  * Recompute a whole statement, never apply a delta. A missing observation
  * remains pending. A rejected transaction alone is not a terminal failure.
+ * Only a final, reconciled sellout can settle clipped prepaid copies.
+ * The caller supplies that attestation and all funded delivery outcomes.
  */
 export function reconcileCommittedCard(
   plan: TrialPlan,
-  observations: readonly { key: string; outcome: TrialOutcome }[]
+  observations: readonly { key: string; outcome: TrialOutcome }[],
+  options?: { final: boolean }
 ) {
+  const settled = options?.final === true;
   const final = new Map<string, TrialOutcome>();
   for (const { key, outcome } of observations) {
     check(
@@ -332,10 +407,18 @@ export function reconcileCommittedCard(
   }
   const statement = plan.phases.flatMap((phase) =>
     phase.deliveries
-      .filter((d) => d.quantity > 0)
+      .filter(
+        (d) => d.quantity > 0 || (settled && d.funding === 'ORDINARY_PREPAID')
+      )
       .map((d) => {
-        const status = final.get(d.key) ?? 'PENDING';
-        final.delete(d.key);
+        const status =
+          d.quantity === 0 ? 'UNFILLED' : (final.get(d.key) ?? 'PENDING');
+        check(!settled || status !== 'PENDING', 'Unsettled delivery');
+        if (d.quantity > 0) final.delete(d.key);
+        const clipped =
+          settled && d.funding === 'ORDINARY_PREPAID'
+            ? d.requested - d.quantity
+            : 0;
         const amount = BigInt(d.quantity) * plan.price;
         const prepaid = d.receiptId !== null;
         return {
@@ -343,12 +426,14 @@ export function reconcileCommittedCard(
           accountId: d.accountId,
           receiptId: d.receiptId,
           status,
+          ...(d.funding ? { funding: d.funding, clipped } : {}),
           quantity: d.quantity,
           deliveredWei: status === 'DELIVERED' ? amount : BigInt(0),
           flexibleDebitWei:
             !prepaid && status === 'DELIVERED' ? amount : BigInt(0),
           simulatedCreditWei:
-            prepaid && status === 'FAILED_FINAL' ? amount : BigInt(0)
+            BigInt(clipped) * plan.price +
+            (prepaid && status === 'FAILED_FINAL' ? amount : BigInt(0))
         };
       })
   );

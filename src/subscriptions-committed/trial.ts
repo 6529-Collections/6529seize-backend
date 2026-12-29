@@ -4,20 +4,21 @@ import type { ApiCommittedSubscriptionConfirm } from '@/api/generated/models/Api
 import type { ApiCommittedSubscriptionPreview } from '@/api/generated/models/ApiCommittedSubscriptionPreview';
 import {
   ApiCommittedSubscriptionQuote,
+  ApiCommittedSubscriptionQuotePlanEnum as Plan,
   ApiCommittedSubscriptionQuoteStatusEnum as Status
 } from '@/api/generated/models/ApiCommittedSubscriptionQuote';
 import type { ApiCommittedSubscriptionReceipt } from '@/api/generated/models/ApiCommittedSubscriptionReceipt';
 import type { PreviewCommittedSubscriptionQuery } from '@/api/generated/routes/operations';
 import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import { exactEthToWei } from '@/subscription-coverage/subscription-coverage-money';
-import { committedSchedule, commitmentCutoff } from './schedule';
+import { committedRange, commitmentCutoff, hasPriority } from './schedule';
 import type { TrialState, TrialStore } from './trial-store';
 
 const TRIAL_CREDIT = exactEthToWei('50');
 const PRICE = exactEthToWei('0.06529');
 const DAY_MS = 86_400_000;
 const QUOTE_MS = 600_000;
-const QUOTE_VERSION = 'staging-trial-1';
+const QUOTE_VERSION = 'staging-trial-2';
 
 function stale(): never {
   throw new CustomApiCompliantException(409, 'Refresh the commitment preview.');
@@ -34,37 +35,45 @@ function status(state: TrialState, total: bigint) {
 
 function trialQuote(
   wallet: string,
-  state: TrialState,
+  state: TrialState | null,
   selection: PreviewCommittedSubscriptionQuery,
   issued: number
 ): ApiCommittedSubscriptionQuote {
-  const { seasons, quantity } = selection;
+  const { cards, seasons, season_number, quantity } = selection;
+  const plan = state ? Plan.Committed : Plan.Flexible;
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
     throw new BadRequestException('Choose 1 to 999 copies per card.');
   }
-  const dates = committedSchedule(issued, seasons);
+  const range = committedRange(issued, selection);
+  const dates = range.mint_dates;
+  const lastMint = dates.at(-1);
+  if (!lastMint) throw new Error('No mint dates in trial term.');
   const cutoff = commitmentCutoff(dates[0]);
   const total = BigInt(dates.length * quantity) * PRICE;
   const terms = {
+    plan,
+    cards,
     seasons,
+    season_number,
+    ...range,
+    priority: plan === Plan.Committed && hasPriority(dates.length),
     quantity,
     card_count: dates.length,
     first_mint_at: dates[0],
-    last_mint_at: dates[dates.length - 1],
+    last_mint_at: lastMint,
     cutoff_at: new Date(cutoff).toISOString(),
     expires_at: new Date(
-      Math.min(state.expiresAtMs, cutoff, issued + QUOTE_MS)
+      Math.min(state?.expiresAtMs ?? cutoff, cutoff, issued + QUOTE_MS)
     ).toISOString(),
     price_wei: PRICE.toString(),
     total_wei: total.toString(),
-    mint_dates: dates,
-    status: status(state, total)
+    status: state ? status(state, total) : Status.PreviewOnly
   };
   // Recompute on confirmation. A different wallet, schedule, selection, revision
   // or terms version must require a fresh review, even after reset or eviction.
   const fingerprint = createHash('sha256')
     .update(
-      JSON.stringify([QUOTE_VERSION, wallet, state.revision, issued, terms])
+      JSON.stringify([QUOTE_VERSION, wallet, state?.revision, issued, terms])
     )
     .digest('hex');
   const quote_id =
@@ -82,7 +91,9 @@ function retry(
     state.idempotencyKey !== body.idempotency_key ||
     receipt.quote.quote_id !== body.quote_id ||
     receipt.quote.quantity !== body.quantity ||
-    Number(receipt.quote.seasons) !== body.seasons
+    receipt.quote.seasons !== body.seasons ||
+    receipt.quote.cards !== body.cards ||
+    receipt.quote.season_number !== body.season_number
   )
     stale();
   return receipt;
@@ -97,7 +108,13 @@ export class SubscriptionTrial {
 
   private async read(wallet: string) {
     const state = await this.store.get(wallet);
-    if (state?.commitment && state.commitment.wallet !== wallet) stale();
+    if (state && state.expiresAtMs <= this.clock()) return null;
+    if (
+      state?.commitment &&
+      (state.commitment.wallet !== wallet ||
+        state.commitment.quote.plan === Plan.Flexible)
+    )
+      stale();
     return state;
   }
 
@@ -105,6 +122,17 @@ export class SubscriptionTrial {
     wallet: string,
     selection: PreviewCommittedSubscriptionQuery
   ): Promise<ApiCommittedSubscriptionPreview> {
+    if (selection.plan === 'FLEXIBLE') {
+      // Price comparison only. Do not initialize, query or expose a wallet's trial ledger.
+      return {
+        wallet,
+        simulation: true,
+        available_wei: TRIAL_CREDIT.toString(),
+        quote: trialQuote(wallet, null, selection, this.clock())
+      };
+    }
+    if (selection.plan !== undefined && selection.plan !== 'COMMITTED')
+      throw new BadRequestException('Invalid subscription plan.');
     let state = await this.read(wallet);
     if (!state) {
       const seed = newState(this.clock());
@@ -148,7 +176,12 @@ export class SubscriptionTrial {
     const quote = trialQuote(
       wallet,
       state,
-      { seasons: Number(body.seasons) as 1 | 4 | 16, quantity: body.quantity },
+      {
+        cards: body.cards,
+        seasons: body.seasons,
+        season_number: body.season_number,
+        quantity: body.quantity
+      },
       issued
     );
     const validUntil = Date.parse(quote.expires_at);
@@ -186,7 +219,7 @@ export class SubscriptionTrial {
 
   public async reset(wallet: string, commitmentId: string) {
     const state = await this.read(wallet);
-    if (!state?.commitment || state.commitment.id !== commitmentId) stale();
+    if (!commitmentId || state?.commitment?.id !== commitmentId) stale();
     const written = await this.store.compareAndSet(
       wallet,
       state.revision,

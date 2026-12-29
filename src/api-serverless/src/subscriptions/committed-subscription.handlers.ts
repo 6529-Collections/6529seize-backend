@@ -14,13 +14,17 @@ import { SubscriptionTrial } from '@/subscriptions-committed/trial';
 import { trialRedisStore } from '@/subscriptions-committed/trial-redis';
 
 const selection = {
-  seasons: Joi.number().valid(1, 4, 16).required(),
+  cards: Joi.number().integer().min(1),
+  season_number: Joi.number().integer().min(1),
+  seasons: Joi.number().integer().min(1).max(16),
   quantity: Joi.number().integer().min(1).max(999).required()
 };
-const preview =
-  Joi.object<PreviewCommittedSubscriptionRequest['query']>(
-    selection
-  ).required();
+const preview = Joi.object<PreviewCommittedSubscriptionRequest['query']>({
+  ...selection,
+  plan: Joi.string().valid('COMMITTED', 'FLEXIBLE')
+})
+  .xor('cards', 'seasons', 'season_number')
+  .required();
 const confirm = Joi.object<ConfirmCommittedSubscriptionRequest['body']>({
   ...selection,
   quote_id: Joi.string()
@@ -29,6 +33,7 @@ const confirm = Joi.object<ConfirmCommittedSubscriptionRequest['body']>({
   idempotency_key: Joi.string().guid().required(),
   accept_terms: Joi.boolean().valid(true).required()
 })
+  .xor('cards', 'seasons', 'season_number')
   .strict()
   .required();
 const reset = Joi.object<ResetCommittedSubscriptionRequest['body']>({

@@ -7697,7 +7697,10 @@ export type ConfirmCommittedSubscriptionRequest = Request<
 export type PreviewCommittedSubscriptionPathParams = Record<string, never>;
 
 export interface PreviewCommittedSubscriptionQuery {
-  "seasons": 1 | 4 | 16;
+  "plan"?: "COMMITTED" | "FLEXIBLE";
+  "cards"?: number;
+  "season_number"?: number;
+  "seasons"?: number;
   "quantity": number;
 }
 
