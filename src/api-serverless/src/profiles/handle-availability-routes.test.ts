@@ -78,6 +78,20 @@ describe('handle availability with the flag on', () => {
     expect(availability).toHaveBeenCalledWith('newname', null);
   });
 
+  it('checks only well-formed testnet names and leaves activation to the gateway', async () => {
+    expect((await ask('T-riverboat', WALLET)).body).toEqual({
+      available: false,
+      message: 'the chain answer'
+    });
+    expect(availability).toHaveBeenCalledWith(
+      't-riverboat',
+      WALLET.toLowerCase()
+    );
+    await ask('t-short', WALLET);
+    await ask('t-abcdefghijklm0', WALLET);
+    expect(availability).toHaveBeenCalledTimes(1);
+  });
+
   it('answers an invalid handle without asking the chain', async () => {
     expect(await ask('ab', WALLET)).toEqual({
       status: 200,

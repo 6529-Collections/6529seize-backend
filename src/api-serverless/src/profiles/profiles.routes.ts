@@ -92,14 +92,17 @@ router.get(
     const maybeAuthenticatedWallet = getAuthenticatedWalletOrNull(req);
     const timer = Timer.getFromRequest(req);
     const proposedHandle = req.params.handle.toLowerCase();
-    if (!proposedHandle.match(PROFILE_HANDLE_REGEX)) {
+    // The Network decides when the testnet namespace opens.
+    const network = identityReadsFromChain();
+    const testnetName = network && /^t-[a-z0-9_]{8,13}$/.test(proposedHandle);
+    if (!testnetName && !proposedHandle.match(PROFILE_HANDLE_REGEX)) {
       return res.status(200).send({
         available: false,
         message: `Invalid username. Use 3-15 letters, numbers, or underscores.`
       });
     }
     identityReadsShadow.note('availability', proposedHandle);
-    if (identityReadsFromChain()) {
+    if (network) {
       // Handles are claimed on the 6529 chain: its rule decides, for the
       // signed-in wallet's identity when there is one.
       return res
