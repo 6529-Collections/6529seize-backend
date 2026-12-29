@@ -1,3 +1,4 @@
+import { projectCommittedTerm } from './allocations';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ApiCommittedSubscriptionConfirm } from '@/api/generated/models/ApiCommittedSubscriptionConfirm';
 import type { ApiCommittedSubscriptionPreview } from '@/api/generated/models/ApiCommittedSubscriptionPreview';
@@ -167,6 +168,13 @@ export class SubscriptionTrial {
       expires_at: new Date(next.expiresAtMs).toISOString(),
       remaining_wei: (TRIAL_CREDIT - BigInt(quote.total_wei)).toString()
     };
+    const term = projectCommittedTerm(commitment);
+    if (
+      BigInt(term.prepaid_wei) + BigInt(term.remaining_wei) !==
+      TRIAL_CREDIT
+    ) {
+      throw new Error('Trial credit does not reconcile.');
+    }
     const written = await this.store.compareAndSet(
       wallet,
       state.revision,
