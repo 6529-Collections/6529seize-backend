@@ -2,6 +2,8 @@ import { normalizeDistributionAllocations } from '@/api/distributions/api.distri
 import type { AllowlistNormalizedEntry } from '@/entities/IDistribution';
 import {
   DROP_FORGE_LAUNCHES_TABLE,
+  MEMES_RUNS,
+  MEMES_CONTRACT,
   DROP_FORGE_SIGNERS_TABLE,
   DISTRIBUTION_TABLE,
   MINTING_CLAIMS_TABLE,
@@ -61,6 +63,17 @@ export class DropForgeRepository {
             { id },
             { wrappedConnection: connection }
           );
+          if (
+            id === launchId(1, MEMES_CONTRACT, data.claim_id) &&
+            (await sqlExecutor.oneOrNull(
+              'SELECT token FROM ' +
+                MEMES_RUNS +
+                ' WHERE token=:token FOR UPDATE',
+              { token: data.claim_id },
+              { wrappedConnection: connection }
+            ))
+          )
+            throw new LaunchSafetyError('Extension release already armed');
           const existing = rows[0] ? decodeLaunch(rows[0]) : null;
           if ((existing?.revision ?? 0) !== revision)
             throw new LaunchRevisionConflict(
@@ -288,7 +301,7 @@ export class DropForgeRepository {
     }
   }
   async assertPrepared(
-    data: LaunchData,
+    data: Pick<LaunchData, 'contract' | 'claim_id' | 'phases'>,
     rows: DistributionRow[],
     ctx: RequestContext
   ): Promise<void> {

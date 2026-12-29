@@ -39,7 +39,7 @@ export interface LaunchSource {
 export const hashLaunchSource = (source: LaunchSource) =>
   createHash('sha256').update(JSON.stringify(source)).digest('hex');
 
-function validateLaunchInput(
+export function validateLaunchInput(
   claim: number,
   input: LaunchPlanInput,
   source: LaunchSource,
@@ -115,7 +115,7 @@ function buildPhase(
   return { ...phase, price_wei: BigInt(phase.price_wei).toString(), root };
 }
 
-function buildPhases(
+export function buildPhases(
   input: LaunchPlanInput,
   source: LaunchSource
 ): LaunchPhase[] {

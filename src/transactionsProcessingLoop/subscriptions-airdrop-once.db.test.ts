@@ -12,6 +12,7 @@ import {
   GRADIENT_CONTRACT,
   MEMES_CONTRACT,
   MEMES_MINT_PRICE,
+  MEMES_OPERATIONS,
   NULL_ADDRESS,
   SUBSCRIPTIONS_BALANCES_TABLE,
   SUBSCRIPTIONS_NFTS_FINAL_TABLE,
@@ -371,6 +372,60 @@ describeWithSeed(
       jest.restoreAllMocks();
     });
 
+    it('leaves zero-value opening and Research mints to the extension worker', async () => {
+      await sqlExecutor.execute(
+        'INSERT INTO ' +
+          MEMES_OPERATIONS +
+          " (token,step,digest) VALUES (:token,'initialize',:digest)",
+        { token: CARD, digest: FIRST }
+      );
+      try {
+        await airdrop(FIRST, 101);
+        await expect(redeemSubscriptions()).rejects.toThrow(
+          'ambiguous Memes initialization'
+        );
+        await sqlExecutor.execute(
+          'UPDATE ' + MEMES_OPERATIONS + ' SET tx_hash=:tx WHERE token=:token',
+          { tx: FIRST, token: CARD }
+        );
+        await redeemSubscriptions();
+        await sqlExecutor.execute(
+          'UPDATE ' +
+            MEMES_OPERATIONS +
+            ' SET block_hash=:hash WHERE token=:token',
+          { hash: THIRD, token: CARD }
+        );
+        await airdrop(SECOND, 102);
+        await redeemSubscriptions();
+        const after = await charges();
+        expect(after.perTransaction).toEqual([]);
+        expect(after.balance).toBe(1);
+      } finally {
+        await sqlExecutor.execute(
+          'DELETE FROM ' + MEMES_OPERATIONS + ' WHERE token=:token',
+          { token: CARD }
+        );
+      }
+    });
+
+    it('still charges a legacy mint after an unrelated reverted initialize', async () => {
+      await sqlExecutor.execute(
+        'INSERT INTO ' +
+          MEMES_OPERATIONS +
+          " (token,step,digest,tx_hash) VALUES (:token,'initialize',:digest,:tx)",
+        { token: CARD, digest: THIRD, tx: FIRST }
+      );
+      try {
+        await airdrop(SECOND, 101);
+        await redeemSubscriptions();
+        expect((await charges()).perTransaction).toEqual([[SECOND, 1]]);
+      } finally {
+        await sqlExecutor.execute(
+          'DELETE FROM ' + MEMES_OPERATIONS + ' WHERE token=:token',
+          { token: CARD }
+        );
+      }
+    });
     it('charges an airdrop committed between its two reads once, across two runs', async () => {
       await airdrop(FIRST, 101);
       // The memes loop commits the second airdrop, in a later block, just

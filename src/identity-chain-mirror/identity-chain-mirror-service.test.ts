@@ -6752,6 +6752,286 @@ describe('IdentityChainMirror', () => {
     expect(await runAt(1, 50, { start: 1, done: '60' })).toEqual(imported);
   });
 
+  it('exempts post-import values unchanged from the identity import doc, caches per principal, and holds back on unreadable import data', async () => {
+    const importDoc = Buffer.from(
+      JSON.stringify({
+        fields: {
+          banner1: '#123',
+          website: 'javascript:alert(1)',
+          'statement.CONTACT.FAX.0': '+1 555 0100'
+        }
+      })
+    );
+    const postImportDoc = Buffer.from(
+      JSON.stringify({
+        fields: {
+          // Unchanged from import doc (at a different slot): exempt from FORMAT check.
+          'statement.CONTACT.FAX.7': '+1 555 0100',
+          // New invalid statement: NOT exempt.
+          'statement.CONTACT.PAGER.0': '+1 555 0199',
+          // Unsafe website: NEVER exempt from SAFETY check.
+          website: 'javascript:alert(1)',
+          // New valid statement.
+          'statement.SOCIAL_MEDIA_ACCOUNT.X.0': 'https://x.com/alice',
+          // Document contents must never influence which principal's import is fetched.
+          'statement.GENERAL.BIO.0': 'principal:0xdeadbeef'
+        }
+      })
+    );
+
+    // 1. Exemption applied + lookup by chain principal + cached across runs.
+    const { mirror, db, chain, alice, gateway } = world();
+    chain.importDone = 60;
+    chain.identities.set(alice.principalId, {
+      ...alice,
+      profile: { version: 2, docCid: 'b-post-1', updatedHeight: 70 } as never
+    });
+    gateway.getImportedIdentity.mockResolvedValue({
+      principalId: alice.principalId,
+      legacyId: ALICE_PROFILE,
+      handle: 'alice',
+      wallets: alice.wallets,
+      primary: alice.primary,
+      profileDocCid: 'b-import'
+    } as never);
+    gateway.getProfileDoc.mockImplementation((async (cid: string) => {
+      if (cid === 'b-import') return importDoc;
+      return postImportDoc;
+    }) as never);
+    const writtenStatements: IdentityPlan['statements'][] = [];
+    const apply = db.applyIdentityPlan.bind(db);
+    jest
+      .spyOn(db, 'applyIdentityPlan')
+      .mockImplementation(async (plan: IdentityPlan) => {
+        if (plan.profile.external_id === ALICE_PROFILE) {
+          writtenStatements.push(plan.statements);
+        }
+        return apply(plan);
+      });
+
+    const first = await mirror.run({ budgetMs: 60_000 });
+    expect(first.failed).toEqual([]);
+    const aliceImportCalls = () =>
+      gateway.getImportedIdentity.mock.calls.filter(
+        (args) => (args as unknown[])[0] === alice.principalId
+      );
+    expect(aliceImportCalls()).toHaveLength(1);
+    expect(gateway.getImportedIdentity).not.toHaveBeenCalledWith('0xdeadbeef');
+    expect(writtenStatements[0]?.map((s) => `${s.type}:${s.value}`)).toEqual([
+      'FAX:+1 555 0100',
+      'BIO:principal:0xdeadbeef',
+      'X:https://x.com/alice'
+    ]);
+    expect(first.docProblems).toEqual([
+      expect.stringContaining('website'),
+      expect.stringContaining('statement.CONTACT.PAGER.0')
+    ]);
+
+    // Second post-import update for the same principal uses the cached import
+    // exemptions without re-reading the import list or import document.
+    chain.identities.set(alice.principalId, {
+      ...alice,
+      profile: { version: 3, docCid: 'b-post-2', updatedHeight: 101 } as never
+    });
+    chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        {
+          height: 101,
+          slot: 0,
+          root: '0x',
+          events: [
+            {
+              family: '0x0101',
+              name: 'Profile',
+              key: alice.principalId,
+              value: '0x',
+              keyFields: { principal: alice.principalId },
+              valueFields: null
+            }
+          ]
+        }
+      ]
+    } as never);
+    const second = await mirror.run({ budgetMs: 60_000 });
+    expect(second.failed).toEqual([]);
+    expect(aliceImportCalls()).toHaveLength(1);
+    expect(
+      gateway.getProfileDoc.mock.calls.filter(
+        (args) => (args as unknown[])[0] === 'b-import'
+      )
+    ).toHaveLength(1);
+
+    // 2. Unreadable import list holds the identity back with rows untouched.
+    const wListFail = world();
+    wListFail.chain.importDone = 60;
+    wListFail.chain.identities.set(wListFail.alice.principalId, {
+      ...wListFail.alice,
+      profile: null
+    });
+    await wListFail.mirror.run({ budgetMs: 60_000 });
+    expect(wListFail.db.profiles.get(ALICE_PROFILE)?.handle).toBe('alice');
+    wListFail.chain.identities.set(wListFail.alice.principalId, {
+      ...wListFail.alice,
+      handle: 'alice-renamed',
+      profile: { version: 2, docCid: 'b-post', updatedHeight: 101 } as never
+    });
+    wListFail.chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        {
+          height: 101,
+          slot: 0,
+          root: '0x',
+          time: 0,
+          records: [
+            {
+              family: '0x0201',
+              name: 'Principal',
+              key: '0x',
+              value: null,
+              keyFields: { principal: wListFail.alice.principalId }
+            }
+          ]
+        }
+      ]
+    });
+    wListFail.gateway.getProfileDoc.mockResolvedValue(postImportDoc as never);
+    wListFail.gateway.getImportedIdentity.mockImplementation((async (
+      principal: string
+    ) => {
+      if (principal === wListFail.alice.principalId) {
+        throw new Error('import list unavailable');
+      }
+      return null;
+    }) as never);
+    const listFailReport = await wListFail.mirror.run({ budgetMs: 60_000 });
+    expect(listFailReport.failed).toEqual([
+      expect.stringContaining('import list unavailable')
+    ]);
+    expect(wListFail.db.profiles.get(ALICE_PROFILE)?.handle).toBe('alice');
+    expect(wListFail.db.state?.retry.principals).toContain(
+      wListFail.alice.principalId.toLowerCase()
+    );
+
+    // 3. Unreadable import document (missing or errored) holds the identity
+    // back with rows untouched rather than falling back to format checks.
+    const wDocFail = world();
+    wDocFail.chain.importDone = 60;
+    wDocFail.chain.identities.set(wDocFail.alice.principalId, {
+      ...wDocFail.alice,
+      profile: null
+    });
+    await wDocFail.mirror.run({ budgetMs: 60_000 });
+    expect(wDocFail.db.profiles.get(ALICE_PROFILE)?.handle).toBe('alice');
+    wDocFail.chain.identities.set(wDocFail.alice.principalId, {
+      ...wDocFail.alice,
+      handle: 'alice-renamed-2',
+      profile: { version: 2, docCid: 'b-post', updatedHeight: 101 } as never
+    });
+    wDocFail.chain.feed.push({
+      from: 101,
+      through: 101,
+      next: 102,
+      blocks: [
+        {
+          height: 101,
+          slot: 0,
+          root: '0x',
+          time: 0,
+          records: [
+            {
+              family: '0x0201',
+              name: 'Principal',
+              key: '0x',
+              value: null,
+              keyFields: { principal: wDocFail.alice.principalId }
+            }
+          ]
+        }
+      ]
+    });
+    wDocFail.gateway.getImportedIdentity.mockImplementation((async (
+      principal: string
+    ) => {
+      if (principal === wDocFail.alice.principalId) {
+        return {
+          principalId: wDocFail.alice.principalId,
+          legacyId: ALICE_PROFILE,
+          handle: 'alice',
+          wallets: wDocFail.alice.wallets,
+          primary: wDocFail.alice.primary,
+          profileDocCid: 'b-import-missing'
+        };
+      }
+      return null;
+    }) as never);
+    wDocFail.gateway.getProfileDoc.mockImplementation((async (cid: string) => {
+      if (cid === 'b-import-missing') return null;
+      return postImportDoc;
+    }) as never);
+    const docFailReport = await wDocFail.mirror.run({ budgetMs: 60_000 });
+    expect(docFailReport.failed).toEqual([
+      expect.stringContaining('b-import-missing')
+    ]);
+    expect(wDocFail.db.profiles.get(ALICE_PROFILE)?.handle).toBe('alice');
+    expect(wDocFail.db.state?.retry.principals).toContain(
+      wDocFail.alice.principalId.toLowerCase()
+    );
+
+    // 4. Permanently undecodable import document is reported in docProblems
+    //    and leaves profile doc rows untouched (never falls back to format
+    //    checks) without poisoning the retry list forever.
+    const wCorrupt = world();
+    wCorrupt.chain.importDone = 60;
+    wCorrupt.chain.identities.set(wCorrupt.alice.principalId, {
+      ...wCorrupt.alice,
+      profile: { version: 2, docCid: 'b-post-1', updatedHeight: 70 } as never
+    });
+    wCorrupt.gateway.getImportedIdentity.mockImplementation((async (
+      principal: string
+    ) => {
+      if (principal === wCorrupt.alice.principalId) {
+        return {
+          principalId: wCorrupt.alice.principalId,
+          legacyId: ALICE_PROFILE,
+          handle: 'alice',
+          wallets: wCorrupt.alice.wallets,
+          primary: wCorrupt.alice.primary,
+          profileDocCid: 'b-import-corrupt'
+        };
+      }
+      return null;
+    }) as never);
+    wCorrupt.gateway.getProfileDoc.mockImplementation((async (cid: string) => {
+      if (cid === 'b-import-corrupt') return Buffer.from('not-valid-json');
+      return postImportDoc;
+    }) as never);
+    const corruptStatements: IdentityPlan['statements'][] = [];
+    const corruptApply = wCorrupt.db.applyIdentityPlan.bind(wCorrupt.db);
+    jest
+      .spyOn(wCorrupt.db, 'applyIdentityPlan')
+      .mockImplementation(async (plan: IdentityPlan) => {
+        if (plan.profile.external_id === ALICE_PROFILE) {
+          corruptStatements.push(plan.statements);
+        }
+        return corruptApply(plan);
+      });
+    const corruptReport = await wCorrupt.mirror.run({ budgetMs: 60_000 });
+    expect(corruptReport.failed).toEqual([]);
+    expect(corruptReport.docProblems).toEqual([
+      expect.stringContaining('import profile document b-import-corrupt')
+    ]);
+    expect(wCorrupt.db.state?.retry.principals).not.toContain(
+      wCorrupt.alice.principalId.toLowerCase()
+    );
+    expect(corruptStatements[0]).toBeNull();
+  });
+
   it('keeps a long bio its column holds, and counts and logs one over it', async () => {
     const runWithBio = async (bio: string) => {
       const { mirror, db, chain, alice, gateway } = world();
