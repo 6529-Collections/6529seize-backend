@@ -160,3 +160,27 @@ it('waits for the indexed final block at closing time', async () => {
   await handle();
   expect(drop.mock.calls[0][0].message).toContain('Minted out!');
 });
+
+it('checks earlier blocks if a non-claim mint followed the final claim', async () => {
+  (sqlExecutor.oneOrNull as jest.Mock)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce({ ...last, block: 202 });
+  await handle();
+  expect(drop).toHaveBeenCalledTimes(1);
+  expect(read).toHaveBeenCalledWith(593, {}, 199);
+});
+it('falls back to ordinary completion after the confirmation grace period on a historical RPC failure', async () => {
+  read.mockImplementation(async (_id, _ctx, block) => {
+    if (block) throw new Error('Unavailable');
+    return full;
+  });
+  clock = new Date('2026-12-29T15:00:00Z');
+  await handle();
+  expect(drop).not.toHaveBeenCalled();
+  clock = new Date('2026-12-29T15:20:00Z');
+  await handle();
+  await handle();
+  expect(drop).toHaveBeenCalledTimes(1);
+  expect(drop.mock.calls[0][0].message).toContain('Closing Edition Size: 310');
+});
