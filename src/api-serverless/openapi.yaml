@@ -24605,7 +24605,7 @@ paths:
             type: string
             minLength: 1
             maxLength: 100
-            pattern: ^[\p{L}\p{N}?!,.\x27"() ][\p{L}\p{N}?!,.\x27"() -]{0,99}$
+            pattern: ^[\p{L}\p{N}?!,.\x27() ][\p{L}\p{N}?!,.\x27() -]{0,99}$
         - name: direction
           in: query
           required: false

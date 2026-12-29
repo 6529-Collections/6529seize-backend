@@ -288,7 +288,7 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   // REP paths allow an internal hyphen while preserving each prior alphabet.
   [
     'GET /profiles/{identity}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
-    '^[\\p{L}\\p{N}?!,.\\x27"() ][\\p{L}\\p{N}?!,.\\x27"() -]{0,99}$'
+    '^[\\p{L}\\p{N}?!,.\\x27() ][\\p{L}\\p{N}?!,.\\x27() -]{0,99}$'
   ],
   [
     'GET /rep/categories/{category}/overview.parameters.path:category.schema.pattern',
