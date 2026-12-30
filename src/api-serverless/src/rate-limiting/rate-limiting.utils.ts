@@ -33,8 +33,8 @@ export function getRateLimitConfig(): {
   unauthenticated: RateLimitConfig;
   /**
    * Per source address ceiling for requests that carry a valid access
-   * token, on top of the per-wallet budget: wallets are free to create, so
-   * one address cannot multiply its budget by rotating them.
+   * token, on top of each wallet and sign-in budget. One address cannot
+   * multiply this allowance by rotating wallets or sign-ins.
    */
   authenticatedAddress: RateLimitConfig;
   /** Per source address budget for the sign-in nonce and login endpoints. */
@@ -77,7 +77,7 @@ export function getRateLimitConfig(): {
       sustainedWindowSeconds:
         env.getIntOrNull('API_RATE_LIMIT_UNAUTH_SUSTAINED_WINDOW_SECONDS') ?? 60
     },
-    // Four fully used wallet budgets, so several signed-in people behind one
+    // Four fully used authenticated budgets, so several signed-in people behind one
     // NAT stay well inside it.
     authenticatedAddress: bucketConfig('API_RATE_LIMIT_AUTH_IP', {
       burst: 240,

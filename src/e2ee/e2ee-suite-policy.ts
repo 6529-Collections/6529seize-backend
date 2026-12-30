@@ -137,7 +137,12 @@ function isCalendarInstant(text: string): boolean {
   );
 }
 
-function startMsOf(text: string): number {
+/**
+ * An instant setting as unix ms: digits are unix milliseconds; otherwise an
+ * ISO 8601 date-time with a zone on a real calendar date. NaN when neither.
+ * Shared with the post-quantum cutoff (e2ee-pq-policy.ts).
+ */
+export function parseE2eeInstantMs(text: string): number {
   if (/^\d+$/.test(text)) return Number(text);
   return ISO_INSTANT.test(text) && isCalendarInstant(text)
     ? Date.parse(text)
@@ -147,7 +152,7 @@ function startMsOf(text: string): number {
 function parseStart(value: string | undefined): number | null {
   const text = value?.trim();
   if (!text) return null;
-  const ms = startMsOf(text);
+  const ms = parseE2eeInstantMs(text);
   if (!Number.isFinite(ms) || ms < MIN_START_MS || ms >= MAX_START_MS) {
     throw new E2eeSuiteTransitionConfigError(
       START_ENV,

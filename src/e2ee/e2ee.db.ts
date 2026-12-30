@@ -1,5 +1,7 @@
 import {
+  ADDRESS_CONSOLIDATION_KEY,
   DEVICE_GRANTS_TABLE,
+  E2EE_BACKUPS_TABLE,
   E2EE_BLOB_CHUNKS_TABLE,
   E2EE_BLOBS_TABLE,
   E2EE_DEVICES_TABLE,
@@ -8,17 +10,23 @@ import {
   E2EE_GROUPS_TABLE,
   E2EE_KEY_PACKAGES_TABLE,
   E2EE_LOG_TABLE,
+  E2EE_PQ_ENROLMENTS_TABLE,
+  E2EE_PQ_GRANTS_TABLE,
+  E2EE_PQ_IDENTITY_REVISIONS_TABLE,
+  E2EE_PQ_REQUESTS_TABLE,
   E2EE_PUSH_THROTTLE_TABLE,
   E2EE_RATE_COUNTERS_TABLE,
   E2EE_REPORT_ACCESS_LOG_TABLE,
   E2EE_REPORTS_TABLE,
   E2EE_WELCOME_DELIVERIES_TABLE,
   E2EE_WELCOMES_TABLE,
+  IDENTITIES_TABLE,
   PROFILES_TABLE
 } from '@/constants/db-tables';
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
 import { E2EE_PUSH_THROTTLE_MS, E2EE_RETENTION } from '@/e2ee/e2ee.constants';
 import { E2eeStoredBlobRef } from '@/e2ee/e2ee-blob-store';
+import { E2EE_ZERO_32 } from '@/e2ee/e2ee-digests';
 import { fromMysqlBase64 } from '@/e2ee/e2ee-encoding';
 import {
   E2eeBlobEntity,
@@ -26,6 +34,9 @@ import {
   E2eeGroupEntity,
   E2eeGroupRosterEntity,
   E2eeLogEntity,
+  E2eePqEnrolmentEntity,
+  E2eePqGrantEntity,
+  E2eePqRequestEntity,
   E2eeReportAccessEntity,
   E2eeReportEntity,
   E2eeWelcomeEntity
@@ -36,7 +47,33 @@ import {
   LazyDbAccessCompatibleService
 } from '@/sql-executor';
 
+import { createHash } from 'node:crypto';
+import {
+  PQ_REQUEST_GUARDS,
+  pqGuardUpperBoundMs,
+  pqRevisionKey
+} from './e2ee-pq-request-guards';
+
 export type E2eeDeviceRow = E2eeDeviceEntity;
+export type E2eePqRequestRow = E2eePqRequestEntity;
+export type E2eePqRequestStatus = E2eePqRequestRow['status'];
+
+export interface E2eePqRequestSnapshot {
+  /** Conservative writer-observed age of this exact guarded membership. */
+  wallet_history_ms: number;
+  primary_history_ms: number;
+  primary_wallet: string;
+  wallets: string[];
+  /** Active at the writer clock, for enrollment and positive signatures. */
+  device_keys: string[];
+  devices: Pick<
+    E2eeDeviceRow,
+    'device_key' | 'wallet' | 'created_at' | 'expires_at_seconds'
+  >[];
+  /** Lock-time continuity only. An expired original device can still object. */
+  unrevoked_devices: E2eePqRequestSnapshot['devices'];
+  revision: string;
+}
 
 /** How a device was registered; written on every registration or renewal. */
 type E2eeDeviceRegistrationFields = Pick<
@@ -177,6 +214,22 @@ export interface E2eeKeyPackageInsert {
   readonly created_at: number;
 }
 
+export type E2eePqEnrolmentRow = E2eePqEnrolmentEntity;
+export type E2eePqGrantRow = E2eePqGrantEntity;
+/** A key grant without its 10 KB signature. */
+export type E2eePqGrantMetaRow = Omit<E2eePqGrantEntity, 'signature'>;
+
+const PQ_GRANT_META_COLUMNS = `seq, id, profile_id, enrolment_id, device_key,
+  approval_key_hash, ciphersuites, issued_at_seconds, expires_at_seconds,
+  signer_key_hash, signer_public_key, created_at`;
+
+export interface E2eePqCensusRow {
+  /** Profiles with an E2EE device seen in the window. */
+  readonly active_profiles: number;
+  /** Of those, profiles with a current post-quantum enrolment. */
+  readonly enrolled_profiles: number;
+}
+
 export interface E2eeDeviceGroupRow {
   readonly group_handle: string;
   readonly epoch: number;
@@ -301,7 +354,8 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
   async getListableDevicesOfProfile(
     profileId: string,
     nowMs: number,
-    windowMs: number
+    windowMs: number,
+    connection?: Conn
   ): Promise<E2eeDeviceRow[]> {
     const cutoffMs = nowMs - windowMs;
     return this.many<E2eeDeviceRow>(
@@ -310,7 +364,8 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
          and ((revoked_at is null and expires_at_seconds * 1000 > :cutoffMs)
            or revoked_at > :cutoffMs)
        order by created_at, device_key`,
-      { profileId, cutoffMs }
+      { profileId, cutoffMs },
+      connection
     );
   }
 
@@ -369,6 +424,44 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
       { profileId },
       connection
     );
+  }
+
+  /**
+   * Lock the same profile rows as enrolment, grant and revocation writers.
+   * Shared locks keep independent claims concurrent. Roster updates also
+   * take admission locks, so acquire exclusive locks in one order up front.
+   */
+  async lockPqProfiles(
+    ids: readonly string[],
+    connection: Conn,
+    mode: 'claim' | 'roster'
+  ): Promise<void> {
+    const profileIds = Array.from(new Set(ids));
+    if (!profileIds.length) return;
+    const locked = await this.many<{ external_id: string }>(
+      `select external_id from ${PROFILES_TABLE}
+       where external_id in (:profileIds) order by external_id
+       ${mode === 'claim' ? 'for share' : 'for update'}`,
+      { profileIds },
+      connection
+    );
+    if (locked.length !== profileIds.length) {
+      throw new Error('Cannot lock all encrypted chat profiles');
+    }
+  }
+
+  /** An active generation is required before enrolling a backup-derived root. */
+  async getActivePqBackupId(
+    profileId: string,
+    connection: Conn
+  ): Promise<string | null> {
+    const rows = await this.many<{ backup_id: string }>(
+      `select backup_id from ${E2EE_BACKUPS_TABLE}
+       where profile_id = :profileId and active = true limit 2`,
+      { profileId },
+      connection
+    );
+    return rows.length === 1 ? rows[0].backup_id : null;
   }
 
   async insertDevice(device: E2eeDeviceRow, connection: Conn): Promise<void> {
@@ -502,11 +595,16 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
    * other members treat it as unverified (D109 2.4); delivery stops at once.
    */
   async markDeviceRevokedByGrant(
-    input: { readonly deviceKey: string; readonly revokedAtMs: number },
+    input: {
+      readonly deviceKey: string;
+      readonly revokedAtMs: number;
+      readonly effectiveAtMs: number;
+    },
     connection: Conn
   ): Promise<void> {
     await this.write(
       `update ${E2EE_DEVICES_TABLE} set
+        pq_revoked_at = :effectiveAtMs,
         revoked_at = :revokedAtMs, updated_at = :revokedAtMs
        where device_key = :deviceKey and revoked_at is null`,
       { ...input },
@@ -523,6 +621,7 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     input: {
       readonly deviceKey: string;
       readonly revokedAtMs: number;
+      readonly effectiveAtMs: number;
       readonly revokerDeviceKey: string;
       readonly signedAtSeconds: number;
       readonly signature: string;
@@ -531,6 +630,7 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
   ): Promise<void> {
     await this.write(
       `update ${E2EE_DEVICES_TABLE} set
+        pq_revoked_at = coalesce(pq_revoked_at, revoked_at, :effectiveAtMs),
         revoked_at = coalesce(revoked_at, :revokedAtMs),
         revoker_device_key = :revokerDeviceKey,
         revocation_signed_at_seconds = :signedAtSeconds,
@@ -989,13 +1089,40 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     removedAt: number,
     connection: Conn
   ): Promise<void> {
+    // Roster writers own the group before the profile. Revocation already
+    // owns the profile, so it must never lock the group (including via an
+    // UPDATE JOIN). Lock current windows, then read epochs without a lock.
+    const windows = await this.many<Pick<E2eeRosterRow, 'id' | 'group_handle'>>(
+      `select id, group_handle from ${E2EE_GROUP_ROSTER_TABLE}
+       where device_key = :deviceKey and removed_epoch is null for update`,
+      { deviceKey },
+      connection
+    );
+    if (!windows.length) return;
+    const heads = await this.many<Pick<E2eeGroupRow, 'group_handle' | 'epoch'>>(
+      `select group_handle, epoch from ${E2EE_GROUPS_TABLE}
+       where group_handle in (:groups)`,
+      { groups: windows.map((row) => row.group_handle) },
+      connection
+    );
+    const epochs = new Map(heads.map((row) => [row.group_handle, row.epoch]));
+    const params: Record<string, unknown> = {
+      ids: windows.map((row) => row.id),
+      removedAt
+    };
+    // A login-grant transaction's snapshot can predate a new membership.
+    // Close such a window at its start rather than leaving delivery active.
+    const cases = windows.map((row, index) => {
+      params[`id${index}`] = row.id;
+      params[`epoch${index}`] = epochs.get(row.group_handle) ?? 0;
+      return `when :id${index} then :epoch${index}`;
+    });
     await this.write(
-      `update ${E2EE_GROUP_ROSTER_TABLE} r
-       join ${E2EE_GROUPS_TABLE} g on g.group_handle = r.group_handle
-       set r.removed_epoch = g.epoch, r.removed_at = :removedAt,
-           r.removal_kind = 'revoke'
-       where r.device_key = :deviceKey and r.removed_epoch is null`,
-      { deviceKey, removedAt },
+      `update ${E2EE_GROUP_ROSTER_TABLE}
+       set removed_epoch = greatest(joined_epoch, case id ${cases.join(' ')} end),
+           removed_at = :removedAt, removal_kind = 'revoke'
+       where id in (:ids) and removed_epoch is null`,
+      params,
       connection
     );
   }
@@ -1659,6 +1786,683 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
     });
   }
 
+  // ------------------------------------------- post-quantum device approval
+
+  /** Every device row of a profile, revoked ones too, in registration order. */
+  async getDevicesOfProfile(
+    profileId: string,
+    connection?: Conn,
+    lockForUpdate = false
+  ): Promise<E2eeDeviceRow[]> {
+    return this.many<E2eeDeviceRow>(
+      `select * from ${E2EE_DEVICES_TABLE}
+       where profile_id = :profileId
+       order by created_at, device_key
+       ${lockForUpdate ? 'for update' : ''}`,
+      { profileId },
+      connection
+    );
+  }
+
+  /**
+   * Stores a device's approval-key announcement once; returns false when the
+   * device already has one (or is gone or revoked).
+   */
+  async announcePqApprovalKey(
+    input: {
+      readonly deviceKey: string;
+      readonly publicKey: string;
+      readonly signature: string;
+      readonly atMs: number;
+    },
+    connection: Conn
+  ): Promise<boolean> {
+    const affected = await this.write(
+      `update ${E2EE_DEVICES_TABLE} set
+        pq_approval_public_key = :publicKey,
+        pq_approval_key_signature = :signature,
+        pq_approval_announced_at = :atMs
+       where device_key = :deviceKey and revoked_at is null
+         and pq_approval_public_key is null`,
+      { ...input },
+      connection
+    );
+    return affected === 1;
+  }
+
+  async getPqEnrolment(
+    id: string,
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow | null> {
+    return this.one<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE} where id = :id`,
+      { id },
+      connection
+    );
+  }
+
+  async getPqEnrolmentByNonce(
+    nonce: string,
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow | null> {
+    return this.one<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE} where nonce = :nonce`,
+      { nonce },
+      connection
+    );
+  }
+
+  private async pqRequestGuardGeneration(
+    connection?: Conn
+  ): Promise<string[] | null> {
+    const tables = await this.many<{ name: string }>(
+      `select table_name as name from information_schema.tables
+       where table_schema = database() and table_name in (:names) and engine = 'InnoDB'`,
+      {
+        names: [
+          E2EE_PQ_REQUESTS_TABLE,
+          E2EE_PQ_IDENTITY_REVISIONS_TABLE,
+          PROFILES_TABLE,
+          IDENTITIES_TABLE,
+          ADDRESS_CONSOLIDATION_KEY
+        ]
+      },
+      connection
+    );
+    if (tables.length !== 5) return null;
+    const rows = await this.many<{
+      name: string;
+      source_table: string;
+      event_name: string;
+      timing: string;
+      body: string;
+      installed: string | null;
+    }>(
+      `select trigger_name as name, event_object_table as source_table,
+              event_manipulation as event_name, action_timing as timing, action_statement as body, cast(unix_timestamp(created) as char) as installed
+       from information_schema.triggers
+       where trigger_schema = database() and event_object_table in (:sources)`,
+      {
+        sources: [
+          E2EE_PQ_IDENTITY_REVISIONS_TABLE,
+          PROFILES_TABLE,
+          IDENTITIES_TABLE,
+          ADDRESS_CONSOLIDATION_KEY
+        ]
+      },
+      connection
+    );
+    if (rows.length !== PQ_REQUEST_GUARDS.length) return null;
+    const generation: string[] = [];
+    for (const guard of PQ_REQUEST_GUARDS) {
+      const row = rows.find((r) => r.name === guard.name);
+      if (
+        !row?.installed ||
+        pqGuardUpperBoundMs(row.installed) === null ||
+        row.timing !== 'AFTER' ||
+        row.source_table !== guard.table ||
+        row.event_name !== guard.event ||
+        row.body !== guard.body
+      )
+        return null;
+      generation.push(row.installed);
+    }
+    return generation;
+  }
+
+  async hasPqRequestGuards(connection?: Conn): Promise<boolean> {
+    return (await this.pqRequestGuardGeneration(connection)) !== null;
+  }
+
+  private async pqWriterClockMicros(connection?: Conn): Promise<number> {
+    const sample = await this.one<{ clock_us: string }>(
+      `select cast(timestampdiff(microsecond, '1970-01-01', utc_timestamp(6)) as char) as clock_us`,
+      {},
+      connection
+    );
+    const micros = Number(sample?.clock_us);
+    if (!Number.isSafeInteger(micros) || micros <= 0)
+      throw new Error('Missing PQ writer timestamp');
+    return micros;
+  }
+
+  async getPqRequestNow(connection?: Conn): Promise<number> {
+    return Math.floor((await this.pqWriterClockMicros(connection)) / 1000);
+  }
+
+  async hasPendingPqRequest(
+    profileId: string,
+    connection?: Conn
+  ): Promise<boolean> {
+    const table = await this.one<{ present: number }>(
+      `select 1 as present from information_schema.tables where table_schema=database() and table_name=:table`,
+      { table: E2EE_PQ_REQUESTS_TABLE },
+      connection
+    );
+    if (!table) return false;
+    return !!(await this.one<{ pending: number }>(
+      `select 1 as pending from ${E2EE_PQ_REQUESTS_TABLE}
+       where profile_id=:profileId and status='pending' and expires_at>:nowMs limit 1`,
+      { profileId, nowMs: await this.getPqRequestNow(connection) },
+      connection
+    ));
+  }
+
+  /** Acquire source locks in mirror order before taking the profile lock. */
+  async getPqRequestSnapshot(
+    profileId: string,
+    connection: Conn
+  ): Promise<E2eePqRequestSnapshot | null> {
+    const identities = await this.many<{
+      primary_address: string;
+      consolidation_key: string;
+    }>(
+      `select primary_address,consolidation_key from ${IDENTITIES_TABLE}
+       where profile_id=:profileId for share`,
+      { profileId },
+      connection
+    );
+    const identity = identities[0];
+    const key = identity?.consolidation_key;
+    if (
+      identities.length !== 1 ||
+      !key ||
+      !(await this.hasPqRequestGuards(connection))
+    ) {
+      await this.lockProfile(profileId, connection);
+      return null;
+    }
+    // Lock the current key rows before their revision counters, as writes
+    // to those rows fire the guards. Repeat the key read after the fence.
+    await this.many(
+      `select address from ${ADDRESS_CONSOLIDATION_KEY} where consolidation_key=:key for share`,
+      { key },
+      connection
+    );
+    const profileScope = pqRevisionKey('profile', ':profileId');
+    const membershipScope = pqRevisionKey('membership', ':key');
+    // A missing membership counter may have had revision zero, so merely
+    // recreating it with zero could reproduce a previous fingerprint. Check
+    // both rows under lock before allowing any observation to carry over.
+    const existingScopes = await this.many<{ scope_id: string }>(
+      `select scope_id from ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
+       where scope_id in (${profileScope},${membershipScope}) order by scope_id for update`,
+      { profileId, key },
+      connection
+    );
+    // Materialize both counters for profiles predating the guard migration. This
+    // also fences inserts into the membership set at READ COMMITTED.
+    await this.write(
+      `insert into ${E2EE_PQ_IDENTITY_REVISIONS_TABLE} (scope_id,revision)
+      values (${profileScope},0),(${membershipScope},0)
+      on duplicate key update revision = revision`,
+      { profileId, key },
+      connection
+    );
+    const versions = await this.many<{
+      scope_id: string;
+      revision: string;
+      profile_scope: number;
+      observed_primary_hash: string | null;
+      primary_observed_revision: string | null;
+      primary_observed_at_ms: string | null;
+      observed_revision: string | null;
+      observed_at_ms: string | null;
+    }>(
+      `select scope_id,cast(revision as char) as revision,scope_id=${profileScope} as profile_scope,
+              observed_revision,cast(observed_at_ms as char) as observed_at_ms,
+              observed_primary_hash,primary_observed_revision,cast(primary_observed_at_ms as char) as primary_observed_at_ms
+       from ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
+       where scope_id in (${profileScope},${membershipScope}) order by scope_id for share`,
+      { profileId, key },
+      connection
+    );
+    if (versions.length !== 2) throw new Error('Missing PQ scope');
+    // Read the complete set after acquiring the membership fence, including
+    // inserts committed between locking the primary and taking the fence.
+    const members = await this.many<{ address: string }>(
+      `select address from ${ADDRESS_CONSOLIDATION_KEY} where consolidation_key = :key for share`,
+      { key },
+      connection
+    );
+    await this.lockProfile(profileId, connection);
+    const profiles = await this.many<{ primary_wallet: string }>(
+      `select primary_wallet from ${PROFILES_TABLE} where external_id=:profileId for update`,
+      { profileId },
+      connection
+    );
+    const primary_wallet = profiles[0]?.primary_wallet?.toLowerCase();
+    if (
+      profiles.length !== 1 ||
+      !primary_wallet ||
+      identity.primary_address?.toLowerCase() !== primary_wallet
+    )
+      return null;
+    // Every protected source now has a transaction metadata lock.
+    const generation = await this.pqRequestGuardGeneration(connection);
+    if (!generation) return null;
+    const wallets = members
+      .map((w) => w.address.toLowerCase())
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    if (
+      !wallets.includes(primary_wallet) ||
+      wallets.some((w) => !/^0x[0-9a-f]{40}$/.test(w)) ||
+      new Set(wallets).size !== wallets.length
+    )
+      return null;
+    const profile = versions.find((v) => Number(v.profile_scope) === 1);
+    if (!profile) return null;
+    const micros = await this.pqWriterClockMicros(connection);
+    const nowMs = Math.floor(micros / 1000);
+    const primaryFingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([
+          'pq-primary-v1',
+          profileId,
+          primary_wallet,
+          profile.scope_id,
+          profile.revision,
+          generation
+        ])
+      )
+      .digest('hex');
+    const primaryHash = createHash('sha256')
+      .update(primary_wallet)
+      .digest('hex');
+    const primaryObservation = await this.observePqMembership(
+      {
+        scope_id: profile.scope_id,
+        observed_revision:
+          profile.observed_primary_hash === primaryHash
+            ? profile.primary_observed_revision
+            : null,
+        observed_at_ms: profile.primary_observed_at_ms
+      },
+      primaryFingerprint,
+      generation,
+      connection,
+      micros,
+      primaryHash
+    );
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify([
+          'pq-first-membership-v2',
+          profileId,
+          generation,
+          versions.map((v) => [v.scope_id, v.revision]),
+          key,
+          primary_wallet,
+          wallets
+        ])
+      )
+      .digest('hex');
+    const observation = await this.observePqMembership(
+      existingScopes.length === 2
+        ? profile
+        : {
+            scope_id: profile.scope_id,
+            observed_revision: null,
+            observed_at_ms: null
+          },
+      fingerprint,
+      generation,
+      connection,
+      micros,
+      null
+    );
+    // Include the fixed observation, never the advancing clock or age.
+    const revision = createHash('sha256')
+      .update(
+        JSON.stringify([
+          fingerprint,
+          observation.start,
+          primaryObservation.start
+        ])
+      )
+      .digest('hex');
+    const rows = await this.many<E2eePqRequestSnapshot['devices'][number]>(
+      `select device_key,wallet,created_at,expires_at_seconds from ${E2EE_DEVICES_TABLE}
+       where profile_id=:profileId and revoked_at is null and created_at <= :nowMs
+       order by device_key for share`,
+      { profileId, nowMs },
+      connection
+    );
+    const unrevoked_devices = rows.map((d) => ({
+      device_key: d.device_key,
+      wallet: d.wallet.toLowerCase(),
+      created_at: Number(d.created_at),
+      expires_at_seconds: Number(d.expires_at_seconds)
+    }));
+    // Derive both views from one locked read and the same writer timestamp.
+    const nowSeconds = Math.floor(nowMs / 1000);
+    const devices = unrevoked_devices.filter(
+      (device) => device.expires_at_seconds > nowSeconds
+    );
+    return {
+      primary_wallet,
+      wallets,
+      unrevoked_devices,
+      wallet_history_ms: observation.age,
+      primary_history_ms: primaryObservation.age,
+      revision,
+      devices,
+      device_keys: devices.map((d) => d.device_key)
+    };
+  }
+
+  /**
+   * A trigger timestamp may precede commit by an arbitrary interval. Only
+   * start the clock on the first locking read of the committed source rows
+   * and both counters. The writer's clock is sampled after those locks.
+   * A missing, replaced or reset scope cannot inherit an older observation.
+   */
+  private async observePqMembership(
+    profile: {
+      scope_id: string;
+      observed_revision: string | null;
+      observed_at_ms: string | null;
+    },
+    fingerprint: string,
+    generation: string[],
+    connection: Conn,
+    micros: number,
+    primaryHash: string | null
+  ): Promise<{ start: number | null; age: number }> {
+    const observed = Number(profile.observed_at_ms);
+    const same =
+      profile.observed_revision === fingerprint &&
+      Number.isSafeInteger(observed) &&
+      observed > 0;
+    const cold = { start: same ? observed : null, age: 0 };
+    const now = Math.floor(micros / 1000);
+    const latest = Math.ceil(micros / 1000);
+    let installed = 0;
+    for (const stamp of generation) {
+      const upper = pqGuardUpperBoundMs(stamp);
+      if (upper === null || upper - 1000 > now) return cold;
+      installed = Math.max(installed, upper);
+    }
+    if (!same) {
+      const assignment = primaryHash
+        ? 'primary_observed_revision=:fingerprint, primary_observed_at_ms=:latest, observed_primary_hash=:primaryHash'
+        : 'observed_revision=:fingerprint, observed_at_ms=:latest';
+      const changed = await this.write(
+        `update ${E2EE_PQ_IDENTITY_REVISIONS_TABLE}
+         set ${assignment}
+         where scope_id=:scopeId`,
+        { fingerprint, latest, primaryHash, scopeId: profile.scope_id },
+        connection
+      );
+      if (changed !== 1)
+        throw new Error('Unable to record PQ membership observation');
+      return { start: latest, age: 0 };
+    }
+    return {
+      start: observed,
+      age: Math.max(0, now - Math.max(observed, installed))
+    };
+  }
+
+  async getLatestPqRequest(
+    profileId: string,
+    connection: Conn
+  ): Promise<E2eePqRequestRow | null> {
+    const row = await this.one<E2eePqRequestRow>(
+      `select * from ${E2EE_PQ_REQUESTS_TABLE} where profile_id=:profileId
+       order by created_at desc, id desc limit 1 for update`,
+      { profileId },
+      connection
+    );
+    return (
+      row && {
+        ...row,
+        created_at: Number(row.created_at),
+        ready_at: Number(row.ready_at),
+        expires_at: Number(row.expires_at),
+        confirmed_at:
+          row.confirmed_at === null ? null : Number(row.confirmed_at)
+      }
+    );
+  }
+
+  async countPqRequestsSince(
+    profileId: string,
+    sinceMs: number,
+    connection: Conn
+  ): Promise<number> {
+    const row = await this.one<{ n: number }>(
+      `select count(*) as n from ${E2EE_PQ_REQUESTS_TABLE}
+       where profile_id=:profileId and created_at >= :sinceMs`,
+      { profileId, sinceMs },
+      connection
+    );
+    return Number(row?.n ?? 0);
+  }
+
+  async insertPqRequest(
+    row: E2eePqRequestRow,
+    connection: Conn
+  ): Promise<void> {
+    await this.write(
+      `insert into ${E2EE_PQ_REQUESTS_TABLE}
+      (id,profile_id,request_json,snapshot_json,created_at,ready_at,expires_at,status,notice_json,objection_json,confirmed_at)
+      values (:id,:profile_id,:request_json,:snapshot_json,:created_at,:ready_at,:expires_at,:status,:notice_json,:objection_json,:confirmed_at)`,
+      { ...row },
+      connection
+    );
+  }
+
+  async updatePqRequest(
+    row: E2eePqRequestRow,
+    connection: Conn
+  ): Promise<void> {
+    const count = await this.write(
+      `update ${E2EE_PQ_REQUESTS_TABLE} set
+       status=:status,ready_at=:ready_at,confirmed_at=:confirmed_at,notice_json=:notice_json,
+       objection_json=coalesce(objection_json,:objection_json)
+       where id=:id and profile_id=:profile_id and status='pending'`,
+      { ...row },
+      connection
+    );
+    if (count !== 1) throw new Error('PQ request is no longer pending');
+  }
+
+  /** The profile's current (not superseded) enrolment, or null. */
+  async getCurrentPqEnrolment(
+    profileId: string,
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow | null> {
+    return this.one<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE}
+       where profile_id = :profileId and superseded_at is null
+       order by created_at desc
+       limit 1`,
+      { profileId },
+      connection
+    );
+  }
+
+  async getCurrentPqEnrolments(
+    profileIds: readonly string[],
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow[]> {
+    if (!profileIds.length) return [];
+    return this.many<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE}
+       where profile_id in (:profileIds) and superseded_at is null`,
+      { profileIds: inList(profileIds) },
+      connection
+    );
+  }
+
+  /** Superseded enrolments of a profile, oldest first. */
+  async getPreviousPqEnrolments(
+    profileId: string,
+    connection?: Conn
+  ): Promise<E2eePqEnrolmentRow[]> {
+    return this.many<E2eePqEnrolmentRow>(
+      `select * from ${E2EE_PQ_ENROLMENTS_TABLE}
+       where profile_id = :profileId and superseded_at is not null
+       order by created_at, id`,
+      { profileId },
+      connection
+    );
+  }
+
+  async insertPqEnrolment(
+    row: E2eePqEnrolmentRow,
+    connection: Conn
+  ): Promise<void> {
+    await this.write(
+      `insert into ${E2EE_PQ_ENROLMENTS_TABLE} (
+        id, profile_id, wallet, key_type, root_key_hash, control_key_hash,
+        previous_root_key_hash, device_set, nonce, device_keys,
+        issued_at_seconds, wallet_signature, verified_via, created_at,
+        superseded_at, reset_of
+      ) values (
+        :id, :profile_id, :wallet, :key_type, :root_key_hash,
+        :control_key_hash, :previous_root_key_hash, :device_set, :nonce,
+        :device_keys, :issued_at_seconds, :wallet_signature, :verified_via,
+        :created_at, :superseded_at, :reset_of
+      )`,
+      { ...row },
+      connection
+    );
+  }
+
+  async getPqGrant(
+    id: string,
+    connection?: Conn
+  ): Promise<E2eePqGrantRow | null> {
+    return this.one<E2eePqGrantRow>(
+      `select * from ${E2EE_PQ_GRANTS_TABLE} where id = :id`,
+      { id },
+      connection
+    );
+  }
+
+  /**
+   * A profile's grants under one enrolment in server order, without
+   * signatures (replaying K needs none).
+   */
+  async getPqGrantMetasOfEnrolment(
+    profileId: string,
+    enrolmentId: string,
+    connection?: Conn
+  ): Promise<E2eePqGrantMetaRow[]> {
+    return this.many<E2eePqGrantMetaRow>(
+      `select ${PQ_GRANT_META_COLUMNS}
+       from ${E2EE_PQ_GRANTS_TABLE}
+       where profile_id = :profileId and enrolment_id = :enrolmentId
+       order by seq`,
+      { profileId, enrolmentId },
+      connection
+    );
+  }
+
+  /** The same grants with their signatures, for clients to verify. */
+  async getPqGrantsOfEnrolment(
+    profileId: string,
+    enrolmentId: string,
+    connection?: Conn
+  ): Promise<E2eePqGrantRow[]> {
+    return this.many<E2eePqGrantRow>(
+      `select * from ${E2EE_PQ_GRANTS_TABLE}
+       where profile_id = :profileId and enrolment_id = :enrolmentId
+       order by seq`,
+      { profileId, enrolmentId },
+      connection
+    );
+  }
+
+  /**
+   * The latest created_at of any key grant of the profile, or null. A
+   * locking read (the latest committed rows, not the transaction's
+   * snapshot): revocations call it under the profile lock to keep revoked_at
+   * after every stored grant.
+   */
+  async getLatestPqGrantCreatedAt(
+    profileId: string,
+    connection: Conn
+  ): Promise<number | null> {
+    const row = await this.one<{ latest: number | string | null }>(
+      `select max(created_at) as latest from ${E2EE_PQ_GRANTS_TABLE}
+       where profile_id = :profileId
+       for share`,
+      { profileId },
+      connection
+    );
+    return row?.latest === null || row?.latest === undefined
+      ? null
+      : Number(row.latest);
+  }
+
+  async insertPqGrant(
+    row: Omit<E2eePqGrantRow, 'seq'>,
+    connection: Conn
+  ): Promise<void> {
+    await this.write(
+      `insert into ${E2EE_PQ_GRANTS_TABLE} (
+        id, profile_id, enrolment_id, device_key, approval_key_hash,
+        ciphersuites, issued_at_seconds, expires_at_seconds, signer_key_hash,
+        signer_public_key, signature, created_at
+      ) values (
+        :id, :profile_id, :enrolment_id, :device_key, :approval_key_hash,
+        :ciphersuites, :issued_at_seconds, :expires_at_seconds,
+        :signer_key_hash, :signer_public_key, :signature, :created_at
+      )`,
+      { ...row },
+      connection
+    );
+  }
+
+  /**
+   * The grants naming these devices under their profile's current
+   * enrolment, without signatures, in server order (the caller keeps each
+   * device's latest).
+   */
+  async getCurrentPqGrantsOfDevices(
+    deviceKeys: readonly string[],
+    connection?: Conn
+  ): Promise<E2eePqGrantMetaRow[]> {
+    if (!deviceKeys.length) return [];
+    const columns = PQ_GRANT_META_COLUMNS.split(',')
+      .map((column) => `g.${column.trim()}`)
+      .join(', ');
+    return this.many<E2eePqGrantMetaRow>(
+      `select ${columns}
+       from ${E2EE_PQ_GRANTS_TABLE} g
+       join ${E2EE_PQ_ENROLMENTS_TABLE} e
+         on e.id = g.enrolment_id and e.profile_id = g.profile_id
+        and e.superseded_at is null
+       where g.device_key in (:deviceKeys)
+       order by g.seq`,
+      { deviceKeys: inList(deviceKeys) },
+      connection
+    );
+  }
+
+  /**
+   * Profiles with a device seen (or, never seen, registered) since
+   * `seenSinceMs`, and how many of them have a current enrolment.
+   */
+  async getPqEnrolmentCensus(seenSinceMs: number): Promise<E2eePqCensusRow> {
+    const row = await this.one<E2eePqCensusRow>(
+      `select count(distinct d.profile_id) as active_profiles,
+              count(distinct e.profile_id) as enrolled_profiles
+       from ${E2EE_DEVICES_TABLE} d
+       left join ${E2EE_PQ_ENROLMENTS_TABLE} e
+         on e.profile_id = d.profile_id and e.superseded_at is null
+       where coalesce(d.last_seen_at, d.created_at) >= :seenSinceMs`,
+      { seenSinceMs }
+    );
+    return {
+      active_profiles: Number(row?.active_profiles ?? 0),
+      enrolled_profiles: Number(row?.enrolled_profiles ?? 0)
+    };
+  }
+
   // -------------------------------------------------------------- retention
 
   /**
@@ -1934,10 +2738,23 @@ export class E2eeDb extends LazyDbAccessCompatibleService {
        where expires_at_seconds <= :nowSeconds limit :limit`,
       { nowSeconds, limit }
     );
+    // A revoked device whose approval key a key grant bound stays: its
+    // revocation time decides which later grants that key could sign, and
+    // clients replay the chain (D258(b) section 3).
     await this.write(
       `delete from ${E2EE_DEVICES_TABLE}
-       where revoked_at is not null and revoked_at < :cutoff limit :limit`,
-      { cutoff: nowMs - E2EE_RETENTION.revokedDevicesMs, limit }
+       where revoked_at is not null and revoked_at < :cutoff
+         and not exists (
+           select 1 from ${E2EE_PQ_GRANTS_TABLE} g
+           where g.device_key = ${E2EE_DEVICES_TABLE}.device_key
+             and g.approval_key_hash <> :zero
+         )
+       limit :limit`,
+      {
+        cutoff: nowMs - E2EE_RETENTION.revokedDevicesMs,
+        limit,
+        zero: E2EE_ZERO_32
+      }
     );
     await this.write(
       `delete from ${E2EE_RATE_COUNTERS_TABLE}
