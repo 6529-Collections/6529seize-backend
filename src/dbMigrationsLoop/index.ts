@@ -1,3 +1,4 @@
+import { allowPqChatStatement, PQ_CHAT_ENTITIES } from './e2ee-pq-schema';
 import {
   CompetitionScoreResetEntity,
   CompetitionScoreResetStateEntity
@@ -189,6 +190,7 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
     (scope !== 'full' &&
       scope !== 'maintenance' &&
       scope !== 'competition-lifecycle-events' &&
+      scope !== 'e2ee-pq' &&
       scope !== 'competition-score-resets' &&
       scope !== COMPETITION_SCORE_RESETS_SCOPE &&
       scope !== 'wallet-transfer-analysis' &&
@@ -300,6 +302,16 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
       },
       { logger, syncEntities: false, skipRedis: true }
     );
+    return { schema_scope: scope };
+  }
+  if (scope === 'e2ee-pq') {
+    await doInDbContext(() => Promise.resolve(), {
+      logger,
+      entities: PQ_CHAT_ENTITIES,
+      syncEntities: true,
+      skipRedis: true,
+      schemaSync: { allowStatement: allowPqChatStatement }
+    });
     return { schema_scope: scope };
   }
   if (scope === 'competition-score-resets') {

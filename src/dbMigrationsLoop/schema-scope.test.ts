@@ -1,3 +1,4 @@
+import { allowPqChatStatement, PQ_CHAT_ENTITIES } from './e2ee-pq-schema';
 import {
   CompetitionScoreResetEntity,
   CompetitionScoreResetStateEntity
@@ -244,6 +245,20 @@ describe('dbMigrationsLoop explicit schema scope', () => {
     jest
       .mocked(moderationRetentionSchemaDb.missingColumns)
       .mockResolvedValue([]);
+  });
+
+  it('limits chat approval to its own additive schema plan', async () => {
+    await expect(invoke({ schema_scope: 'e2ee-pq' })).resolves.toEqual({
+      schema_scope: 'e2ee-pq'
+    });
+    expect(doInDbContext).toHaveBeenCalledWith(expect.any(Function), {
+      logger: expect.anything(),
+      entities: PQ_CHAT_ENTITIES,
+      syncEntities: true,
+      skipRedis: true,
+      schemaSync: { allowStatement: allowPqChatStatement }
+    });
+    expect(migrations.getInstance).not.toHaveBeenCalled();
   });
 
   it.each([
