@@ -340,6 +340,10 @@ worker before the API so it observes manual reservations. Before releasing the
 web UI, verify the API supports manual batch reservations, `RECOVER_AIRDROP`,
 `ABANDON_AIRDROP` and the authenticated recipient lookup
 `GET /drop-forge/launches/{contract}/{claim_id}/network-museum-airdrop`.
+When the wallet returns an airdrop hash before the Ethereum provider can see
+it, the manual endpoint returns HTTP 409 with code
+`AIRDROP_TRANSACTION_NOT_VISIBLE`. Keep the batch reserved and retry
+registration with the same hash.
 Verify the route with an authenticated Launch admin. A missing or invalid
 allocation returns 400, including for an unknown claim ID. A 404 on the
 correct URL means the route is unavailable, as on an older API. Update

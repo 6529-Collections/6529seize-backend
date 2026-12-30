@@ -20,6 +20,7 @@ import {
   LaunchRpcReadError,
   LaunchRpcUnavailableError,
   LaunchSafetyError,
+  LaunchTransactionNotVisible,
   LaunchWalletBlockError,
   RecoveryAttempt,
   SupplyEvidence,
@@ -277,10 +278,7 @@ export async function inspectDropForgeTransaction(
   readReceipt = (hash: string) => readDropForgeReceipt(provider, hash)
 ): Promise<{ calldata: string; receipt: ChainReceipt | null; nonce?: number }> {
   const tx = await rpcWithDeadline(provider.getTransaction(hash));
-  if (!tx)
-    throw new LaunchSafetyError(
-      'Manual transaction is not yet available; retain its hash and retry'
-    );
+  if (!tx) throw new LaunchTransactionNotVisible();
   const decoded = claimAbi.parseTransaction({
     data: tx.data,
     value: tx.value

@@ -234,6 +234,12 @@ export class LaunchSafetyError extends Error {
 
 export class LaunchRevisionConflict extends LaunchSafetyError {}
 
+export class LaunchTransactionNotVisible extends LaunchSafetyError {
+  constructor() {
+    super('Manual transaction is not yet available; retain its hash and retry');
+  }
+}
+
 export class LaunchWalletBlockError extends LaunchSafetyError {
   constructor(readonly reason: WalletBlockReason) {
     super(

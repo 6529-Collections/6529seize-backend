@@ -26,7 +26,11 @@ import { dropForgeJobsRepository } from '@/drop-forge/drop-forge.jobs.repository
 import { decodeProcessResult } from '@/drop-forge/drop-forge.workflow';
 import { mapJob } from '@/api/drop-forge/drop-forge.handlers';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
-import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
+import {
+  LaunchSafetyError,
+  LaunchTransactionNotVisible
+} from '@/drop-forge/drop-forge.types';
+import { Logger } from '@/logging';
 import {
   BadRequestException,
   ForbiddenException,
@@ -48,6 +52,9 @@ import { ApiDropForgeJob } from '@/api/generated/models/ApiDropForgeJob';
 import { ApiDropForgeManualRequest } from '@/api/generated/models/ApiDropForgeManualRequest';
 import { ApiDropForgeManualResponse } from '@/api/generated/models/ApiDropForgeManualResponse';
 import { ApiDropForgeListPage } from '@/api/generated/models/ApiDropForgeListPage';
+
+const logger = Logger.get('DROP_FORGE_MANUAL');
+
 const params = Joi.object<{ contract: string; claim_id: number }>({
   contract: Joi.string()
     .lowercase()
@@ -208,9 +215,16 @@ export async function coordinateDropForgeManualAction(
     if (body.operation.includes('AIRDROP')) {
       const wallet = getAuthenticatedWalletOrNull(req);
       await assertLaunchAccess(wallet, contract);
-      return coordinateAirdrop(claim_id, wallet!, body, {
-        timer: Timer.getFromRequest(req)
-      });
+      try {
+        return await coordinateAirdrop(claim_id, wallet!, body, {
+          timer: Timer.getFromRequest(req)
+        });
+      } catch (error) {
+        if (!(error instanceof LaunchTransactionNotVisible)) throw error;
+        const code = 'AIRDROP_TRANSACTION_NOT_VISIBLE';
+        logger.info(code, { claim_id, operation: body.operation });
+        throw new CustomApiCompliantException(409, error.message, code);
+      }
     }
     // The legacy manual UI still operates when the new automation is disabled.
     if (
