@@ -363,6 +363,20 @@ export class DropForgeRepository {
       ctx.timer?.stop(timer);
     }
   }
+  async lockClaim(
+    contract: string,
+    claim: number,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    if (!ctx.connection) throw new Error('Claim lock requires a transaction');
+    const row = await sqlExecutor.oneOrNull(
+      `SELECT claim_id FROM ${MINTING_CLAIMS_TABLE} WHERE contract = :contract AND claim_id = :claim FOR UPDATE`,
+      { contract: contract.toLowerCase(), claim },
+      { wrappedConnection: ctx.connection }
+    );
+    return row !== null;
+  }
+
   async source(
     contract: string,
     claim: number,

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ensureNetworkMuseumAllocation } from './drop-forge.museum-preparation';
 import {
   populateDistribution,
   populateDistributionNormalized
@@ -69,6 +70,7 @@ export async function prepareDistributionPhase(
     contract,
     claim,
     async (cached, txCtx) => {
+      await ensureNetworkMuseumAllocation(contract, claim, txCtx);
       if (cached[key]) {
         if (sourceHash && cached[key].source_hash !== sourceHash)
           throw new LaunchSafetyError(
@@ -143,7 +145,10 @@ export async function finalizeDistribution(
   await dropForgePreparationRepository.run(
     contract,
     claim,
-    async (_, txCtx) => populateDistributionNormalized(contract, claim, txCtx),
+    async (_, txCtx) => {
+      await ensureNetworkMuseumAllocation(contract, claim, txCtx);
+      await populateDistributionNormalized(contract, claim, txCtx);
+    },
     ctx,
     false,
     false,

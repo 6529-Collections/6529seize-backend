@@ -1,25 +1,26 @@
 import { getAddress, isAddress, ZeroAddress } from 'ethers';
 import { getEthereumRpcClient } from '@/ethereum-rpc/ethereum-rpc-client';
 import { getMintTimelineDetails } from '@/memes-calendar';
+import { CustomApiCompliantException } from '@/exceptions';
 
 export const EPOCH_1_AIRDROP_POLICY = 'EPOCH_1';
 export const NETWORK_MUSEUM_AIRDROP_POLICY = 'NETWORK_MUSEUM';
 
 export const NETWORK_MUSEUM_ENS = 'thememes.networkmuseum.6529.eth';
 
+export class NetworkMuseumPreparationError extends CustomApiCompliantException {}
+
 export async function resolveNetworkMuseumAllocation() {
   try {
-    // Use the mainnet client's bounded lookup while the claim insert is open.
     const wallet = await getEthereumRpcClient().resolveName(NETWORK_MUSEUM_ENS);
-    if (wallet && getAddress(wallet) !== ZeroAddress)
+    if (wallet && isAddress(wallet) && getAddress(wallet) !== ZeroAddress)
       return { address: getAddress(wallet), count: 1 };
   } catch {
-    throw new Error(
-      `Could not resolve ${NETWORK_MUSEUM_ENS}. Retry claim preparation.`
-    );
+    // A provider failure and a missing record both need a fresh prep attempt.
   }
-  throw new Error(
-    `No wallet registered for ${NETWORK_MUSEUM_ENS}. Retry claim preparation.`
+  throw new NetworkMuseumPreparationError(
+    503,
+    `Could not resolve the Network Museum address (${NETWORK_MUSEUM_ENS}). Retry EMMA preparation.`
   );
 }
 

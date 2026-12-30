@@ -8,7 +8,6 @@ import * as distributions from '@/api/distributions/api.distributions.service';
 import { sqlExecutor } from '@/sql-executor';
 import {
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
-  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
 import { MEMES_CONTRACT } from '@/constants';
@@ -401,95 +400,89 @@ describe('Memes airdrop policy at the Epoch 2 boundary', () => {
     jest.mocked(sqlExecutor.execute).mockReset();
   });
 
-  it.each([
-    [594, DISTRIBUTION_PHASE_AIRDROP_TEAM],
-    [595, DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM],
-    [751, DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM]
-  ])('creates claim %i with the scheduled policy', async (claimId, phase) => {
-    const resolveName = jest
-      .fn()
-      .mockResolvedValue(NETWORK_MUSEUM_ALLOCATION.address);
-    jest
-      .spyOn(ethereum, 'getEthereumRpcProvider')
-      .mockReturnValue({ resolveName } as unknown as JsonRpcProvider);
-    const artist = '0x0000000000000000000000000000000000000001';
-    const artistChoice = '0x0000000000000000000000000000000000000002';
-    const team = '0x0000000000000000000000000000000000000003';
-    const fund = '0x0000000000000000000000000000000000000004';
-    const allocation = jest
-      .spyOn(distributions, 'upsertAutomaticAirdropsForPhase')
-      .mockResolvedValue(undefined);
-    const wallets = jest.mocked(sqlExecutor.execute).mockResolvedValue([
-      { wallet: team, collection: '6529Team' },
-      { wallet: fund, collection: '6529Funds' }
-    ]);
-    const connection = {} as NonNullable<RequestContext['connection']>;
-    const artistAllocations = [
-      { address: artist, count: 5 },
-      { address: artistChoice, count: 15 }
-    ];
-    jest
-      .spyOn(claimBuilder, 'buildMintingClaimRowFromDrop')
-      .mockReturnValue(claimRowInput({ claim_id: claimId }));
-    const createMintingClaim = jest.fn();
-    const service = new MintingClaimsService(
-      {
-        getDropMedia: jest.fn().mockResolvedValue({}),
-        findMetadataByDropIds: jest.fn().mockResolvedValue([
-          {
-            data_key: 'airdrop_config',
-            data_value: JSON.stringify(artistAllocations)
-          }
-        ])
-      } as unknown as DropsDb,
-      {
-        createMintingClaim,
-        getMaxClaimId: jest.fn().mockResolvedValue(claimId - 1),
-        getMaxSeasonId: jest.fn().mockResolvedValue(17)
-      } as unknown as MintingClaimsDb,
-      {
-        isMainStageWinnerDrop: jest.fn().mockResolvedValue(false)
-      } as unknown as MemeCardDropMappingsDb,
-      () => null
-    );
+  it.each([594, 595, 751])(
+    'creates claim %i without resolving ENS',
+    async (claimId) => {
+      const resolveName = jest
+        .fn()
+        .mockResolvedValue(NETWORK_MUSEUM_ALLOCATION.address);
+      jest
+        .spyOn(ethereum, 'getEthereumRpcProvider')
+        .mockReturnValue({ resolveName } as unknown as JsonRpcProvider);
+      const artist = '0x0000000000000000000000000000000000000001';
+      const artistChoice = '0x0000000000000000000000000000000000000002';
+      const team = '0x0000000000000000000000000000000000000003';
+      const fund = '0x0000000000000000000000000000000000000004';
+      const allocation = jest
+        .spyOn(distributions, 'upsertAutomaticAirdropsForPhase')
+        .mockResolvedValue(undefined);
+      const wallets = jest.mocked(sqlExecutor.execute).mockResolvedValue([
+        { wallet: team, collection: '6529Team' },
+        { wallet: fund, collection: '6529Funds' }
+      ]);
+      const connection = {} as NonNullable<RequestContext['connection']>;
+      const artistAllocations = [
+        { address: artist, count: 5 },
+        { address: artistChoice, count: 15 }
+      ];
+      jest
+        .spyOn(claimBuilder, 'buildMintingClaimRowFromDrop')
+        .mockReturnValue(claimRowInput({ claim_id: claimId }));
+      const createMintingClaim = jest.fn();
+      const service = new MintingClaimsService(
+        {
+          getDropMedia: jest.fn().mockResolvedValue({}),
+          findMetadataByDropIds: jest.fn().mockResolvedValue([
+            {
+              data_key: 'airdrop_config',
+              data_value: JSON.stringify(artistAllocations)
+            }
+          ])
+        } as unknown as DropsDb,
+        {
+          createMintingClaim,
+          getMaxClaimId: jest.fn().mockResolvedValue(claimId - 1),
+          getMaxSeasonId: jest.fn().mockResolvedValue(17)
+        } as unknown as MintingClaimsDb,
+        {
+          isMainStageWinnerDrop: jest.fn().mockResolvedValue(false)
+        } as unknown as MemeCardDropMappingsDb,
+        () => null
+      );
 
-    await service.createClaimForDrop('drop-1', { connection });
+      await service.createClaimForDrop('drop-1', { connection });
 
-    expect(createMintingClaim).toHaveBeenCalledTimes(1);
-    expect(allocation.mock.calls).toEqual([
-      [
+      expect(createMintingClaim).toHaveBeenCalledTimes(1);
+      expect(allocation).toHaveBeenNthCalledWith(
+        1,
         MEMES_CONTRACT,
         claimId,
         DISTRIBUTION_PHASE_AIRDROP_ARTIST,
         artistAllocations,
         connection,
         true
-      ],
-      [
-        MEMES_CONTRACT,
-        claimId,
-        phase,
-        phase === DISTRIBUTION_PHASE_AIRDROP_TEAM
-          ? [
-              { address: team, count: 1 },
-              { address: fund, count: 1 }
-            ]
-          : [NETWORK_MUSEUM_ALLOCATION],
-        connection,
-        true
-      ]
-    ]);
-    expect(resolveName).toHaveBeenCalledTimes(claimId >= 595 ? 1 : 0);
-    if (claimId >= 595)
-      expect(resolveName).toHaveBeenCalledWith(
-        'thememes.networkmuseum.6529.eth'
       );
-    expect(wallets).toHaveBeenCalledTimes(
-      phase === DISTRIBUTION_PHASE_AIRDROP_TEAM ? 1 : 0
-    );
-  });
+      if (claimId === 594) {
+        expect(allocation).toHaveBeenNthCalledWith(
+          2,
+          MEMES_CONTRACT,
+          claimId,
+          DISTRIBUTION_PHASE_AIRDROP_TEAM,
+          [
+            { address: team, count: 1 },
+            { address: fund, count: 1 }
+          ],
+          connection,
+          true
+        );
+      }
+      expect(allocation).toHaveBeenCalledTimes(claimId === 594 ? 2 : 1);
+      expect(resolveName).not.toHaveBeenCalled();
+      expect(wallets).toHaveBeenCalledTimes(claimId === 594 ? 1 : 0);
+    }
+  );
 
-  it('retries missing and unavailable ENS without a fallback and resolves each new claim independently', async () => {
+  it('rejects missing and unavailable ENS and resolves later lookups independently', async () => {
     const resolveName = jest
       .fn()
       .mockResolvedValueOnce(null)
