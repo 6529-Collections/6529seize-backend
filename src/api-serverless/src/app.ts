@@ -105,10 +105,10 @@ import {
   WsMessageType,
   WS_RECOVERY_CAPABILITY
 } from './ws/ws-message';
+import { parseOpenApiDocument } from './openapi-spec-loader';
 import { registerOpenApiSpecRoutes } from './openapi-spec-routes';
 import { computeOnFirstUse, swaggerUiOnFirstUse } from '@/api/openapi-docs';
 
-const YAML = require('yamljs');
 const compression = require('compression');
 const express = require('express');
 const cors = require('cors');
@@ -833,14 +833,16 @@ function wireApp() {
   });
   app.use(rootRouter);
 
-  // Parsed on the first request that serves it (/openapi.json or /docs), not
-  // here: wiring runs in each new container's first request, and the parse
-  // was nearly all of the wiring time.
-  const getOpenApiDocument = computeOnFirstUse(() => YAML.load('openapi.yaml'));
   // Publish the raw, machine-readable spec at predictable URLs next to /docs so
   // agents and tooling can fetch the contract directly instead of scraping the
   // Swagger UI. llms.txt on 6529.io points here.
   const openApiYamlRaw = fs.readFileSync('openapi.yaml', 'utf8');
+  // Parsed on the first request that serves it (/openapi.json or /docs), not
+  // here: wiring runs in each new container's first request, and the parse
+  // was nearly all of the wiring time.
+  const getOpenApiDocument = computeOnFirstUse(() =>
+    parseOpenApiDocument(openApiYamlRaw)
+  );
   // Last in rootRouter, so they match exactly where they did on the app, and
   // their requests get a route label like every other route.
   registerOpenApiSpecRoutes(rootRouter, openApiYamlRaw, getOpenApiDocument);

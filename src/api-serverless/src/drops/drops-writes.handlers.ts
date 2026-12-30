@@ -8,6 +8,7 @@ import {
   NotFoundException
 } from '@/exceptions';
 import { Timer } from '@/time';
+import { isIdentityOnChain } from '@/identity-freeze/identity-freeze';
 import { giveReadReplicaTimeToCatchUp } from '@/api/api-helpers';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
@@ -112,7 +113,9 @@ export async function handleCreateDrop(
   const authorProfileId = authenticationContext.getActingAsId();
   if (!authorProfileId) {
     throw new ForbiddenException(
-      'You need to create a profile before you can create a drop'
+      isIdentityOnChain()
+        ? 'Open https://6529.io/network/identity to check your wallet. You can post without a custom handle. If you just created your identity, wait for your profile to appear and sign in again.'
+        : 'You need to create a profile before you can create a drop'
     );
   }
   if (

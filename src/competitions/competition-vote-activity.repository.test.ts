@@ -625,7 +625,7 @@ describeWithSeed(
                     ]
                   : []
               );
-              if (stored.length) await insertArchivedLogs(stored);
+              // Reserve explicit sequences before MySQL assigns IDs to the other logs.
               await insertArchivedLogsWithoutStoredId(
                 retained.flatMap(({ stored, second }, index) =>
                   stored
@@ -639,6 +639,7 @@ describeWithSeed(
                       ]
                 )
               );
+              if (stored.length) await insertArchivedLogs(stored);
               const total = nativeRows.length + retained.length;
               const everything = await list(0, 100);
               expect(everything).toHaveLength(total);

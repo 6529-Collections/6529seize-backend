@@ -1,3 +1,4 @@
+import { isMemesUri, readMemesDocument } from '@/media/memes-renderer';
 import {
   gradientFormat,
   isGradientUri,
@@ -160,6 +161,10 @@ function isValidUrl(uri: string): boolean {
 
 const METADATA_FETCH_TIMEOUT_MS = 10000;
 
+function isRendererUri(contract: string, id: number, uri: string) {
+  return isGradientUri(contract, id, uri) || isMemesUri(contract, id, uri);
+}
+
 async function fetchMetadata(
   uri: string,
   contract: string,
@@ -167,6 +172,8 @@ async function fetchMetadata(
 ): Promise<any> {
   if (isGradientUri(contract, id, uri))
     return readGradientDocument(contract, id, uri);
+  if (isMemesUri(contract, id, uri))
+    return readMemesDocument(contract, id, uri);
   if (/^web3:/i.test(uri)) throw new Error('Invalid URI for renderer');
   const url = normalizeMetadataUri(uri) ?? uri;
   try {
@@ -610,7 +617,7 @@ async function discoverForContract(
       );
 
       const discoveredNft = Object.assign(new EntityClass(), baseNft);
-      if (isGradientUri(contract, nextId, uri)) discoveredNft.uri = uri;
+      if (isRendererUri(contract, nextId, uri)) discoveredNft.uri = uri;
       nftMap.set(`${contract.toLowerCase()}-${nextId}`, {
         nft: discoveredNft,
         changed: true,
@@ -674,7 +681,7 @@ async function announceNewMemeDiscoveries(newlyDiscoveredNfts: NFT[]) {
 }
 
 function validateUri(uri: string, contract: string, id: number) {
-  if (!isGradientUri(contract, id, uri) && !isValidUrl(uri)) {
+  if (!isRendererUri(contract, id, uri) && !isValidUrl(uri)) {
     throw new Error('Invalid URI');
   }
 }
@@ -979,7 +986,7 @@ export async function updateUri(
   const shouldFetch =
     (uri &&
       uri !== nft.uri &&
-      (isGradientUri(nft.contract, nft.id, uri) || isValidUrl(uri))) ||
+      (isRendererUri(nft.contract, nft.id, uri) || isValidUrl(uri))) ||
     !nft.metadata;
   if (!shouldFetch) return;
 

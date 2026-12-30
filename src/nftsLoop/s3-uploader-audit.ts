@@ -1,3 +1,4 @@
+import { memesTag } from '@/media/memes-renderer';
 import { gradientImageTag, gradientFormat } from '@/media/gradient-renderer';
 import {
   MEMELAB_CONTRACT,
@@ -272,6 +273,7 @@ function getImageAuditChecks(
   }
 
   const imageTxId =
+    memesTag(nft, 'image') ??
     gradientImageTag(nft.contract, nft.id, imageUrl) ??
     getTxId(imageUrl, `${nft.contract}-${nft.id}`);
   const requested = new Set(variants);
@@ -323,7 +325,9 @@ function getVideoAuditChecks(
   }
 
   const requested = new Set(variants);
-  const videoTxId = getTxId(videoUrl, `${nft.contract}-${nft.id}`);
+  const videoTxId =
+    memesTag(nft, 'animation') ??
+    getTxId(videoUrl, `${nft.contract}-${nft.id}`);
   const checks: Array<{ key: string; txId: string }> = [];
 
   if (requested.has(S3UploaderVideoVariant.ORIGINAL)) {
