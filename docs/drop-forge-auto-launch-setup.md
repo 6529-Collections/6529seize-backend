@@ -289,18 +289,29 @@ index/database and its coverage checkpoint; the production indexer is not switch
 to a test chain by the launch settings. Without that evidence, test-chain post-mint
 work safely waits. Earlier signing/phase/recovery exercises remain separate.
 
-At **17:15 Europe/Athens**, one queued preview calculates the Research remainder
-and optional artist payment, showing whether automation/payment is Off or blocked
-by its existing limit. A normal preview is untagged. A mismatch/unavailable-evidence
-warning tags `@dropforgeops` once. Its stored result is never recalculated on retry;
-only failed wave delivery can be retried. A missed preview is not calculated once
-18:00 execution has started. The preview does not sign or approve a transaction.
+At **17:15 Europe/Athens**, the preview checks the Research remainder and optional
+artist payment, including Off settings and the payout limit. A successful preview
+posts once without tagging Ops. While waiting for finality or indexing, verification
+retries about once a minute until 18:00. Other verification failures, including a
+supply mismatch, tag `@dropforgeops` immediately. Once a result is stored, only
+failed wave delivery is retried. A missed preview goes in the audit history only.
+The preview never signs or approves a transaction.
 
-At **18:00**, execution obtains fresh evidence. Disagreement or incomplete coverage
-leaves work outstanding, records both counts/block/indexing progress in Launch,
-and posts the failed attempt. Retry delays are **1 minute, 5 minutes, then 15 minutes**
-within the existing action window. No value is chosen or averaged to break a tie.
-Artist accounting also verifies paid mints and redeemed subscriptions at the cutoff.
+At **18:00**, execution obtains fresh evidence. Launch records the available
+counts, comparison block and indexing progress. A mismatch posts a failure
+immediately and leaves the action outstanding. Supply failures retry after
+**1 minute, 5 minutes, then 15 minutes** within the action window. No value is
+chosen or averaged to break a tie. Artist accounting also verifies paid mints
+and redeemed subscriptions at the cutoff.
+
+For both preview and execution, the **five-minute** limit measures the difference
+between block timestamps. Ethereum finality can advance by several minutes
+between scans. Waiting for Ethereum to finalize a receipt is normal and does
+not start an indexing alert. If the indexer still needs to catch up, verification
+rechecks about once a minute. Ops gets one alert after **10 elapsed minutes**
+of indexing delay, or sooner if a scheduled submission is at risk. A successful
+check must cover the required block to clear that delay. Do not resend a
+transaction while its verification is pending.
 
 After a successful receipt, Research verifies exact mint events and the resulting
 total; Pay Artist verifies the native transfer recipient and value. Both wait for
@@ -314,19 +325,40 @@ AWS role/key provisioning and runtime configuration first, then deploy sequentia
 
 | Order | Deployment unit | What must be available before continuing |
 | ----- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`; synchronize launch, signer, evidence, preparation/jobs, settings, funding, readiness and `transaction_scan_checkpoints` tables |
+| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`. Verify the evidence column `museum_transfer`. On `drop_forge_airdrops`, verify the `submission` and `replacement_hash` columns and the unique chain and hash index. |
 | 2 | Existing `transactionsLoop` service | The configured creator consumer completes normal discovery. After enabling Automatic launch, inspect the bounded finalized scan coverage before post-mint execution |
 | 3 | New `dropForgeLaunchHandler` | Launch Lambda, queue/DLQ, alarms and shared Scheduler group |
 | 4 | New `memesDistributionHandler` | Distribution Lambda, queue/DLQ and alarms; watchdogs use the group from step 3 |
 | 5 | Existing `api` | Endpoints, targeted dispatch, mint-accounting evidence and mention resolution |
 | 6 | Frontend | Processing, Craft controls, execution/recovery and evidence display |
 
+The full migration also synchronizes launch, signer, preparation, job, settings,
+funding, readiness and `transaction_scan_checkpoints` tables.
+
+For the Network Museum release, update the schema first. Deploy the launch
+worker before the API so it observes manual reservations. Before releasing the
+web UI, verify the API supports manual batch reservations, `RECOVER_AIRDROP`,
+`ABANDON_AIRDROP` and the authenticated recipient lookup
+`GET /drop-forge/launches/{contract}/{claim_id}/network-museum-airdrop`.
+Verify the route with an authenticated Launch admin. A missing or invalid
+allocation returns 400, including for an unknown claim ID. A 404 on the
+correct URL means the route is unavailable, as on an older API. Update
+`memesDistributionHandler` and
+`transactionsProcessingLoop` before the claim writer. Release
+`claimsBuilder` last, before Meme 595 is created. The API and distribution
+worker need Ethereum mainnet access to resolve
+`thememes.networkmuseum.6529.eth` during EMMA preparation. If the lookup fails,
+correct the ENS record or restore RPC access, then retry preparation on the
+same claim. Reset Subscriptions clears the Museum allocation before launch,
+so the next preparation resolves the name again.
+
 The shared-calendar foundation is a separately merged prerequisite. Confirm its
 rollout in the target environment using [calendar maintenance](shared-memes-calendar.md).
-Already-current `claimsBuilder`, `subscriptionsDaily` and `helpBotReplyLoop` do not
-need redeployment for an automation-only release: their code is unchanged by this
-feature, and they are not reporting dependencies for `@dropforgeops`. The calendar
-guide also covers retired network settings and year-round timing coverage.
+For an automation-only release, already-current `subscriptionsDaily` and
+`helpBotReplyLoop` need no redeployment for `@dropforgeops` reporting.
+The Network Museum release requires the `claimsBuilder` deployment above even
+when the shared calendar is current. The calendar guide also covers retired
+network settings and year-round timing coverage.
 
 Apply the generated monitoring stack updates before enabling either workflow.
 No additional existing reporting-consumer redeploy is required for the new
@@ -362,6 +394,17 @@ current delivery is acknowledged. Future groups have independent schedules, so a
 failed earlier group cannot remove their triggers. Completed one-time schedules
 remove themselves. Paused/cancelled stale deliveries recheck state and cannot start
 fresh transaction work; signed receipts continue reconciliation.
+
+Launch verification can span many queue deliveries while Ethereum finalizes.
+After eight direct rechecks (twelve for fast polls and imminent phases), the handler
+uses the existing Scheduler group for a one-time delivery to the same queue.
+Allow at least 65 seconds plus [Scheduler delivery time](https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html)
+for a verification check. A longer backoff still applies. Retrying the same
+SQS message reuses its pending verification schedule. Phase and preview
+schedules keep their original due times even at the queue limit. Leave Lambda
+recursive loop protection enabled. A failed scheduling request fails the current
+delivery so SQS can retry it. Deploying this change leaves earlier DLQ messages
+untouched.
 
 On a DLQ alarm, inspect the exact message and ledger, fix authorization/network/
 configuration, then use SQS **Start DLQ redrive** to its original queue. Redrive does
@@ -414,10 +457,19 @@ Use Launch's Pause/recovery controls for operational intervention. Disabling fla
 does not cancel signed transactions, and disabling both automation and recovery also
 stops receipt reconciliation. Never release an uncertain nonce with a database reset.
 
-An unavailable RPC receipt block defers reconciliation to a later invocation while
-retaining the signed transaction and nonce reservation. A confirmed block-hash
-mismatch still requires reorg investigation; unavailable RPC data alone does not
-mean that the transaction disappeared or should be sent again with a fresh nonce.
+The worker stops submitting signed actions two minutes before their execution
+deadline. If the RPC provider acknowledged a broadcast, the worker continues
+checking for its receipt without rebroadcasting or paging Ops during those two
+minutes. An unresolved transaction with no acknowledgement at the cutoff or
+no receipt at the deadline requires review. The signer stays reserved.
+
+An unavailable RPC receipt block defers reconciliation to a later invocation.
+If a previously confirmed receipt disappears during settlement verification,
+Launch flags the transaction for review and retains its hash and reservation.
+Investigate any confirmed block-hash mismatch before continuing. Never resend
+with a fresh nonce based on unavailable RPC data alone. Before an inactive
+launch is marked complete, the worker rechecks every confirmed manual receipt,
+including partial deliveries.
 
 ## 8. Configure the Launch Automation panel
 
@@ -428,8 +480,12 @@ can view the settings and use Top Up ETH. The creator owner manages contract
 administrators on chain.
 
 Automatic launch Off keeps accepted plans, scheduled reports and transaction
-reconciliation active. Due actions report why they were skipped. Distribution
-administrators choose preparation in EMMA for each plan.
+reconciliation active. Skips caused by turning off launch or artist payment
+stay in the audit history, including when a manual transaction wakes the worker.
+Payout limit warnings remain visible. Ops receives a linked confirmation for
+each verified manual transfer. The separate launch completion notice can arrive
+later, once post-mint Research reconciliation finishes. Distribution administrators
+choose preparation in EMMA for each plan.
 
 Set a positive **Maximum ETH per payout** before turning on **Automatic artist
 payment**. Turn payments Off before clearing the limit. Cap changes apply to

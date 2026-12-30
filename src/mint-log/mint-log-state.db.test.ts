@@ -10,17 +10,18 @@ jest.mock('@/api/auth/auth', () => {
 });
 
 import 'reflect-metadata';
-import distributionPhotosRoutes from '@/api/distribution-photos/api.distribution_photos.routes';
 import distributionsRoutes from '@/api/distributions/api.distributions.routes';
-import mintingClaimsRoutes from '@/api/minting-claims/api.minting-claims.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import {
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
 import {
   insertAutomaticAirdropsForPhase,
   populateDistribution,
-  populateDistributionNormalized
+  populateDistributionNormalized,
+  upsertAutomaticAirdropsForPhase
 } from '@/api/distributions/api.distributions.service';
 import { saveDistributionPhotos } from '@/api/distribution-photos/api.distribution_photos.db';
 import { updateMintingClaim } from '@/api/minting-claims/api.minting-claims.db';
@@ -184,7 +185,8 @@ async function capture() {
 
 /**
  * The public endpoints that read the minting tables, answered by the real
- * routers: distributions, photos, claim roots, airdrops and allowlists, and
+ * routers (the generated one last, as the API mounts it): distributions,
+ * photos, claim roots, airdrops and allowlists, and
  * the merkle proof of one allowlisted wallet. Minted counts come from the
  * distribution loop, which this test does not run; the minted-count test
  * below checks them.
@@ -192,9 +194,8 @@ async function capture() {
 function endpointJson(merkleRoot: string) {
   return apiAnswers(
     [
-      ['/distribution_photos', distributionPhotosRoutes],
-      ['/minting-claims', mintingClaimsRoutes],
-      ['', distributionsRoutes]
+      ['', distributionsRoutes],
+      ['', generatedOpenApiRoutes]
     ],
     [
       `/distribution_phases/${CONTRACT}/${CARD_ID}`,
@@ -311,7 +312,12 @@ describeWithSeed(
       entries.length = 0;
     });
 
-    it('logs each real writer exactly, and the log rebuilds the tables', async () => {
+    const fixedAirdropCases = [
+      [DISTRIBUTION_PHASE_AIRDROP_TEAM, 3],
+      [DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM, 1]
+    ] as const;
+
+    it.each(fixedAirdropCases)('replays %s', async (phase, count) => {
       const content = memoryContent();
       await runMintGenesis({ content, log, chains: ['mint'] });
       await write('dist.airdrops', () =>
@@ -326,12 +332,18 @@ describeWithSeed(
         )
       );
       await write('dist.airdrops', () =>
-        insertAutomaticAirdropsForPhase(
-          CONTRACT,
-          CARD_ID,
-          DISTRIBUTION_PHASE_AIRDROP_TEAM,
-          [{ address: W(7), count: 3 }]
-        )
+        phase === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+          ? upsertAutomaticAirdropsForPhase(
+              CONTRACT,
+              CARD_ID,
+              phase,
+              [{ address: W(7), count }],
+              undefined,
+              true
+            )
+          : insertAutomaticAirdropsForPhase(CONTRACT, CARD_ID, phase, [
+              { address: W(7), count }
+            ])
       );
       await write('dist.phase', async () => {
         const split = await splitAllowlistResults(
@@ -427,6 +439,11 @@ describeWithSeed(
       expect(entries[8].effects.subscription_phases?.upsert).toHaveLength(2);
 
       const live = await capture();
+      expect(live.distribution).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ phase, wallet: W(7), count })
+        ])
+      );
       expect(live.merkle.map((root) => root.row.phase)).toEqual(['Phase 2']);
       const merkleRoot = String(live.merkle[0].row.merkle_root);
       const answers = await endpointJson(merkleRoot);

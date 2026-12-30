@@ -71,6 +71,7 @@ it.each([280, 305])(
     const f = fixture();
     f.read.mockResolvedValue({ total, edition: 305, token: 1, end: 7000 });
     await expect(f.run()).rejects.toMatchObject({
+      issue: 'INVALID',
       evidence: { status: 'WAITING', rpc_total: total, db_total: 287 }
     });
   }
@@ -102,10 +103,41 @@ it('uses a recent covered finalized block without requiring the indexer to catch
         ? { ...f.block, number: 140, timestamp: f.block.timestamp + 301 }
         : f.block
   );
-  await expect(f.run()).rejects.toThrow('five minutes');
+  await expect(f.run()).rejects.toMatchObject({ issue: 'INDEXING' });
 });
 it('defers until the finalized block includes a confirmed transaction being reconciled', async () => {
-  await expect(fixture().run(101)).rejects.toThrow('finalized post-mint');
+  await expect(fixture().run(101)).rejects.toMatchObject({ issue: 'FINALITY' });
+  jest.mocked(readScanCheckpoint).mockResolvedValue(null);
+  await expect(fixture().run(101)).rejects.toMatchObject({ issue: 'FINALITY' });
+});
+it('distinguishes the #587 scan gap from the subsequent wait for the Research block', async () => {
+  const f = fixture();
+  const previous = { ...f.block, number: 26648963, timestamp: 7100 };
+  const scanned = { ...f.block, number: 26648995, timestamp: 7484 };
+  let finalized = scanned;
+  const research = 26649047;
+  f.provider.getBlock.mockImplementation(async (tag) => {
+    if (tag === 'latest')
+      return { ...f.block, number: research + 10, timestamp: 8000 };
+    if (tag === previous.number) return previous;
+    if (tag === scanned.number) return scanned;
+    return finalized;
+  });
+  jest
+    .mocked(readScanCheckpoint)
+    .mockResolvedValue({ block: previous.number, block_hash: hash });
+  await expect(f.run()).rejects.toMatchObject({ issue: 'INDEXING' });
+  expect(f.read).not.toHaveBeenCalled();
+  jest
+    .mocked(readScanCheckpoint)
+    .mockResolvedValue({ block: finalized.number, block_hash: hash });
+  await expect(f.run()).resolves.toMatchObject({ status: 'VERIFIED' });
+  await expect(f.run(research)).rejects.toMatchObject({ issue: 'FINALITY' });
+  finalized = { ...scanned, number: research, timestamp: 7700 };
+  await expect(f.run(research)).rejects.toMatchObject({
+    issue: 'INDEXING',
+    minimumBlock: research
+  });
 });
 it.each([
   { reader: readScanCheckpoint, code: 'ER_LOCK_DEADLOCK' },
@@ -127,7 +159,10 @@ it.each([
 it('rejects stale RPC heads, a pre-close block and a reorged indexing checkpoint', async () => {
   const f = fixture();
   f.provider.getBlock.mockResolvedValueOnce({ ...f.block, timestamp: 100 });
-  await expect(f.run()).rejects.toThrow('stale');
+  await expect(f.run()).rejects.toMatchObject({
+    message: 'RPC latest block is stale',
+    issue: undefined
+  });
   f.block.timestamp = 6999;
   await expect(f.run()).rejects.toThrow('post-mint');
   f.block.timestamp = 7100;

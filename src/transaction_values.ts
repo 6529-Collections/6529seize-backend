@@ -19,6 +19,11 @@ import { getClosestEthUsdPrice } from '@/ethPriceLoop/db.eth_price';
 import { Logger } from '@/logging';
 import { sendPriorityAlertIfConfigured } from '@/priority-alerts.context';
 import {
+  extractNftTransferEdgesFromLog,
+  getNftTransferKey,
+  NftTransferEdge
+} from '@/nft-transfer-edges';
+import {
   getNextgenNetwork,
   NEXTGEN_CORE_CONTRACT,
   NEXTGEN_ROYALTIES_ADDRESS
@@ -92,7 +97,8 @@ type ResolveValueContext = {
   fallbackTraceProvider: (() => RpcProvider) | null;
   rowsByHash: Map<string, Transaction[]>;
   txRpcCache: Map<string, Promise<TxRpcContext>>;
-  internalTransfersCache: Map<number, Promise<RpcInternalTransfersResponse>>;
+  /** Keyed by transaction hash (getHashKey). */
+  internalTransfersCache: Map<string, Promise<RpcInternalTransfersResponse>>;
 };
 
 type Erc20Transfer = {
@@ -331,45 +337,59 @@ async function getTxRpcContext(
   }
 }
 
-async function getInternalTransfersForBlock(
-  blockNumber: number,
-  traceProvider: () => RpcProvider,
-  fallbackTraceProvider: (() => RpcProvider) | null,
-  internalTransfersCache: Map<number, Promise<RpcInternalTransfersResponse>>
+/**
+ * The internal ETH transfers of one transaction, from its own traces.
+ *
+ * Traces are asked per transaction, not per block: a whole block's traces
+ * can run to tens of megabytes, which ethers decodes at many times their
+ * size, and a mint needs only its own.
+ */
+async function getInternalTransfersForTransaction(
+  t: Pick<Transaction, 'block' | 'transaction'>,
+  context: Pick<
+    ResolveValueContext,
+    'traceProvider' | 'fallbackTraceProvider' | 'internalTransfersCache'
+  >
 ): Promise<RpcInternalTransfersResponse> {
-  const cached = internalTransfersCache.get(blockNumber);
+  const key = getHashKey(t.transaction);
+  const cached = context.internalTransfersCache.get(key);
   if (cached) {
     return cached;
   }
 
   // Defer the work to a microtask so the cache.set below runs first and the
-  // block's other rows share this one request.
+  // transaction's other rows share this one request.
   const request = Promise.resolve().then(async () => {
-    const blockHex = ethers.toBeHex(blockNumber);
     const categories: string[] = [];
-    for (const provider of [traceProvider, fallbackTraceProvider]) {
+    for (const provider of [
+      context.traceProvider,
+      context.fallbackTraceProvider
+    ]) {
       if (!provider) continue;
-      const traced = await traceBlock(provider, blockHex);
+      const traced = await traceTransaction(provider, t.transaction);
       if ('transfers' in traced) {
         return traced;
       }
       categories.push(traced.category);
       logger.warn(
-        `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
+        `[INTERNAL_TRANSFERS] [BLOCK=${t.block}] [TRANSACTION=${t.transaction}] [TRACE_TRANSACTION_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
       );
     }
-    // The failure stays cached for this findTransactionValues() invocation:
-    // the block's other rows reuse it rather than asking every provider
-    // again (each can take a provider timeout). The next run asks afresh.
-    throw new TraceUnavailableError(blockNumber, categories);
+    // The failure stays cached for this transaction for the rest of this
+    // findTransactionValues() invocation: its other rows reuse it rather
+    // than asking every provider again (each can take a provider timeout).
+    // Other transactions ask for themselves, as one transaction's failure,
+    // even a timeout, says nothing certain about another's. The next run
+    // asks afresh.
+    throw new TraceUnavailableError(t.block, categories);
   });
 
-  internalTransfersCache.set(blockNumber, request);
+  context.internalTransfersCache.set(key, request);
   return request;
 }
 
 /**
- * No trace provider returned the block's internal transfers. Its message
+ * No trace provider returned a transaction's internal transfers. Its message
  * holds the block and short error categories, not the provider message.
  */
 export class TraceUnavailableError extends Error {
@@ -422,9 +442,9 @@ export function traceErrorCategory(error: unknown): string {
   return 'UNKNOWN';
 }
 
-async function traceBlock(
+async function traceTransaction(
   provider: () => RpcProvider,
-  blockHex: string
+  transactionHash: string
 ): Promise<RpcInternalTransfersResponse | { category: string }> {
   let traceProvider: RpcProvider;
   try {
@@ -433,7 +453,9 @@ async function traceBlock(
     return { category: 'PROVIDER_SETUP' };
   }
   try {
-    const traces = await traceProvider.send('trace_block', [blockHex]);
+    const traces = await traceProvider.send('trace_transaction', [
+      transactionHash
+    ]);
     if (!Array.isArray(traces)) {
       return { category: 'BAD_RESPONSE' };
     }
@@ -570,7 +592,7 @@ export const findTransactionValues = async (
     rowsByHash: buildRowsByHash(transactions),
     txRpcCache: new Map<string, Promise<TxRpcContext>>(),
     internalTransfersCache: new Map<
-      number,
+      string,
       Promise<RpcInternalTransfersResponse>
     >()
   };
@@ -933,12 +955,7 @@ async function applyMintInternalValues(
 ) {
   let internalTransfers: RpcInternalTransfersResponse;
   try {
-    internalTransfers = await getInternalTransfersForBlock(
-      t.block,
-      context.traceProvider,
-      context.fallbackTraceProvider,
-      context.internalTransfersCache
-    );
+    internalTransfers = await getInternalTransfersForTransaction(t, context);
   } catch (e) {
     const unavailable =
       e instanceof TraceUnavailableError
@@ -1405,7 +1422,7 @@ export const debugValues = async () => {
         rowsByHash: buildRowsByHash(tr),
         txRpcCache: new Map<string, Promise<TxRpcContext>>(),
         internalTransfersCache: new Map<
-          number,
+          string,
           Promise<RpcInternalTransfersResponse>
         >()
       };
@@ -1463,100 +1480,12 @@ const IFACE = new ethers.Interface([
   'event TransferBatch(address indexed operator,address indexed from,address indexed to,uint256[] ids,uint256[] values)'
 ]);
 
-type NftTransferEdge = {
-  operator?: string;
-  from: string;
-  to: string;
-  contract: string;
-  tokenId: string;
-  amount: bigint;
-};
-
-function extractNftTransferEdgesFromLog(log: ReceiptLog): NftTransferEdge[] {
-  try {
-    if (
-      log.topics.length === 4 &&
-      log.topics[0] === IFACE.getEvent('Transfer')!.topicHash
-    ) {
-      return [
-        {
-          from: ethers.getAddress(`0x${log.topics[1].slice(26)}`),
-          to: ethers.getAddress(`0x${log.topics[2].slice(26)}`),
-          contract: log.address,
-          tokenId: BigInt(log.topics[3]).toString(),
-          amount: BigInt(1)
-        }
-      ];
-    }
-
-    if (log.topics[0] === IFACE.getEvent('TransferSingle')!.topicHash) {
-      const decoded = IFACE.decodeEventLog(
-        'TransferSingle',
-        log.data,
-        log.topics
-      );
-      return [
-        {
-          operator: decoded.operator as string,
-          from: decoded.from as string,
-          to: decoded.to as string,
-          contract: log.address,
-          tokenId: BigInt(decoded.id).toString(),
-          amount: BigInt(decoded.value)
-        }
-      ];
-    }
-
-    if (log.topics[0] === IFACE.getEvent('TransferBatch')!.topicHash) {
-      const decoded = IFACE.decodeEventLog(
-        'TransferBatch',
-        log.data,
-        log.topics
-      );
-      const ids = decoded.ids as bigint[];
-      // Ethers Result.values is an iterator method, so use the event's
-      // positional values argument rather than decoded.values.
-      const batchAmounts = decoded[4] as bigint[];
-      return ids.map((id, index) => ({
-        operator: decoded.operator as string,
-        from: decoded.from as string,
-        to: decoded.to as string,
-        contract: log.address,
-        tokenId: BigInt(id).toString(),
-        amount: BigInt(batchAmounts[index] ?? 0)
-      }));
-    }
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Unknown decoding error';
-    logger.debug(
-      `[NFT_TRANSFER_LOG_PARSE_FAILED] [CONTRACT=${log.address}] [ERROR=${message}]`
-    );
-  }
-
-  return [];
-}
-
 function extractNftTransferEdges(receipt: ReceiptLike): NftTransferEdge[] {
   const nftEdges: NftTransferEdge[] = [];
   for (const log of receipt.logs) {
     nftEdges.push(...extractNftTransferEdgesFromLog(log));
   }
   return nftEdges;
-}
-
-function getNftTransferKey(
-  from: string,
-  to: string,
-  contract: string,
-  tokenId: string | number
-): string {
-  return [
-    from.toLowerCase(),
-    to.toLowerCase(),
-    contract.toLowerCase(),
-    BigInt(tokenId).toString()
-  ].join(':');
 }
 
 export function reconcileTransactionTokenCounts(

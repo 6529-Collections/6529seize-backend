@@ -1,0 +1,250 @@
+{
+  "description": "Wave 4 NextGen merkle root and allowlist reads (getNextgenMerkleRoot, getNextgenAllowlist, getNextgenAllowlistByMerkleRoot): the root real callers read, unknown and odd roots, allowlist pages with and without a root, paging, address filter, the 404 {} for a collection id that is not an integer, and the neighbours both routes can match. Anonymous; \"bad\" rows send a token that is not a credential.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: allowlist page of collection 1",
+      "path": "/api/nextgen/1/allowlist_merkle?page_size=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      },
+      "capture": {
+        "root": "/data/0/merkle_root",
+        "address": "/data/0/address"
+      }
+    },
+    {
+      "name": "merkle root: the root callers read",
+      "path": "/api/nextgen/merkle_roots/0x14a37e54cd43888e76fd86445181e8acc8ccd727b68e03b3392af81700905808",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "merkle root: upper-case hex",
+      "path": "/api/nextgen/merkle_roots/0x14A37E54CD43888E76FD86445181E8ACC8CCD727B68E03B3392AF81700905808",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "merkle root: trailing slash",
+      "path": "/api/nextgen/merkle_roots/0x14a37e54cd43888e76fd86445181e8acc8ccd727b68e03b3392af81700905808/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "merkle root: unknown root",
+      "path": "/api/nextgen/merkle_roots/0xabababababababababababababababababababababababababababababababab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "merkle root: the allowlist_merkle neighbour",
+      "path": "/api/nextgen/merkle_roots/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "merkle root: unknown root, malformed token",
+      "path": "/api/nextgen/merkle_roots/0xabababababababababababababababababababababababababababababababab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle-bad-token"
+      },
+      "auth": "bad"
+    },
+    {
+      "name": "allowlist: collection 1",
+      "path": "/api/nextgen/1/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: collection 1, trailing slash",
+      "path": "/api/nextgen/1/allowlist_merkle/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: collection 1, page 3 of 10",
+      "path": "/api/nextgen/1/allowlist_merkle?page=3&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: page_size above 250",
+      "path": "/api/nextgen/1/allowlist_merkle?page_size=1000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: page 0 and page_size abc",
+      "path": "/api/nextgen/1/allowlist_merkle?page=0&page_size=abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: one address",
+      "path": "/api/nextgen/1/allowlist_merkle?address={address}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: by root",
+      "path": "/api/nextgen/1/allowlist_merkle/{root}?page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: by root and address",
+      "path": "/api/nextgen/1/allowlist_merkle/{root}?address={address}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: unknown root",
+      "path": "/api/nextgen/1/allowlist_merkle/0xabababababababababababababababababababababababababababababababab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: collection without allowlist",
+      "path": "/api/nextgen/2/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: collection id 1.5",
+      "path": "/api/nextgen/1.5/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: collection id abc (404)",
+      "path": "/api/nextgen/abc/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: collection id abc, by root (404)",
+      "path": "/api/nextgen/abc/allowlist_merkle/0xabababababababababababababababababababababababababababababababab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "allowlist: collection id abc, malformed token (404)",
+      "path": "/api/nextgen/abc/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle-bad-token"
+      },
+      "auth": "bad"
+    },
+    {
+      "name": "neighbour: /collections/allowlist_merkle (404)",
+      "path": "/api/nextgen/collections/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /tokens/allowlist_merkle (404)",
+      "path": "/api/nextgen/tokens/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /allowlist_phases/allowlist_merkle (404)",
+      "path": "/api/nextgen/allowlist_phases/allowlist_merkle",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /collections/allowlist_merkle/logs (404)",
+      "path": "/api/nextgen/collections/allowlist_merkle/logs",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /collections/allowlist_merkle/tokens (404)",
+      "path": "/api/nextgen/collections/allowlist_merkle/tokens",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /collections/allowlist_merkle/traits (404)",
+      "path": "/api/nextgen/collections/allowlist_merkle/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /collections/allowlist_merkle/ultimate_trait_set (404)",
+      "path": "/api/nextgen/collections/allowlist_merkle/ultimate_trait_set",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /tokens/allowlist_merkle/traits (404)",
+      "path": "/api/nextgen/tokens/allowlist_merkle/traits",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /proofs/allowlist_merkle/0x0000000000000000000000000000000000000001 (404)",
+      "path": "/api/nextgen/proofs/allowlist_merkle/0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "neighbour: /burn_proofs/allowlist_merkle/1 (404)",
+      "path": "/api/nextgen/burn_proofs/allowlist_merkle/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "control: collection 1",
+      "path": "/api/nextgen/collections/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "control: allowlist phases of collection 1",
+      "path": "/api/nextgen/allowlist_phases/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    },
+    {
+      "name": "control: token 10000000000",
+      "path": "/api/nextgen/tokens/10000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-nextgen-merkle"
+      }
+    }
+  ]
+}

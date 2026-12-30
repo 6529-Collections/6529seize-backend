@@ -259,18 +259,27 @@ export function exportSummary(run: ProfileCmsExportRun): string {
 export async function getJson(
   url: string
 ): Promise<{ readonly status: number; readonly body: unknown }> {
-  const { default: fetch } = await import('node-fetch');
-  const response = await fetch(url, {
-    headers: { accept: 'application/json' },
-    redirect: 'error',
-    timeout: 10_000
-  });
-  const text = await response.text();
-  let body: unknown = null;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  let timer = setTimeout(abort, 10_000);
   try {
-    body = JSON.parse(text);
-  } catch {
-    body = null;
+    const response = await fetch(url, {
+      headers: { accept: 'application/json' },
+      redirect: 'error',
+      signal: controller.signal
+    });
+    // The public API check has separate connection and body deadlines.
+    clearTimeout(timer);
+    timer = setTimeout(abort, 10_000);
+    const text = await response.text();
+    let body: unknown = null;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+    return { status: response.status, body };
+  } finally {
+    clearTimeout(timer);
   }
-  return { status: response.status, body };
 }

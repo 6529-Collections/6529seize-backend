@@ -1,4 +1,7 @@
-import { CustomApiCompliantException } from '@/exceptions';
+import {
+  CustomApiCompliantException,
+  TemporarilyUnavailableException
+} from '@/exceptions';
 
 /**
  * Where records take their `anchor`: a finalized chain height. The source is
@@ -42,10 +45,11 @@ export class RecordAnchorService {
 
   async getAnchor(): Promise<RecordAnchor> {
     if (!this.source) {
-      throw new CustomApiCompliantException(
-        503,
+      // Planned until the gateway is wired in: a designed 503, not a Sentry
+      // error. A wired gateway that fails (below) is still reported.
+      throw new TemporarilyUnavailableException(
         'The chain gateway is not configured, so there is no anchor height',
-        'ANCHOR_UNAVAILABLE'
+        { code: 'ANCHOR_UNAVAILABLE' }
       );
     }
     let head: RecordAnchorHead;

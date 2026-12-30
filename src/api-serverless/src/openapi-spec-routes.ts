@@ -8,7 +8,7 @@ interface GetRouteRegistrar {
 export function registerOpenApiSpecRoutes(
   router: GetRouteRegistrar,
   openApiYamlRaw: string,
-  swaggerDocument: unknown
+  getOpenApiDocument: () => unknown
 ) {
   // The spec download itself is intentionally omitted from the OpenAPI paths.
   router.get('/openapi.yaml', (_req: Request, res: Response) => {
@@ -16,6 +16,6 @@ export function registerOpenApiSpecRoutes(
   });
   // The spec download itself is intentionally omitted from the OpenAPI paths.
   router.get('/openapi.json', (_req: Request, res: Response) => {
-    res.json(swaggerDocument);
+    res.json(getOpenApiDocument());
   });
 }

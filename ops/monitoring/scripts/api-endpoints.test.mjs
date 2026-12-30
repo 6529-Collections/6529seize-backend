@@ -178,6 +178,10 @@ test('the catalog is validated strictly', () => {
       'alarms[1]: name "a.b" gives the same CloudFormation resource ID as alarms[0]'
     ],
     [catalog([entry({ name: 'bad name' })]), 'name must be 1-100 letters'],
+    [
+      catalog([entry({ name: 'latency/drops' })]),
+      'name must not start with "latency/", which is reserved for the alarms of api-latency-policy.json'
+    ],
     [catalog([entry({ name: '-leading' })]), 'name must be 1-100 letters'],
     [catalog([entry({ name: 'x'.repeat(101) })]), 'name must be 1-100 letters'],
     [
@@ -394,6 +398,36 @@ test('dashboard variables replace every placeholder and the widgets fit the grid
         widget.properties.query
       );
   }
+});
+
+test('the dashboard guide names the latency alarms only where the policy keeps them', () => {
+  const guide = (latencyAlarms) =>
+    dashboardBody({
+      apiFunction: 'seizeAPI',
+      logGroup: '/aws/lambda/seizeAPI',
+      latencyAlarms
+    }).widgets[0].properties.markdown;
+  const note =
+    'Latency alarms: one per busy route, named `seize-monitoring-${Environment}-api-latency/<route>`';
+  assert.ok(guide(true).includes(note));
+  assert.equal(guide(false).includes('api-latency'), false);
+  assert.equal(guide(undefined), guide(false));
+  // Only that note differs.
+  assert.equal(
+    guide(true).replace(/ Latency alarms: [^.]*\.json`\./, ''),
+    guide(false)
+  );
+  const resources = (latencyAlarms) =>
+    JSON.stringify(
+      apiEndpointResources({
+        environment: 'prod',
+        alarms: [],
+        apiFunction: 'seizeAPI',
+        latencyAlarms
+      }).ApiEndpointsDashboard
+    );
+  assert.ok(resources(true).includes('api-latency/<route>'));
+  assert.equal(resources(false).includes('api-latency'), false);
 });
 
 test('the latency ranking leaves out routes without requests in the range', () => {

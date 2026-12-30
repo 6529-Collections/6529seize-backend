@@ -91,16 +91,70 @@ function setup() {
     )
   };
 }
+afterEach(() => jest.restoreAllMocks());
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.spyOn(Date, 'now').mockReturnValue(1800000000000);
   (collectingService.getCatalog as jest.Mock).mockRejectedValue(
     new Error('catalog unavailable')
   );
 });
 
 describe('trade request expiry and exact-order contract', () => {
+  it.each([
+    ['OFFER', 3599, 0, false],
+    ['OFFER', 3600, 0, true],
+    ['OFFER', 3600, 60, true],
+    ['OFFER', 3600, 61, false],
+    ['OFFER', 86400 * 30, 0, true],
+    ['OFFER', 86400 * 30 + 1, 0, false],
+    ['LIST', 300, 61, true],
+    ['LIST', 299, 0, false]
+  ] as const)(
+    'checks %s expiry after %i seconds with %i seconds elapsed',
+    async (kind, duration, elapsed, allowed) => {
+      const { preparation, provider } = setup();
+      (collectingService.getCatalog as jest.Mock).mockResolvedValue({
+        assets: [
+          { asset_key: assetKey, contract, token_id: '56', family: 'memes' }
+        ]
+      });
+      const start = 1800000000;
+      const expiry = start + duration;
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(start * 1000);
+      try {
+        provider.getFeePolicy.mockImplementationOnce(async () => {
+          clock.mockReturnValue((start + elapsed) * 1000);
+          return { version: 'fees', fees: [] };
+        });
+        const result = preparation.prepare(
+          {
+            ...request,
+            kind,
+            currency: kind === 'OFFER' ? MARKET_WETH : MARKET_ZERO_ADDRESS,
+            expires_at: expiry
+          },
+          true
+        );
+        if (allowed) {
+          await expect(result).resolves.toMatchObject({
+            intent: { startTime: String(start), endTime: String(expiry) }
+          });
+        } else {
+          const code =
+            kind === 'OFFER' && duration <= 3600
+              ? 'OFFER_EXPIRY_TOO_SOON'
+              : 'INVALID_INTENT';
+          await expect(result).rejects.toMatchObject({ code });
+          expect(provider.prepareOrder).not.toHaveBeenCalled();
+        }
+      } finally {
+        clock.mockRestore();
+      }
+    }
+  );
+
   describe('Meme Lab card actions', () => {
-    afterEach(() => jest.restoreAllMocks());
     function labSetup() {
       const s = setup();
       (collectingService.getCatalog as jest.Mock).mockResolvedValue({
@@ -138,7 +192,7 @@ describe('trade request expiry and exact-order contract', () => {
             kind,
             asset_key: `1:${MEMELAB_CONTRACT}:56`,
             currency: kind === 'OFFER' ? MARKET_WETH : MARKET_ZERO_ADDRESS,
-            expires_at: 1800001000
+            expires_at: 1800003600
           },
           true
         );
@@ -448,7 +502,7 @@ it.each(['LIST', 'OFFER'] as const)(
         ...request,
         kind,
         currency: kind === 'LIST' ? MARKET_ZERO_ADDRESS : MARKET_WETH,
-        expires_at: 1800001000
+        expires_at: 1800003600
       },
       true
     );

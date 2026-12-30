@@ -730,13 +730,16 @@ export class ApiWaveV2Service {
         `You can't exclude followed waves unless you're authenticated`
       );
     }
-    const waveEntities = await this.wavesApiDb.findHotWaves({
-      cutoffTimestamp: Time.currentMillis() - Time.hours(24).toMillis(),
-      limit: request.page_size + 1,
-      offset: this.getOffset(request),
-      authenticated_user_id: readableContext.authenticatedProfileId,
-      exclude_followed: excludeFollowed
-    });
+    const waveEntities = await this.wavesApiDb.findHotWaves(
+      {
+        cutoffTimestamp: Time.currentMillis() - Time.hours(24).toMillis(),
+        limit: request.page_size + 1,
+        offset: this.getOffset(request),
+        authenticated_user_id: readableContext.authenticatedProfileId,
+        exclude_followed: excludeFollowed
+      },
+      ctx
+    );
     return await this.mapWaveEntitiesPage(waveEntities, request, ctx, {
       groupIdsUserIsEligibleFor: readableContext.eligibleGroups
     });

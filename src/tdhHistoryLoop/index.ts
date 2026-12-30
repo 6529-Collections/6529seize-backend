@@ -1,5 +1,7 @@
-import { RequestInfo, RequestInit } from 'node-fetch';
-import { fetchConsolidatedTdhCsv } from '@/tdhHistoryLoop/tdh-history-csv';
+import {
+  fetchConsolidatedTdhCsv,
+  fetchConsolidatedTdhUrl
+} from '@/tdhHistoryLoop/tdh-history-csv';
 import {
   HISTORIC_CONSOLIDATED_WALLETS_TDH_TABLE,
   TDH_BLOCKS_TABLE
@@ -24,9 +26,6 @@ import { calculateConsolidationChangePlan } from './tdh-history-consolidation-ch
 
 const logger = Logger.get('TDH_HISTORY_LOOP');
 const ALERT_TITLE = 'TDH History Loop';
-
-const fetch = (url: RequestInfo, init?: RequestInit) =>
-  import('node-fetch').then(({ default: fetch }) => fetch(url, init));
 
 export const handler = sentryContext.wrapLambdaHandler(async () => {
   await doInDbContext(
@@ -111,43 +110,12 @@ async function fetchConsolidatedTDH(block: number): Promise<ConsolidatedTDH[]> {
   );
 
   try {
-    // Call the consolidated_uploads API endpoint
-    const apiUrl = `https://api.6529.io/api/consolidated_uploads?block=${block}&page_size=1`;
-    const apiResponse = await fetch(apiUrl);
-
-    if (!apiResponse.ok) {
-      throw new Error(
-        `Failed to fetch consolidated uploads: ${apiResponse.status} ${apiResponse.statusText}`
-      );
-    }
-
-    const apiData = await apiResponse.json();
-
-    // Validate that results[0] block matches the requested block
-    if (!apiData.data || apiData.data.length === 0) {
-      throw new Error(
-        `No consolidated uploads found for block ${block} in API response`
-      );
-    }
-
-    const uploadEntry = apiData.data[0];
-    if (uploadEntry.block !== block) {
-      throw new Error(
-        `Block mismatch: requested ${block}, but API returned block ${uploadEntry.block}`
-      );
-    }
-
-    if (!uploadEntry.url) {
-      throw new Error(
-        `No URL found in consolidated uploads response for block ${block}`
-      );
-    }
-
+    const url = await fetchConsolidatedTdhUrl(block);
     logger.info(
-      `[BLOCK ${block}] [FOUND ARWEAVE URL] [${uploadEntry.url}] [FETCHING CSV DATA]`
+      `[BLOCK ${block}] [FOUND ARWEAVE URL] [${url}] [FETCHING CSV DATA]`
     );
 
-    return await fetchConsolidatedTdhCsv(uploadEntry.url, block);
+    return await fetchConsolidatedTdhCsv(url, block);
   } catch (error: any) {
     logger.error(
       `[BLOCK ${block}] [FALLBACK FAILED] [${error.message}] [THROWING ERROR]`

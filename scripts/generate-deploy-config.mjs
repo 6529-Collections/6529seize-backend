@@ -123,10 +123,18 @@ ${indent(yamlList(serviceNames))}
           - market-depth-collection-activity-index
           - market-depth-token-kind-activity-index
           - market-depth-kind-first-activity-index
+          - profile-rating-rater-index
+          - competition-outbox-created-entry-index
+          - transactions-address-date-indexes
+          - competition-vote-history-retained-indexes
+          - distribution-normalized-phases-index
           - voting-credit-returns
           - validator-wallets
           - validator-accounts
           - identity-content
+          - wave-peer-pilot-schema
+          - wave-id-columns
+          - wave-creator-follows
           - wave-score-input-index
           - profile-groups-collation
           - profile-groups-collation-revert
@@ -229,7 +237,7 @@ jobs:
           set -euo pipefail
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(${serviceCasePattern})$ ]] || exit 1
-          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|voting-credit-returns|validator-wallets|validator-accounts|identity-content|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
+          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|profile-rating-rater-index|competition-outbox-created-entry-index|transactions-address-date-indexes|competition-vote-history-retained-indexes|distribution-normalized-phases-index|voting-credit-returns|validator-wallets|validator-accounts|identity-content|wave-peer-pilot-schema|wave-id-columns|wave-creator-follows|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
           if [ "$DB_SCHEMA_SCOPE" != full ] && [ "$INPUT_SERVICE" != dbMigrationsLoop ]; then
             echo "db_schema_scope is only supported for dbMigrationsLoop" >&2
             exit 1
@@ -352,7 +360,7 @@ jobs:
       - name: Install Node.js with cached deploy-tool downloads
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '24.23.0'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Verify pinned npm through the 6529 wrapper
@@ -366,6 +374,60 @@ jobs:
       - name: Install api dependencies
         if: github.event.inputs.service == 'api'
         run: pushd src/api-serverless && ../../bin/6529 ci && popd
+      # Before any generator command, openapi-jar.cjs checks the OpenAPI
+      # generator jar's size and SHA-256, and downloads and checks it when it
+      # is missing. Keep the checked jar between runs, and retry the download
+      # with growing waits when Maven Central rate-limits the runner or times
+      # out. The cache key follows openapi-jar.cjs, which holds the pin.
+      - name: Locate the OpenAPI generator jar
+        id: openapi_generator_jar
+        if: github.event.inputs.service == 'api'
+        working-directory: src/api-serverless
+        env:
+          JAR_CHECK_HASH: \${{ hashFiles('src/api-serverless/openapi-jar.cjs') }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
+          [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
+          [[ "$JAR_CHECK_HASH" =~ ^[0-9a-f]{64}$ ]]
+          echo "jar=src/api-serverless/node_modules/.openapi-generator/$version.jar" >> "$GITHUB_OUTPUT"
+          echo "key=$RUNNER_OS-openapi-generator-cli-$version-$JAR_CHECK_HASH" >> "$GITHUB_OUTPUT"
+      - name: Cache the OpenAPI generator jar
+        if: github.event.inputs.service == 'api'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: \${{ steps.openapi_generator_jar.outputs.jar }}
+          key: \${{ steps.openapi_generator_jar.outputs.key }}
+      - name: Verify or fetch the OpenAPI generator jar
+        if: github.event.inputs.service == 'api'
+        working-directory: src/api-serverless
+        env:
+          JAR: \${{ steps.openapi_generator_jar.outputs.jar }}
+          CACHE_KEY: \${{ steps.openapi_generator_jar.outputs.key }}
+        run: |
+          set -euo pipefail
+          jar="$GITHUB_WORKSPACE/$JAR"
+          if [ -f "$jar" ]; then
+            echo "Checking the OpenAPI generator jar restored from the cache."
+          else
+            echo "No OpenAPI generator jar yet. Downloading it from Maven Central."
+          fi
+          attempt=1
+          until timeout 120 node openapi-jar.cjs; do
+            if [ -f "$jar" ]; then
+              echo "::error::openapi-jar.cjs rejected the jar on disk (see its error above). That is not a download failure, so it is not retried. If the jar came from the Actions cache, delete the cache entry $CACHE_KEY (Settings, Actions, Caches) and rerun."
+              exit 1
+            fi
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::Could not download the OpenAPI generator jar after $attempt attempts."
+              exit 1
+            fi
+            delay=$((attempt * 30))
+            echo "::warning::OpenAPI generator jar download failed on attempt $attempt of 5. Retrying in $delay seconds."
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
+          echo "OpenAPI generator jar $JAR passed its size and SHA-256 check."
       - name: Build service
         if: github.event.inputs.service != 'api'
         run: pushd src/\${{ github.event.inputs.service }} && ../../bin/6529 run build && popd

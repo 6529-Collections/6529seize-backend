@@ -195,6 +195,31 @@
           "the validatorRosterLoop function, its validatorRosterLoop-prod stack and its validatorRosterLoop-prod-hourly schedule in us-east-1"
         ]
       }
+    },
+    {
+      "name": "WaveFanoutWorkerProductionDeployment",
+      "file": "WaveFanoutWorkerProductionDeployment.json",
+      "type": "customer-managed policy",
+      "arn": "arn:aws:iam::ACCOUNT_ID:policy/WaveFanoutWorkerProductionDeployment",
+      "version": "v1",
+      "installed_at": "2026-12-18T18:24:30+00:00",
+      "recorded_at": "2026-12-18T18:25:00+00:00",
+      "attached_to_role": true,
+      "role_managed_policy_count": 14,
+      "remote_document_matches_file": true,
+      "access_analyzer": {
+        "documents": 1,
+        "findings": 0
+      },
+      "simulation": {
+        "allowed": [
+          "the waveFanoutWorker function, its waveFanoutWorker-prod stack, its deployment bucket, log group and alarms, the wave-fanout and wave-fanout-dlq queues, and SQS event-source mappings whose function is waveFanoutWorker, in us-east-1"
+        ],
+        "denied": [
+          "the same actions on another function, stack or queue, an event-source mapping for another function, and the worker's function in another region"
+        ]
+      },
+      "first_deployment": "Deploy waveFanoutWorker to prod succeeded on 2026-12-18"
     }
   ]
 }

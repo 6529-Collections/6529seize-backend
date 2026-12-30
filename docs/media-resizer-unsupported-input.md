@@ -39,7 +39,7 @@ S3 access, network and temporary-storage failures remain operational errors.
 Before HEVC pixel decoding, the resizer checks an empty rejection marker under
 `_resize-rejections/v2/` in the source bucket. Its SHA-256 identity includes the
 bucket, original key, source revision (VersionId, otherwise ETag), and decoder
-policy `libheif-js-1.23.5-jpeg-v1`. The marker contains only the bounded
+policy `libheif-js-1.23.7-jpeg-v1`. The marker contains only the bounded
 `HEIC_DECODE_FAILED` code in S3 metadata, with no source path or image data.
 
 A decoder-confirmed permanent rejection conditionally creates the marker and

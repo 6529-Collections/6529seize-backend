@@ -1,0 +1,13 @@
+{
+  "name": "@6529/serverless-simple-git",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.cjs",
+  "scripts": {
+    "preinstall": "node ../../scripts/require-6529-command.cjs"
+  },
+  "peerDependencies": {
+    "simple-git-v4": "npm:simple-git@4.3.0"
+  },
+  "packageManager": "npm@10.9.8"
+}

@@ -55,6 +55,8 @@ import { Time, Timer } from '@/time';
 import * as mcache from 'memory-cache';
 import { RequestContext } from '@/request.context';
 import { readWaveCatalogueWithDiagnostics } from './wave-catalogue-read-diagnostics';
+import { membershipEligibilityUnavailable } from './eligibility-unavailable';
+import { readEligibilityRedis } from './eligibility-redis-retry';
 import {
   movingWaveRefusal,
   wavesFreezeAtMs,
@@ -201,7 +203,13 @@ type PreviewIdentityMembership = {
   readonly excludedAddresses: readonly string[];
 };
 
+// Eligibility results from writers that cap levels at 100 can have the same
+// profile timestamp, catalogue version and invalidation marker. Keep the
+// existing shared lease and invalidation keys, but never reuse those results.
+const ELIGIBILITY_LEVEL_FORMULA = 2;
+
 type EligibleGroupsCacheEntry = {
+  readonly levelFormula: typeof ELIGIBILITY_LEVEL_FORMULA;
   readonly eligibleGroupIds: string[];
   readonly computedAtMillis: number;
   readonly waveGroupsVersion: number;
@@ -241,7 +249,7 @@ type PrefetchedEligibilityCheckData = {
 const DEFAULT_ELIGIBLE_GROUPS_CACHE_TTL_SEC = 60;
 const ELIGIBLE_GROUPS_MEMORY_CACHE_PREFIX = 'eligible-groups-v2';
 const ELIGIBLE_GROUPS_REDIS_CACHE_PREFIX = 'cache_6529_eligible_groups';
-const ELIGIBLE_GROUPS_LEASE_RENEW_MS = 1_000;
+export const ELIGIBLE_GROUPS_LEASE_RENEW_MS = 1_000;
 /**
  * How often a request waiting on another request's eligibility computation
  * looks for its published result: 25-50 ms, jittered. A computation takes
@@ -262,6 +270,31 @@ const logger = Logger.get('USER_GROUPS_SERVICE');
 const DEFAULT_BENEFICIARY_GRANT_MATCH_MODE =
   GroupBeneficiaryGrantMatchMode.ANY_TOKEN;
 const DEFAULT_NFT_OWNERSHIP_MATCH_MODE = GroupNftOwnershipMatchMode.ALL_TOKENS;
+
+function savedTdhStrategy(
+  group: UserGroupEntity,
+  purpose: 'response' | 'export'
+) {
+  const strategy = enums.resolveOrThrow(
+    ApiGroupTdhInclusionStrategy,
+    group.tdh_inclusion_strategy
+  );
+  // An unused selector is not a saved threshold. Zero is a real bound.
+  if (
+    purpose === 'response' &&
+    group.tdh_min === null &&
+    group.tdh_max === null &&
+    group.is_beneficiary_of_grant_id === null &&
+    (group.is_beneficiary_of_grant_match_mode ??
+      DEFAULT_BENEFICIARY_GRANT_MATCH_MODE) ===
+      DEFAULT_BENEFICIARY_GRANT_MATCH_MODE &&
+    (strategy === ApiGroupTdhInclusionStrategy.Both ||
+      strategy === ApiGroupTdhInclusionStrategy.Xtdh)
+  ) {
+    return ApiGroupTdhInclusionStrategy.Tdh;
+  }
+  return strategy;
+}
 
 async function resolveEligibilityReads<T extends readonly unknown[]>(reads: {
   readonly [K in keyof T]: () => Promise<T[K]> | T[K];
@@ -386,6 +419,19 @@ export class UserGroupsService {
     ctx: RequestContext & { connection: ConnectionWrapper<unknown> },
     isVisible: boolean
   ): Promise<string> {
+    if (group.is_beneficiary_of_grant_id != null) {
+      throw new BadRequestException(
+        'New groups cannot require an xTDH grant. Refresh the page or update the app and remove the grant requirement.'
+      );
+    }
+    if (
+      group.tdh_inclusion_strategy !== GroupTdhInclusionStrategy.TDH &&
+      (group.tdh_min != null || group.tdh_max != null)
+    ) {
+      throw new BadRequestException(
+        'New groups cannot use xTDH in their thresholds. Refresh the page or update the app and select TDH.'
+      );
+    }
     const id =
       slugify(group.name, {
         replacement: '-',
@@ -415,6 +461,8 @@ export class UserGroupsService {
     await this.userGroupsDb.save(
       {
         ...group,
+        // Older clients send BOTH even when the group has no TDH bounds.
+        tdh_inclusion_strategy: GroupTdhInclusionStrategy.TDH,
         id,
         created_at: new Date(),
         created_by: createdBy,
@@ -1129,12 +1177,7 @@ export class UserGroupsService {
           timeout = setTimeout(() => {
             controller.abort();
             logger.warn('[ELIGIBILITY_COORDINATION] {"outcome":"timeout"}');
-            reject(
-              new CustomApiCompliantException(
-                503,
-                'Membership eligibility is temporarily unavailable'
-              )
-            );
+            reject(membershipEligibilityUnavailable('timeout'));
           }, ELIGIBLE_GROUPS_REQUEST_BUDGET_MS);
         })
       ]).finally(() => clearTimeout(timeout));
@@ -1434,20 +1477,22 @@ export class UserGroupsService {
         this.userGroupsDb.getLatestProfileGroupChangeMillis(profileId),
         this.getWaveGroupsCacheVersion(timer)
       ]);
+      // Faults first, so a race never hides one: only the last reason is an
+      // ordinary race that stays out of Sentry.
+      this.failIfEligibilityBudgetSpent(signal, deadline);
+      if (lostLease) this.eligibilityUnavailable('lease_lost');
       if (
-        lostLease ||
-        signal?.aborted ||
-        performance.now() >= deadline ||
         this.hasProfileGroupChangeAdvanced(
           beforeProfileChange,
           afterProfileChange
         ) ||
         beforeWaveVersion !== afterWaveVersion
       )
-        this.eligibilityUnavailable('inputs_changed_or_timeout');
+        this.eligibilityUnavailable('inputs_changed');
       await renewal;
       const cacheEntry: EligibleGroupsCacheEntry = {
         eligibleGroupIds: results,
+        levelFormula: ELIGIBILITY_LEVEL_FORMULA,
         computedAtMillis,
         waveGroupsVersion: afterWaveVersion,
         invalidation: lease.invalidation
@@ -1471,9 +1516,8 @@ export class UserGroupsService {
           this.getWaveGroupsCacheVersion(timer),
           this.getEligibleGroupsInvalidation(profileId)
         ]);
+      this.failIfEligibilityBudgetSpent(signal, deadline);
       if (
-        signal?.aborted ||
-        performance.now() >= deadline ||
         this.hasProfileGroupChangeAdvanced(
           beforeProfileChange,
           finalProfileChange
@@ -1514,14 +1558,20 @@ export class UserGroupsService {
     }
   }
 
+  /** Fails with `timeout` when the request was aborted or is out of budget. */
+  private failIfEligibilityBudgetSpent(
+    signal: AbortSignal | undefined,
+    deadline: number
+  ): void {
+    if (signal?.aborted || performance.now() >= deadline)
+      this.eligibilityUnavailable('timeout');
+  }
+
   private eligibilityUnavailable(reason: string): never {
     logger.warn(
       `[ELIGIBILITY_COORDINATION] ${JSON.stringify({ outcome: reason })}`
     );
-    throw new CustomApiCompliantException(
-      503,
-      'Membership eligibility is temporarily unavailable'
-    );
+    throw membershipEligibilityUnavailable(reason);
   }
 
   private logEligibilityRead(param: {
@@ -1602,7 +1652,9 @@ export class UserGroupsService {
     profileId: string
   ): Promise<string> {
     try {
-      return await readEligibleGroupsInvalidation(profileId);
+      return await readEligibilityRedis('invalidation', () =>
+        readEligibleGroupsInvalidation(profileId)
+      );
     } catch {
       this.eligibilityUnavailable('invalidation_read_redis_error');
     }
@@ -1621,7 +1673,10 @@ export class UserGroupsService {
       async () => {
         let cachedVersion: string | null;
         try {
-          cachedVersion = await redisClient.get(WAVE_GROUPS_VERSION_CACHE_KEY);
+          cachedVersion = await readEligibilityRedis(
+            'wave_groups_version',
+            () => redisClient.get(WAVE_GROUPS_VERSION_CACHE_KEY)
+          );
         } catch {
           this.eligibilityUnavailable('version_redis_error');
         }
@@ -1649,8 +1704,8 @@ export class UserGroupsService {
       async () => {
         let cachedValue: string | null;
         try {
-          cachedValue = await redisClient.get(
-            this.getEligibleGroupsRedisCacheKey(profileId)
+          cachedValue = await readEligibilityRedis('result', () =>
+            redisClient.get(this.getEligibleGroupsRedisCacheKey(profileId))
           );
         } catch {
           this.eligibilityUnavailable('result_redis_error');
@@ -1672,6 +1727,7 @@ export class UserGroupsService {
       ) as Partial<EligibleGroupsCacheEntry>;
       if (
         parsed &&
+        parsed.levelFormula === ELIGIBILITY_LEVEL_FORMULA &&
         Array.isArray(parsed.eligibleGroupIds) &&
         parsed.eligibleGroupIds.every((it) => typeof it === 'string') &&
         typeof parsed.computedAtMillis === 'number' &&
@@ -1682,6 +1738,7 @@ export class UserGroupsService {
           typeof parsed.invalidation === 'string')
       ) {
         return {
+          levelFormula: parsed.levelFormula,
           eligibleGroupIds: parsed.eligibleGroupIds,
           computedAtMillis: parsed.computedAtMillis,
           waveGroupsVersion: parsed.waveGroupsVersion,
@@ -1713,7 +1770,10 @@ export class UserGroupsService {
     if (!cacheEntry) {
       return false;
     }
-    if (cacheEntry.waveGroupsVersion !== waveGroupsVersion) {
+    if (
+      cacheEntry.levelFormula !== ELIGIBILITY_LEVEL_FORMULA ||
+      cacheEntry.waveGroupsVersion !== waveGroupsVersion
+    ) {
       return false;
     }
     return (
@@ -2113,7 +2173,8 @@ export class UserGroupsService {
       );
       if (entity) entities.push(entity);
     }
-    return entities.length ? this.mapForApi(entities, ctx) : [];
+    // Export checkpoints must retain the original saved definition.
+    return entities.length ? this.mapForApi(entities, ctx, 'export') : [];
   }
 
   /**
@@ -3149,7 +3210,8 @@ export class UserGroupsService {
 
   private async mapForApi(
     groups: UserGroupEntity[],
-    ctx: RequestContext
+    ctx: RequestContext,
+    purpose: 'response' | 'export' = 'response'
   ): Promise<ApiGroupFull[]> {
     ctx.timer?.start('userGroupsService->mapForApi');
     const [displayNames, chainIds] = await Promise.all([
@@ -3242,10 +3304,7 @@ export class UserGroupsService {
         tdh: {
           min: it.tdh_min,
           max: it.tdh_max,
-          inclusion_strategy: enums.resolveOrThrow(
-            ApiGroupTdhInclusionStrategy,
-            it.tdh_inclusion_strategy
-          )
+          inclusion_strategy: savedTdhStrategy(it, purpose)
         },
         owns_nfts: [
           it.owns_meme

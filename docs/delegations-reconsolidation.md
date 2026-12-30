@@ -17,14 +17,13 @@ HTTP endpoint, and no persistent flag enables or repeats it.
 
 Supply 1–100 valid, nonzero Ethereum addresses. Addresses are normalized and
 deduplicated. Invalid actions, invalid addresses, missing/empty wallet lists,
-and wallet lists without an explicit action fail instead of indexing normally.
-An invocation cannot combine this action with the expiry/token-scope backfill
-flag; remove that flag first.
+and wallet lists without an explicit action fail instead of running the
+scheduled steps.
 
 The requested wallets are seeds: include a member of each group to refresh.
 The Lambda expands them through the previous persisted TDH groups and current
-confirmed consolidation groups. Both chain-event processing and this action
-use the same reconsolidation function, in the same order:
+confirmed consolidation groups. This action and the identity mirror's re-keying
+of regrouped wallets use the same reconsolidation function, in the same order:
 
 1. Recalculate affected wallets' TDH at the latest UTC midnight.
 2. Persist partial consolidated TDH and reconcile identities/profiles.
@@ -33,7 +32,7 @@ use the same reconsolidation function, in the same order:
    write and its merges changed (plus recently rated profiles). A sync that
    needs a walk of every identity (after `tdhLoop`'s full rewrite, or the
    daily reconciliation) is left pending: a scheduled invocation resumes it
-   after its delegations work; this maintenance action has no such resume,
+   after its ENS discovery; this maintenance action has no such resume,
    so the next scheduled invocation does it. Whatever a sync does not
    finish, or a failure (logged as `[IDENTITIES SYNC FAILED]`), is likewise
    left pending rather than failing the invocation. The xTDH recalculation
@@ -48,17 +47,17 @@ means all synchronous steps completed; the queued xTDH work runs separately.
 If a step fails, the invocation fails and later steps do not run. The entire
 pipeline is not one database transaction; inspect the failed step before retrying.
 
-This invocation does not scan Ethereum delegation events, discover ENS names,
-persist new registration/revocation events, or advance `nftdelegation_blocks`.
-It ignores the normal `DELEGATIONS_RESET_BLOCK` scanning option. Ordinary
-scheduled invocations without an action continue indexing normally. This action
-recalculates existing data; it does not insert test links or change the activation
-policy.
+This invocation does not discover ENS names, resume a pending identities sync
+or run the identity mirror. Ordinary scheduled invocations without an action
+continue to do those. No invocation reads Ethereum's NFTDelegation contract:
+the loop stopped reading it, and `nftdelegation_blocks` stays at the last block
+it read. This action recalculates existing data; it does not insert test links
+or change the activation policy.
 
 Maintenance and scheduled invocations share the Lambda's reserved concurrency.
 A maintenance run longer than the schedule interval can temporarily throttle
-scheduled invocations and their retries. Scheduled indexing resumes from its
-unchanged checkpoint when the maintenance invocation releases the slot.
+scheduled invocations and their retries. Scheduled runs resume, each step from
+its own saved position, when the maintenance invocation releases the slot.
 
 Deploy only `delegationsLoop` to make this handler change available. No schema,
 API contract, IAM policy, schedule, or queue configuration change is required.

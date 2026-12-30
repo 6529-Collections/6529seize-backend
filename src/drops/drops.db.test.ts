@@ -2,20 +2,28 @@ import 'reflect-metadata';
 import {
   DROP_CURATIONS_TABLE,
   DROP_MEDIA_TABLE,
+  DROP_METADATA_TABLE,
   DROP_MEDIA_UPLOADS_TABLE,
   DROP_RELATIONS_TABLE,
   DROPS_PARTS_TABLE,
   DROPS_TABLE,
   PROFILE_WAVES_TABLE,
-  WAVE_CURATIONS_TABLE
+  WAVE_CURATIONS_TABLE,
+  WAVES_TABLE
 } from '@/constants';
-import { withLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
-import { DropType } from '@/entities/IDrop';
+import {
+  legacyCompetitionGetSql,
+  legacyGetView,
+  withLegacyCompetitionGetFacade
+} from '@/competitions/legacy-competition-get-facade';
+import { DropEntity, DropType } from '@/entities/IDrop';
 import { RequestContext } from '@/request.context';
-import { sqlExecutor } from '@/sql-executor';
+import { SqlExecutor, sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
+import { waveReadAccessSql } from '@/waves/wave-read-access-sql';
+import * as fc from 'fast-check';
 import { DropsDb } from './drops.db';
 
 const repo = new DropsDb(() => sqlExecutor);
@@ -59,6 +67,20 @@ const privateProfileWave = aWave(
 const directMessageProfileWave = aWave(
   { visibility_group_id: null, is_direct_message: true },
   { id: 'profile-wave-dm', serial_no: 14, name: 'Profile DM' }
+);
+// Its selected curation belongs to another wave, so its own oldest applies.
+const mismatchedProfileWave = aWave(
+  { visibility_group_id: null, is_direct_message: false },
+  { id: 'profile-wave-mismatched', serial_no: 15, name: 'Profile Mismatched' }
+);
+const uncuratedProfileWave = aWave(
+  { visibility_group_id: null, is_direct_message: false },
+  { id: 'profile-wave-uncurated', serial_no: 16, name: 'Profile Uncurated' }
+);
+// Two curations created at the same time: the lower id is the fallback.
+const tiedProfileWave = aWave(
+  { visibility_group_id: null, is_direct_message: false },
+  { id: 'profile-wave-tied', serial_no: 17, name: 'Profile Tied' }
 );
 
 const publicFeedWaves = [
@@ -281,6 +303,35 @@ describeWithSeed(
   }
 );
 
+// The query findCuratedProfileWaveDrops ran before its join order was fixed
+// (December 2026). The new one must return exactly these rows.
+const previousCuratedProfileWaveDropsSql = `
+  select d.*
+  from ${PROFILE_WAVES_TABLE} pw
+  join ${legacyGetView(WAVES_TABLE)} w on w.id = pw.wave_id
+  left join ${WAVE_CURATIONS_TABLE} selected_curation
+    on selected_curation.id = pw.profile_curation_id
+    and selected_curation.wave_id = pw.wave_id
+  left join ${WAVE_CURATIONS_TABLE} fallback_curation
+    on fallback_curation.id = (
+      select wcg.id
+      from ${WAVE_CURATIONS_TABLE} wcg
+      where wcg.wave_id = pw.wave_id
+      order by wcg.created_at asc, wcg.id asc
+      limit 1
+    )
+  join ${DROP_CURATIONS_TABLE} dc
+    on dc.wave_id = pw.wave_id
+    and dc.curation_id = coalesce(selected_curation.id, fallback_curation.id)
+  join ${DROPS_TABLE} d
+    on d.id = dc.drop_id
+    and d.wave_id = pw.wave_id
+  where ${waveReadAccessSql('w', false)}
+    and coalesce(w.is_direct_message, false) = false
+  order by d.serial_no desc
+  limit :limit offset :offset
+`;
+
 describeWithSeed(
   'DropsDb curated profile wave drops',
   [
@@ -288,7 +339,10 @@ describeWithSeed(
       explicitProfileWave,
       fallbackProfileWave,
       privateProfileWave,
-      directMessageProfileWave
+      directMessageProfileWave,
+      mismatchedProfileWave,
+      uncuratedProfileWave,
+      tiedProfileWave
     ]),
     {
       table: DROPS_TABLE,
@@ -307,6 +361,13 @@ describeWithSeed(
           author_id: 'profile-bob',
           created_at: 302,
           reply_to_drop_id: 'drop-parent'
+        }),
+        aDropRow({
+          id: 'drop-explicit-uncurated',
+          serial_no: 303,
+          wave_id: explicitProfileWave.id,
+          author_id: 'profile-carol',
+          created_at: 303
         }),
         aDropRow({
           id: 'drop-fallback-old',
@@ -335,6 +396,41 @@ describeWithSeed(
           wave_id: directMessageProfileWave.id,
           author_id: 'profile-bob',
           created_at: 307
+        }),
+        aDropRow({
+          id: 'drop-mismatched-fallback',
+          serial_no: 308,
+          wave_id: mismatchedProfileWave.id,
+          author_id: 'profile-dave',
+          created_at: 308
+        }),
+        aDropRow({
+          id: 'drop-mismatched-newer',
+          serial_no: 309,
+          wave_id: mismatchedProfileWave.id,
+          author_id: 'profile-alice',
+          created_at: 309
+        }),
+        aDropRow({
+          id: 'drop-uncurated-wave',
+          serial_no: 310,
+          wave_id: uncuratedProfileWave.id,
+          author_id: 'profile-bob',
+          created_at: 310
+        }),
+        aDropRow({
+          id: 'drop-tied-lower-id',
+          serial_no: 311,
+          wave_id: tiedProfileWave.id,
+          author_id: 'profile-carol',
+          created_at: 311
+        }),
+        aDropRow({
+          id: 'drop-tied-higher-id',
+          serial_no: 312,
+          wave_id: tiedProfileWave.id,
+          author_id: 'profile-dave',
+          created_at: 312
         })
       ]
     },
@@ -385,6 +481,38 @@ describeWithSeed(
           id: 'curation-dm-profile',
           name: 'DM profile',
           wave_id: directMessageProfileWave.id,
+          community_group_id: 'group-public',
+          created_at: 1,
+          updated_at: 1
+        },
+        {
+          id: 'curation-mismatched-old',
+          name: 'Old mismatched',
+          wave_id: mismatchedProfileWave.id,
+          community_group_id: 'group-public',
+          created_at: 1,
+          updated_at: 1
+        },
+        {
+          id: 'curation-mismatched-newer',
+          name: 'New mismatched',
+          wave_id: mismatchedProfileWave.id,
+          community_group_id: 'group-public',
+          created_at: 2,
+          updated_at: 2
+        },
+        {
+          id: 'curation-tied-b',
+          name: 'Tied B',
+          wave_id: tiedProfileWave.id,
+          community_group_id: 'group-public',
+          created_at: 1,
+          updated_at: 1
+        },
+        {
+          id: 'curation-tied-a',
+          name: 'Tied A',
+          wave_id: tiedProfileWave.id,
           community_group_id: 'group-public',
           created_at: 1,
           updated_at: 1
@@ -447,6 +575,52 @@ describeWithSeed(
           wave_id: directMessageProfileWave.id,
           curated_by: 'profile-dm',
           priority_order: 1
+        },
+        // Also in the selected curation: listed once.
+        {
+          drop_id: 'drop-explicit-selected',
+          curation_id: 'curation-explicit-old',
+          created_at: 7,
+          updated_at: 7,
+          wave_id: explicitProfileWave.id,
+          curated_by: 'profile-explicit',
+          priority_order: 2
+        },
+        {
+          drop_id: 'drop-mismatched-fallback',
+          curation_id: 'curation-mismatched-old',
+          created_at: 8,
+          updated_at: 8,
+          wave_id: mismatchedProfileWave.id,
+          curated_by: 'profile-mismatched',
+          priority_order: 1
+        },
+        {
+          drop_id: 'drop-mismatched-newer',
+          curation_id: 'curation-mismatched-newer',
+          created_at: 9,
+          updated_at: 9,
+          wave_id: mismatchedProfileWave.id,
+          curated_by: 'profile-mismatched',
+          priority_order: 1
+        },
+        {
+          drop_id: 'drop-tied-lower-id',
+          curation_id: 'curation-tied-a',
+          created_at: 10,
+          updated_at: 10,
+          wave_id: tiedProfileWave.id,
+          curated_by: 'profile-tied',
+          priority_order: 1
+        },
+        {
+          drop_id: 'drop-tied-higher-id',
+          curation_id: 'curation-tied-b',
+          created_at: 11,
+          updated_at: 11,
+          wave_id: tiedProfileWave.id,
+          curated_by: 'profile-tied',
+          priority_order: 1
         }
       ]
     },
@@ -472,6 +646,21 @@ describeWithSeed(
           profile_id: 'profile-dm',
           wave_id: directMessageProfileWave.id,
           profile_curation_id: 'curation-dm-profile'
+        },
+        {
+          profile_id: 'profile-mismatched',
+          wave_id: mismatchedProfileWave.id,
+          profile_curation_id: 'curation-explicit-selected'
+        },
+        {
+          profile_id: 'profile-uncurated',
+          wave_id: uncuratedProfileWave.id,
+          profile_curation_id: null
+        },
+        {
+          profile_id: 'profile-tied',
+          wave_id: tiedProfileWave.id,
+          profile_curation_id: null
         }
       ]
     }
@@ -487,6 +676,8 @@ describeWithSeed(
       );
 
       expect(results.map((it) => it.id)).toEqual([
+        'drop-tied-lower-id',
+        'drop-mismatched-fallback',
         'drop-fallback-old',
         'drop-explicit-selected'
       ]);
@@ -500,13 +691,63 @@ describeWithSeed(
       const results = await repo.findCuratedProfileWaveDrops(
         {
           limit: 1,
-          offset: 1
+          offset: 3
         },
         ctx
       );
 
       expect(results.map((it) => it.id)).toEqual(['drop-explicit-selected']);
     });
+
+    it.each([false, true])(
+      'returns the same rows as the previous single join (GET facade: %s)',
+      async (inGetScope) => {
+        const run = <T>(action: () => Promise<T>) =>
+          inGetScope ? withLegacyCompetitionGetFacade(action) : action();
+        await fc.assert(
+          fc.asyncProperty(
+            fc.integer({ min: 1, max: 5 }),
+            fc.integer({ min: 0, max: 5 }),
+            async (limit, offset) => {
+              const actual = await run(() =>
+                repo.findCuratedProfileWaveDrops({ limit, offset }, ctx)
+              );
+              const previous = await run(() =>
+                sqlExecutor.execute<DropEntity>(
+                  previousCuratedProfileWaveDropsSql,
+                  { limit, offset }
+                )
+              );
+              expect(actual).toEqual(previous);
+            }
+          ),
+          { numRuns: 12 }
+        );
+      }
+    );
+
+    it.each([
+      [false, 'drops'],
+      [true, 'legacy_get_drops']
+    ])(
+      'reads the drops the GET facade would (GET facade: %s)',
+      async (inGetScope, expectedDrops) => {
+        const execute = jest.fn().mockResolvedValue([]);
+        const capturing = new DropsDb(
+          () => ({ execute }) as unknown as SqlExecutor
+        );
+        const read = () =>
+          capturing.findCuratedProfileWaveDrops({ limit: 1, offset: 0 }, ctx);
+        await (inGetScope ? withLegacyCompetitionGetFacade(read) : read());
+        const sql = execute.mock.calls[0][0] as string;
+        const executed = (
+          inGetScope ? legacyCompetitionGetSql(sql) : sql
+        ).replace(/`/g, '');
+        expect(executed).toMatch(
+          new RegExp(String.raw`straight_join ${expectedDrops} d\s`)
+        );
+      }
+    );
   }
 );
 const authorBob = anIdentity(
@@ -1627,6 +1868,75 @@ describeWithSeed(
           ctx
         )
       ).resolves.toEqual([{ id: 'collapsed-root', serial_no: 501 }]);
+    });
+  }
+);
+
+describeWithSeed(
+  'DropsDb chain poll pointer rows',
+  {
+    table: DROP_METADATA_TABLE,
+    rows: [
+      {
+        drop_id: 'pointer-drop',
+        data_key: 'chain_poll',
+        data_value: '0xpoll',
+        wave_id: publicWaveA.id
+      },
+      {
+        drop_id: 'pointer-drop',
+        data_key: 'chain_poll_document',
+        data_value: 'cid',
+        wave_id: publicWaveA.id
+      },
+      {
+        drop_id: 'pointer-drop',
+        data_key: 'colour',
+        data_value: 'red',
+        wave_id: publicWaveA.id
+      },
+      // Spellings the column's collation matches (accent, case): ordinary
+      // metadata, shown and naming no poll.
+      {
+        drop_id: 'lookalike-drop',
+        data_key: 'chaín_poll',
+        data_value: '0xpoll',
+        wave_id: publicWaveA.id
+      },
+      {
+        drop_id: 'lookalike-drop',
+        data_key: 'CHAIN_POLL_DOCUMENT',
+        data_value: 'cid',
+        wave_id: publicWaveA.id
+      }
+    ]
+  },
+  () => {
+    it('hides and counts the reserved keys only as spelled exactly', async () => {
+      await expect(repo.hasChainPollPointer('pointer-drop', ctx)).resolves.toBe(
+        true
+      );
+      await expect(
+        repo.hasChainPollPointer('lookalike-drop', ctx)
+      ).resolves.toBe(false);
+
+      const keysOf = (rows: { drop_id: string; data_key: string }[]) =>
+        rows.map((row) => `${row.drop_id}:${row.data_key}`).sort();
+      expect(
+        keysOf(
+          await repo.findMetadataByDropIds(['pointer-drop', 'lookalike-drop'])
+        )
+      ).toEqual([
+        'lookalike-drop:CHAIN_POLL_DOCUMENT',
+        'lookalike-drop:chaín_poll',
+        'pointer-drop:colour'
+      ]);
+      expect(
+        keysOf(await repo.findMetadataByDropId('lookalike-drop', ctx))
+      ).toEqual([
+        'lookalike-drop:CHAIN_POLL_DOCUMENT',
+        'lookalike-drop:chaín_poll'
+      ]);
     });
   }
 );

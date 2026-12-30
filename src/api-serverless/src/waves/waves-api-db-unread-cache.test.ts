@@ -97,13 +97,21 @@ describe('WavesApiDb unread summary cache', () => {
         'wave-3': 'cache-key-3-settling'
       }
     });
-    db.execute.mockResolvedValue([
-      {
-        wave_id: 'wave-2',
-        unread_drops_count: '4',
-        first_unread_drop_serial_no: '20'
-      }
-    ]);
+    db.execute
+      .mockResolvedValueOnce([
+        {
+          wave_id: 'wave-2',
+          latest_read_timestamp: 1000,
+          chat_replies_collapsed: false
+        }
+      ])
+      .mockResolvedValueOnce([
+        {
+          wave_id: 'wave-2',
+          unread_drops_count: '4',
+          first_unread_drop_serial_no: '20'
+        }
+      ]);
 
     await expect(
       repo.findIdentityUnreadDropsSummaryByWaveId(
@@ -128,9 +136,17 @@ describe('WavesApiDb unread summary cache', () => {
       }
     });
 
-    expect(db.execute).toHaveBeenCalledWith(
-      expect.stringContaining('COUNT(d.id) AS unread_drops_count'),
+    expect(db.execute).toHaveBeenCalledTimes(2);
+    expect(db.execute).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining('latest_read_timestamp'),
       { identityId: 'reader-1', waveIds: ['wave-2', 'wave-3'] },
+      { wrappedConnection: undefined }
+    );
+    expect(db.execute).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('COUNT(*) AS unread_drops_count'),
+      { identityId: 'reader-1', waveId0: 'wave-2', readAt0: 1000 },
       { wrappedConnection: undefined }
     );
     expect(writeWaveUnreadSummaryCacheMock).toHaveBeenCalledWith({
@@ -165,7 +181,21 @@ describe('WavesApiDb unread summary cache', () => {
   it('bypasses the shared cache inside a transaction', async () => {
     const { db, repo } = createRepo();
     const connection = { connection: {} };
-    db.execute.mockResolvedValue([]);
+    db.execute
+      .mockResolvedValueOnce([
+        {
+          wave_id: 'wave-1',
+          latest_read_timestamp: 1000,
+          chat_replies_collapsed: false
+        }
+      ])
+      .mockResolvedValueOnce([
+        {
+          wave_id: 'wave-1',
+          unread_drops_count: 0,
+          first_unread_drop_serial_no: null
+        }
+      ]);
 
     await expect(
       repo.findIdentityUnreadDropsSummaryByWaveId(
@@ -178,9 +208,17 @@ describe('WavesApiDb unread summary cache', () => {
 
     expect(readWaveUnreadSummaryCacheMock).not.toHaveBeenCalled();
     expect(writeWaveUnreadSummaryCacheMock).not.toHaveBeenCalled();
-    expect(db.execute).toHaveBeenCalledWith(
-      expect.stringContaining('COUNT(d.id) AS unread_drops_count'),
+    expect(db.execute).toHaveBeenCalledTimes(2);
+    expect(db.execute).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining('latest_read_timestamp'),
       { identityId: 'reader-1', waveIds: ['wave-1'] },
+      { wrappedConnection: connection }
+    );
+    expect(db.execute).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('COUNT(*) AS unread_drops_count'),
+      { identityId: 'reader-1', waveId0: 'wave-1', readAt0: 1000 },
       { wrappedConnection: connection }
     );
   });

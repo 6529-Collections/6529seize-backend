@@ -18,6 +18,23 @@ import {
   COMPETITION_CLAIMS_TABLE
 } from '@/constants';
 
+/** A competition's retained logs in the order its Activity list pages them. */
+export const COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX = {
+  name: 'idx_competition_vote_history_retained_time',
+  columns: [
+    'competition_id',
+    'activity_only',
+    'activity_created_at',
+    'legacy_activity_id'
+  ]
+};
+
+/** Finds a competition's retained logs that have no stored id, without a scan. */
+export const COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX = {
+  name: 'idx_competition_vote_history_retained_id',
+  columns: ['competition_id', 'activity_only', 'legacy_activity_id']
+};
+
 /** A sequence is required to order two accepted votes in the same millisecond. */
 @Entity(COMPETITION_VOTE_HISTORY_TABLE)
 @Index('idx_competition_vote_history_sequence', ['competition_id', 'sequence'])
@@ -54,6 +71,17 @@ import {
 ])
 @Index('idx_competition_vote_activity_author', ['activity_author_id'])
 @Index('idx_competition_vote_activity_time', ['activity_created_at'])
+// Installed explicitly with online DDL by dbMigrationsLoop.
+@Index(
+  COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX.name,
+  COMPETITION_VOTE_HISTORY_RETAINED_TIME_INDEX.columns,
+  { synchronize: false }
+)
+@Index(
+  COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX.name,
+  COMPETITION_VOTE_HISTORY_RETAINED_ID_INDEX.columns,
+  { synchronize: false }
+)
 export class CompetitionVoteHistoryEntity {
   @PrimaryGeneratedColumn({ type: 'bigint' })
   readonly sequence!: number;
@@ -211,6 +239,29 @@ export class CompetitionOutcomeAwardEntity {
   readonly created_at!: number;
 }
 
+/**
+ * The entry a COMPETITION_ENTRY_CREATED event created, NULL for every other
+ * event. The two comparisons are the ones the entry-origin check makes on the
+ * event JSON, so the column holds exactly the id that check compares. Only
+ * created events carry a value, and their id is the new entry's own
+ * competition_entries id (varchar(36)), so no other event can overflow it.
+ */
+export const COMPETITION_OUTBOX_CREATED_ENTRY_EXPRESSION =
+  "if(json_unquote(json_extract(`event`,'$.event_type')) = 'COMPETITION_ENTRY_CREATED', json_unquote(json_extract(`event`,'$.competition_entry_id')), NULL)";
+
+/**
+ * Finds the event that created an entry without reading the competition's
+ * whole outbox. competition_id is part of the key so that MySQL's sampled
+ * statistics always rate this index above the (competition_id, created_at)
+ * one for the origin check: on its own, a mostly-NULL created_entry_id looks
+ * less selective than competition_id once competitions outnumber created
+ * entries.
+ */
+export const COMPETITION_OUTBOX_CREATED_ENTRY_INDEX = {
+  name: 'idx_competition_outbox_created_entry',
+  columns: ['created_entry_id', 'competition_id']
+};
+
 @Entity(COMPETITION_OUTBOX_TABLE)
 @Index('idx_competition_outbox_competition_time', [
   'competition_id',
@@ -221,6 +272,12 @@ export class CompetitionOutcomeAwardEntity {
   'next_attempt_at',
   'lease_until'
 ])
+// Installed by dbMigrationsLoop using explicit online DDL.
+@Index(
+  COMPETITION_OUTBOX_CREATED_ENTRY_INDEX.name,
+  COMPETITION_OUTBOX_CREATED_ENTRY_INDEX.columns,
+  { synchronize: false }
+)
 export class CompetitionOutboxEntity {
   @PrimaryColumn({ type: 'varchar', length: 36 })
   readonly id!: string;
@@ -244,6 +301,18 @@ export class CompetitionOutboxEntity {
   readonly lease_until!: number | null;
   @Column({ type: 'bigint', nullable: true })
   readonly delivered_at!: number | null;
+  // VIRTUAL: adding it is a metadata-only change and the row stores nothing;
+  // only the index above materializes it.
+  @Column({
+    type: 'varchar',
+    length: 36,
+    nullable: true,
+    insert: false,
+    update: false,
+    generatedType: 'VIRTUAL',
+    asExpression: COMPETITION_OUTBOX_CREATED_ENTRY_EXPRESSION
+  })
+  readonly created_entry_id!: string | null;
 }
 
 /** Finds one recipient's receipts across events (profile merges). */

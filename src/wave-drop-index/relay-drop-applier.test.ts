@@ -10,9 +10,18 @@ import {
   testGrantProof,
   testSignedEvent
 } from '@/tests/fixtures/relay-events.fixture';
+import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
+import { Time } from '@/time';
+import {
+  assertChainPollPointerAllowed,
+  CHAIN_POLL_POINTER_CLOSED_MESSAGE,
+  CHAIN_POLL_POINTER_MALFORMED_MESSAGE
+} from '@/waves-freeze/waves-chain-polls';
 import { IngestedEvent } from './drop-index.db';
 import { dropIdOfEvent } from './drop-index.subscriber';
 import {
+  CHAIN_POLL_WAIT_MS,
+  CHAIN_POLL_WAIT_OVER_REASON,
   MAX_APPLY_ATTEMPTS,
   POST_WAIT_MS,
   WAIT_RETRY_MS,
@@ -339,6 +348,142 @@ describe('RelayDropApplier', () => {
     const used = new FakeStore([post]);
     await new RelayDropApplier(used, writes).applyPending(RUN);
     expect(used.marks[0][1]).toBe('refused');
+  });
+
+  describe('a message naming a poll made on the 6529 Network', () => {
+    const SETTINGS = [
+      'FEATURE_WAVES_FROZEN',
+      'WAVES_FREEZE_AT',
+      'FEATURE_WAVES_ON_CHAIN',
+      'WAVES_SWITCH_ON_AT',
+      'FEATURE_WAVES_CHAIN_POLLS'
+    ];
+    const SWITCH_ON = Date.UTC(2026, 10, 28);
+    const saved: Record<string, string | undefined> = {};
+    beforeEach(() => {
+      for (const name of SETTINGS) {
+        saved[name] = process.env[name];
+        delete process.env[name];
+      }
+      process.env.WAVES_SWITCH_ON_AT = new Date(SWITCH_ON).toISOString();
+      jest.spyOn(Time, 'currentMillis').mockReturnValue(SWITCH_ON + 1);
+      stubWavesScope();
+    });
+    afterEach(() => {
+      jest.restoreAllMocks();
+      for (const name of SETTINGS) {
+        if (saved[name] === undefined) delete process.env[name];
+        else process.env[name] = saved[name];
+      }
+    });
+
+    const aPost = (pollId = `0x${'b7'.repeat(32)}`) =>
+      anEvent(DeviceEventKind.POST, {
+        ...POST,
+        metadata: [
+          { data_key: 'chain_poll', data_value: pollId },
+          {
+            data_key: 'chain_poll_document',
+            data_value: `0x01551220${'c3'.repeat(32)}`
+          }
+        ]
+      });
+    // The write runs 6529.io's own check first, as createDrop does.
+    const checkedWrites = () => {
+      const calls: unknown[][] = [];
+      const profiles = jest.fn(async () => 'profile-1');
+      const { writes } = aWrites({
+        profileIdOfWallet: profiles,
+        ensureGrant: async (grant) => {
+          calls.push(['grant', grant.id]);
+        },
+        createDrop: async (_input, dropId, request) => {
+          await assertChainPollPointerAllowed(request, {});
+          calls.push(['create', request.wave_id, dropId]);
+          return dropId;
+        }
+      });
+      return { writes, calls, profiles };
+    };
+
+    it('waits while 6529.io takes none, before any write, and is written once it does', async () => {
+      const post = aPost();
+      const { writes, calls, profiles } = checkedWrites();
+
+      // The setting is off: the event waits, it isn't refused. Nothing past
+      // the wave's check runs: no profile, grant or reservation.
+      const now = () => post.received_at + 1000;
+      const off = new FakeStore([post]);
+      const waited = await new RelayDropApplier(off, writes, now).applyPending(
+        RUN
+      );
+      expect(waited).toMatchObject({ applied: 0, refused: 0, retry: 1 });
+      expect(off.marks[0].slice(1, 3)).toEqual([
+        'waiting',
+        CHAIN_POLL_POINTER_CLOSED_MESSAGE
+      ]);
+      expect(off.waits[0][1]).toBe(post.received_at + 1000 + WAIT_RETRY_MS);
+      expect(calls).toEqual([]);
+      expect(profiles).not.toHaveBeenCalled();
+      expect(off.released).toEqual([]);
+
+      // The setting is on: the same event is written.
+      process.env.FEATURE_WAVES_CHAIN_POLLS = 'true';
+      const on = new FakeStore([post]);
+      const written = await new RelayDropApplier(on, writes, now).applyPending(
+        RUN
+      );
+      expect(written).toMatchObject({ applied: 1, refused: 0, retry: 0 });
+      expect(on.marks[0][1]).toBe('applied');
+      expect(calls).toEqual([
+        ['grant', TEST_GRANT_ID],
+        ['create', 'wave-1', post.drop_id ?? dropIdOfEvent(post.event_id)]
+      ]);
+    });
+
+    it('refuses it once it has waited a day', async () => {
+      const post = aPost();
+      const { writes, calls } = checkedWrites();
+      const at = (ms: number) => () => post.received_at + ms;
+
+      const lastWait = new FakeStore([post]);
+      await new RelayDropApplier(
+        lastWait,
+        writes,
+        at(CHAIN_POLL_WAIT_MS - 1)
+      ).applyPending(RUN);
+      expect(lastWait.marks[0][1]).toBe('waiting');
+
+      const over = new FakeStore([post]);
+      const report = await new RelayDropApplier(
+        over,
+        writes,
+        at(CHAIN_POLL_WAIT_MS)
+      ).applyPending(RUN);
+      expect(report).toMatchObject({ applied: 0, refused: 1, retry: 0 });
+      expect(over.marks[0].slice(1, 3)).toEqual([
+        'refused',
+        CHAIN_POLL_WAIT_OVER_REASON
+      ]);
+      expect(calls).toEqual([]);
+    });
+
+    it('leaves a pointer that is not valid to the write path, which refuses it', async () => {
+      const post = aPost('not-a-poll-id');
+      const { writes, profiles } = checkedWrites();
+      const store = new FakeStore([post]);
+      const report = await new RelayDropApplier(
+        store,
+        writes,
+        () => post.received_at + 1000
+      ).applyPending(RUN);
+      expect(report).toMatchObject({ applied: 0, refused: 1, retry: 0 });
+      expect(store.marks[0].slice(1, 3)).toEqual([
+        'refused',
+        CHAIN_POLL_POINTER_MALFORMED_MESSAGE
+      ]);
+      expect(profiles).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("never writes under a grant 6529.io couldn't verify, nor a post deleted first", async () => {

@@ -1,10 +1,14 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import { clearSettledLaunchRetries } from '@/drop-forge/drop-forge.wallet-retry';
 import {
   reportActionSkip,
   reportPhaseCompletion
 } from '@/drop-forge/drop-forge.groups';
 import { setLaunchState } from '@/drop-forge/drop-forge.repository';
-import { isResearchAirdrop } from '@/drop-forge/drop-forge.research';
+import {
+  isResearchAirdrop,
+  manualResearchReceiptBlock
+} from '@/drop-forge/drop-forge.research';
 import {
   isLaunchActionSettled,
   LaunchAction,
@@ -75,10 +79,14 @@ export function recordObservedCompletion(
 
 export function completeLaunchIfSettled(record: LaunchRecord): boolean {
   if (!record.data.actions.every(isLaunchActionSettled)) return false;
+  const research = record.data.actions.find(isResearchAirdrop);
   setLaunchState(
     record,
     'COMPLETED',
-    'All launch work completed, including post-mint Research reconciliation.'
+    research?.state === 'CONFIRMED' &&
+      manualResearchReceiptBlock(record.data, research) > 0
+      ? 'Launch complete. Final supply verified after the manual Research airdrop.'
+      : 'Launch complete.'
   );
   return true;
 }
@@ -91,6 +99,8 @@ function flagsForLabel(label: string, separatePublic: boolean): string[] {
       return ['ARTIST_AIRDROP'];
     case 'Airdrop - Team':
       return ['TEAM_AIRDROP'];
+    case DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM:
+      return ['NETWORK_MUSEUM_AIRDROP'];
     case 'Research airdrop':
       return ['RESEARCH_AIRDROP'];
     default: {

@@ -361,6 +361,15 @@ export class NativeCompetitionRuntimeService {
       !(await this.executionRouter.isNativeExecutionAllowed(competition, ctx))
     )
       return;
+    await this.refreshLockedCompetition(competition, now, ctx);
+  }
+
+  /** refreshCompetition's work on a competition the caller locked and gated. */
+  private async refreshLockedCompetition(
+    competition: Competition,
+    now: number,
+    ctx: RequestContext
+  ): Promise<void> {
     await this.emitScheduledTransitions(competition, now, ctx);
     await this.reconcileCompetitionCredit(competition, now, ctx);
     await this.refreshLeaderboardAfterCreditReconciliation(
@@ -368,6 +377,56 @@ export class NativeCompetitionRuntimeService {
       now,
       ctx
     );
+  }
+
+  /**
+   * Brings a leaderboard up to date after the caller's transaction deleted an
+   * entry with its leaderboard row, votes and runtime row
+   * (CompetitionEntryRepository.deleteEntry). `removedRank` is the place the
+   * entry held (lockLeaderboardRank, read before the deletion), or null.
+   *
+   * Without a time lock this is refreshCompetition. A time-locked leaderboard
+   * moves with time, so both timer loops recompute it on every pass anyway,
+   * and recomputing it here kept a request waiting under the competition lock
+   * for seconds on a large competition. Removing an entry changes no other
+   * entry's rating, only the places below it: those move up in one statement
+   * and the change is announced as a refresh announces it. Due transitions,
+   * credit reconciliation and the time-weighted ratings follow on the loops'
+   * next pass, as they do after a vote. The entry counts and the caller's
+   * COMPETITION_ENTRY_DELETED event change leaderboardInputsMark, so an
+   * off-lock refresh computed with the entry writes nothing.
+   */
+  public async refreshAfterEntryRemoval(
+    competitionId: string,
+    removedRank: number | null,
+    now: number,
+    ctx: RequestContext
+  ): Promise<void> {
+    if (!ctx.connection)
+      throw new Error('Entry removal refresh requires the delete transaction');
+    const competition = await this.repository.lockCompetition(
+      competitionId,
+      ctx
+    );
+    if (
+      !competition ||
+      competition.lifecycle !== CompetitionLifecycle.PUBLISHED ||
+      !(await this.executionRouter.isNativeExecutionAllowed(competition, ctx))
+    )
+      return;
+    if (!isTimeLocked(competition)) {
+      await this.refreshLockedCompetition(competition, now, ctx);
+      return;
+    }
+    if (
+      removedRank !== null &&
+      (await this.repository.closeLeaderboardRankGap(
+        competition.id,
+        removedRank,
+        ctx
+      ))
+    )
+      await this.announceLeaderboard(competition, now, ctx);
   }
 
   /** Bulk TDH revocation has already reconciled every over-limit voter under
@@ -1244,6 +1303,14 @@ export class NativeCompetitionRuntimeService {
     // minute, every 5 minutes). An unchanged snapshot sends nothing: each
     // event goes to every socket that can see the wave, and viewers refetch.
     if (!changed) return;
+    await this.announceLeaderboard(competition, time, ctx);
+  }
+
+  private async announceLeaderboard(
+    competition: Competition,
+    time: number,
+    ctx: RequestContext
+  ): Promise<void> {
     await this.repository.enqueueEvent(
       {
         key: `leaderboard:${time}`,

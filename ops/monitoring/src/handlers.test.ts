@@ -6,10 +6,12 @@ import {
   logAlerts,
   logEnvelopes,
   probe,
-  probeUrl
+  probeUrl,
+  syncApiLatencyAlarms
 } from './handlers.js';
 import { CloudWatchClient } from '@aws-sdk/client-cloudwatch';
-import { EVENT_TYPE } from './contract.js';
+import { S3Client } from '@aws-sdk/client-s3';
+import { EVENT_TYPE, normalLaneAlert, parseAlert } from './contract.js';
 import { ddb, sqs } from './aws.js';
 import type { EventBridgeEvent } from 'aws-lambda';
 const group = '/aws/lambda/seizeAPI';
@@ -351,6 +353,286 @@ test('authenticated source routing protects the critical lane and suppresses ini
     dbMock.mock.restore();
     queueMock.mock.restore();
   }
+});
+
+test('the latency alarm job refuses to run where the policy does not keep alarms', async () => {
+  const original = process.env;
+  try {
+    // Staging is not in api-latency-policy.json. The refusal comes before
+    // any CloudWatch call.
+    process.env = { ...original, ENVIRONMENT: 'staging' };
+    await assert.rejects(
+      () => syncApiLatencyAlarms({ dryRun: true }),
+      /LATENCY_POLICY_NOT_ENABLED/
+    );
+  } finally {
+    process.env = original;
+  }
+});
+
+test('the latency alarm job fails its run when CloudWatch refuses an alarm, after recording what it did', async (t) => {
+  const original = process.env;
+  process.env = { ...original, ENVIRONMENT: 'prod' };
+  t.after(() => {
+    process.env = original;
+  });
+  const sent: string[] = [];
+  t.mock.method(
+    CloudWatchClient.prototype,
+    'send',
+    async (command: { constructor: { name: string } }) => {
+      sent.push(command.constructor.name);
+      switch (command.constructor.name) {
+        case 'ListMetricsCommand':
+          return {
+            Metrics: [{ Dimensions: [{ Name: 'Route', Value: 'GET /api/a' }] }]
+          };
+        case 'GetMetricDataCommand':
+          return {
+            MetricDataResults: [
+              { Id: 'r0', Values: [500], StatusCode: 'Complete' }
+            ]
+          };
+        case 'DescribeAlarmsCommand':
+          return { MetricAlarms: [] };
+        default:
+          throw Object.assign(new Error('PRIVATE account 123456789012'), {
+            name: 'AccessDenied'
+          });
+      }
+    }
+  );
+  const logged: string[] = [];
+  t.mock.method(console, 'log', (line: string) => {
+    logged.push(line);
+  });
+  await assert.rejects(
+    () => syncApiLatencyAlarms({}),
+    /^Error: LATENCY_ALARM_WRITE_FAILED$/
+  );
+  assert.equal(sent.at(-1), 'PutMetricAlarmCommand');
+  const summary = JSON.parse(logged.at(-1) ?? '{}');
+  assert.equal(summary._type, '6529.ops.api-latency-sync.v1');
+  assert.equal(summary.busy, 1);
+  assert.equal(summary.created, 0);
+  assert.deepEqual(summary.failed, { AccessDenied: 1 });
+  assert.equal(logged.join('').includes('PRIVATE'), false);
+});
+
+test('the normal lane takes the latency policy alarms as API warnings within its budget; every other alarm keeps the protected lane', async (t) => {
+  const original = process.env;
+  const environment = {
+    ...original,
+    ENVIRONMENT: 'prod',
+    SOURCE_ACCOUNTS: '123456789012',
+    SOURCE_REGION: 'us-east-1',
+    RECEIPTS_TABLE: 'test',
+    NORMAL_QUEUE_URL: 'normal',
+    CRITICAL_QUEUE_URL: 'critical',
+    ARCHIVE_BUCKET: 'archive'
+  };
+  t.after(() => {
+    process.env = original;
+  });
+  const queued: { QueueUrl: string; MessageBody: string }[] = [];
+  const admissions: { key: string; limit: number }[] = [];
+  let overBudget = false;
+  t.mock.method(
+    ddb,
+    'send',
+    async (command: {
+      input: {
+        Key?: { pk?: string };
+        ExpressionAttributeValues?: Record<string, unknown>;
+      };
+    }) => {
+      admissions.push({
+        key: String(command.input.Key?.pk),
+        limit: Number(command.input.ExpressionAttributeValues?.[':limit'])
+      });
+      if (overBudget)
+        throw Object.assign(new Error('over budget'), {
+          name: 'ConditionalCheckFailedException'
+        });
+      return {};
+    }
+  );
+  t.mock.method(
+    sqs,
+    'send',
+    async (command: { input: { QueueUrl: string; MessageBody: string } }) => {
+      queued.push(command.input);
+      return {};
+    }
+  );
+  const archived: { Key?: string; Body?: unknown }[] = [];
+  t.mock.method(
+    S3Client.prototype,
+    'send',
+    async (command: { input: { Key?: string; Body?: unknown } }) => {
+      archived.push(command.input);
+      return {};
+    }
+  );
+  const metrics: string[] = [];
+  t.mock.method(console, 'log', (line: string) => {
+    metrics.push(line);
+  });
+  const route = 'POST /api/drops/:drop_id/reaction';
+  const latency = (label: string, stat: string) => ({
+    metricStat: {
+      metric: {
+        namespace: '6529/Api',
+        name: 'Latency',
+        dimensions: { Environment: 'prod', Route: label }
+      },
+      period: 3600,
+      stat
+    }
+  });
+  let events = 0;
+  const alarm = (
+    alarmName: string,
+    state: string,
+    previous: string,
+    value: number,
+    label = route
+  ): EventBridgeEvent<string, unknown> => ({
+    id: `event-${++events}`,
+    version: '0',
+    account: '123456789012',
+    region: 'us-east-1',
+    time: '2026-12-18T10:00:00Z',
+    resources: [],
+    source: 'aws.cloudwatch',
+    'detail-type': 'CloudWatch Alarm State Change',
+    detail: {
+      alarmName,
+      state: {
+        value: state,
+        reasonData: JSON.stringify({
+          recentDatapoints: [value],
+          threshold: 1000
+        })
+      },
+      previousState: { value: previous },
+      configuration: {
+        metrics: [
+          latency(label, 'p95'),
+          latency(label, 'SampleCount'),
+          { expression: 'IF(requests >= 100, latency)', returnData: true }
+        ]
+      }
+    }
+  });
+  const policyAlarm = `seize-monitoring-prod-api-latency/${route}`;
+  const accepted = (index: number) =>
+    JSON.parse(queued[index]!.MessageBody).alert;
+
+  process.env = { ...environment, LANE: 'normal' };
+  await collect(alarm(policyAlarm, 'ALARM', 'INSUFFICIENT_DATA', 1883));
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0]?.QueueUrl, 'normal');
+  assert.equal(accepted(0).service, 'api');
+  assert.equal(accepted(0).severity, 'warning');
+  assert.equal(accepted(0).code, 'API_LATENCY_ALARM');
+  assert.deepEqual(accepted(0).alarm, {
+    namespace: '6529/Api',
+    metric: 'Latency',
+    statistic: 'p95',
+    periodSeconds: 3600,
+    threshold: 1000,
+    endpoint: route,
+    value: 1883
+  });
+  // Its own budget, apart from the application errors of the same service.
+  assert.match(admissions[0]!.key, /^latency-quota:prod:api:\d+$/);
+  assert.equal(admissions[0]!.limit, 10);
+  await collect(alarm(policyAlarm, 'OK', 'ALARM', 640));
+  assert.equal(queued[1]?.QueueUrl, 'normal');
+  assert.equal(accepted(1).severity, 'recovery');
+  assert.equal(accepted(1).code, 'API_LATENCY_RECOVERY');
+  // What the queue holds is what the normal dispatcher accepts.
+  for (const index of [0, 1])
+    assert.equal(normalLaneAlert(parseAlert(accepted(index))), true);
+  // A new alarm's first OK and a state without data post nothing.
+  await collect(alarm(policyAlarm, 'OK', 'INSUFFICIENT_DATA', 640));
+  await collect(alarm(policyAlarm, 'INSUFFICIENT_DATA', 'ALARM', 0));
+  assert.equal(queued.length, 2);
+
+  // The lane follows the name, as the rule does: an alarm under the prefix
+  // whose endpoint cannot be read still posts here, without naming one.
+  await collect(
+    alarm(
+      'seize-monitoring-prod-api-latency/GET /api/(odd)',
+      'ALARM',
+      'OK',
+      2100,
+      'GET /api/(odd)'
+    )
+  );
+  assert.equal(queued[2]?.QueueUrl, 'normal');
+  assert.equal(accepted(2).code, 'API_LATENCY_ALARM');
+  assert.equal(accepted(2).alarm?.endpoint, undefined);
+  assert.equal(queued[2]!.MessageBody.includes('(odd)'), false);
+
+  // Many routes slowing down together: past the minute's budget an alert is
+  // archived and counted, never queued.
+  process.env = {
+    ...environment,
+    LANE: 'normal',
+    LATENCY_ALERTS_PER_MINUTE: '3'
+  };
+  overBudget = true;
+  await collect(alarm(policyAlarm, 'ALARM', 'OK', 2500));
+  assert.equal(admissions.at(-1)!.limit, 3);
+  assert.equal(queued.length, 3);
+  assert.equal(archived.length, 1);
+  assert.match(String(archived[0]!.Body), /SOURCE_ADMISSION_BUDGET/);
+  assert.equal(
+    metrics.filter((line) => line.includes('"AdmissionOverflow":1')).length,
+    1
+  );
+  overBudget = false;
+
+  // No other alarm belongs on the normal lane, whose collector cannot write
+  // to the protected queue: refuse it, so it is retried and dead-lettered
+  // where it is seen, instead of failing on a denied send.
+  process.env = { ...environment, LANE: 'normal' };
+  for (const name of [
+    'seize-monitoring-prod-api-reaction-p95',
+    `seize-monitoring-staging-api-latency/${route}`,
+    'seize-monitoring-prod-seizeAPI-Errors'
+  ])
+    await assert.rejects(
+      () => collect(alarm(name, 'ALARM', 'OK', 1500)),
+      /UNAPPROVED_ALARM_LANE/
+    );
+  assert.equal(queued.length, 3);
+
+  // Protected lane: unchanged. A catalog alarm on the same metric is
+  // critical and gains the endpoint; a policy alarm that reached this lane
+  // is handled as any alarm and can only go to the protected queue.
+  process.env = { ...environment, LANE: 'critical' };
+  await collect(
+    alarm('seize-monitoring-prod-api-reaction-p95', 'ALARM', 'OK', 1500)
+  );
+  assert.equal(queued[3]?.QueueUrl, 'critical');
+  assert.equal(accepted(3).service, 'platform');
+  assert.equal(accepted(3).severity, 'critical');
+  assert.equal(accepted(3).code, 'PLATFORM_ALARM');
+  assert.equal(accepted(3).alarm.endpoint, route);
+  await collect(alarm(policyAlarm, 'ALARM', 'OK', 1500));
+  assert.equal(queued[4]?.QueueUrl, 'critical');
+  assert.equal(accepted(4).code, 'PLATFORM_ALARM');
+  assert.equal(accepted(4).severity, 'critical');
+  for (const index of [3, 4])
+    assert.equal(normalLaneAlert(parseAlert(accepted(index))), false);
+  // A collector without a lane (an older stack) is the protected one.
+  process.env = environment;
+  await collect(alarm(policyAlarm, 'OK', 'ALARM', 600));
+  assert.equal(queued[5]?.QueueUrl, 'critical');
+  assert.equal(accepted(5).code, 'PLATFORM_RECOVERY');
 });
 
 test('queue heartbeat metrics survive malformed probe config and endpoint-state storage failures', async () => {

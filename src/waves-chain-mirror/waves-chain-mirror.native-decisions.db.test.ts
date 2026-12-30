@@ -1,6 +1,6 @@
 // A decision made on the chain, from the chain index's rows to 6529.io's
-// competition tables, read back through the v3 competition route by its
-// chain id.
+// competition tables, read back through the v3 competition routes, by its
+// chain id and as its wave's competition.
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser: () => jest.fn(),
@@ -10,11 +10,20 @@ jest.mock('@/api/auth/auth', () => ({
 import 'reflect-metadata';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { chainIdInputs } from '@/api/chain-ids/chain-id-inputs.middleware';
-import { handleGetWaveCompetitionV3 } from '@/api/competitions/competitions-v3.handlers';
+import {
+  handleGetDefaultWaveCompetitionV3,
+  handleGetWaveCompetitionV3,
+  handleGetWaveHubV3,
+  handleListCompetitionEntriesV3,
+  handleListCompetitionEntryVotesV3,
+  handleListCompetitionLeaderboardV3,
+  handleListWaveCompetitionsV3
+} from '@/api/competitions/competitions-v3.handlers';
 import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { AuthenticationContext } from '@/auth-context';
 import { rawCidHexOf } from '@/chain-gateway/chain-gateway.client';
 import { competitionRepository } from '@/competitions/competition.repository';
+import { legacyGetView } from '@/competitions/legacy-competition-get-facade';
 import {
   ADDRESS_CONSOLIDATION_KEY,
   COMPETITION_CONFIG_VERSIONS_TABLE,
@@ -23,14 +32,17 @@ import {
   COMPETITION_OUTCOMES_TABLE,
   COMPETITIONS_TABLE,
   IDENTITIES_TABLE,
-  PROFILES_TABLE
+  PROFILES_TABLE,
+  WAVES_TABLE
 } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
 import {
   clearMirrorTables,
   ensurePrincipalMap,
-  mapPrincipals
+  mapPrincipals,
+  seedChainDecision
 } from '@/tests/fixtures/waves-chain-mirror.db.fixture';
+import { entryManifestDoc } from '@/tests/fixtures/waves-chain-mirror.fixture';
 import {
   aChainGroupRow,
   aChainWaveRow,
@@ -55,8 +67,15 @@ import {
   waveRow
 } from '@/waves-chain-index/waves-chain-index.rows';
 import { WavesChainMirrorDb } from './waves-chain-mirror.db';
-import { DOC_CLASS, docCommitment } from './waves-chain-mirror.docs';
-import { nativeCompetitionId } from './waves-chain-mirror.ids';
+import {
+  DOC_CLASS,
+  docCommitment,
+  StoredDocuments
+} from './waves-chain-mirror.docs';
+import {
+  nativeCompetitionId,
+  nativeEntryRowId
+} from './waves-chain-mirror.ids';
 import { WavesChainObjectsMirror } from './waves-chain-mirror.objects';
 import { WavesChainObjectsDb } from './waves-chain-mirror.objects.db';
 import { defaultObjectEffects } from './waves-chain-mirror.objects.effects';
@@ -66,6 +85,10 @@ const NOW = 1_765_000_000_000;
 const CREATED_AT = 1_764_500_000_000;
 const P1 = chainWord('11');
 const CREATOR = 'profile-1';
+const V1 = chainWord('22');
+const VOTER = 'profile-2';
+const APPROVAL = chainWord('d3');
+const ENTRY = chainWord('e1');
 const G = chainWord('0a');
 const W = chainWord('0b');
 const D = chainWord('d1');
@@ -113,22 +136,25 @@ describe('a decision made on the chain, in the database', () => {
   const objects = new WavesChainObjectsMirror(
     new WavesChainObjectsDb(() => sqlExecutor),
     (ids) => db.profilesOfPrincipals(ids),
-    defaultObjectEffects,
+    // No chain gateway here: a decision's creation time is its block's.
+    { ...defaultObjectEffects, decisionCreatedAt: async () => null },
     { check: jest.fn().mockResolvedValue({ kind: 'allowed' }) },
     () => NOW
   );
   const stamp = { height: 20, generation: 1 };
+  const objectsMirror = {
+    run: (input: Parameters<WavesChainObjectsMirror['run']>[0]) =>
+      objects.run(input)
+  };
 
-  it('gets a competitions row as 6529.io creates one, published as on the chain, read by its chain id', async () => {
-    await ensurePrincipalMap(sqlExecutor);
-    await mapPrincipals(sqlExecutor, { [P1]: CREATOR });
-    const wallet = `0x${'1f'.repeat(20)}`;
+  /** A profile with its identity and wallet, as 6529.io keeps one. */
+  async function aProfile(id: string, handle: string, wallet: string) {
     await sqlExecutor.execute(
       `insert into ${IDENTITIES_TABLE}
          (profile_id, consolidation_key, primary_address, handle,
           normalised_handle, tdh, rep, cic, level_raw)
-       values (:id, :w, :w, 'creatorone', 'creatorone', 0, 0, 0, 0)`,
-      { id: CREATOR, w: wallet }
+       values (:id, :w, :w, :handle, :handle, 0, 0, 0, 0)`,
+      { id, w: wallet, handle }
     );
     await sqlExecutor.execute(
       `insert into ${ADDRESS_CONSOLIDATION_KEY} (address, consolidation_key)
@@ -139,11 +165,13 @@ describe('a decision made on the chain, in the database', () => {
       `insert into ${PROFILES_TABLE}
          (external_id, handle, normalised_handle, primary_wallet, created_at,
           created_by_wallet, classification)
-       values (:id, 'creatorone', 'creatorone', :w, now(), :w, 'PSEUDONYM')`,
-      { id: CREATOR, w: wallet }
+       values (:id, :handle, :handle, :w, now(), :w, 'PSEUDONYM')`,
+      { id, w: wallet, handle }
     );
+  }
 
-    // A group and a public wave made on the chain.
+  /** A group of P1 and a public wave P1 made on the chain, in the index. */
+  async function aChainMadeWave() {
     const group = aChainGroupRow(
       G,
       { includes: [{ kind: 'principal', value: P1 }] },
@@ -180,6 +208,29 @@ describe('a decision made on the chain, in the database', () => {
       21,
       UNKNOWN_SCAN
     );
+  }
+
+  /** The index's state once it has read the chain to height 30. */
+  async function indexReady() {
+    await index.saveState(
+      {
+        ...EMPTY_INDEX_STATE,
+        generation: 1,
+        lastFullAt: 1,
+        feedNext: 31,
+        network: 'net-1'
+      },
+      1
+    );
+  }
+
+  it('gets a competitions row as 6529.io creates one, published as on the chain, read by its chain id', async () => {
+    await ensurePrincipalMap(sqlExecutor);
+    await mapPrincipals(sqlExecutor, { [P1]: CREATOR });
+    await aProfile(CREATOR, 'creatorone', `0x${'1f'.repeat(20)}`);
+
+    // A group and a public wave made on the chain.
+    await aChainMadeWave();
 
     // The decision: its document and the outcome template it commits to.
     const template = bytesOf({
@@ -230,20 +281,7 @@ describe('a decision made on the chain, in the database', () => {
       { height: 30, generation: 1 }
     );
 
-    const objectsMirror = {
-      run: (input: Parameters<WavesChainObjectsMirror['run']>[0]) =>
-        objects.run(input)
-    };
-    await index.saveState(
-      {
-        ...EMPTY_INDEX_STATE,
-        generation: 1,
-        lastFullAt: 1,
-        feedNext: 31,
-        network: 'net-1'
-      },
-      1
-    );
+    await indexReady();
     const report = await new WavesChainMirror(
       db,
       index,
@@ -407,5 +445,262 @@ describe('a decision made on the chain, in the database', () => {
     expect(
       await wavesApiDb.findChainIdsOfImportedWaves([IMPORTED_WAVE, W], {})
     ).toEqual({ [IMPORTED_WAVE]: chainWord('0c') });
+  });
+
+  it('an approve decision in a wave made on the chain: 6529.io shows the chat wave with it as its competition, and reads its entry, vote and board', async () => {
+    await ensurePrincipalMap(sqlExecutor);
+    await mapPrincipals(sqlExecutor, { [P1]: CREATOR, [V1]: VOTER });
+    await aProfile(CREATOR, 'creatorone', `0x${'1f'.repeat(20)}`);
+    await aProfile(VOTER, 'votertwo', `0x${'2f'.repeat(20)}`);
+    await aChainMadeWave();
+
+    // An approve decision with no outcomes, open to everyone, and an
+    // entry P1 made in it with one vote, under its threshold.
+    const doc = bytesOf(
+      aDecisionDoc(
+        { type: 'APPROVE' },
+        {
+          type: 'APPROVE',
+          winning_threshold: 100,
+          winning_threshold_min_duration_ms: 0,
+          max_winners: 3,
+          time_lock_ms: null,
+          decisions_strategy: null
+        }
+      )
+    );
+    await db.saveDocument(rawCidHexOf(doc), DOC_CLASS.DECISION, doc);
+    const manifest = entryManifestDoc({
+      nonce: `0x${'6c'.repeat(16)}`,
+      decision: APPROVAL,
+      wave: W,
+      author: P1,
+      createdAt: CREATED_AT + 50,
+      fields: {
+        wave_id: W,
+        drop_type: 'PARTICIPATORY',
+        title: 'An entry',
+        parts: [
+          {
+            content: 'The work',
+            media: [
+              { url: 'https://media.example/w.png', mime_type: 'image/png' }
+            ]
+          }
+        ],
+        metadata: [],
+        referenced_nfts: [],
+        mentioned_users: [],
+        mentioned_waves: []
+      }
+    });
+    await db.saveDocument(
+      manifest.contentCid,
+      DOC_CLASS.ENTRY_MANIFEST,
+      manifest.bytes
+    );
+    await seedChainDecision(
+      index,
+      {
+        decision: {
+          decisionId: APPROVAL,
+          legacyId: null,
+          waveId: W,
+          configVersion: 1,
+          status: 'published',
+          kind: 'approve',
+          origin: 'native',
+          counted: true,
+          nextResultTime: null,
+          metadataCid: rawCidHexOf(doc),
+          submitGroup: { groupId: ZERO, version: 0 },
+          voteGroup: { groupId: ZERO, version: 0 },
+          config: aDecisionConfig({
+            kind: 2,
+            threshold: '100',
+            holdMs: '0',
+            maxWinners: 3,
+            timeLock: '0',
+            firstResult: '0',
+            gaps: []
+          })
+        },
+        entries: [
+          {
+            entryId: ENTRY,
+            legacyId: null,
+            decisionId: APPROVAL,
+            author: P1,
+            status: 'active',
+            total: '12',
+            origin: 'native',
+            manifestHash: manifest.manifestHash,
+            contentCid: manifest.contentCid,
+            createdMs: CREATED_AT + 50
+          }
+        ],
+        votes: [
+          {
+            decisionId: APPROVAL,
+            entryId: ENTRY,
+            voter: V1,
+            value: '12',
+            updatedHeight: 20
+          }
+        ],
+        leaderboard: {
+          decisionId: APPROVAL,
+          by: 'total',
+          rows: [{ rank: 1, entryId: ENTRY, score: '12', total: '12' }]
+        }
+      },
+      30
+    );
+    await indexReady();
+    const gate = { check: jest.fn().mockResolvedValue({ kind: 'allowed' }) };
+    const report = await new WavesChainMirror(
+      db,
+      index,
+      () => ({
+        write: true,
+        frozen: true,
+        keepMainStage: false,
+        mainStageWaveId: null
+      }),
+      () => NOW,
+      (keep) =>
+        new StoredDocuments(
+          db,
+          { getDocument: jest.fn().mockResolvedValue(null) },
+          keep
+        ),
+      gate,
+      undefined,
+      async (height) => CREATED_AT + height,
+      objectsMirror
+    ).run({ budgetMs: 60_000 });
+    expect(report.objects?.waves).toMatchObject({ mirrored: 1, failed: 0 });
+    expect(report.objects?.decisions).toMatchObject({ mirrored: 1, failed: 0 });
+    expect(report.decisions).toMatchObject({ mirrored: 1, failed: 0 });
+
+    // The wave's competition: the decision, of its kind, published.
+    const id = nativeCompetitionId(APPROVAL);
+    expect(
+      await sqlExecutor.execute(
+        `select id, wave_id, legacy_wave_id, chain_id, type, lifecycle
+           from ${COMPETITIONS_TABLE}`
+      )
+    ).toEqual([
+      {
+        id,
+        wave_id: W,
+        legacy_wave_id: null,
+        chain_id: APPROVAL,
+        type: 'APPROVE',
+        lifecycle: 'PUBLISHED'
+      }
+    ]);
+    // The legacy read of the wave says CHAT, as for any wave with no
+    // legacy-primary competition; it does not show the mirror's choice of
+    // type (the objects unit test pins that). The query behind the
+    // overview's has_competition finds the competition by the wave's id.
+    expect(
+      await sqlExecutor.execute(
+        `select type from ${legacyGetView(WAVES_TABLE)} where id = :id`,
+        { id: W }
+      )
+    ).toEqual([{ type: 'CHAT' }]);
+    expect(await wavesApiDb.findWaveIdsWithCompetitions([W], {})).toEqual(
+      new Set([W])
+    );
+
+    // Signed out: the default competition and the list are the decision.
+    jest
+      .mocked(getAuthenticationContext)
+      .mockResolvedValue(AuthenticationContext.notAuthenticated());
+    expect(
+      await handleGetDefaultWaveCompetitionV3({
+        params: { wave_id: W },
+        query: {}
+      } as any)
+    ).toMatchObject({ competition_id: id });
+    expect(
+      (
+        await handleListWaveCompetitionsV3({
+          params: { wave_id: W },
+          query: {}
+        } as any)
+      ).data.map((c) => [c.id, c.chain_id, c.type, c.lifecycle])
+    ).toEqual([[id, APPROVAL, 'APPROVE', 'PUBLISHED']]);
+
+    // Its entry, its vote and the board, through the v3 routes.
+    const entryRowId = nativeEntryRowId(id, ENTRY);
+    expect(
+      (
+        await handleListCompetitionEntriesV3({
+          params: { wave_id: W, competition_id: id },
+          query: {}
+        } as any)
+      ).data
+    ).toEqual([
+      expect.objectContaining({
+        id: entryRowId,
+        wave_id: W,
+        competition_id: id,
+        drop_id: ENTRY,
+        status: 'ACTIVE',
+        submitter: expect.objectContaining({ id: CREATOR })
+      })
+    ]);
+    expect(
+      (
+        await handleListCompetitionEntryVotesV3({
+          params: { wave_id: W, competition_id: id, entry_id: entryRowId },
+          query: {}
+        } as any)
+      ).data
+    ).toEqual([
+      expect.objectContaining({
+        entry_id: entryRowId,
+        voter_profile_id: VOTER,
+        value: 12
+      })
+    ]);
+    expect(
+      (
+        await handleListCompetitionLeaderboardV3({
+          params: { wave_id: W, competition_id: id },
+          query: {}
+        } as any)
+      ).data
+    ).toEqual([
+      expect.objectContaining({
+        entry_id: entryRowId,
+        drop_id: ENTRY,
+        rating: 12,
+        rank: 1
+      })
+    ]);
+
+    // Signed in, the voter, neither its creator nor in its admin group,
+    // may not administer the wave or create a competition in it.
+    jest
+      .mocked(getAuthenticationContext)
+      .mockResolvedValue(AuthenticationContext.fromProfileId(VOTER));
+    expect(
+      (await handleGetWaveHubV3({ params: { wave_id: W }, query: {} } as any))
+        .permissions
+    ).toMatchObject({ administer: false, create_competition: false });
+
+    // Its creator may do both.
+    jest
+      .mocked(getAuthenticationContext)
+      .mockResolvedValue(AuthenticationContext.fromProfileId(CREATOR));
+    expect(
+      await handleGetWaveHubV3({ params: { wave_id: W }, query: {} } as any)
+    ).toMatchObject({
+      id: W,
+      permissions: { administer: true, create_competition: true }
+    });
   });
 });

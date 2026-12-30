@@ -280,6 +280,45 @@ interactive-art submission model without fetching arbitrary source content on
 the server. The template applies attribute escaping before every media branch;
 its separate URL guard also protects local previews, which do not use this API.
 
+## Drop media IPFS pins
+
+Authenticated `POST /drop-media/ipfs-pin` pins the published file of the
+caller's own, ready drop-media upload to IPFS and returns
+`{ ipfs_url, cid, sha256, size_bytes, mime_type }`. The request names the upload
+by its public URL, which must be an https URL on an accepted media origin with no
+query or fragment. An unknown upload and another profile's upload both get 403;
+an upload that is not `READY` gets 400. The service then reads the stored
+`public_url` from the media CDN, never the caller's spelling of it, with no
+redirect followed, a 15 second limit and at most 50,000,000 bytes (413 above
+that), which sits under the IPFS node's 50 MiB add limit. A partial response,
+interrupted read or declared size mismatch returns 502 before the pin request.
+After an interrupted pin response, retry with the same ready media URL. The
+service recomputes and checks the CID again.
+
+The address is a CIDv1 under one fixed import profile: sha2-256, raw leaves,
+262,144-byte chunks and the balanced UnixFS layout with at most 174 links per
+node. A file of at most one chunk is a raw block (`bafkrei...`), a larger one a
+dag-pb root (`bafybei...`). `src/decentralized-media/ipfs-fixed-profile-cid.ts`
+computes it from the bytes, and the uploader adds the file on its own (the
+configured `IPFS_API_UPLOAD_PATH` without `wrap-with-directory`, with
+`cid-version=1`, `raw-leaves=true` and `chunker=size-262144`). The API answers
+502 `DROP_MEDIA_IPFS_PIN_ADDRESS_MISMATCH` when the node's CID differs from the
+computed one, so a node set up with other import defaults cannot hand out an
+address that the bytes do not reproduce. The first consumer is the 6529 Stream
+create page: the Stream contracts accept an `ipfs://` location only in this form.
+
+The endpoint adds no upload path. The file's type allowlist, size budget and
+image sanitizing are those of the drop-media upload flow, and the pin holds
+whatever that flow published: a chat upload after privacy stripping, a
+`decision_entry` upload with the artist's original bytes. IPFS pins are
+permanent. A pin is not counted against the upload budget again: it re-reads one
+budgeted upload, and pinning the same file again returns the same address. The
+API rate limiter and the IPFS node's own add limit bound repeated calls. The
+read and the add run inside one API request, so a file near the size limit can
+run into the API's request timeout; retrying is safe. This endpoint writes
+nothing to Arweave. No new service, database schema, or migration is required;
+deploy `api`.
+
 ## Profile picture uploads
 
 Authenticated `POST /profiles/pfp/ipfs` accepts one multipart `pfp` file of at
@@ -302,6 +341,18 @@ From identity switch-on, the web app saves the picture URL in the signed 6529
 Network profile document. The shared identity freeze guard rejects legacy
 profile writes, including the legacy IPFS upload and requests to the retired
 `POST /profiles/{identity}/pfp` URL.
+
+Once both identities and Waves have switched on, a fully authenticated owner
+can use `POST /profiles/{identity}/wave` to select a curation on a public
+Network Wave they created. The site stores this display choice in
+`profile_waves`. It grants no Wave roles and leaves the signed profile
+document unchanged. To replace a preference, including an imported one,
+the owner confirms the existing Wave and curation shown by `GET`. Both
+expected IDs must still match at write time. A stale choice returns 409
+and leaves the preference intact. `DELETE` on the same route clears the owner's native
+Wave selection, even if its curation was removed. Proxies cannot manage
+these links. Explicit freezes and the original migration window still block
+the changes.
 
 A new `pfp_url` on `POST /profiles` must be an image URL on the media host,
 checked exactly (`https`, that host name, no userinfo or port, a non-empty
@@ -338,7 +389,7 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   for a sample and checks the bytes.
 - With `FEATURE_IDENTITY_CONTENT_PINNING=true`, `delegationsLoop` runs the
   same work as a watcher after its identity steps (with the identity mirror
-  on, also after a failed NFTDelegation step). Its budget is at most 2
+  on, also after a failed earlier step). Its budget is at most 2
   minutes, and never more than the run's time left less 1 minute; under 30
   seconds it waits for the next run. Reading the feed may use half the
   budget. Pinning starts only with 40 seconds left; document reads stop 20
@@ -369,27 +420,66 @@ those documents pinned on 6529's IPFS node so anyone can fetch them.
   version 1), a header with `name` and `sequence`, then one rule per CID,
   sorted, as a `//` double hash by default (or `/ipfs/<CID>`). It carries
   no reasons, notes or moderator ids, and no unblock lines: a lifted block
-  is left out of the next list. Nothing publishes the file yet.
+  is left out of the next list. When both `FEATURE_IDENTITY_CONTENT_API` and
+  `FEATURE_IDENTITY_CONTENT_DENYLIST` are true, `GET /identity-content/blocked.deny`
+  returns a double-hash list cached for up to 15 seconds per worker. Both flags default off. No moderation
+  metadata is returned. A node feed pointing to the list requires separate
+  publication.
 - The intake (`identity-content-intake.ts`) takes pictures (PNG, JPEG, WebP or
   GIF of at most 1 MiB, refused if any metadata block remains) and profile
   documents (at most 512 KiB, the uploader's own principal, every picture they
   name already screened, a raw CID or an `ipfs://` link to one; any other
   `ipfs://` link is refused). It fails closed: content is pinned, and its CID
   answered, only when the `ScreeningGate` says pass with a verdict it can
-  record. The default gate passes nothing, so every upload is answered 503
-  and nothing is stored. Each upload that reaches screening is recorded in
+  record. Disabled uploads return 503 and store no bytes. Each upload that reaches screening is recorded in
   `identity_content_uploads` with its verdict before anything is pinned, and
   marked once pinned; the bytes of content that did not pass are not kept.
 
 The four tables are created only by the `identity-content` schema scope of
 `dbMigrationsLoop` (additive). Their entities are not in
 `src/entities/entities.ts`, so a full-scope run leaves them alone, and so do
-the test and rebuild schemas built from it. A schema built from that registry
+the rebuild schemas built from it. The disposable MySQL test fixture
+adds these four entities separately. A schema built from that registry
 lacks the four tables until the `identity-content` scope runs on it; until
 then, with its flag on, the watcher fails and logs
 `[IDENTITY CONTENT WATCHER FAILED]` on every run. Deploy order:
 `dbMigrationsLoop` with `db_schema_scope=identity-content`, then
 `delegationsLoop` with the flag on.
+
+### Screened identity upload rollout
+
+`GET /identity-content/capabilities` reports configured availability only.
+The image and document routes stay closed until the API, denylist and
+`FEATURE_IDENTITY_CONTENT_UPLOADS` flags are true and the pin and read
+endpoints are configured. Each accepted upload pins its own bytes directly.
+The independent historical watcher flag `FEATURE_IDENTITY_CONTENT_PINNING`
+can stay off. Verify scoped tables, API rate limiting and moderation
+controls before activation. Read back exact bytes over the API in staging.
+The first denylist is version 1, named 6529, sequence 1 with zero rules on
+an empty database. Existing records take precedence. Each later sequence
+comes from the latest moderation timestamp, including removals.
+
+`IPFS_API_ENDPOINT` takes adds only. The HTTPS user-content media gateway
+supplies `/ipfs/{cid}?format=raw` unless `IDENTITY_CONTENT_IMAGE_GATEWAY`
+overrides the origin. With the API and denylist enabled, the image
+route returns pinned, format-validated image uploads as base64 in JSON so the
+API front door can transmit them without a binary integration. A blocked CID returns
+451. Each worker can reuse eight verified immutable image blocks, and
+checks moderation before every read and before sending bytes.
+Disabling uploads preserves reads and moderation.
+
+Enabling uploads publishes format-validated images without reviewing what
+they depict. Moderators can block content by CID. Confirm that this policy
+is intended before enabling uploads. The audit records identify the
+validation policy and the existing bio moderation check applies to text.
+
+The API package includes the same Sharp decoder as the media services,
+built for Linux arm64. It decodes every frame, bounded at 16,777,216 pixels
+in total and four seconds of processing. Signature, content type, metadata
+and size checks precede decode. Documents go through the mirror's field
+checks, with raw image CIDs checked against the upload table. Bio text uses
+the existing bio moderation service. Only a pass permits pinning and the
+content CID is always computed over the original submitted bytes.
 
 ## Profile collecting and marketplace operations
 
@@ -657,9 +747,7 @@ flowchart TD
     NftHistoryLoop ~~~ DelegationsLoop["delegationsLoop"]
     DelegationsLoop ~~~ NextgenContractLoop["nextgenContractLoop"]
     NextgenContractLoop ~~~ NextgenMetadataLoop["nextgenMetadataLoop"]
-    NextgenMetadataLoop ~~~ ExternalSnapshotLoop["externalCollectionSnapshottingLoop"]
-    ExternalSnapshotLoop ~~~ ExternalLiveTailLoop["externalCollectionLiveTailingLoop"]
-    ExternalLiveTailLoop ~~~ TransactionsProcessingLoop["transactionsProcessingLoop"]
+    NextgenMetadataLoop ~~~ TransactionsProcessingLoop["transactionsProcessingLoop"]
     TransactionsProcessingLoop ~~~ TdhLoop["tdhLoop"]
     TdhLoop ~~~ TdhHistoryLoop["tdhHistoryLoop"]
     TdhHistoryLoop ~~~ OwnersBalancesLoop["ownersBalancesLoop"]
@@ -671,8 +759,7 @@ flowchart TD
     WaveDecisionExecutionLoop ~~~ WaveLeaderboardSnapshotterLoop["waveLeaderboardSnapshotterLoop"]
     WaveLeaderboardSnapshotterLoop ~~~ WaveDropMetricsRefreshLoop["waveDropMetricsRefreshLoop"]
     WaveDropMetricsRefreshLoop ~~~ WaveScoreRefreshLoop["waveScoreRefreshLoop"]
-    WaveScoreRefreshLoop ~~~ XTdhGrantsReviewerLoop["xTdhGrantsReviewerLoop"]
-    XTdhGrantsReviewerLoop ~~~ SubscriptionsDaily["subscriptionsDaily"]
+    WaveScoreRefreshLoop ~~~ SubscriptionsDaily["subscriptionsDaily"]
     SubscriptionsDaily ~~~ SubscriptionCoverageReconciliationLoop["subscriptionCoverageReconciliationLoop (subscriptionsDaily stack)"]
     SubscriptionCoverageReconciliationLoop ~~~ SubscriptionsTopUpLoop["subscriptionsTopUpLoop"]
     SubscriptionsTopUpLoop ~~~ DiscoverEnsLoop["discoverEnsLoop"]
@@ -699,15 +786,13 @@ flowchart TD
     SeizeAPI --> NftLinkRefreshQueue["SQS: nft-link-refreshes"] --> NftLinkRefresherLoop["nftLinkRefresherLoop"]
     NftLinkRefresherLoop --> NftLinkPreviewQueue["SQS: nft-link-media-previews"] --> NftLinkMediaPreviewLoop["nftLinkMediaPreviewLoop"]
     SeizeAPI --> PushQueue["SQS: firebase-push-notifications"] --> PushNotificationsHandler["pushNotificationsHandler"]
+    SeizeAPI --> WaveFanoutQueue["SQS: wave-fanout"] --> WaveFanoutWorker["waveFanoutWorker"]
     SeizeAPI --> HelpBotQueue["SQS: help-bot-replies"] --> HelpBotReplyLoop["helpBotReplyLoop"]
     EventBridge --> HelpBotDailyCreditsQueue["SQS: help-bot-daily-activity-credits.fifo"] --> HelpBotDailyActivityCreditLoop["helpBotDailyActivityCreditLoop"]
     SeizeAPI --> ReleaseNotesQueue["SQS: release-note-generation"] --> ReleaseNotesGenerationLoop["releaseNotesGenerationLoop"]
     SeizeAPI --> WaveDropMetricsDirtyQueue["SQS: wave-drop-metrics-refresh-dirty.fifo"] --> WaveDropMetricsRefreshLoop
     SeizeAPI --> WaveScoreDirtyQueue["SQS: wave-score-refresh-dirty.fifo"] --> WaveScoreRefreshLoop
     TdhLoop --> TdhDoneTopic["SNS: tdh-calculation-done.fifo"]
-    TdhDoneTopic --> XTdhQueue["SQS: xtdh-start.fifo"] --> XTdhLoop["xTdhLoop"]
-    DelegationsLoop -->|partial TDH persisted| XTdhQueue
-    XTdhLoop --> XTdhQueue
     TdhDoneTopic --> OverRatesQueue["SQS: over-rates-revocation-start.fifo"] --> OverRatesRevocationLoop["overRatesRevocationLoop"]
     TdhDoneTopic --> WaveScoreRefreshQueue["SQS: wave-score-refresh-start.fifo"] --> WaveScoreRefreshLoop["waveScoreRefreshLoop"]
   end
@@ -755,11 +840,9 @@ flowchart TD
 | `transactionsLoop`                       | Index MEMES, Gradients, and Meme Lab transfers.                                                                                                                     |
 | `nftOwnersLoop`                          | Maintain current owner balance snapshots.                                                                                                                           |
 | `nftHistoryLoop`                         | Maintain NFT metadata history.                                                                                                                                      |
-| `delegationsLoop`                        | Sync delegation.cash and consolidation data.                                                                                                                        |
+| `delegationsLoop`                        | Discover ENS names for delegation and consolidation wallets, finish pending identities syncs and mirror identities from the 6529 chain.                             |
 | `nextgenContractLoop`                    | Index NextGen contract events.                                                                                                                                      |
 | `nextgenMetadataLoop`                    | Refresh NextGen metadata.                                                                                                                                           |
-| `externalCollectionSnapshottingLoop`     | Snapshot external collection ownership.                                                                                                                             |
-| `externalCollectionLiveTailingLoop`      | Live-tail external collection transfers.                                                                                                                            |
 | `transactionsProcessingLoop`             | Normalize raw transactions into processed state.                                                                                                                    |
 | `tdhLoop`                                | Calculate wallet, consolidated and per-NFT TDH before guarded Arweave CSV exports; announce completion after identities sync.                                       |
 | `tdhHistoryLoop`                         | Write historical TDH snapshots.                                                                                                                                     |
@@ -772,7 +855,6 @@ flowchart TD
 | `waveLeaderboardSnapshotterLoop`         | Snapshot wave leaderboards.                                                                                                                                         |
 | `waveDropMetricsRefreshLoop`             | Scheduled fallback that drains dirty drop metric refresh requests.                                                                                                  |
 | `waveScoreRefreshLoop`                   | Scheduled fallback that drains dirty Wave Score refresh requests.                                                                                                   |
-| `xTdhGrantsReviewerLoop`                 | Review xTDH grants.                                                                                                                                                 |
 | `subscriptionsDaily`                     | Process daily subscription work and own the shared Serverless deployment stack for subscription reconciliation.                                                     |
 | `subscriptionCoverageReconciliationLoop` | Reconcile projected subscription coverage from durable dirty keys every minute and run an hourly full sweep as a separate Lambda in the `subscriptionsDaily` stack. |
 | `subscriptionsTopUpLoop`                 | Process subscription top-ups.                                                                                                                                       |
@@ -830,11 +912,11 @@ reset behavior, and the required writer-before-collector deployment order.
 | `nftLinkRefresherLoop`           | SQS `nft-link-refreshes`                                                                                                            | Resolve external NFT links.                                                                                                                                                             |
 | `nftLinkMediaPreviewLoop`        | SQS `nft-link-media-previews`                                                                                                       | Generate media previews for NFT links.                                                                                                                                                  |
 | `pushNotificationsHandler`       | SQS `firebase-push-notifications`                                                                                                   | Deliver Firebase pushes and recipient-scoped WebSocket notification invalidations after notification rows are durable; also content-free `e2ee_wake` notifications for encrypted chats. |
+| `waveFanoutWorker`               | SQS `wave-fanout` (dead letters: `wave-fanout-dlq`)                                                                                 | Send drop, rating, reaction and delete WebSocket frames to the recipients an API request did not send to itself.                                                                        |
 | `helpBotReplyLoop`               | SQS `help-bot-replies`                                                                                                              | Answer `@help6529` interactions and direct follow-ups to bot replies.                                                                                                                   |
 | `helpBotDailyActivityCreditLoop` | SQS `help-bot-daily-activity-credits.fifo`, woken by a one-minute EventBridge rule                                                  | Complete leftover daily-activity requests without a grant; removed in a later change.                                                                                                   |
 | `releaseNotesGenerationLoop`     | SQS `release-note-generation`                                                                                                       | Publish production Backend, Frontend, and Desktop release notes as `ci6529`.                                                                                                            |
 | `waveDropMetricsRefreshLoop`     | SQS `wave-drop-metrics-refresh-dirty.fifo`; EventBridge fallback                                                                    | Repair materialized wave/dropper drop counts and latest-drop timestamps after drop deletes.                                                                                             |
-| `xTdhLoop`                       | SNS `tdh-calculation-done.fifo` or a direct post-persistence partial-TDH enqueue via SQS `xtdh-start.fifo`; self-queued stats phase | Recalculate the xTDH universe after TDH finishes, then rebuild and publish xTDH stats in a follow-up queue message.                                                                     |
 | `overRatesRevocationLoop`        | SNS `tdh-calculation-done.fifo` via SQS `over-rates-revocation-start.fifo`                                                          | Revoke over-rates after TDH changes.                                                                                                                                                    |
 | `waveScoreRefreshLoop`           | SNS `tdh-calculation-done.fifo` via SQS `wave-score-refresh-start.fifo`; SQS `wave-score-refresh-dirty.fifo`; EventBridge fallback  | Refresh materialized wave REP and Wave Score discovery fields after TDH changes or wave/drop/rating/subscription mutations.                                                             |
 | `mediaResizerLoop`               | Prod: S3 website 404 routing → HTTP API. Staging: media CDN failover origin (function URL) for size paths                           | Resize images on demand.                                                                                                                                                                |
@@ -950,8 +1032,22 @@ filter _type = "6529.api.request.v1"
 ```
 
 The per-endpoint dashboard `seize-monitoring-{env}-api-endpoints`, the saved
-queries and the alarm catalog built on these records live in
-[`ops/monitoring`](../ops/monitoring/README.md).
+queries, the latency policy and the alarm catalog built on these records live
+in [`ops/monitoring`](../ops/monitoring/README.md).
+
+In production, every busy endpoint has a latency alarm; staging has none.
+The scheduled Lambda `seize-monitoring-prod-api-latency-sync` in the
+production monitoring source stack reads
+the `6529/Api` `Latency` metric every 15 minutes and keeps one CloudWatch
+alarm per route that had 100 requests in an hour: p95 over a sliding hour
+against the default threshold (1,500 ms) or the route's bucket in
+`ops/monitoring/api-latency-policy.json`. Its role can write alarms under its
+own name prefix only. The alarms' state changes take the existing alarm
+forwarding rule to the monitoring account, where the normal lane's rule
+delivers them to the normal collector and queue as warnings that name the
+endpoint, the threshold and the measured value, at most ten a minute. The API
+itself is unchanged. See
+[the latency policy](../ops/monitoring/README.md#latency-policy-for-every-endpoint).
 
 ### API request budgets
 
@@ -1031,7 +1127,7 @@ this API support while new clients are deployed; roll back the frontend first.
 2. The API validates input, authenticates JWT or anonymous context, reads/writes MySQL, uses Redis for cache/rate limiting, and sometimes publishes SQS work.
 3. Scheduled ingestion Lambdas poll Ethereum/RPC/Alchemy, normalize chain state, and write canonical rows into MySQL. Ordinary mainnet reads use `ETHEREUM_RPC_URL`, independently of Alchemy NFT REST and indexed transfers. [Ethereum RPC provider portability](ethereum-rpc-provider-portability.md) records the explicit tracing and bulk-indexer exceptions and rollout requirements. NextGen's `addRandomizer` history entries optionally enrich the contract address with a name from the public Sourcify V2 API on the configured NextGen chain. The lookup needs no API key, has a five-second timeout, and falls back to the address on unavailable or malformed responses; enrichment failures do not stop indexing.
 4. Derived-data Lambdas read canonical tables and write projections such as TDH, owner balances, aggregated activity, wave decisions, leaderboards, metrics, and reputation aggregates.
-5. SQS workers handle slow or retryable side effects through named queues: claim building, claim media Arweave uploads, S3 media mirroring, attachment orchestration/processing, NFT link resolution/previews, xTDH recalculation, Wave Score dirty refreshes, and notification delivery through Firebase plus recipient-scoped WebSocket invalidations.
+5. SQS workers handle slow or retryable side effects through named queues: claim building, claim media Arweave uploads, S3 media mirroring, attachment orchestration/processing, NFT link resolution/previews, Wave Score dirty refreshes, and notification delivery through Firebase plus recipient-scoped WebSocket invalidations.
 
 6. S3 and CloudFront serve media. All new drop/wave image multipart uploads use private ingest and the image worker, regardless of `DROP_MEDIA_SANITIZE_IMAGES`. The worker checks the container format against the declared MIME type before publication and rejects HEIC/HEIF with export guidance. The API captures the privacy choice in private multipart object metadata: false preserves original image bytes and true retains metadata stripping; missing policy preserves sanitization for older queued uploads. Published validation and privacy markers are separate. Single-PUT image preparation and legacy untracked public image multipart sessions cannot bypass the gate. Transport length failures remain operational. See [image-upload-format-validation.md](image-upload-format-validation.md) for scope, limits and compatibility. AVIF still-image drop uploads always convert through this worker, even when `DROP_MEDIA_SANITIZE_IMAGES=false`. The worker applies orientation, strips metadata, and publishes WebP at quality 95 for compatibility with older supported mobile viewers. Multipart completion/status responses return the published `mime_type`, and drop references validate that type. AVIF admission rejects sequences, invalid content, images over 64 million pixels, dimensions over 16,383 pixels, and file-type headers over 4 KiB before publication. These AVIF decoder and header bounds remain separate from the PNG and other codec preview policies below. Image processing uses a shared 256 MiB source ceiling; other media retains the existing 500 MB transport limit. Verify shared ingest storage, then deploy the sanitizer in each environment before enabling AVIF through the API and frontend. API deployment verifies the ingest bucket and sanitizer queue exist.
 
@@ -1145,14 +1241,16 @@ sent one is never shown as withdrawn; a cancel also drops the signatures it
 held, and is tried once more when MySQL rolls it back to break a deadlock
 with a post of the same wallet.
 
-From switch-on the delegations loop also runs the identity mirror
-(`src/identity-chain-mirror`, `FEATURE_IDENTITY_CHAIN_MIRROR`) after its
-NFTDelegation work, also when that work failed (the failure still fails the
-run). From switch-on, with the flag on, NFTDelegation's events are read so
-the checkpoint moves on but not applied, before the freeze block as after it (on the freeze
-path too, which records the logs past the freeze block as before):
-consolidations, delegations, re-keying and primary addresses come from the
-chain; ENS still runs. Each step's
+A scheduled run of the delegations loop first discovers ENS names for the
+wallets in `delegations` and `consolidations`, then finishes any identities
+sync left pending. From switch-on it also runs the identity mirror
+(`src/identity-chain-mirror`, `FEATURE_IDENTITY_CHAIN_MIRROR`) after those
+steps, also when one of them failed (the failure still fails the run).
+Consolidations, delegations, re-keying and primary addresses come from the
+chain. The loop does not read Ethereum's NFTDelegation contract: nothing
+moves `nftdelegation_blocks` or writes `nftdelegation_logs_after_freeze`
+(the logs it recorded after the freeze block, which were never applied).
+Both tables stay as that reading left them. Each step's
 time comes from what the Lambda has left: the mirror (at most six minutes),
 the re-keying (as many wallets as the time left allows, at 50 ms each, and
 half the last batch when that one didn't finish, the marks counting the last
@@ -1264,6 +1362,9 @@ classification or statement group it doesn't have), or one 6529.io's API
 checks refuse, is left out and reported in the run's `docProblems`, and
 the rest of the identity is written as the document gives it. The checks
 are the API's own code (`src/identity-chain-mirror/profile-doc-checks.ts`).
+Before checking the avatar URL, the mirror and direct reads turn a bare
+avatar CID from the chain editor (canonical base32 CIDv1, raw codec,
+SHA-256) into `ipfs://<cid>`. The signed document stays unchanged.
 The rule they follow: what the chain takes and a person paid to write is
 not dropped by the mirror, except for safety. They are of two kinds:
 
@@ -1335,7 +1436,7 @@ newer day. The help bot's credit category stays in 6529.io's ratings table as
 a site feature, not counted as REP, and the mirror never touches it (written
 in any case or spacing). It never
 updates `tdh`, `basetdh_rate` or the xTDH columns of a row that exists (the
-TDH and xTDH loops own them), and a row it creates for a new consolidation
+TDH loop owns them, and the xTDH columns stay at xTDH's last run), and a row it creates for a new consolidation
 key starts from the profile's previous values. When wallets change keys, the
 mirror calls the handlers in `src/identity-chain-mirror/membership-change.ts`
 in its own transaction; the first queues every wallet of the rows before and
@@ -1737,7 +1838,7 @@ transport with an explicit mainnet chain check.
 
 `src/alchemy-sdk.ts` now owns only NFT REST and `alchemy_getAssetTransfers`.
 Mixed indexing jobs use both clients without changing pagination or checkpoints.
-Non-standard `trace_block` has a separate provider policy: Alchemy normally,
+Non-standard `trace_transaction` has a separate provider policy: Alchemy normally,
 or the existing mainnet 6529 trace endpoint with Alchemy fallback where selected.
 Selecting traces does not select the transaction/receipt provider. ENS no longer
 has a hidden 6529 endpoint fallback; its Universal Resolver fallback uses the
@@ -1766,8 +1867,8 @@ the existing persistence behavior. Refresh stops after 500 unavailable lookups
 per invocation to bound retry-exclusion query size during an outage. Discovery and other ENS callers keep their
 existing lookup contract.
 
-`NFT_INDEXER_RPC` remains the independently configured external-indexing/NFT-link
-capacity boundary. The unused API-root AWS Managed Blockchain `/rpc` proxy,
+`NFT_INDEXER_RPC` remains the independently configured NFT-link capacity
+boundary (the external collection indexers that also used it are removed). The unused API-root AWS Managed Blockchain `/rpc` proxy,
 including `/rpc/test` and all sub-paths, has been removed; requests fall through
 to the normal 404 response. The separate `rpc1.6529.io` endpoint, still used for
 app-wallet fallback and mainnet tracing, is not deployed from this repository
@@ -2266,6 +2367,14 @@ Senders call the API Gateway `@connections` management API at `API_GATEWAY_WS_EN
 
 Because the execute-api endpoint stays enabled, a client could open a socket there and skip the distribution's web ACL (sanctions blocks) and its post-quantum TLS. The distribution adds `X-6529-Origin-Verify` to its origin requests, from one version of the Secrets Manager secret `ws-origin-verify` in the API's region. Before authentication, `$connect` compares SHA-256 digests of that header with the `header` and `also_accept` values of the secret's current version (`src/api-serverless/src/ws/ws-origin-verification.ts`). The secret's `mode` is `off`, `report` (count and log, allow) or `enforce` (answer 403 with no database read, so no connection row and no `$disconnect`). No secret means off. Each container caches the policy for five minutes and rereads it in the background once it holds one; a failed read keeps the last policy, and a container that never read one allows handshakes and logs an error. A deleted secret is unreadable through its recovery window, so rollback is a `mode` change, not a deletion. `seizeAPI` reads the secret with its existing Secrets Manager grant. Each checked handshake adds one `OriginChecks` count to `6529/WebSocketConnections` by `Environment`, `Mode`, `Outcome` and `Path`; no header value is logged. The `@connections` calls never reach `$connect`.
 
+The API sends drop frames in two phases. It turns this on for its own process at start (`enableTwoPhaseFanout`), because a request waits for its sends; every other process that pushes frames sends to everyone itself. In the API, a drop, rating or reaction frame for an audience above `WS_INLINE_WHOLE_AUDIENCE_MAX` sockets (default 16) is split. The request sends only to open-wave viewers: sockets subscribed to the wave, and the other sockets of profiles that have such a socket, up to `WS_INLINE_FANOUT_MAX` (default 64). Everyone else goes into `wave-fanout` jobs of `WS_FANOUT_CHUNK_SIZE` (default 150, at most 500) recipients. A job carries the audience-neutral drop, the anonymity inputs and each recipient's connection, profile and stored JWT expiry. `waveFanoutWorker` reads viewer contexts, credits and reactions once per chunk and sends with the same payload code, JWT fence and delivery policy as the API. The hand-off is awaited: recipients the queue does not accept, or that do not fit a message, are sent to by the request. If the viewers cannot be read, the request sends to everyone. A caller that is still inside a database transaction never splits: its frames are sent whole by the request, so the worker never reads uncommitted state. A short Redis record (`wave_fanout:*` keys, 65 minutes) keeps queued delivery in step with the request. Each fan-out has an id. The request records every frame as the newest of its kind (drop, frame type and update reason) before it sends or hands off, also a frame it sends whole. The worker checks the record when a chunk arrives, again after it has read the payload inputs, and after every batch of 50 sends. It stops once a newer frame of that kind was recorded, so an older queued frame can follow a newer one only within a batch that was already being sent. A new drop's own frame is never replaced. A delete is recorded too, and the same checks stop the deleted drop's queued frames (see the next two paragraphs). A chunk is claimed just before its first send. A redelivery of a claimed chunk is skipped, and when a hand-off times out the request and the worker both claim the chunk, so only one of them sends it. A chunk is retried only when it fails before the claim. If a worker dies after the claim, the recipients it had not reached miss that frame; clients repair missed frames from REST. The record fails open: while Redis is unavailable, chunks are sent as if it did not exist, so a frame can then repeat or arrive late. The worker does not send a job older than an hour (`skipped: expired`): only a dead-letter redrive delivers one, and the record has forgotten it by then, so dead-lettered jobs are not redriven. Each hand-off makes one attempt per message. After three failed hand-offs in a row a container stops splitting for 30 seconds and sends to everyone itself, so a failing queue does not hold requests; the first hand-off after that is a probe. Skipped chunks carry `skipped` (`superseded`, `deleted`, `duplicate` or `expired`) in their record. `WAVE_FANOUT` records carry `Stage` (`inline` or `async`), the handed-off and fallen-back recipients and the queue wait; the worker writes one `WAVE_JOB` record per job. Deploy `waveFanoutWorker` (it creates the queues) before `api`, also in every release that adds a job kind: a worker that does not know a kind fails its jobs, and they are dead-lettered after three receives. To send every audience inside the request again without a deploy, set `WS_INLINE_WHOLE_AUDIENCE_MAX=1000` (its upper bound) on `seizeAPI`: frames are still recorded, and only an audience above 1,000 sockets is still split. `POST /api/drops` then pushes to the whole audience inside the request again, so its latency alarm (1.5-second default) can fire while that setting is in place; a bucket in `ops/monitoring/api-latency-policy.json` lifts the route. An API with no queue to reach, such as a local run, still sends an audience up to `WS_INLINE_WHOLE_AUDIENCE_MAX` whole. A larger audience fails its hand-off there and is sent by the request, and the breaker then skips the queue as described above; `WAVE_FANOUT_QUEUE_URL` names a queue to use instead of looking `wave-fanout` up.
+
+A drop's delete frame takes the same two phases. `DELETE /api/drops/:dropId` records the delete in the fan-out record first. Then the request sends the `DROP_DELETE` frame to the open-wave viewers and hands everyone else to the worker as `drop_delete` jobs. A job carries the deleted drop's id, wave id and serial number and the recipients; the worker reads nothing before it sends. The audience limit, the viewer limit, the chunk size, the transaction rule, the awaited hand-off with its fallback, the chunk claim, the one-hour age limit and the breaker apply as for drop frames. `WS_INLINE_WHOLE_AUDIENCE_MAX=1000` sends deletes whole inside the request again too. Nothing replaces a delete, so a delete chunk is never skipped as `superseded` or `deleted`. A batch of deletes (a chat history purge, up to 100 drops a call) is recorded the same way but is always sent whole by the request: its frames are the drops times the audience, and as jobs they would hold the worker's 25 slots, and every wave's queued frames behind them, for seconds.
+
+The delete is the last frame the worker sends for a drop. A queued chunk of the drop that has not started is skipped when it arrives, whichever of the two chunks the queue delivers first. So is a frame that a request still running at the delete queues after it. A batch that was being sent when the delete was recorded can reach a socket after the delete frame. So when the check after a batch, the last batch included, finds the drop deleted, the worker sends the drop's delete frame to that batch's recipients again; its `WAVE_FANOUT` record has `FrameType` `DROP_DELETE` and `resent_after`. Frames a request sends itself are not checked again: a write to the drop that committed just before the delete can still deliver its frame to the viewers after the delete frame. The web client keeps a tombstone for every deleted drop and ignores such a frame. Both callers push the delete after their transaction commits. A caller that pushed inside a transaction that then rolled back would already have sent the delete frame to every socket, and the record would make the worker skip the drop's queued frames and follow a chunk on its way with a delete frame: those sockets hide a drop that still exists until they next load the wave. If a queued frame's drop has no wave id or serial number, the follow-up delete frame cannot be built; the worker logs `WAVE_FANOUT_DELETE_FOLLOW_UP_SKIPPED`.
+
+Rollback: a `waveFanoutWorker` build from before `drop_delete` jobs fails them, so sockets outside the open wave miss the delete frame until they next load the wave. Roll `api` back before the worker, or set `WS_INLINE_WHOLE_AUDIENCE_MAX=1000` on `seizeAPI` first.
+
 The scheduled `webSocketDeliveryLoop` drains due markers every minute, rechecks stored JWT expiry, and sends `RESYNC_REQUIRED`. It never replays competition outbox events, notifications or winner effects. Updated clients invalidate active HTTP queries after a staggered delay, including after reconnect and app/tab resume. Only an isolated persistently blocked listener that advertised `recovery_capability=resync_v1` may be closed, after observing healthy peers; confirmed transport closure precedes subscription deletion. Widespread failures inhibit that close policy. Existing 410 cleanup and error reporting for non-429 provider failures remain intact. Authentication and notification-identity acknowledgements have priority; legacy failures return an explicit failed outcome and never enqueue a substitute refresh marker.
 
 The scheduled worker uses a dedicated Redis Cluster client against the existing ElastiCache Serverless primary. The client follows slot redirects for recovery queue reads, health snapshots, and send bookkeeping. The worker and the API use the same Redis keys and Lua scripts, so deploy or roll back `webSocketDeliveryLoop` independently while the API continues writing recovery state. Local runs use the shared standalone client unless `WS_DELIVERY_REDIS_CLUSTER=true` is configured.
@@ -2284,6 +2393,13 @@ wave drops are read through `GET /api/v2/drops/{id}`,
 `GET /api/v2/drops/{id}/boosts`, `GET /api/v2/boosted-drops` and
 `GET /api/v2/curated-profile-wave-drops`. Drop edits and boost actions continue
 to use the unversioned write operations.
+
+`GET /api/drops/{dropId}` (`getDropById`) is deprecated but served again
+for outside clients that still call it. It was retired on 4 December 2026 and
+restored on 17 December 2026. It answers the full `ApiDrop`, as before, with
+optional auth and no response cache. Its replacement is
+`GET /api/v2/drops/{id}`, which answers a different shape. The other three
+reads retired at the same time stay retired.
 
 `GET /api/public/waves` and `GET /api/public/waves/{id}` are retired. Anonymous
 callers can list waves with `GET /api/waves` and read wave details with
@@ -2381,7 +2497,8 @@ summary refreshes reuse cached content, while opening a drop retains the full
 drop reader. The option is additive, with no schema changes; deploy `api` before
 the frontend that requests it.
 TDH publication discovers native overvotes in one set-based query per locked
-competition, using absolute active-entry spending and current TDH/xTDH or the
+competition, using absolute active-entry spending and current TDH (TDH alone
+for XTDH and TDH_PLUS_XTDH waves too, since xTDH's retirement) or the
 configured NFT set. WAVE credit compares the shared total; DROP credit compares
 the largest individual allocation. Only over-limit voters enter the existing
 credit-reduction/history/notification path, and the leaderboard is rebuilt once
@@ -2437,24 +2554,24 @@ A consolidated-TDH run (`persistConsolidatedTDH`, from `delegationsLoop` and
   per candidate competition. A competition busy past the lock wait is skipped,
   logged and counted (`failed=n`), and picked up by the next revocation.
 - E: TDH consumers are told: a full rewrite's "TDH calculations done" event
-  (xTDH, over-rate revocation, wave scores) is published exactly once, any
-  other write enqueues the xTDH recalculation. Then the generation is marked
+  (over-rate revocation, wave scores) is published exactly once; any other
+  write announces nothing (xTDH is retired). Then the generation is marked
   synced with C's ratings watermark, and its scope rows are deleted.
 
 `tdhLoop` runs only A and leaves B to E to `delegationsLoop`, which syncs
 after its own partial writes (a scoped C; a full walk waits) and resumes
-pending generations after its delegations work, also when that work fails. Each
+pending generations after its ENS discovery, also when that step fails. Each
 `delegationsLoop` invocation spends at most five minutes on the sync, except
 that the resume always gets at least 150 s (never past 12 minutes into the
-invocation), so long delegations work cannot starve a full walk: it stops
+invocation), so a long earlier step cannot starve a full walk: it stops
 cleanly between chunks or steps and the next invocation resumes, skipping B
 when it already committed for that generation and continuing after the last
 committed chunk. B to E run under a renewed lease row, one run at a time; a
 failure is logged and sent to Sentry, without stopping delegations, and stays
 pending. A lease taken over by another invocation is logged as a warning only.
-TDH consumers run after the identities are synced, as before; xTDH's
-`level_raw` update and C's chunks both compute from the row's current values,
-so an xTDH run that lands between invocations stays consistent. Any
+TDH consumers run after the identities are synced, as before. Nothing else
+writes the TDH columns C reads since xTDH was retired (see `### xTDH
+retirement`), so a pause between invocations stays consistent. Any
 transaction writing both `ratings` and `identities` takes the `ratings` locks
 first. A rating write that checks its rater's credit (single and bulk REP,
 CIC and wave REP ratings) and the over-rate revocation first take that
@@ -2569,6 +2686,42 @@ snapshots. See [vote activity operations](native-competition-runtime-runbook.md#
 The public profile API omits the internal competition scope column. Native
 outbox receipts preserve historical starts/transitions; a configuration update
 first enqueues due transitions for its prior version before replacing it.
+
+The competition Activity list
+(`GET /waves/{id}/competitions/{competition_id}/activity`) takes the first
+`offset + limit` rows of three sets and merges them in the API: native votes,
+retained logs that kept their original id, and retained logs without one.
+Retained logs with an id come newest first from
+`idx_competition_vote_history_retained_time` (`competition_id`,
+`activity_only`, `activity_created_at`, `legacy_activity_id`). The index holds
+the list's order, so the read stops after those rows instead of sorting the
+competition's whole archive. `idx_competition_vote_history_retained_id`
+(`competition_id`, `activity_only`, `legacy_activity_id`) finds the logs
+without an id. Those sort by an id built from their sequence, which no index
+holds, so the read takes and sorts all of them on every request. The backfill
+stored every log's id and nothing writes retained logs now, so none are
+expected. A retained log is hidden when a native vote of the competition
+carries its id. The id names that vote's sequence, so the check is one
+primary-key lookup per log. The read names both indexes in optimizer hints and
+returns the same pages without them, at the earlier speed. `dbMigrationsLoop`
+builds the indexes online through its
+`competition-vote-history-retained-indexes` scope; entity synchronization
+leaves them out. See [deployment](deployment.md#competition-activity-list).
+
+`GET /waves/{id}/logs` reads a whole wave's activity (no `drop_id`) from two
+tables: `profile_activity_logs` for created, commented and clapped drops, and
+`competition_vote_history` for vote edits. A read that asks for more than vote
+edits takes each requested type's first `offset + limit` rows from an index and
+merges only those: `profile_activity_logs(additional_data_2, type, created_at)`
+for the log types, and vote history's `(activity_wave_id, activity_created_at)`
+index for vote edits. The log index is declared on `ProfileActivityLog` with
+`synchronize: false` and built only by the `profile-activity-log-wave-index`
+scope of `dbMigrationsLoop`, never by a full run. The API looks for it on the
+read pool at most once a minute and remembers it once found. Without it, the
+read falls back to scanning and sorting all of the wave's activity under the
+five-second budget. Rows of one second are ordered by source, then by vote
+sequence or log id, so pages do not repeat or skip rows. See
+[whole-wave activity logs](deployment.md#whole-wave-activity-logs).
 
 `waveLeaderboardSnapshotterLoop` and `waveDecisionExecutionLoop` remain existing
 Lambda units and execute only native work. Per-competition execution mode,
@@ -2852,6 +3005,21 @@ Wave creators and wave admins can attach one inline poll to a chat drop through 
 
 Wave poll listing is exposed through `/v2/waves/{id}/polls`, returning paginated `ApiDropV2` data for drops that have inline polls, ordered by drop `created_at` descending by default, with optional `sort=closing_time` and `state=OPEN|CLOSED` filtering.
 
+In a wave that moved to the 6529 chain, a poll is made on the chain (POLL_CREATE) and shown on 6529.io by the waves chain mirror (`src/waves-chain-mirror/waves-chain-mirror.polls.ts`). The chain's poll holds only a commitment (`optionsHash`) to a poll document (class 11) with the question and choices. The website signs POLL_CREATE first, then posts the chat drop with two reserved metadata rows, `chain_poll` (the poll id) and `chain_poll_document` (the document's CID) (`src/drops/chain-poll-pointer.ts`). Drop creation takes them only with `FEATURE_WAVES_CHAIN_POLLS=true` and after the switch-on, and only in lower case. A key that differs only in case is refused, so a mis-cased pointer fails when posted instead of never linking. The API's reads and the mirror compare the keys exactly, so any other spelling, an accented one say, is ordinary metadata. The drop must be a chat drop with no `poll` field, in a wave that moved. An edit can't add them. In a frozen wave an edit of a drop that has them is refused like one with a poll. A delete goes through, since anyone who can post can name a poll; once the poll is linked, its poll row refuses the delete as for any poll. No response shows them. The mirror links a chain poll to the oldest such drop in its wave whose document matches the poll: the commitment, the wave, the choice count and the most-choices rule. The drop's author must be the document's author, by the identity mirror's principal map. A drop whose document isn't read yet doesn't hold up later drops. A drop whose document no store holds 15 minutes after it was posted is refused. Each run reads each document once, and stops reading a poll's messages when its time is up. Poll documents are copied into `chain_docs` only once they pass the check. The question shown is the drop's own text; the mirror doesn't compare it with the document's `question`, which only the drop's author wrote. It writes `drop_polls` (id = the chain poll id) and `drop_poll_options`. It keeps `drop_poll_votes` equal to the chain's ballots. Each TDH cluster's latest ballot counts, under the profile of its transaction's principal. The chain index logs the ballot's `txId`, and the gateway's `GET /v1/tx/{id}` gives the principal from release 0.31.13. When one identity has more than one ballot, its latest stands. Counts for chain polls come from `chain_polls.data.tallies`, not from the vote rows, so a ballot whose identity can't be read yet is missing from who answered, not from the counts. The mirror writes polls only with `WAVES_CHAIN_MIRROR_WRITE=true` and `FEATURE_WAVES_CHAIN_POLLS=true` in the wave decision loop's environment; otherwise it reports what it would write. Turning the flag on follows the list below. Polls open at the freeze in a moved wave stay closed at the freeze (`src/waves-freeze/waves-moved-polls.ts`); a chain poll's drop is posted after the move, so that rule never closes it.
+
+Drops that other apps send through the relays are written by `webSocketDeliveryLoop` (`src/wave-drop-index/relay-drop-applier.ts`), through the same drop creation, so the same rule applies there. While that loop takes no chain polls (the flag off in its environment, or before the switch-on), a relayed drop that names one waits, and is tried again every five minutes, for a day. Then it's refused. The applier checks for the pointer before the grant, the signature and the reservation, so a waiting drop costs one read of its wave a try. If a run is out of time before it has read the principal of every ballot of a poll, the mirror leaves that poll's votes as they were. The next read of that poll goes on from the principals this run read.
+
+The mirror saves its next unlinked poll and pending ballot refreshes in the `polls:` rows of `waves_chain_mirror_state`. Each write run tries up to 100 unlinked polls in order, then resumes with the next page on the following run. A failed or unfinished refresh stays pending even after the poll closes. The mirror looks up only the latest ballot per cluster, including withdrawals. If a transaction or profile is temporarily unavailable, it keeps the previous voter list until it can refresh the whole poll.
+
+Turning chain polls on:
+
+1. Before the deploy, count the drop metadata rows that already use the two reserved keys ([ops/runbooks/chain-polls-reserved-keys.md](../ops/runbooks/chain-polls-reserved-keys.md)). After the deploy no response shows such rows.
+2. Deploy the gateway at 0.31.13 or later.
+3. Deploy `waveDecisionExecutionLoop`, then `api`, then `webSocketDeliveryLoop`, with the flag off.
+4. Check that the loop already runs with `WAVES_CHAIN_MIRROR_WRITE=true`, then set `FEATURE_WAVES_CHAIN_POLLS=true` in the environments of all three. `WAVES_CHAIN_MIRROR_WRITE` turns on every write the mirror makes, so don't turn it on as part of this.
+
+The chain index logs a ballot's `txId` from this release. A POLL_BALLOT event logged before it has none, and nothing fills it in later. The mirror can't read the principal of such a ballot, so that vote is missing from who answered; the poll's counts still include it.
+
 ## Database Boundary
 
 There are two DB access modes:
@@ -2883,8 +3051,33 @@ disposal emits the `6529/DbProxy` `ProxyPinnedSessionRetired` metric (`When`
 is `release` or `request_end`) with a value-free statement fingerprint, and
 each invocation that pinned emits `ProxyPinnedSessionsRetiredPerRequest`.
 Long inlined `IN` lists that can be split per value use
-`querySqlInListChunks`, which keeps each statement's list near 12 KB. Loop mode
-is unchanged; loops disconnect after each invocation.
+`querySqlInListChunks`, which keeps each statement's list near 12 KB, or
+`dealSqlInListValues`, which keeps the same budget but deals neighbouring
+values into different statements (for lists sorted by lookup cost, such as the
+member list's last-activity lookup). Loop mode is unchanged; loops disconnect
+after each invocation.
+
+The member list's last-activity lookup reads a wallet's latest transfer out and
+in as the last entry of `transactions(from_address, transaction_date)` and
+`transactions(to_address, transaction_date)`, so its cost does not grow with the
+wallet's history. Both indexes are declared on `Transaction` with
+`synchronize: false` and installed only through the online index helper in
+`dbMigrationsLoop`: its `transactions-address-date-indexes` scope adds them
+without general schema synchronization or unrelated maintenance, and a full
+manual synchronization ensures them too. The lookup names them in optimizer
+hints, which MySQL ignores while an index is missing; it then sorts each
+wallet's transfers instead and returns the same answers.
+
+The distribution list's phase filter, `JSON_CONTAINS(phases, JSON_QUOTE(?))`
+on `distribution_normalized`, is answered from the multi-valued index
+`idx_distribution_normalized_phases` on `CAST(phases AS CHAR(50) ARRAY)` when
+the phase matches few rows; without it, a phase filter with no card filter
+reads every row of the contract twice (count, then page). TypeORM cannot
+declare a functional index, so `DistributionNormalized` declares it by name
+with `synchronize: false` and `dbMigrationsLoop` installs it through its
+`distribution-normalized-phases-index` scope only. The build needs
+`LOCK=SHARED`, so writes to the table wait for it, and the default `full` run
+leaves it out.
 
 The core architectural choice is that MySQL is both the system of record and the internal integration layer. This keeps the system understandable, but it makes table contracts, migrations, backfills, indexes, and worker idempotency especially important.
 
@@ -3246,10 +3439,10 @@ committed after its read snapshot.
 `delegationsLoop` also supports the explicit maintenance payload in staging and production
 `{"action":"reconsolidate","wallets":["<Ethereum address>"]}`. It expands
 requested seeds through old persisted and current confirmed groups, runs the
-same partial reconsolidation pipeline as chain-event handling, then updates
-affected primary addresses. It does not scan chain events or advance the
-delegation-indexing checkpoint. Scheduled indexing remains unchanged; there is
-no persistent action flag or new public API. From identity switch-on the action
+same partial reconsolidation pipeline as the identity mirror's re-keying, then
+updates affected primary addresses. It runs none of a scheduled run's steps.
+Scheduled runs remain unchanged; there is no persistent action flag or new
+public API. From identity switch-on the action
 is refused, whatever the identity mirror's flag says: it writes nothing and
 returns `status=refused` with a `reason`, because primary addresses then come
 from the 6529 chain. After switch-on there is no manual way to rebuild a
@@ -3259,7 +3452,7 @@ completion semantics and AWS IAM invocation permissions. This action does not
 depend on mutable Sentry environment labels, including when AWS reuses a runtime
 that has already loaded regional secrets.
 
-An invocation that reconsolidated (by chain events or by this action), or that
+An invocation that reconsolidated (by re-keying or by this action), or that
 resumed an identities sync (the nightly full walk among them), ends with a full
 garbage collection (`heap-release.ts`; `NODE_OPTIONS=--expose-gc` in its
 `serverless.yaml`), logged as `[GC AFTER RECONSOLIDATION]` or
@@ -3269,54 +3462,76 @@ garbage, and the next run would allocate on top of it: without the collection,
 the instance's Max Memory Used creeps up run after run. Other invocations skip
 it.
 
-`xTdhLoop` uses a two-phase FIFO queue flow. A full nightly TDH run relies only
-on the TDH completion SNS topic, published after the remaining TDH work
-finishes, to deliver the universe phase through `xtdh-start.fifo`. A partial TDH
-reconsolidation from `delegationsLoop` instead enqueues one universe phase
-directly after its persistence and checkpoint writes complete. After either
-universe transaction commits, `xTdhLoop` enqueues a stats phase back to that
-FIFO queue, using the same FIFO message group as the first universe request when one
-is available and the queue's default FIFO group otherwise. That shared message
-group is what orders each universe phase before its stats phase; the SQS event
-source batch size is `10` in
-`src/xTdhLoop/serverless.yaml` at `functions.xTdhLoop.events[0].sqs.batchSize`.
-Lambda reserved
-concurrency stays at `1` to avoid parallel xTDH work across groups.
-The handler coalesces each delivered batch into one operation. Any universe
-request selects one universe calculation and one replacement stats request;
-that replacement covers stats requests included in the same batch. A stats-only
-batch performs one stats rebuild. Requests from different FIFO groups can share
-the same global refresh, with the replacement stats message using the first
-universe request's group. The invocation succeeds only after the selected work
-finishes, including enqueueing replacement stats after the universe commits.
-Any failure rejects the entire batch for SQS retry. Conflict reporting uses the
-highest receive count in the batch and reports unknown metadata conservatively.
-Requests arriving during a calculation remain queued for a later invocation.
-SQS can deliver smaller batches; there is no FIFO batching window. Batch
-enablement follows verification of the batch-capable handler with batch size `1`
-in each environment. To roll back, revert the batch-enablement change and deploy
-`xTdhLoop` through the ordinary workflow. Verify the live event-source mapping is
-back at `1` before reverting batch-aware handling. The deployment-contract tests
-lock the batch limit, single-worker concurrency, and whole-batch retry policy.
-The stats phase rebuilds the inactive
-xTDH stats slot and activates it only after the rebuild succeeds; a redelivered
-stats message truncates and refills the inactive slot again before activation.
-Each grant/token stats `INSERT ... SELECT` runs in a dedicated `READ COMMITTED`
-transaction after its table is truncated, so source reads do not take shared
-row locks against ownership indexing, grants, or consolidation writes. The
-source snapshot contains values committed when that insert begins; an
-in-flight source writer is excluded instead of blocking the insert. Grant and
-token inserts have separate statement snapshots, as the staged rebuild has
-always used separate statements rather than one shared source snapshot. The
-transaction isolation setting applies only to that insert; session defaults
-and universe transaction semantics stay unchanged. `TRUNCATE` commits
-independently and is not rolled back when an insert fails: the inactive slot
-may remain empty or partially rebuilt until SQS retries. Readers resolve their
-stats tables from the unchanged active-slot metadata; only a completed rebuild
-switches that metadata. Failed inserts roll back before SQS redelivery retries
-the entire inactive-slot rebuild, without classifying database error codes.
-Stats refills reject a supplied transaction because `TRUNCATE` would implicitly
-commit it.
+### xTDH retirement
+
+xTDH is retired (December 2026). Nothing recalculates xTDH: the identities
+sync no longer queues a recalculation after a partial TDH write. The xTDH
+columns, grants and stats stay at the last run, and five read endpoints
+(`/xtdh/stats/{identity}`, `/xtdh/grants`, `/xtdh/grants/{id}`,
+`/xtdh/collections`, `/xtdh/tokens`) keep serving them. They are what the
+web app's xTDH record download, its Collected tab and its group criteria
+still read. Every xTDH operation is marked deprecated in the OpenAPI spec.
+The four reads the web app no longer calls are retired (December 2026):
+`GET /xtdh/stats`, `GET /xtdh/grants/{id}/tokens`,
+`GET /xtdh/tokens/{contract}/{token}/contributors` and `GET /xtdh/grantees`
+stay mounted and refuse every request with 423 and code `XTDH_DISABLED`,
+before authentication, the answer grant writes get. The code behind them is
+still in place. Vote credit in `XTDH` and `TDH_PLUS_XTDH`
+waves is the voter's TDH alone, the same as a `TDH` wave. That holds in the
+API's vote range and budgets, the WebSocket credit-left lookup, competition
+credit reconciliation and TDH overvote revocation; votes above it are reduced
+the usual way (`CREDIT_OVERSPENT`). Rater credit and levels already used TDH alone
+since the identity switch-on. Grants can no longer be created or changed:
+`POST /xtdh/grants` and `POST /xtdh/grants/{id}` refuse every request with 423
+and code `XTDH_DISABLED`, before authentication, the status identity writes get
+now that identities live on the chain. Nothing behind those two routes
+remains: the grant create and update code, its request validation and grant
+limits are removed (December 2026). Grants still pending stay pending.
+
+The two xTDH Lambdas are removed. `xTdhLoop` recalculated the xTDH universe
+and stats from the `xtdh-start.fifo` queue, and `xTdhGrantsReviewerLoop`
+reviewed pending grants. Their code and deploy catalog entries are gone. Their
+stacks (`xTdhLoop-{env}`, `xTdhGrantsReviewerLoop-{env}`, which also hold
+`xtdh-start.fifo` and `xtdh-dead-letter.fifo`) are deleted by hand in each
+environment once the removal reaches that environment's branch (December 2026).
+The xTDH tables and data remain.
+
+The two external collection indexers are removed as well.
+`externalCollectionSnapshottingLoop` snapshotted the ownership of each
+collection a grant targets, and `externalCollectionLiveTailingLoop` followed
+its transfers every minute. Only grant creation added a collection to index,
+and it is refused. Their code and deploy catalog entries are gone, and their
+stacks (`externalCollectionSnapshottingLoop-{env}`,
+`externalCollectionLiveTailingLoop-{env}`) are deleted by hand in each
+environment once the removal reaches that environment's branch (December
+2026).
+
+In each environment, the order is:
+
+1. Disable both stacks' EventBridge schedule rules and let any running
+   invocation finish (the function timeout is 900 seconds).
+2. Empty each stack's Serverless deployment bucket and delete both stacks with
+   administrator credentials, not the GitHub deploy role. Check that the
+   functions, schedule rules, log groups, alarms and buckets are gone.
+3. Only then deploy the operational monitoring templates, which no longer
+   watch these Lambdas, and install the trimmed production deploy-role
+   policies, which no longer cover their stacks.
+
+The `external_indexed_*` tables keep their data, so external ownership is
+frozen at the last indexed state. Group rules that use
+`is_beneficiary_of_grant_id` and the xTDH read endpoints still read those
+tables, so they count the holders as last indexed; which identity a wallet
+belongs to still follows live consolidation. A collection still waiting for
+or in the middle of its snapshot keeps that status, and its owner rows may be
+incomplete. Group rules count only `GRANTED` grants, and a grant became
+`GRANTED` only after its collection's snapshot completed and live tailing
+began, so such collections affect no group.
+
+New groups, including inline curation groups, can set TDH thresholds only.
+The API rejects xTDH and combined thresholds and grant requirements with 400.
+Without thresholds, it stores TDH even if an older client sends `BOTH`.
+Existing groups keep their original rules for membership and visibility.
+Previews still evaluate those rules so owners can check existing criteria.
 
 ## 6529 Help Bot Flow
 
@@ -3498,10 +3713,14 @@ IAM/KMS provisioning, deployment order and rollout, and the
 | `api` | Authorize operator requests, persist revisioned jobs/launches and publish targeted SQS messages under the SQL lock |
 | `memesDistributionHandler` | Consume `memes-distribution`; snapshot the clicking operator's EMMA inputs, process checkpoints and finalize persisted download lists |
 | `dropForgeLaunchHandler` | Consume `drop-forge-launch`; reconcile manual/automatic work, execute due actions, track signed transactions and recover exceptional failures |
-| EventBridge Scheduler | Deliver one-time future group and crash-watchdog messages to SQS; it does not sign or invoke the handlers directly |
+| EventBridge Scheduler | Deliver one-time phase, Research, verification and crash-watchdog messages to SQS |
 | MySQL | Authoritative job checkpoints, exact allocation evidence, signed-intent/nonce reservations and reporting acknowledgements |
 | Existing `transactionsLoop` | Complete creator transaction discovery, then record bounded finalized scan coverage, including empty blocks, for post-mint accounting |
 | AWS KMS | Hold the operational private key and sign digests only for the dedicated launch role |
+
+The [Memes V2 rehearsal](drop-forge-memes-extension.md) adds three MySQL tables for frozen releases, subscription holds and worker operations. A distinct delivery ID selects the extension worker. The local fork test injects the transport. The hosted handler refuses this delivery without it. Arming excludes a concurrent Manifold launch and freezes preparation. The two subscription redemption readers skip zero-value mints on cards claimed by the extension. A verified paid receipt drives the debit, including the identity journal when identity tables are authoritative. No new queue, schedule, deployed service or signer is enabled.
+
+**Schema first on any future rollout.** Run `dbMigrationsLoop` and verify the runs, holds and operations tables in that environment before updating `transactionsProcessingLoop`, `memesDistributionHandler`, `dropForgeLaunchHandler` or `api`. Existing redemption, draft and preparation queries require these tables even with the extension disabled. Check staging separately before considering production. Retain the tables during rollback until every dependent reader has been replaced.
 
 Four readiness schedules feed the Launch queue at 17:20, 18:28, 18:58 and
 19:22 Athens time, independently of any launch plan. The consumer resolves the
@@ -3577,7 +3796,7 @@ flowchart LR
   API --> LaunchQueue[Launch SQS]
   PrepQueue --> Prep[memesDistributionHandler]
   LaunchQueue --> Worker[dropForgeLaunchHandler]
-  Worker --> Scheduler[One-time phase / Research / watchdog schedules]
+  Worker --> Scheduler[One-time phase / Research / recheck / watchdog schedules]
   Prep --> Scheduler
   Scheduler --> PrepQueue
   Scheduler --> LaunchQueue
@@ -3609,12 +3828,24 @@ Public becomes eligible one second after Phase 2 closes. See `buildPhaseActions`
 | Research and optional Pay Artist | 18:00 the next day, after public closes at 17:00                 | Research tops up toward `min(310, frozen Craft edition)`; artist payment independently sends the final 50% share to the designated payee |
 | Metadata | Immediately after an accepted Craft Update Claim request | Synchronize republished metadata while preserving active phase configuration and completed allocations |
 
-Eligibility is not guaranteed block inclusion or finality. Admission budgets serial
-transactions and confirmations; new submissions stop two minutes before the action's
-deadline. SQS delays handle short continuations, while longer future wakes use
-one-time Scheduler events. Ordinary readiness failures leave independent later
-groups scheduled; a signed or uncertain transaction still holds the signer lock
-until reconciled. Every action checks confirmed completion before sending work.
+Eligibility does not guarantee block inclusion or finality. Admission budgets serial
+transactions and confirmations. New submissions stop two minutes before the action's
+deadline. Independent schedules keep later groups available after a readiness
+failure. A signed or uncertain transaction holds the signer lock until reconciled.
+Every action checks confirmed completion before sending work.
+
+Launch messages carry an optional `queueHops` count of consecutive
+worker-to-SQS deliveries. New requests and independent Scheduler events start at
+zero. After eight direct rechecks the worker schedules the next check through
+EventBridge, including for manual receipts and wallet funding. Fast receipt
+polls (15 seconds or less) and phases due within a minute can use up to twelve
+direct hops to preserve their cadence. Both paths stay below
+[Lambda's recursive invocation threshold](https://docs.aws.amazon.com/lambda/latest/dg/invocation-recursion.html).
+A verification handoff keeps the requested delay or allows 65 seconds for
+scheduling, whichever is longer. Its schedule name uses the source SQS message
+ID so redelivery can reuse a pending schedule even after a ledger update.
+Phase and preview schedules retain their original group name and due time.
+The worker awaits the handoff before acknowledging the current delivery.
 
 Manual controls acquire a durable lease before prompting the wallet. Confirmed
 transaction evidence carries the action category and credits exact remaining
@@ -3675,6 +3906,41 @@ settings, without feature-specific GitHub role variables. Only the launch role h
 KMS signing authority; the distribution handler uses the clicking operator's
 encrypted EMMA authorization, and the wave posting profile is configured separately
 from the on-chain wallet. All execution flags default to disabled.
+
+### Manual airdrop protection
+
+Claim lists and details derive the airdrop policy from the mint schedule.
+Starting with Meme 595, EMMA resolves `thememes.networkmuseum.6529.eth` on
+Ethereum mainnet before the first background or manual preparation write and
+records a one-copy allocation. An ENS failure rolls back that step and leaves
+the claim available for retry. Phase processing and Launch use the saved
+wallet. Reset Subscriptions removes the Museum allocation before launch so
+another preparation can resolve the current wallet. The Launch API checks
+operator access and reads the saved allocation for that card.
+
+The manual endpoint reserves each batch in `drop_forge_airdrops` before the
+wallet opens. Reservations belong to a chain, creator, claim and operator.
+Conflicts compare recipients within the same category, so a Museum wallet can
+also receive its subscription. The launch worker and API serialize decisions
+under the same signer lock. Manual-only claims need no Launch plan or KMS key.
+Status checks read a snapshot first. They take the lock and read again when
+a submitted transaction needs verification or Launch is missing its proof.
+
+The API commits a submitted hash before trying to update Launch. A reload or
+the launch worker can recover that evidence. Receipt checks include the
+sending wallet, proxy, claim, exact recipients and quantities, canonical block,
+confirmation depth and mint events. Verified deliveries remain protected.
+The submitting operator can recover a missing hash. A pasted hash must match
+the reservation before the API records it. For replacements, the API compares
+the wallet, chain and nonce with the original submission. A speed-up must
+also match the original destination, value and calldata. The original stays
+reserved until a transaction wins and reaches the confirmation threshold.
+
+A rejected wallet request with unchanged nonce, a verified cancellation or
+a verified revert frees the batch. If a wallet prompt was closed without a
+submission, the owner can explicitly release the reservation after the API
+checks wallet activity and pending Launch transactions. Unknown outcomes
+stay reserved. There is no automatic timeout.
 
 ### Drop Forge exceptional transaction recovery
 
@@ -3865,10 +4131,11 @@ API shows the archived profile's last handle and wallet.
 The schedule invokes the Lambda asynchronously, so a throw gets two more
 tries a few minutes apart, and each try reruns the table dumps.
 
-A second schedule, at 03:00, 06:00, 09:00 and 12:00 UTC with the event
-`{"job": "xtdhGrantsFile"}`, writes the day's file when the daily run
-couldn't (`retryXTdhGrantsFile`). It runs no table dump. Outside 11 to 14
-December it only logs that it skipped, with no database or S3 call. It
+The 01:00 UTC daily dump remains scheduled. The separate grant retry
+schedule has been retired. An explicit `{"job": "xtdhGrantsFile"}` event
+still calls `retryXTdhGrantsFile` without running a table dump. Outside
+11 to 14 December 2026 it logs a skip without calling the database or S3.
+During that window it retries a missing grant file. It
 sends a HEAD for the file's key first, and stops when the file is out. A
 404 or a 403 both count as missing, since S3 answers 403 for a missing key
 when the role can't list the bucket. The write is then conditional
@@ -4182,40 +4449,6 @@ Persistent contention remains retryable through the unchanged 300-second SQS
 visibility timeout. Device lock ownership, expiry and successful-delivery receipts
 remain unchanged.
 
-### xTDH identity publication
-
-`xTdhLoop` retains one explicit `REPEATABLE READ` transaction for universe
-calculation. Expensive xTDH aggregate queries are plain consistent SELECTs, and
-their results are accumulated in a connection-local temporary working table.
-This avoids UPDATE/INSERT SELECT source locks on live identities during those
-calculations. All existing grant arithmetic remains unchanged.
-
-Only after calculation completes does the loop lock current identities, verify
-that consolidation keys/profile mappings still match its snapshot, and publish
-produced/granted xTDH, received xTDH, rates and levels together. Levels use current
-REP and TDH values rather than copies from the calculation snapshot. Changes to existing snapshot identities abort publication and retry the universe through the existing SQS
-failure path. Independently created identities after the snapshot remain untouched
-until the next calculation. Failures leave the previous committed values visible; temporary
-working data is dropped before returning the connection to the pool.
-
-Live identity writes remain necessary for missing-identity creation and the final
-publication. This reduces the lock window; it does not promise zero database
-contention. No persistent database schema changes are required. Deploy
-`xTdhLoop` to activate this behavior.
-
-xTDH universe/stats failures retain the existing 1,000-second source queue visibility
-interval and now redrive after five receives to `xtdh-dead-letter.fifo`. Dead letters
-are retained for 14 days and have a visible-message CloudWatch alarm on the existing
-alarm topic. Repeated consolidation drift therefore cannot block the FIFO group
-until source retention expires. Deploying `xTdhLoop` also provisions these resources.
-
-Identity snapshot conflicts use a dedicated error type. For a single SQS record
-with a valid receive count, attempts one through four log a warning without a
-Sentry error. The invocation still fails, preserving rollback and SQS retry.
-Attempt five and later, missing/invalid retry metadata, and all other failures
-remain reportable. Conflict Sentry events include the receive count and retry
-limit; the existing dead-letter alarm remains the exhaustion backstop.
-
 ### xTDH grant bounds
 
 An all-tokens grant pays each owned token id `rate / divisor` per day. The
@@ -4225,15 +4458,16 @@ tokens never receive more than its rate per day in total, including when more
 ids are owned than the supply recorded at snapshot time. With no more observed
 ids than the recorded supply, results are unchanged; a grant without a recorded
 supply still pays nothing. This applies to identity xTDH, rates and the grant
-and token stats alike; `xTdhLoop` computes it.
+and token stats alike; `xTdhLoop` computed it until xTDH was retired.
 
-Grant creation (`POST /xtdh/grants`) checks the token list as strings before
-any range is expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
+Until xTDH was retired ([xTDH retirement](#xtdh-retirement)), grant creation
+(`POST /xtdh/grants`) checked the token list as strings before any range was
+expanded: at most `XTDH_GRANT_MAX_TOKENS` tokens (default 10,000,
 the web token picker's own limit) and `XTDH_GRANT_MAX_RANGE_WIDTH` per range
 (default 10,000), with range ends no larger than the largest safe integer;
-larger requests get 400. An identity may have at most `XTDH_MAX_PENDING_GRANTS`
-grants waiting for review (default 50); the next one gets 409
-`PENDING_GRANT_LIMIT`.
+larger requests got 400. An identity could have at most `XTDH_MAX_PENDING_GRANTS`
+grants waiting for review (default 50); the next one got 409
+`PENDING_GRANT_LIMIT`. That code and its three settings are removed.
 
 ### Transfer reconciliation after late indexing
 
@@ -5139,3 +5373,89 @@ environment's database that the mirror is current. Its
 close to the gateway's finalized height (`/v1/status`), and an `updated_at`
 (ms) from the last few minutes. `identity_chain_wallets` and
 `identity_chain_principals` have rows.
+
+### Completed 6529 Network profile reads
+
+For identities on the 6529 Network, public identity detail responses copy
+REP, NIC and level from the mapped principal's uncached head read. The shared
+identity fetcher retains its authoritative semantics. Profile ratings start
+at the ratings mirror cursor and history starts at the independent event
+ledger cursor. The API reads the gateway feed with the mirror network id
+and validates the finalized boundary, every subsequent parent link and the
+head marker. It replaces each changed rating key before sorting and paging.
+A zero removes the rating. Missing pages, changed cursors and unavailable
+gateway reads leave the finalized view intact. A fresh request reconstructs
+the branch, including after a same-height replacement. No provisional row
+is written to the database or published as a notification.
+
+Rating detail reads can project up to 10,000 feed records. Only a change
+for the requested profile, direction and matter requires reading the base
+positions. Outgoing REP supports up to 25,000 nonzero positions across
+all categories. Other directions and matters support up to 10,000.
+One extra row triggers the same finalized fallback as an incomplete
+branch. No partial list contributes to scores or badges. These limits
+do not cap the durable event history.
+
+Profile logs preserve visibility filters and pagination across the finalized
+event ledger and the request-local suffix. Ratings and identity details expose
+`X-6529-Display: completed` when the canonical read succeeds, or
+`X-6529-Display: finalized` when serving the existing fallback. The header
+describes the displayed scores or events only. Available credit and permissions
+remain authoritative on both paths.
+
+Before a native identity has a site mapping, `GET /identities/{identity_key}/completed`
+accepts its principal, handle or bound wallet. The response contains public
+scores, a history principal and a canonical read stamp only. Clients must
+discard it on failure, replacement or site resolution. Imported identities,
+held or merged principals and existing site bindings are excluded. This
+uncached lookup never grants access, resolves a session or writes a profile.
+
+Waves uses its own switch and expected network. After the existing site
+visibility checks, Wave REP, poll and competition responses can read
+completed totals at one root per projection. Inconsistent reads, oversized
+lists or timeouts preserve the existing response. A mixed feed shares a
+16-page gateway limit across bulk and individual lookups. Exhausting it
+discards the entire projection. Display routes send private, no-store
+responses so a replacement at the same height takes effect on refresh.
+Wave responses mark displayed totals with `X-6529-Display`. The value is
+`completed` after a successful projection or `finalized` when the site response
+is used. A response with separate projections from both sources uses `mixed`.
+Competition leaderboards return `X-6529-Leaderboard-Order: finalized`.
+The site still sets rank, row order and pagination, even when a completed
+score crosses another score. A linked entry can leave the displayed page
+before finality only when the same Decision at that root confirms its
+withdrawal. Its card leaves with it. A masked row and its matching card stay
+as the site returned them, without a network lookup. The remaining entries keep their ranks
+and the cursor advances by the original page size. If withdrawals empty a
+page, the API can follow up to two more authorized pages with the same
+filters. A gap, conflicting read or exhausted continuation budget restores
+the original site page. A refresh after rollback can show the entry again.
+Winners, voter identities and settlement remain unchanged.
+
+The Wave pending entries endpoint can return `rating` and
+`real_time_rating` together for a visible submission in an unrestricted
+public ranking. The API checks the entry, Wave and published Decision at
+the same completed block and matches the site's configuration version.
+It omits both values if it cannot verify that view. The optional checks
+cover up to three Decisions per request and have a 500 ms budget.
+Previews have no rank and do not enter the leaderboard's page count.
+
+## Public peer Wave
+
+The Wave peer API is disabled until an operator assigns one existing public,
+unrestricted CHAT Wave in the deployment's database. The staging issuer
+accepts exactly the two assigned QA accounts. Production uses its own signing
+key, audience and epoch. Up to 128 devices can join that Wave. Device consent
+never applies to another Wave.
+
+Join links a post-only device grant to a direct account. Leave records a
+withdrawal even when the publishing service is unavailable. A withdrawn grant
+cannot rejoin. A fresh Join requires a fresh grant. Link and lookup return only
+the device owner's consent information.
+
+The API serializes each membership change and ticket redemption on the primary
+database. Authenticated readers and publishers obtain short-lived, single-use
+tickets through the checkpoint endpoint. The designated service redeems each
+ticket using a signed request and returns a signed site observation. A generation
+check can only invalidate an observation. It cannot authorize delivery. This
+path uses the site's own Wave, session, profile and device records.

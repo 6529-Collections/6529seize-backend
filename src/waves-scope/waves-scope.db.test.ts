@@ -628,6 +628,34 @@ describeWithSeed(
       });
     });
 
+    it.each([
+      ['before the switch-on', false, null],
+      ['after the switch-on', true, true],
+      ['before the index has read the chain', true, false]
+    ] as const)(
+      'stays_on_site reads the stays the scope reads (%s)',
+      async (_name, switchedOn, ready) => {
+        process.env[RECORDS_WAVE_ID_ENV] = 'records';
+        process.env[CHAIN_NETWORK_ID_ENV] = NETWORK;
+        const ids = [...WAVES.map((it) => it.id), 'no-such-wave'];
+        const check = async () => {
+          // A fresh service each time: staysForDisplay caches for a minute.
+          const service = new WavesScopeService(
+            dbSupplier,
+            () => switchedOn,
+            NO_CACHE
+          );
+          const scopes = await service.waveScopes(ids, {});
+          const display = await service.staysForDisplay(ids, {});
+          expect(ids.map((id) => [id, display.get(id)])).toEqual(
+            ids.map((id) => [id, scopes.get(id)?.stays ?? false])
+          );
+        };
+        if (ready === null) await check();
+        else await withChainIndex(ready, check);
+      }
+    );
+
     it('reads scopes, and which groups a moving wave uses', async () => {
       process.env[RECORDS_WAVE_ID_ENV] = 'records';
       const service = new WavesScopeService(dbSupplier, () => false, NO_CACHE);

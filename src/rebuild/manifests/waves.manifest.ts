@@ -96,6 +96,10 @@ export const wavesManifest: AreaManifest = {
     viewer_group_sets: { class: 'INDEX' },
     deleted_drops: { class: 'INDEX' },
     device_grants: { class: 'INDEX' },
+    wave_peer_gate: {
+      class: 'EPHEMERAL',
+      why: 'Live peer sessions, one-use tickets and consent revocation locks.'
+    },
     device_signed_events: { class: 'INDEX' },
     drop_author_signatures: { class: 'INDEX' },
     drop_client_ids: { class: 'INDEX' },

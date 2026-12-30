@@ -1,5 +1,6 @@
 import { createServer, Server } from 'node:http';
 import { Socket } from 'node:net';
+import { gzipSync } from 'node:zlib';
 import { AddressInfo } from 'node:net';
 import { FetchRequest } from 'ethers';
 import {
@@ -29,6 +30,43 @@ describe('NFT link network cancellation', () => {
     server = createServer((request, response) => {
       if (request.url?.startsWith('/failure')) {
         request.socket.destroy();
+        return;
+      }
+      if (request.url === '/post') {
+        const chunks: Buffer[] = [];
+        request.on('data', (chunk: Buffer) => chunks.push(chunk));
+        request.on('end', () => {
+          response.writeHead(200, {
+            'x-test-method': request.method ?? '',
+            'x-test-value': request.headers['x-test-value'] ?? ''
+          });
+          response.end(Buffer.concat(chunks));
+        });
+        return;
+      }
+      if (
+        request.url === '/encoded-limit' ||
+        request.url === '/encoded-large'
+      ) {
+        const within = request.url === '/encoded-limit';
+        const encoded = gzipSync(
+          Buffer.alloc(within ? 2_000_000 : 2_000_001, 97),
+          {
+            level: within ? 0 : 6
+          }
+        );
+        response.writeHead(200, {
+          'content-encoding': 'gzip',
+          'content-length': String(encoded.length)
+        });
+        response.end(encoded);
+        return;
+      }
+      if (request.url === '/large' || request.url === '/at-limit') {
+        response.writeHead(200, { 'content-type': 'application/octet-stream' });
+        response.end(
+          Buffer.alloc(request.url === '/large' ? 2_000_001 : 2_000_000, 97)
+        );
         return;
       }
       const errorStatus: Record<string, number> = {
@@ -65,6 +103,72 @@ describe('NFT link network cancellation', () => {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve()))
     );
+  });
+
+  it('passes POST bytes and request headers through unchanged', async () => {
+    await withNftLinkResolutionBudget(5000, async () => {
+      const request = new FetchRequest(url + '/post');
+      const payload = new Uint8Array([0, 128, 255]);
+      request.body = payload;
+      request.setHeader('x-test-value', 'post-check');
+      request.getUrlFunc = createResolutionRpcTransport(
+        getNftLinkResolutionBudget()!
+      );
+      const response = await request.send();
+      expect(response.headers['x-test-method']).toBe('POST');
+      expect(response.headers['x-test-value']).toBe('post-check');
+      expect(Array.from(response.body!)).toEqual(Array.from(payload));
+    });
+  });
+
+  it('uses decoded RPC bytes when the encoded size crosses the limit', async () => {
+    await withNftLinkResolutionBudget(5000, async () => {
+      const request = new FetchRequest(url + '/encoded-limit');
+      request.getUrlFunc = createResolutionRpcTransport(
+        getNftLinkResolutionBudget()!
+      );
+      const response = await request.send();
+      expect(Number(response.headers['content-length'])).toBeGreaterThan(
+        2_000_000
+      );
+      expect(response.body).toHaveLength(2_000_000);
+    });
+  });
+
+  it('rejects compressed RPC data that expands over the limit', async () => {
+    await withNftLinkResolutionBudget(5000, async () => {
+      const request = new FetchRequest(url + '/encoded-large');
+      request.getUrlFunc = createResolutionRpcTransport(
+        getNftLinkResolutionBudget()!
+      );
+      await expect(request.send()).rejects.toThrow(
+        'NFT link RPC transport failed'
+      );
+    });
+  });
+
+  it('accepts a full RPC response at the byte limit', async () => {
+    await withNftLinkResolutionBudget(5000, async () => {
+      const request = new FetchRequest(url + '/at-limit');
+      request.getUrlFunc = createResolutionRpcTransport(
+        getNftLinkResolutionBudget()!
+      );
+      const response = await request.send();
+      expect(response.body?.length).toBe(2_000_000);
+      expect(response.body?.[0]).toBe(97);
+    });
+  });
+
+  it('rejects excess RPC bytes through the existing transport error', async () => {
+    await withNftLinkResolutionBudget(5000, async () => {
+      const request = new FetchRequest(url + '/large');
+      request.getUrlFunc = createResolutionRpcTransport(
+        getNftLinkResolutionBudget()!
+      );
+      await expect(request.send()).rejects.toThrow(
+        'NFT link RPC transport failed'
+      );
+    });
   });
 
   it.each(['/headers', '/body'])(

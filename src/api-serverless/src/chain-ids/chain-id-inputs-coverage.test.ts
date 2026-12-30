@@ -75,6 +75,16 @@ const slotKey = (slot: Pick<Slot, 'operation' | 'in' | 'name'>) =>
  * middleware must not rewrite: `METHOD /path in name`.
  */
 const EXCLUDED: readonly { readonly key: string; readonly reason: string }[] = [
+  ...['link', 'lookup', 'withdraw'].flatMap((action) => [
+    {
+      key: `POST /wave-peer/public-associations/${action} body wave_id`,
+      reason: 'Exact epoch-bound digest of the selected site Wave.'
+    },
+    {
+      key: `POST /wave-peer/public-associations/${action} body profile_id`,
+      reason: 'Exact session profile UUID bound into the consent receipt.'
+    }
+  ]),
   {
     key: 'GET /identities query handle',
     reason: 'Text a handle contains (a search), not an identity key.'

@@ -1,0 +1,13 @@
+{
+  "name": "@6529/serverless-decompress",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.cjs",
+  "scripts": {
+    "preinstall": "node ../../scripts/require-6529-command.cjs"
+  },
+  "peerDependencies": {
+    "@xhmikosr/decompress": "11.1.4"
+  },
+  "packageManager": "npm@10.9.8"
+}

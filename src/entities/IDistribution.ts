@@ -65,7 +65,21 @@ export class Distribution {
   count_allowlist!: number;
 }
 
+/**
+ * A multi-valued index over the phase names in `phases`. MySQL answers
+ * `JSON_CONTAINS(phases, JSON_QUOTE(?))` from it for phases that match few
+ * rows. Phase names come from `distribution.phase`, a VARCHAR(50), so 50
+ * characters hold every name.
+ */
+export const DISTRIBUTION_NORMALIZED_PHASES_INDEX = {
+  name: 'idx_distribution_normalized_phases',
+  keyPart: 'CAST(`phases` AS CHAR(50) ARRAY)'
+};
+
 @Entity({ name: DISTRIBUTION_NORMALIZED_TABLE })
+// TypeORM cannot declare a functional index: dbMigrationsLoop installs it and
+// schema sync leaves it in place.
+@Index(DISTRIBUTION_NORMALIZED_PHASES_INDEX.name, { synchronize: false })
 @Index('idx_wallet_contract_cardid', ['wallet', 'contract', 'card_id'])
 @Index('idx_cardname', ['card_name', 'contract', 'card_id'])
 @Index('idx_mintdate', ['mint_date', 'contract', 'card_id'])

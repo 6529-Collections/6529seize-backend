@@ -199,6 +199,27 @@ describeWithSeed(
 );
 
 describeWithSeed(
+  'Mature primary-address lookup with no NFTDelegation block read',
+  [
+    withPrimaryAddressDelegations([
+      { from: '0x1', to: '0x1', block: MATURE_BLOCK }
+    ])
+  ],
+  () => {
+    it('treats every delegation as recent, and still reports it as the primary address', async () => {
+      await expect(
+        getDelegationPrimaryAddressForConsolidation('0x1-0x2', {
+          matureOnly: true
+        })
+      ).resolves.toBeNull();
+      await expect(
+        getDelegationPrimaryAddressForConsolidation('0x1-0x2')
+      ).resolves.toBe('0x1');
+    });
+  }
+);
+
+describeWithSeed(
   'Simultaneous split and merge retains profiles owned by other resulting groups',
   [
     withAddressConsolidationKeys([

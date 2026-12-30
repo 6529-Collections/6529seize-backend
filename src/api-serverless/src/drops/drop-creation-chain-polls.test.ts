@@ -1,7 +1,12 @@
 import { DropCreationApiService } from '@/api/drops/drop-creation.api.service';
 import { ApiDropType } from '@/api/generated/models/ApiDropType';
+import { BadRequestException } from '@/exceptions';
 import { Time } from '@/time';
-import { WavesPollsPausedException } from '@/waves-freeze/waves-chain-polls';
+import {
+  CHAIN_POLL_POINTER_CLOSED_MESSAGE,
+  CHAIN_POLL_POINTER_ON_EDIT_MESSAGE,
+  WavesPollsPausedException
+} from '@/waves-freeze/waves-chain-polls';
 import { stubWavesScope } from '@/tests/fixtures/waves-scope.fixture';
 
 const NAMES = [
@@ -14,9 +19,12 @@ const NAMES = [
 const SWITCH_ON = Date.UTC(2026, 10, 28);
 const PAST_GUARD = new Error('past the poll guard');
 
-function create(request: Record<string, unknown>) {
+function service() {
   const createOrUpdateDrop = {
     preResolveIdentityNomination: jest.fn().mockRejectedValue(PAST_GUARD)
+  };
+  const dropsDb = {
+    findDropById: jest.fn().mockRejectedValue(PAST_GUARD)
   };
   const dropsMappers = {
     createDropApiToUseCaseModel: jest.fn(({ request }) => ({
@@ -25,9 +33,9 @@ function create(request: Record<string, unknown>) {
       parts: []
     }))
   };
-  const service = new DropCreationApiService(
+  const api = new DropCreationApiService(
     {} as never,
-    {} as never,
+    dropsDb as never,
     dropsMappers as never,
     createOrUpdateDrop as never,
     {} as never,
@@ -36,9 +44,14 @@ function create(request: Record<string, unknown>) {
     {} as never,
     {} as never
   );
+  return { api, createOrUpdateDrop, dropsDb };
+}
+
+function create(request: Record<string, unknown>) {
+  const { api, createOrUpdateDrop } = service();
   return {
     createOrUpdateDrop,
-    result: service.createDrop(
+    result: api.createDrop(
       {
         createDropRequest: { parts: [], ...request } as any,
         authorId: 'author',
@@ -101,5 +114,61 @@ describe('new drops with a poll from the switch-on', () => {
       create({ drop_type: ApiDropType.Chat, wave_id: 'moved-wave', poll: null })
         .result
     ).rejects.toBe(PAST_GUARD);
+  });
+
+  describe('a message naming a poll made on the 6529 chain', () => {
+    const pointer = [
+      { data_key: 'chain_poll', data_value: `0x${'b7'.repeat(32)}` },
+      {
+        data_key: 'chain_poll_document',
+        data_value: `0x01551220${'c3'.repeat(32)}`
+      }
+    ];
+
+    it('is refused with the setting off, before any moderation work', async () => {
+      const { result, createOrUpdateDrop } = create({
+        drop_type: ApiDropType.Chat,
+        wave_id: 'moved-wave',
+        metadata: pointer
+      });
+      const error = await result.catch((e) => e);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(error.message).toBe(CHAIN_POLL_POINTER_CLOSED_MESSAGE);
+      expect(
+        createOrUpdateDrop.preResolveIdentityNomination
+      ).not.toHaveBeenCalled();
+    });
+
+    it('goes on with the setting on', async () => {
+      process.env.FEATURE_WAVES_CHAIN_POLLS = 'true';
+      await expect(
+        create({
+          drop_type: ApiDropType.Chat,
+          wave_id: 'moved-wave',
+          metadata: pointer
+        }).result
+      ).rejects.toBe(PAST_GUARD);
+    });
+
+    it('is refused on an edit, before the drop is read', async () => {
+      process.env.FEATURE_WAVES_CHAIN_POLLS = 'true';
+      const { api, dropsDb } = service();
+      const edit = (metadata: unknown) =>
+        api.updateDrop(
+          {
+            dropId: 'drop-1',
+            request: { parts: [], metadata } as any,
+            authorId: 'author',
+            representativeId: 'author'
+          },
+          {}
+        );
+      const error = await edit(pointer).catch((e) => e);
+      expect(error).toBeInstanceOf(BadRequestException);
+      expect(error.message).toBe(CHAIN_POLL_POINTER_ON_EDIT_MESSAGE);
+      expect(dropsDb.findDropById).not.toHaveBeenCalled();
+      // Without the rows, the edit goes on to read the drop.
+      await expect(edit([])).rejects.toBe(PAST_GUARD);
+    });
   });
 });

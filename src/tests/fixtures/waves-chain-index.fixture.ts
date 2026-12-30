@@ -1,7 +1,8 @@
 import { ChainGatewayError } from '@/chain-gateway/chain-gateway.client';
 import {
   ChainFeedBlock,
-  ChainFeedPage
+  ChainFeedPage,
+  ChainFeedWriter
 } from '@/chain-gateway/chain-gateway.types';
 import {
   ChainObject,
@@ -61,6 +62,8 @@ type FeedRecord = {
   valueFields?: Record<string, unknown> | null;
   /** A record the node could not decode: value set, fields null. */
   undecodable?: boolean;
+  /** The record's last writer in its block, as the feed gives it. */
+  writer?: ChainFeedWriter;
 };
 
 interface ChainState {
@@ -342,7 +345,8 @@ export class FakeChain implements WavesChainApi {
           ? null
           : r.valueFields === undefined
             ? {}
-            : r.valueFields
+            : r.valueFields,
+        ...(r.writer === undefined ? {} : { writer: r.writer })
       }))
     });
   }
@@ -545,6 +549,25 @@ export class FakeChain implements WavesChainApi {
    * given one is set in turn in the one block), the poll's tallies with it.
    */
   ballot(pollId: string, cid: string, ...selections: number[]) {
+    this.putBallot(pollId, cid, selections);
+  }
+
+  /** A ballot transaction `txId` set, the feed naming it as the writer. */
+  ballotIn(txId: string, pollId: string, cid: string, selection: number) {
+    this.putBallot(pollId, cid, [selection], {
+      kind: 'tx',
+      txId,
+      opType: 0x0608,
+      opName: 'POLL_BALLOT_SET'
+    });
+  }
+
+  private putBallot(
+    pollId: string,
+    cid: string,
+    selections: number[],
+    writer?: ChainFeedWriter
+  ) {
     const ballots = this.live.ballots.get(pollId) ?? new Map();
     const poll = this.live.polls.get(pollId) as ChainObject;
     const tallies = [...((poll.tallies as number[]) ?? [0, 0, 0])];
@@ -571,7 +594,8 @@ export class FakeChain implements WavesChainApi {
       {
         family: '0x060c',
         keyFields: { pollId, cid },
-        valueFields: { selection: selections.at(-1), version }
+        valueFields: { selection: selections.at(-1), version },
+        writer
       }
     ]);
   }

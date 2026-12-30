@@ -8,56 +8,69 @@ function createExecutor(
   eligibilityRows: ReadonlyArray<{
     readonly consolidation_key: string;
     readonly sets: number | string;
-  }> = []
+    readonly unique_cards?: number;
+  }> = [],
+  indexed = false
 ) {
-  const execute = jest.fn(async (sql: string) => {
-    if (sql.includes('CAST(balance AS CHAR)')) {
-      return [
-        {
-          consolidation_key: 'profile-key',
-          balance_eth: '0.13058'
-        }
-      ];
+  const execute = jest.fn(
+    async (
+      sql: string,
+      params?: { seasonId?: number; cardCount?: number; first?: number }
+    ) => {
+      if (indexed && sql.includes('MAX(mint.block)'))
+        return [{ token_id: params?.first, mint_block: 11, owner_block: 12 }];
+      if (sql.includes('FROM memes_seasons')) {
+        return [
+          { id: 16, start_index: 527, end_index: 527, count: 1 },
+          { id: 15, start_index: 490, end_index: 526, count: 37 }
+        ];
+      }
+      if (sql.includes('CAST(balance AS CHAR)')) {
+        return [
+          {
+            consolidation_key: 'profile-key',
+            balance_eth: '0.13058'
+          }
+        ];
+      }
+      if (
+        sql.includes('FROM subscriptions_mode') &&
+        !sql.includes('SELECT DISTINCT evidence')
+      ) {
+        return [
+          {
+            consolidation_key: 'profile-key',
+            automatic: 1,
+            subscribe_all_editions: 1
+          }
+        ];
+      }
+      if (sql.includes('SELECT DISTINCT evidence')) {
+        return [{ consolidation_key: 'profile-key' }];
+      }
+      if (
+        sql.includes('FROM subscriptions_nfts') &&
+        sql.includes('automatic_subscription')
+      ) {
+        return [
+          {
+            consolidation_key: 'profile-key',
+            token_id: 528,
+            subscribed: 1,
+            subscribed_count: 3,
+            automatic_subscription: 0
+          }
+        ];
+      }
+      if (sql.includes('FROM owners_balances_memes_consolidation')) {
+        return params?.seasonId === 15 ? eligibilityRows : [];
+      }
+      return [];
     }
-    if (
-      sql.includes('FROM subscriptions_mode') &&
-      !sql.includes('SELECT DISTINCT evidence')
-    ) {
-      return [
-        {
-          consolidation_key: 'profile-key',
-          automatic: 1,
-          subscribe_all_editions: 1
-        }
-      ];
-    }
-    if (sql.includes('SELECT DISTINCT evidence')) {
-      return [{ consolidation_key: 'profile-key' }];
-    }
-    if (
-      sql.includes('FROM subscriptions_nfts') &&
-      sql.includes('automatic_subscription')
-    ) {
-      return [
-        {
-          consolidation_key: 'profile-key',
-          token_id: 528,
-          subscribed: 1,
-          subscribed_count: 3,
-          automatic_subscription: 0
-        }
-      ];
-    }
-    if (sql.includes('FROM owners_balances_memes_consolidation')) {
-      return eligibilityRows;
-    }
-    return [];
-  });
+  );
   const executor = {
     execute,
-    oneOrNull: jest.fn(async (sql: string) =>
-      sql.includes('MAX(id)') ? { max_id: 16 } : null
-    ),
+    oneOrNull: jest.fn(async () => null),
     executeNativeQueriesInTransaction: jest.fn(),
     getAffectedRows: jest.fn(() => 0)
   } as unknown as SqlExecutor;
@@ -80,6 +93,11 @@ describe('SubscriptionCoverageRepository source loading', () => {
         subscribeAllEditions: true
       },
       eligibilityCount: 1,
+      rollover: expect.objectContaining({
+        nextCardPosition: 2,
+        previousSeasonEligibility: 1,
+        currentSeasonEligibility: null
+      }),
       selections: [
         {
           tokenId: 528,
@@ -99,10 +117,10 @@ describe('SubscriptionCoverageRepository source loading', () => {
     expect(sql).not.toContain('subscriptions_logs');
   });
 
-  it('normalizes zero-set and positive-set coverage eligibility', async () => {
+  it('uses previous-season sets for coverage after the first drop', async () => {
     const { executor } = createExecutor([
       { consolidation_key: 'zero-sets', sets: 0 },
-      { consolidation_key: 'multiple-sets', sets: '3' }
+      { consolidation_key: 'multiple-sets', sets: '3', unique_cards: 37 }
     ]);
     const repository = new SubscriptionCoverageRepository(() => executor);
 
@@ -115,6 +133,44 @@ describe('SubscriptionCoverageRepository source loading', () => {
     expect(result.get('zero-sets')?.eligibilityCount).toBe(1);
     expect(result.get('multiple-sets')?.eligibilityCount).toBe(3);
     expect(result.get('missing-row')?.eligibilityCount).toBe(1);
+  });
+
+  it('rechecks incomplete multi-set totals and reads the opening projection in batches', async () => {
+    const { executor, execute } = createExecutor(
+      [
+        { consolidation_key: 'skipped', sets: 10, unique_cards: 36 },
+        { consolidation_key: 'complete', sets: 10, unique_cards: 37 }
+      ],
+      true
+    );
+    const read = execute.getMockImplementation()!;
+    execute.mockImplementation(async (sql, params) => {
+      if (sql.includes('FROM nft_owners_consolidation')) {
+        return params?.cardCount === 1
+          ? [{ consolidation_key: 'complete', sets: 5 }]
+          : [];
+      }
+      return read(sql, params);
+    });
+    const repository = new SubscriptionCoverageRepository(() => executor);
+    const result = await repository.loadSourceData(
+      ['skipped', 'complete'],
+      [528, 529, 530],
+      {}
+    );
+    expect(result.get('skipped')?.eligibilityCount).toBe(1);
+    expect(result.get('complete')?.eligibilityCount).toBe(10);
+    expect(result.get('complete')?.rollover?.currentSeasonEligibility).toBe(5);
+    const holdings = execute.mock.calls
+      .filter(([sql]) => sql.includes('FROM nft_owners_consolidation'))
+      .map(([, params]) => params);
+    expect(holdings).toHaveLength(2);
+    expect(holdings).toContainEqual(
+      expect.objectContaining({ chunk: ['skipped'], cardCount: 37 })
+    );
+    expect(holdings).toContainEqual(
+      expect.objectContaining({ chunk: ['complete', 'skipped'], cardCount: 1 })
+    );
   });
 
   it('routes only a single canonical profile row', async () => {
@@ -166,7 +222,19 @@ describe('SubscriptionCoverageRepository source loading', () => {
     const result = await repository.loadSourceData(keys, [528], {});
 
     expect(result).toHaveProperty('size', 501);
-    expect(execute).toHaveBeenCalledTimes(10);
+    expect(
+      execute.mock.calls.filter(
+        ([sql]) =>
+          !sql.includes('FROM memes_seasons') &&
+          !sql.includes('MAX(mint.block)')
+      )
+    ).toHaveLength(10);
+    expect(
+      execute.mock.calls.filter(([sql]) => sql.includes('MAX(mint.block)'))
+    ).toHaveLength(1);
+    expect(
+      execute.mock.calls.filter(([sql]) => sql.includes('FROM memes_seasons'))
+    ).toHaveLength(1);
   });
 
   it('pushes pagination into each demonstrated-intent source', async () => {

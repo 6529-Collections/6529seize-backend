@@ -2,6 +2,7 @@ import { Logger } from '@/logging';
 import type { ConnectionWrapper } from '@/sql-executor';
 import { UserGroupEntity } from '@/entities/IUserGroup';
 import { WaveEntity } from '@/entities/IWave';
+import { IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH } from '@/entities/IIdentitySubscription';
 import { InsertWaveEntity } from '@/api/waves/waves.api.db';
 import { ApiCreateNewWave } from '@/api/generated/models/ApiCreateNewWave';
 import { ApiCompetitionDraftInput } from '@/api/generated/models/ApiCompetitionDraftInput';
@@ -332,12 +333,12 @@ class AddressesWithoutProfile extends Error {
 }
 
 /**
- * identity_subscriptions.target_id is varchar(50): a wave id longer (a
- * chain id is 66 characters) can't be followed until it is widened. When
- * the column-widening change widens it to 100, this becomes 100 and the
- * chain waves written before get their creator's follow by a backfill.
+ * identity_subscriptions.target_id holds this many characters, a chain id
+ * (66) included. The chain waves written while it held 50 get their
+ * creator's follow from the migration 20261212190100-chain-wave-creator-follows.js,
+ * which db-migrate runs in the `full` run that widens the column.
  */
-export const FOLLOW_TARGET_MAX = 50;
+export const FOLLOW_TARGET_MAX = IDENTITY_SUBSCRIPTION_TARGET_ID_MAX_LENGTH;
 
 const WAVE_DOCUMENT_MISSING = 'wave_document_missing';
 

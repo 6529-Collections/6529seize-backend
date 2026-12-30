@@ -29,13 +29,14 @@ const contracts = {
 
 const manifest = {
   operations: {
-    getThing: { request: ['p'], response: ['r'] },
-    putThing: { request: ['b', 'p'], response: ['r'] },
+    getThing: { request: ['p'], response: ['k', 'r'] },
+    putThing: { request: ['b', 'p'], response: ['k', 'r'] },
     getThingCsv: { request: ['p'], response: [] }
   }
 };
 
 const validate = () => true;
+const listKeys = () => [];
 
 describe('openOpenApiValidators', () => {
   let directory: string;
@@ -58,13 +59,14 @@ describe('openOpenApiValidators', () => {
     const requireModule = jest.fn((file: string) =>
       file.endsWith('.request.js')
         ? { p: validate, b: validate }
-        : { r: validate }
+        : { r: validate, k: listKeys }
     );
     const validators = openOpenApiValidators(
       directory,
       contracts,
       requireModule
     );
+    // `k` is not counted as a validator.
     expect(validators.requestValidators).toBe(4);
     expect(validators.responseValidators).toBe(2);
     expect(requireModule).not.toHaveBeenCalled();
@@ -105,7 +107,14 @@ describe('openOpenApiValidators', () => {
     ],
     [
       'a validator missing',
-      { ...manifest.operations, putThing: { request: ['p'], response: ['r'] } }
+      {
+        ...manifest.operations,
+        putThing: { request: ['p'], response: ['k', 'r'] }
+      }
+    ],
+    [
+      'a response module without k',
+      { ...manifest.operations, getThing: { request: ['p'], response: ['r'] } }
     ]
   ])('fails when the manifest has %s', (_case, operations) => {
     writeManifest({ operations });
@@ -118,7 +127,7 @@ describe('openOpenApiValidators', () => {
     writeManifest({
       operations: {
         ...manifest.operations,
-        '../getThing': { request: ['p'], response: ['r'] }
+        '../getThing': { request: ['p'], response: ['k', 'r'] }
       }
     });
     expect(() =>
@@ -150,5 +159,16 @@ describe('openOpenApiValidators', () => {
       'incomplete request module'
     );
     expect(requireModule).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a response module whose k is not a function', () => {
+    writeManifest(manifest);
+    const validators = openOpenApiValidators(directory, contracts, () => ({
+      r: validate,
+      k: 'not a function'
+    }));
+    expect(() => validators.load('response', 'getThing')).toThrow(
+      'incomplete response module'
+    );
   });
 });

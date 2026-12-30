@@ -127,18 +127,18 @@ describe('IdentitiesDb', () => {
     expect(sql).toContain("i.normalised_handle not like 'id-0x%'");
     expect(sql).toContain('i.normalised_handle = lower(:handle) then 300');
     expect(sql).toContain(
-      "i.normalised_handle like concat(lower(:handle), '%') then 200"
+      "i.normalised_handle like concat(lower(:handleLike), '%') then 200"
     );
     expect(sql).toContain(
       "when i.normalised_handle not like 'id-0x%' then 100"
     );
     expect(sql).toContain(
-      "when lower(e.display) like concat('%', lower(:handle), '%') then 50"
+      "when lower(e.display) like concat('%', lower(:handleLike), '%') then 50"
     );
     expect(sql).toContain('i.level_raw desc');
     expect(sql).toContain('i.normalised_handle asc');
     expect(sql).toContain('i.profile_id asc');
-    expect(params).toEqual({ handle: 'gel', limit: 30 });
+    expect(params).toEqual({ handle: 'gel', handleLike: 'gel', limit: 30 });
   });
 
   it('orders profile-owner ENS candidates by raw level when requested', async () => {
@@ -162,7 +162,97 @@ describe('IdentitiesDb', () => {
     expect(sql).toContain('lower(e.display) asc');
     expect(sql).toContain('i.profile_id asc');
     expect(sql).toContain('and i.profile_id is not null');
-    expect(params).toEqual({ ensCandidate: 'gel.eth', limit: 30 });
+    expect(params).toEqual({ ensLike: 'gel.eth', limit: 30 });
+  });
+
+  it('adds the group view and the classification filters to both text scans', async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repo = new IdentitiesDb(
+      () =>
+        ({
+          execute
+        }) as any
+    );
+    const filters = {
+      groupSql: {
+        sql: 'with user_groups_view as (select 1)',
+        params: { groupParam: 'g' }
+      },
+      classification: ProfileClassification.ORGANIZATION,
+      subclassification: 'Museum'
+    };
+
+    await repo.searchCommunityMembersWhereHandleLike({
+      handle: 'gel',
+      limit: 30,
+      sortByLevel: true,
+      onlyProfileOwners: true,
+      filters
+    });
+    await repo.searchCommunityMembersWhereEnsLike({
+      ensCandidate: 'gel',
+      limit: 30,
+      onlyProfileOwners: false,
+      sortByLevel: true,
+      filters
+    });
+
+    const [[handleSql, handleParams], [ensSql, ensParams]] = execute.mock.calls;
+    for (const sql of [handleSql, ensSql]) {
+      expect(sql.trim().startsWith('with user_groups_view as (select 1)')).toBe(
+        true
+      );
+      expect(sql).toContain(
+        'join user_groups_view ug on i.profile_id = ug.profile_id'
+      );
+      expect(sql).toContain('and i.classification = :classification');
+      expect(sql).toContain('and i.sub_classification = :subclassification');
+    }
+    expect(handleSql).toContain('and i.profile_id is not null');
+    expect(ensSql).not.toContain('and i.profile_id is not null');
+    const filterParams = {
+      groupParam: 'g',
+      classification: ProfileClassification.ORGANIZATION,
+      subclassification: 'Museum'
+    };
+    expect(handleParams).toEqual({
+      ...filterParams,
+      handle: 'gel',
+      handleLike: 'gel',
+      limit: 30
+    });
+    expect(ensParams).toEqual({
+      ...filterParams,
+      ensLike: 'gel',
+      limit: 30
+    });
+  });
+
+  it('leaves the text scans unfiltered without filters', async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repo = new IdentitiesDb(
+      () =>
+        ({
+          execute
+        }) as any
+    );
+
+    await repo.searchCommunityMembersWhereHandleLike({
+      handle: 'gel',
+      limit: 30
+    });
+    await repo.searchCommunityMembersWhereEnsLike({
+      ensCandidate: 'gel',
+      limit: 30,
+      onlyProfileOwners: false
+    });
+
+    for (const [sql] of execute.mock.calls) {
+      expect(sql).not.toContain('user_groups_view');
+      expect(sql).not.toContain(':classification');
+      expect(sql).not.toContain(':subclassification');
+      expect(sql).not.toContain('i.profile_id is not null');
+    }
   });
 
   it('loads card-set voting credits through distinct profile consolidation keys', async () => {

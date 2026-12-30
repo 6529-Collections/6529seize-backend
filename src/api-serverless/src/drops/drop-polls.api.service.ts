@@ -9,7 +9,8 @@ import {
   DropPollsDb,
   DropPollsOrderBy,
   DropPollState,
-  dropPollsDb
+  dropPollsDb,
+  isChainPollId
 } from '@/api/drops/drop-polls.db';
 import { ApiDropPollsPage } from '@/api/generated/models/ApiDropPollsPage';
 import { ApiDropPollVotersPage } from '@/api/generated/models/ApiDropPollVotersPage';
@@ -29,6 +30,7 @@ import { DropType } from '@/entities/IDrop';
 import { DropPollEntity, DropPollOptionEntity } from '@/entities/IDropPoll';
 import { WaveEntity } from '@/entities/IWave';
 import { assertWaveWritable } from '@/waves-freeze/waves-freeze-scope';
+import { WavesOnChainException } from '@/waves-freeze/waves-freeze';
 import { assertPollCreationOpen } from '@/waves-freeze/waves-chain-polls';
 import {
   assertBallotNotClosedAtMove,
@@ -261,6 +263,13 @@ export class DropPollsApiService {
         }
         if (poll.closing_time <= Time.currentMillis()) {
           throw new BadRequestException(`Poll is closed`);
+        }
+        // Only the mirror writes these ballots, even if the freeze is lifted.
+        // Use the locked row so a separate lookup cannot race the mirror.
+        if (isChainPollId(poll.id)) {
+          throw new WavesOnChainException(
+            'Vote in this poll on the 6529 Network.'
+          );
         }
         if (!poll.multichoice && uniqueOptions.length > 1) {
           throw new BadRequestException(`Poll does not allow multiple options`);

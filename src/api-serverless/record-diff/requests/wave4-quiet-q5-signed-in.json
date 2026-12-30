@@ -1,0 +1,56 @@
+{
+  "description": "Wave 4 quiet batch Q5, signed in as nativeqa0929, who is not a Subscription Admin: GET /api/distributions/{contract}/{id}/artist-airdrops and team-airdrops, JSON and CSV, a card id that is not a number and an unknown contract. Each answers 403 before the id check. GETs only. Every request names the tool in its user agent. The admin success path is not recorded on staging (no admin identity); route tests cover it.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "artist airdrops: JSON",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/1/artist-airdrops",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5-signed-in"
+      }
+    },
+    {
+      "name": "artist airdrops: CSV",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/1/artist-airdrops",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5-signed-in",
+        "accept": "text/csv"
+      }
+    },
+    {
+      "name": "artist airdrops: id not a number",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/seven/artist-airdrops",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5-signed-in"
+      }
+    },
+    {
+      "name": "team airdrops: JSON",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/1/team-airdrops",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5-signed-in"
+      }
+    },
+    {
+      "name": "team airdrops: CSV",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/1/team-airdrops",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5-signed-in",
+        "accept": "text/csv"
+      }
+    },
+    {
+      "name": "team airdrops: unknown contract",
+      "path": "/api/distributions/0x0000000000000000000000000000000000000000/1/team-airdrops",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5-signed-in"
+      }
+    }
+  ]
+}

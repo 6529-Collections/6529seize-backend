@@ -1,13 +1,10 @@
-import fetch, { Response } from 'node-fetch';
 import { json2csv } from 'json-2-csv';
 import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
-import { fetchConsolidatedTdhCsv } from './tdh-history-csv';
+import {
+  fetchConsolidatedTdhCsv,
+  fetchConsolidatedTdhUrl
+} from './tdh-history-csv';
 
-jest.mock('node-fetch', () => ({
-  ...jest.requireActual('node-fetch'),
-  __esModule: true,
-  default: jest.fn()
-}));
 jest.mock('@/logging', () => ({
   Logger: {
     get: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() })
@@ -30,7 +27,51 @@ const snapshot = {
 };
 const validCsv = json2csv([snapshot]);
 
-beforeEach(() => jest.mocked(fetch).mockReset());
+const transport = jest.spyOn(globalThis, 'fetch').mockReset();
+beforeEach(() => transport.mockReset());
+afterAll(() => transport.mockRestore());
+
+it('selects the upload for the requested block', async () => {
+  transport.mockResolvedValueOnce(
+    new Response(JSON.stringify({ data: [{ block, url }] }))
+  );
+
+  await expect(fetchConsolidatedTdhUrl(block)).resolves.toBe(url);
+  expect(transport).toHaveBeenCalledWith(
+    `https://api.6529.io/api/consolidated_uploads?block=${block}&page_size=1`
+  );
+});
+
+it.each([
+  { payload: null, error: 'No consolidated uploads' },
+  { payload: { data: {} }, error: 'No consolidated uploads' },
+  { payload: { data: [] }, error: 'No consolidated uploads' },
+  { payload: { data: [null] }, error: 'No consolidated uploads' },
+  { payload: { data: [{ block: '123', url }] }, error: 'Invalid upload' },
+  { payload: { data: [{ block: 124, url }] }, error: 'Block mismatch' },
+  { payload: { data: [{ block }] }, error: 'No URL found' },
+  { payload: { data: [{ block, url: {} }] }, error: 'No URL found' }
+])('rejects invalid upload data %#', async ({ payload, error }) => {
+  transport.mockResolvedValueOnce(new Response(JSON.stringify(payload)));
+  await expect(fetchConsolidatedTdhUrl(block)).rejects.toThrow(error);
+  expect(transport).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the upload status when releasing a failed response', async () => {
+  const response = new Response('unavailable', {
+    status: 503,
+    statusText: 'Service Unavailable'
+  });
+  const cancel = jest
+    .spyOn(response.body!, 'cancel')
+    .mockRejectedValueOnce(new Error('cleanup failed'));
+  transport.mockResolvedValueOnce(response);
+
+  await expect(fetchConsolidatedTdhUrl(block)).rejects.toThrow(
+    'Failed to fetch consolidated uploads: 503 Service Unavailable'
+  );
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
 
 it.each([
   ['HTML', '<html>temporary gateway error</html>'],
@@ -129,10 +170,15 @@ it('rejects a whole response when a later row is malformed, then accepts the com
 });
 
 it('still advances after HTTP errors', async () => {
-  jest
-    .mocked(fetch)
-    .mockResolvedValueOnce(new Response('missing', { status: 404 }))
+  const response = new Response('missing', { status: 404 });
+  const cancel = jest.spyOn(response.body!, 'cancel');
+  transport
+    .mockResolvedValueOnce(response)
     .mockResolvedValueOnce(new Response(validCsv));
   await expect(fetchConsolidatedTdhCsv(url, block)).resolves.toHaveLength(1);
   expect(fetch).toHaveBeenCalledTimes(2);
+  expect(cancel).toHaveBeenCalledTimes(1);
+  for (const [, init] of transport.mock.calls) {
+    expect(init?.signal).toBeInstanceOf(AbortSignal);
+  }
 });

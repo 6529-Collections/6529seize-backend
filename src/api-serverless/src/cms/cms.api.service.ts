@@ -18,8 +18,6 @@ import { ApiCmsPublishedPackage } from '@/api/generated/models/ApiCmsPublishedPa
 import { ApiCmsPublishedSite } from '@/api/generated/models/ApiCmsPublishedSite';
 import { ApiCmsPublishPackageRequest } from '@/api/generated/models/ApiCmsPublishPackageRequest';
 import { ApiCmsSite } from '@/api/generated/models/ApiCmsSite';
-import { ApiCmsStorageLocation } from '@/api/generated/models/ApiCmsStorageLocation';
-import { ApiCmsSignatureEnvelope } from '@/api/generated/models/ApiCmsSignatureEnvelope';
 import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { RequestContext } from '@/request.context';
 import {
@@ -175,9 +173,13 @@ function mapPublishedPackage(
     description: row.description,
     static_path: row.static_path,
     canonical_url: row.canonical_url,
-    package_json: row.package_json,
-    storage: row.storage_json as ApiCmsStorageLocation[],
-    signature: row.signature_json as ApiCmsSignatureEnvelope,
+    // The mysql driver returns these JSON columns as their JSON text (the
+    // profile CMS export parses the same columns with parseJson), and the
+    // spec describes that text. CmsPublishedPackageRow also types publish
+    // input, so it keeps the parsed shapes; these casts change no value.
+    package_json: row.package_json as unknown as string,
+    storage: row.storage_json as string,
+    signature: row.signature_json as string,
     published_at: row.published_at,
     published_by_wallet: row.published_by_wallet
   };

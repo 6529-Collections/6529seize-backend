@@ -383,12 +383,19 @@ describe('legacy entries during the waves freeze', () => {
      */
     function useCase({
       poll,
-      directMessage = false
+      directMessage = false,
+      chainPoll = false,
+      checkRights = false
     }: {
       poll: boolean;
       directMessage?: boolean;
+      /** It names a poll made on the chain, not shown yet. */
+      chainPoll?: boolean;
+      /** The deleter's rights are checked as they are, not stubbed. */
+      checkRights?: boolean;
     }) {
       const dropsDb = {
+        hasChainPollPointer: jest.fn().mockResolvedValue(chainPoll),
         findDropById: jest.fn().mockResolvedValue({
           id: 'drop',
           wave_id: 'wave',
@@ -398,7 +405,9 @@ describe('legacy entries during the waves freeze', () => {
         findWaveByIdOrNull: jest.fn().mockResolvedValue({
           id: 'wave',
           is_direct_message: directMessage,
-          description_drop_id: 'description'
+          description_drop_id: 'description',
+          created_by: 'wave-admin',
+          admin_drop_deletion_enabled: true
         })
       };
       const dropPollsDb = {
@@ -423,24 +432,27 @@ describe('legacy entries during the waves freeze', () => {
           beforeDelete: jest.fn().mockResolvedValue(undefined)
         } as any
       );
-      jest
-        .spyOn(result as any, 'assertDeleterIsAllowedToDeleteDrop')
-        .mockResolvedValue(undefined);
+      const rights = jest.spyOn(
+        result as any,
+        'assertDeleterIsAllowedToDeleteDrop'
+      );
+      if (!checkRights) rights.mockResolvedValue(undefined);
       jest
         .spyOn(memeCollaborationsService, 'closeDeleted')
         .mockRejectedValue(PAST_FREEZE);
-      return { result, dropPollsDb };
+      return { result, dropPollsDb, dropsDb, rights };
     }
 
     function run(
       forDrop: ReturnType<typeof useCase>,
-      purpose: 'DELETE' | 'UPDATE' | 'SYSTEM_DELETE'
+      purpose: 'DELETE' | 'UPDATE' | 'SYSTEM_DELETE',
+      deleter = 'author'
     ) {
       return forDrop.result.execute(
         {
           drop_id: 'drop',
-          deleter_id: purpose === 'SYSTEM_DELETE' ? null : 'author',
-          deleter_identity: 'author',
+          deleter_id: purpose === 'SYSTEM_DELETE' ? null : deleter,
+          deleter_identity: deleter,
           deletion_purpose: purpose
         } as any,
         { connection }
@@ -471,6 +483,40 @@ describe('legacy entries during the waves freeze', () => {
           WavesOnChainException
         );
         expect(forDrop.dropPollsDb.deleteByDropId).not.toHaveBeenCalled();
+      }
+    );
+
+    it('does not edit a message naming a poll made on the chain, before it shows', async () => {
+      process.env.FEATURE_WAVES_ON_CHAIN = 'true';
+      const forDrop = useCase({ poll: false, chainPoll: true });
+      await expect(run(forDrop, 'UPDATE')).rejects.toBeInstanceOf(
+        WavesOnChainException
+      );
+      expect(forDrop.dropsDb.hasChainPollPointer).toHaveBeenCalledWith(
+        'drop',
+        expect.objectContaining({ connection })
+      );
+      expect(memeCollaborationsService.closeDeleted).not.toHaveBeenCalled();
+    });
+
+    it.each(['author', 'wave-admin'])(
+      'deletes a message naming a poll made on the chain, before it shows (%s)',
+      async (deleter) => {
+        // Anyone who can post can name a poll: the name alone locks nothing.
+        // The wave admin (its creator, with admin deletes on) deletes
+        // another profile's message by the rights check as it is.
+        process.env.FEATURE_WAVES_ON_CHAIN = 'true';
+        const forDrop = useCase({
+          poll: false,
+          chainPoll: true,
+          checkRights: true
+        });
+        await expect(run(forDrop, 'DELETE', deleter)).rejects.toBe(PAST_FREEZE);
+        expect(forDrop.rights).toHaveBeenCalledWith(
+          expect.objectContaining({ deleterId: deleter })
+        );
+        expect(forDrop.dropsDb.hasChainPollPointer).not.toHaveBeenCalled();
+        expect(memeCollaborationsService.closeDeleted).toHaveBeenCalled();
       }
     );
 

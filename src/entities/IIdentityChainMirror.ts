@@ -358,6 +358,11 @@ export class IdentityChainMirrorStateEntity {
   readonly identities_synced_at!: number | null;
 }
 
+export const IDENTITY_CHAIN_RATING_RATER_INDEX = {
+  name: 'idx_identity_chain_rating_events_rater',
+  columns: ['rater_profile_id', 'height']
+};
+
 /**
  * One rating change on the 6529 chain, from the feed's Rating records: a
  * row per record per block (the feed gives each key's final value in a
@@ -367,6 +372,12 @@ export class IdentityChainMirrorStateEntity {
  * OPERATION (a rater's RATING_SET) notifies.
  */
 @Entity(IDENTITY_CHAIN_RATING_EVENTS_TABLE)
+// Installed by dbMigrationsLoop using explicit online DDL.
+@Index(
+  IDENTITY_CHAIN_RATING_RATER_INDEX.name,
+  IDENTITY_CHAIN_RATING_RATER_INDEX.columns,
+  { synchronize: false }
+)
 @Index(
   'uq_identity_chain_rating_events_key',
   [

@@ -1,9 +1,7 @@
 import {
   ADDRESS_CONSOLIDATION_KEY,
-  CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE,
   IDENTITIES_TABLE,
   MEMES_CONTRACT,
-  MEMES_SEASONS_TABLE,
   NFTS_TABLE,
   PROFILES_TABLE,
   SUBSCRIPTION_COVERAGE_ALERT_STATES_TABLE,
@@ -29,9 +27,10 @@ import {
   SqlExecutor
 } from '@/sql-executor';
 import {
-  MINIMUM_SUBSCRIPTION_ELIGIBILITY,
-  normalizeSubscriptionEligibility
-} from '@/subscriptionsDaily/subscription-eligibility';
+  loadSubscriptionForecastBasis,
+  readSubscriptionEligibilityForecasts
+} from '@/subscriptionsDaily/subscription-eligibility.db';
+import type { SubscriptionRolloverForecast } from '@/subscriptionsDaily/subscription-eligibility';
 import { Time } from '@/time';
 import {
   decideSubscriptionCoverageAlert,
@@ -60,6 +59,7 @@ export interface SubscriptionCoverageSourceData {
     readonly subscribeAllEditions: boolean;
   } | null;
   readonly eligibilityCount: number | null;
+  readonly rollover?: SubscriptionRolloverForecast;
   readonly selections: SubscriptionCoverageSourceSelection[];
 }
 
@@ -106,11 +106,6 @@ interface ModeRow {
   readonly consolidation_key: string;
   readonly automatic: number | boolean;
   readonly subscribe_all_editions: number | boolean;
-}
-
-interface EligibilityRow {
-  readonly consolidation_key: string;
-  readonly sets: number | string;
 }
 
 interface SelectionRow {
@@ -497,6 +492,8 @@ export class SubscriptionCoverageRepository extends LazyDbAccessCompatibleServic
         return new Map();
       }
 
+      const options = queryOptions(ctx);
+      const basis = await loadSubscriptionForecastBasis(this.db, options);
       const result = new Map<string, SubscriptionCoverageSourceData>();
       for (let offset = 0; offset < keys.length; offset += MAX_KEYS_PER_QUERY) {
         const chunk = keys.slice(offset, offset + MAX_KEYS_PER_QUERY);
@@ -506,15 +503,24 @@ export class SubscriptionCoverageRepository extends LazyDbAccessCompatibleServic
             this.fetchModes(chunk, ctx),
             this.fetchEvidenceKeys(chunk, ctx),
             this.fetchSelections(chunk, tokenIds, ctx),
-            this.fetchCoverageEligibility(chunk, ctx)
+            basis
+              ? readSubscriptionEligibilityForecasts(
+                  this.db,
+                  chunk,
+                  basis,
+                  options
+                )
+              : null
           ]);
         for (const key of chunk) {
+          const forecast = eligibility?.get(key);
           result.set(key, {
             consolidationKey: key,
             hasDemonstratedIntent: evidenceKeys.has(key),
             balanceEth: balances.get(key) ?? '0',
             mode: modes.get(key) ?? null,
-            eligibilityCount: eligibility.get(key) ?? null,
+            eligibilityCount: forecast?.nextEligibility ?? null,
+            rollover: forecast?.rollover,
             selections: selections.get(key) ?? []
           });
         }
@@ -1008,43 +1014,6 @@ export class SubscriptionCoverageRepository extends LazyDbAccessCompatibleServic
       ]);
     }
     return selections;
-  }
-
-  private async fetchCoverageEligibility(
-    keys: string[],
-    ctx: RequestContext
-  ): Promise<Map<string, number | null>> {
-    const eligibility = new Map<string, number | null>(
-      keys.map((key) => [key, MINIMUM_SUBSCRIPTION_ELIGIBILITY])
-    );
-    const season = await this.db.oneOrNull<{ max_id: number | string | null }>(
-      `SELECT MAX(id) AS max_id FROM ${MEMES_SEASONS_TABLE}`,
-      undefined,
-      queryOptions(ctx)
-    );
-    if (season?.max_id === null || season?.max_id === undefined) {
-      for (const key of keys) {
-        eligibility.set(key, null);
-      }
-      return eligibility;
-    }
-    const rows = await this.db.execute<EligibilityRow>(
-      `
-        SELECT LOWER(consolidation_key) AS consolidation_key, sets
-        FROM ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}
-        WHERE consolidation_key IN (:keys)
-          AND season = :seasonId
-      `,
-      { keys, seasonId: Number(season.max_id) },
-      queryOptions(ctx)
-    );
-    for (const row of rows) {
-      eligibility.set(
-        row.consolidation_key.toLowerCase(),
-        normalizeSubscriptionEligibility(row.sets)
-      );
-    }
-    return eligibility;
   }
 }
 

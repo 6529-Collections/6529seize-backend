@@ -347,6 +347,7 @@ export { PushNotificationOutboxEntity } from './IPushNotificationOutbox';
 export { SubscriptionCacheInvalidationEntity } from './ISubscriptionCacheInvalidation';
 
 export * from './IDropForgeLaunch';
+export * from './IDropForgeMemes';
 export * from './IDropForgeEvidence';
 export * from './IDropForgeSettings';
 export * from './IDropForgeReadinessCheck';
@@ -387,6 +388,7 @@ export {
 export { IdentityTdhSyncStateEntity } from './IIdentityTdhSyncState';
 export { IdentityTdhSyncScopeEntity } from './IIdentityTdhSyncScope';
 
+export { WavePeerGate } from './IWavePeerGate';
 export * from './ICompetitionScoreReset';
 export {
   ChainPendingOperationEntity,
@@ -411,3 +413,5 @@ export {
   ValidatorWalletDayEntity,
   ValidatorWalletEntity
 } from './IValidatorWallet';
+
+export * from './IDropForgeAirdrop';

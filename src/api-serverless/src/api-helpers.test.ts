@@ -6,8 +6,10 @@ import {
   getPageSize,
   MAX_VERBATIM_CACHE_KEY_URL_LENGTH,
   normalizeRequestUrl,
+  resolveSortDirection,
   returnPaginatedResult
 } from './api-helpers';
+import { BadRequestException } from '@/exceptions';
 import { MAX_PAGE } from './page-request';
 
 const arbitraryQueryValue = fc.oneof(
@@ -273,5 +275,28 @@ describe('cacheKey', () => {
     expect(normalizeRequestUrl('/api/things?z=1&a=2&m=3')).toBe(
       '/api/things?a=2&m=3&z=1'
     );
+  });
+});
+
+describe('resolveSortDirection', () => {
+  it('keeps asc or desc in any case as sent and reads any other text as DESC', () => {
+    fc.assert(
+      fc.property(fc.string(), (direction) => {
+        const expected = ['ASC', 'DESC'].includes(direction.toUpperCase())
+          ? direction
+          : 'DESC';
+        expect(resolveSortDirection(direction)).toBe(expected);
+      })
+    );
+    expect(resolveSortDirection(undefined)).toBe('DESC');
+    expect(resolveSortDirection(null)).toBe('DESC');
+  });
+
+  it('refuses a repeated or nested sort_direction with 400 instead of failing', () => {
+    for (const direction of [['asc', 'desc'], ['asc'], { a: 'asc' }]) {
+      expect(() => resolveSortDirection(direction)).toThrow(
+        new BadRequestException('sort_direction must be a single value')
+      );
+    }
   });
 });

@@ -2,6 +2,8 @@ import { normalizeDistributionAllocations } from '@/api/distributions/api.distri
 import type { AllowlistNormalizedEntry } from '@/entities/IDistribution';
 import {
   DROP_FORGE_LAUNCHES_TABLE,
+  MEMES_RUNS,
+  MEMES_CONTRACT,
   DROP_FORGE_SIGNERS_TABLE,
   DISTRIBUTION_TABLE,
   MINTING_CLAIMS_TABLE,
@@ -61,6 +63,17 @@ export class DropForgeRepository {
             { id },
             { wrappedConnection: connection }
           );
+          if (
+            id === launchId(1, MEMES_CONTRACT, data.claim_id) &&
+            (await sqlExecutor.oneOrNull(
+              'SELECT token FROM ' +
+                MEMES_RUNS +
+                ' WHERE token=:token FOR UPDATE',
+              { token: data.claim_id },
+              { wrappedConnection: connection }
+            ))
+          )
+            throw new LaunchSafetyError('Extension release already armed');
           const existing = rows[0] ? decodeLaunch(rows[0]) : null;
           if ((existing?.revision ?? 0) !== revision)
             throw new LaunchRevisionConflict(
@@ -136,6 +149,22 @@ export class DropForgeRepository {
     } finally {
       ctx.timer?.stop(timer);
     }
+  }
+  async saveConfirmationProgress(
+    record: LaunchRecord,
+    ctx: RequestContext
+  ): Promise<void> {
+    if (!ctx.connection)
+      throw new LaunchSafetyError(
+        'Confirmation progress requires a transaction'
+      );
+    // The caller holds the launch row lock. Receipt progress should not
+    // invalidate the revision used by operator controls.
+    await sqlExecutor.execute(
+      `UPDATE ${DROP_FORGE_LAUNCHES_TABLE} SET data = :data WHERE id = :id`,
+      { id: record.id, data: JSON.stringify(record.data) },
+      { wrappedConnection: ctx.connection }
+    );
   }
   async change<T>(
     id: string,
@@ -272,7 +301,7 @@ export class DropForgeRepository {
     }
   }
   async assertPrepared(
-    data: LaunchData,
+    data: Pick<LaunchData, 'contract' | 'claim_id' | 'phases'>,
     rows: DistributionRow[],
     ctx: RequestContext
   ): Promise<void> {
@@ -347,6 +376,20 @@ export class DropForgeRepository {
       ctx.timer?.stop(timer);
     }
   }
+  async lockClaim(
+    contract: string,
+    claim: number,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    if (!ctx.connection) throw new Error('Claim lock requires a transaction');
+    const row = await sqlExecutor.oneOrNull(
+      `SELECT claim_id FROM ${MINTING_CLAIMS_TABLE} WHERE contract = :contract AND claim_id = :claim FOR UPDATE`,
+      { contract: contract.toLowerCase(), claim },
+      { wrappedConnection: ctx.connection }
+    );
+    return row !== null;
+  }
+
   async source(
     contract: string,
     claim: number,

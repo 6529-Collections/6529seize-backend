@@ -1,7 +1,7 @@
 import { AiPrompter } from '@/abusiveness/ai-prompter';
 import { openAiPrompter } from '@/abusiveness/open-ai.prompter';
 import { Wallet } from 'ethers';
-import fetch from 'node-fetch';
+import { discardResponseBody } from '@/api/http-response';
 import { env } from '../../../env';
 import { Logger } from '../../../logging';
 import { sliceWholeCodePoints } from '../../../strings';
@@ -139,11 +139,13 @@ export class GitHubIssueDropService {
       }
     );
     const nonceResp = await fetch(sessionNonceUrl, {
+      redirect: 'error',
       headers: { accept: 'application/json' },
       method: 'GET'
     });
 
     if (!nonceResp.ok) {
+      await discardResponseBody(nonceResp);
       throw new Error(
         `Failed to get session nonce: ${nonceResp.status} ${nonceResp.statusText}`
       );
@@ -160,6 +162,7 @@ export class GitHubIssueDropService {
       signer_address: clientAddress
     });
     const loginResp = await fetch(loginUrl, {
+      redirect: 'error',
       headers: {
         accept: 'application/json',
         'content-type': 'application/json'
@@ -174,6 +177,7 @@ export class GitHubIssueDropService {
     });
 
     if (!loginResp.ok) {
+      await discardResponseBody(loginResp);
       throw new Error(
         `Failed to login: ${loginResp.status} ${loginResp.statusText}`
       );
@@ -375,6 +379,7 @@ export class GitHubIssueDropService {
     const createDropUrl = this.buildApiUrl(API_BASE_URL, '/api/drops', {});
     const post = (payload: object) =>
       fetch(createDropUrl, {
+        redirect: 'error',
         method: 'POST',
         headers: {
           accept: 'application/json',
@@ -423,6 +428,7 @@ export class GitHubIssueDropService {
         `Create drop failed: ${resp.status} ${resp.statusText} - ${errorText}`
       );
     }
+    await discardResponseBody(resp);
   }
 
   /**
@@ -455,6 +461,7 @@ export class GitHubIssueDropService {
       const resp = await fetch(
         this.buildApiUrl(apiBaseUrl, '/api/device-grants', {}),
         {
+          redirect: 'error',
           headers: {
             accept: 'application/json',
             authorization: `Bearer ${token}`
@@ -463,6 +470,7 @@ export class GitHubIssueDropService {
         }
       );
       if (!resp.ok) {
+        await discardResponseBody(resp);
         throw new Error(`${resp.status} ${resp.statusText}`);
       }
       grants = await resp.json();

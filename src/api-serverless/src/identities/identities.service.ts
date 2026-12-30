@@ -6,7 +6,11 @@ import {
   ActivityEventAction,
   ActivityEventTargetType
 } from '@/entities/IActivityEvent';
-import { identitiesDb, IdentitiesDb } from '@/identities/identities.db';
+import {
+  identitiesDb,
+  IdentitiesDb,
+  IdentityTextSearchFilters
+} from '@/identities/identities.db';
 import { ApiIdentitySubscriptionTargetAction } from '@/api/generated/models/ApiIdentitySubscriptionTargetAction';
 import {
   BadRequestException,
@@ -47,7 +51,7 @@ import { Profile, ProfileClassification } from '@/entities/IProfile';
 import { ids } from '@/ids';
 import { profilesDb } from '@/profiles/profiles.db';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
-import { NULL_ADDRESS } from '@/constants';
+import { NULL_ADDRESS, WALLET_REGEX } from '@/constants';
 import { findEnsForAddress } from '@/ens-lookup';
 import {
   identityChainIdOf,
@@ -289,6 +293,8 @@ export class IdentitiesService {
     param: {
       limit: number;
       handle: string | null;
+      search: string | null;
+      only_profile_owners: boolean;
       wave_id: string | null;
       group_id: string | null;
       classification: ProfileClassification | null;
@@ -296,37 +302,16 @@ export class IdentitiesService {
     },
     ctx: RequestContext
   ): Promise<ApiIdentity[]> {
-    let context_group_id: string | null = null;
-    if (param.wave_id || param.group_id) {
-      const authenticationContext = ctx.authenticationContext;
-      const eligibleGroups = authenticationContext?.hasRightsTo(
-        ProfileProxyActionType.READ_WAVE
-      )
-        ? await userGroupsService.getGroupsUserIsEligibleFor(
-            authenticationContext?.authenticatedProfileId ?? null,
-            ctx.timer
-          )
-        : [];
-      if (param.wave_id) {
-        const givenWave = await wavesApiDb
-          .findWavesByIds([param.wave_id], eligibleGroups, ctx.connection)
-          .then((it) => it.at(0) ?? null);
-        if (!givenWave) {
-          throw new NotFoundException(`Wave ${param.wave_id} not found`);
-        }
-        context_group_id = givenWave.visibility_group_id;
-      } else if (param.group_id) {
-        if (eligibleGroups.includes(param.group_id)) {
-          context_group_id = param.group_id;
-        } else {
-          throw new ForbiddenException(
-            `You are not eligible to access this group`
-          );
-        }
-      }
+    const contextGroupId = await this.resolveSearchGroupId(param, ctx);
+    if (param.search !== null) {
+      return this.searchIdentitiesByText(
+        { ...param, search: param.search },
+        contextGroupId,
+        ctx
+      );
     }
     const base = await userGroupsService.getSqlAndParamsByGroupId(
-      context_group_id,
+      contextGroupId,
       ctx
     );
     const identityEntities = await identitiesDb.searchIdentitiesWithDisplays(
@@ -334,6 +319,141 @@ export class IdentitiesService {
       base,
       ctx
     );
+    return this.toApiIdentities(identityEntities, ctx);
+  }
+
+  /**
+   * The group a search is narrowed to: the wave's visibility group, else the
+   * group given, else none. Throws when the caller may not read the wave or
+   * does not belong to the group.
+   */
+  private async resolveSearchGroupId(
+    param: { wave_id: string | null; group_id: string | null },
+    ctx: RequestContext
+  ): Promise<string | null> {
+    if (!param.wave_id && !param.group_id) {
+      return null;
+    }
+    const authenticationContext = ctx.authenticationContext;
+    const eligibleGroups = authenticationContext?.hasRightsTo(
+      ProfileProxyActionType.READ_WAVE
+    )
+      ? await userGroupsService.getGroupsUserIsEligibleFor(
+          authenticationContext?.authenticatedProfileId ?? null,
+          ctx.timer
+        )
+      : [];
+    if (param.wave_id) {
+      const givenWave = await wavesApiDb
+        .findWavesByIds([param.wave_id], eligibleGroups, ctx.connection)
+        .then((it) => it.at(0) ?? null);
+      if (!givenWave) {
+        throw new NotFoundException(`Wave ${param.wave_id} not found`);
+      }
+      return givenWave.visibility_group_id;
+    }
+    if (param.group_id && eligibleGroups.includes(param.group_id)) {
+      return param.group_id;
+    }
+    throw new ForbiddenException(`You are not eligible to access this group`);
+  }
+
+  /**
+   * GET /identities' `search`: a full wallet address finds the identity that
+   * owns it, other text the closest matches by handle and ENS name. Unlike
+   * the list, it reaches wallets that have no profile, unless a group or
+   * `only_profile_owners` rules them out.
+   */
+  private async searchIdentitiesByText(
+    param: {
+      search: string;
+      limit: number;
+      only_profile_owners: boolean;
+      classification: ProfileClassification | null;
+      subclassification: string | null;
+    },
+    groupId: string | null,
+    ctx: RequestContext
+  ): Promise<ApiIdentity[]> {
+    const groupSql =
+      groupId === null
+        ? null
+        : await userGroupsService.getSqlAndParamsByGroupId(groupId, ctx);
+    if (groupId !== null && groupSql === null) {
+      // The group's rules name an identity that does not resolve, so the
+      // group has no members.
+      return [];
+    }
+    const filters: IdentityTextSearchFilters = {
+      groupSql,
+      classification: param.classification,
+      subclassification: param.subclassification
+    };
+    const search = param.search.toLowerCase();
+    if (WALLET_REGEX.exec(search)) {
+      return this.searchIdentityByWallet(
+        search,
+        param.only_profile_owners,
+        filters,
+        ctx
+      );
+    }
+    const matches = await this.identityFetcher.findClosestIdentityMatches({
+      param: search,
+      onlyProfileOwners: param.only_profile_owners,
+      limit: param.limit,
+      sort: 'level',
+      filters
+    });
+    const displays = await this.identitiesDb.findConsolidationDisplays(
+      matches.map((it) => it.consolidation_key),
+      ctx
+    );
+    return this.toApiIdentities(
+      matches.map((it) => ({
+        ...it,
+        display: displays[it.consolidation_key] ?? it.ens ?? null
+      })),
+      ctx
+    );
+  }
+
+  private async searchIdentityByWallet(
+    wallet: string,
+    onlyProfileOwners: boolean,
+    filters: IdentityTextSearchFilters,
+    ctx: RequestContext
+  ): Promise<ApiIdentity[]> {
+    const identity =
+      await this.identityFetcher.getIdentityAndConsolidationsByIdentityKey(
+        { identityKey: wallet },
+        ctx
+      );
+    if (!identity || (onlyProfileOwners && !identity.id)) {
+      return [];
+    }
+    const filtered =
+      filters.groupSql !== null ||
+      filters.classification !== null ||
+      filters.subclassification !== null;
+    if (filtered) {
+      const passing =
+        await this.identitiesDb.findConsolidationKeysPassingTextSearchFilters(
+          [identity.consolidation_key],
+          filters,
+          ctx
+        );
+      if (!passing.has(identity.consolidation_key)) {
+        return [];
+      }
+    }
+    return [identity];
+  }
+
+  private async toApiIdentities(
+    identityEntities: (IdentityEntity & { display: string | null })[],
+    ctx: RequestContext
+  ): Promise<ApiIdentity[]> {
     const identityIds = identityEntities
       .map((it) => it.profile_id)
       .filter((it) => !!it) as string[];

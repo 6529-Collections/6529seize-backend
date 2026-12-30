@@ -1,4 +1,16 @@
+// The generated router builds its auth middleware on import; the endpoints
+// this test reads are public, so authentication passes through.
+jest.mock('@/api/auth/auth', () => {
+  const pass = () => (_req: unknown, _res: unknown, next: () => void) => next();
+  return {
+    ...jest.requireActual('@/api/auth/auth'),
+    needsAuthenticatedUser: pass,
+    maybeAuthenticatedUser: pass
+  };
+});
+
 import 'reflect-metadata';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import nextgenRoutes, {
   nextgenWriteSpec,
   persistAllowlist,
@@ -174,7 +186,10 @@ describeWithSeed('mint log on MySQL: NextGen', [], () => {
     // The public allowlist and proof endpoints, through the real router.
     const endpoints = () =>
       apiAnswers(
-        [['/nextgen', nextgenRoutes]],
+        [
+          ['/nextgen', nextgenRoutes],
+          ['', generatedOpenApiRoutes]
+        ],
         [
           `/nextgen/merkle_roots/${ROOT('2')}`,
           `/nextgen/${COLLECTION}/allowlist_merkle/${ROOT('2')}`,

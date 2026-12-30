@@ -1,0 +1,16 @@
+{
+  "name": "@6529/serverless-cron-parser",
+  "version": "1.0.0",
+  "private": true,
+  "exports": {
+    ".": "./index.cjs",
+    "./lib/date": "./date.cjs"
+  },
+  "scripts": {
+    "preinstall": "node ../../../../scripts/require-6529-command.cjs"
+  },
+  "peerDependencies": {
+    "cron-parser-v5": "npm:cron-parser@5.10.7"
+  },
+  "packageManager": "npm@10.9.8"
+}

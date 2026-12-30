@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
-import { Response } from 'node-fetch';
+import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';
 import { NftLinkMediaPreviewService } from '@/nft-links/nft-link-media-preview.service';
 import { NftLinksDb } from '@/nft-links/nft-links.db';
 import { SQS } from '@/sqs';
@@ -25,13 +25,13 @@ function fixture() {
 
 it('downloads the same NFT image from an alternate gateway after primary HTTP 404', async () => {
   const service = fixture();
-  const failed = new Response('missing', { status: 404 });
+  const failed = new SingleHopFixture('missing', { status: 404 });
   const cancel = jest.fn();
   const request = jest
     .spyOn(service as never, 'fetchWithTimeout')
     .mockResolvedValueOnce({ response: failed, cancel } as never)
     .mockResolvedValueOnce({
-      response: new Response(Readable.from([png]), {
+      response: new SingleHopFixture(Readable.from([png]), {
         headers: { 'content-type': 'image/png' }
       }),
       cancel: jest.fn()
@@ -55,9 +55,12 @@ it('abandons an idle body, closes its stream, and downloads a usable preview fro
   const cancel = jest.fn(() => body.destroy());
   jest
     .spyOn(service as never, 'fetchWithTimeout')
-    .mockResolvedValueOnce({ response: new Response(body), cancel } as never)
     .mockResolvedValueOnce({
-      response: new Response(Readable.from([png])),
+      response: new SingleHopFixture(body),
+      cancel
+    } as never)
+    .mockResolvedValueOnce({
+      response: new SingleHopFixture(Readable.from([png])),
       cancel: jest.fn()
     } as never);
   await expect(service['downloadRemoteImage'](url)).resolves.toMatchObject({
@@ -74,12 +77,12 @@ it.each(['<html>gateway error</html>', 'null', '123', '"invalid"', '[]'])(
     const open = jest
       .spyOn(transport, 'openPublicResponse')
       .mockResolvedValueOnce({
-        response: new Response(invalid),
+        response: new SingleHopFixture(invalid),
         finalUrl: url,
         cancel: jest.fn()
       })
       .mockResolvedValueOnce({
-        response: new Response('{"name":"Durga","image":"ar://image"}'),
+        response: new SingleHopFixture('{"name":"Durga","image":"ar://image"}'),
         finalUrl: `https://ardrive.net/${id}`,
         cancel: jest.fn()
       });
@@ -95,7 +98,7 @@ it('preserves a real HTTP failure after exhausting preview gateways', async () =
   const request = jest
     .spyOn(service as never, 'fetchWithTimeout')
     .mockImplementation((async () => ({
-      response: new Response('unavailable', { status: 503 }),
+      response: new SingleHopFixture('unavailable', { status: 503 }),
       cancel: jest.fn()
     })) as never);
   await expect(service['downloadRemoteImage'](url)).rejects.toThrow('HTTP 503');

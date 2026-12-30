@@ -1,3 +1,4 @@
+import { DropSavedRefreshException } from './drop-saved-refresh';
 import { findCommittedDropOnWriter } from '@/api/drops/drop-writer-read';
 import { metricEnvironment } from '@/metric-environment';
 import {
@@ -41,7 +42,11 @@ import {
   assertNotMovedOnChain,
   isWaveFrozen
 } from '@/waves-freeze/waves-freeze-scope';
-import { assertPollCreationOpen } from '@/waves-freeze/waves-chain-polls';
+import {
+  assertChainPollPointerAllowed,
+  assertNoChainPollPointerOnEdit,
+  assertPollCreationOpen
+} from '@/waves-freeze/waves-chain-polls';
 import {
   wsListenersNotifier,
   WsListenersNotifier
@@ -206,21 +211,6 @@ function recordClientDropOutcome(
 
 const POST_COMMIT_READ_RETRY_DELAY_MS = 200;
 
-/**
- * The drop was saved but could not be read back for the response. Not a
- * 2xx (the web inserts the response as a drop), and a status no client
- * retries; the message tells the author not to post it again.
- */
-class DropSavedRefreshException extends CustomApiCompliantException {
-  constructor() {
-    super(
-      409,
-      'Your drop was posted. Refresh to see it.',
-      'DROP_SAVED_REFRESH'
-    );
-  }
-}
-
 export class DropCreationApiService {
   private readonly logger = Logger.get(this.constructor.name);
 
@@ -318,6 +308,9 @@ export class DropCreationApiService {
     // service check them again). A wave that stays on 6529.io takes both.
     if (createDropRequest.poll)
       await assertPollCreationOpen(createDropRequest.wave_id, ctx);
+    // A message naming a poll made on the 6529 chain (the mirror shows the
+    // poll on it): only where such polls are made.
+    await assertChainPollPointerAllowed(createDropRequest, ctx);
     if (createDropRequest.drop_type === ApiDropType.Participatory)
       await assertDecisionWritable({ wave_id: createDropRequest.wave_id }, ctx);
     const preResolvedIdentityNomination =
@@ -460,8 +453,54 @@ export class DropCreationApiService {
       serverReceivedAt === null ? hops.elapsed() : Date.now() - serverReceivedAt
     );
     hops.emit({ drop_id: createdDropId, wave_id: createModel.wave_id });
-    if (!drop) throw new DropSavedRefreshException();
+    if (!drop) {
+      const waveId =
+        notify && !created.replayed && representativeId === authorId
+          ? await this.confirmSavedWave(
+              createdDropId,
+              createModel.wave_id,
+              authorId,
+              ctx
+            )
+          : undefined;
+      throw new DropSavedRefreshException(createdDropId, waveId);
+    }
     return drop;
+  }
+
+  private async confirmSavedWave(
+    dropId: string,
+    waveId: string,
+    authorId: string,
+    ctx: RequestContext
+  ): Promise<string | undefined> {
+    try {
+      const auth = ctx.authenticationContext;
+      if (
+        !auth?.authenticatedWallet ||
+        !auth.isUserFullyAuthenticated() ||
+        auth.isAuthenticatedAsProxy() ||
+        auth.getLoggedInUsersProfileId() !== authorId ||
+        auth.getActingAsId() !== authorId ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(dropId)
+      ) {
+        return undefined;
+      }
+      const row = await this.dropsDb.executeNativeQueriesInTransaction(
+        (connection) => this.dropsDb.findPublicDropReceipt(dropId, connection),
+        { isolationLevel: 'READ COMMITTED' }
+      );
+      if (
+        row?.id === dropId &&
+        row.author_id === authorId &&
+        row.wave_id === waveId
+      ) {
+        return waveId;
+      }
+    } catch {
+      // The write already committed. A failed proof must keep the plain 409.
+    }
+    return undefined;
   }
 
   /**
@@ -636,6 +675,7 @@ export class DropCreationApiService {
     { timer, connection }: { timer: Timer; connection: ConnectionWrapper<any> }
   ): Promise<{
     dropId: string;
+    replayed: boolean;
     pendingPushNotificationIds: number[];
     dmUnreadRecipientIds: string[];
   }> {
@@ -682,6 +722,7 @@ export class DropCreationApiService {
       );
     return {
       dropId: drop_id,
+      replayed: !!replayed,
       pendingPushNotificationIds: pending_push_notification_ids,
       dmUnreadRecipientIds: dm_unread_recipient_ids ?? []
     };
@@ -1133,6 +1174,7 @@ export class DropCreationApiService {
     ctx: RequestContext
   ): Promise<{ drop: ApiDrop; changed: boolean }> {
     assertProxyMayEditDrops(ctx.authenticationContext);
+    assertNoChainPollPointerOnEdit(request.metadata);
     const drop = await this.dropsDb.findDropById(dropId);
     if (!drop) {
       throw new NotFoundException(`Drop ${dropId} not found`);

@@ -1,7 +1,7 @@
 {
   "name": "@contentauth/c2pa-node",
   "version": "0.9.5",
-  "patched_version": "0.9.5-6529.1",
+  "patched_version": "0.9.5-6529.2",
   "tarball": "https://registry.npmjs.org/@contentauth/c2pa-node/-/c2pa-node-0.9.5.tgz",
   "integrity": "sha512-7n2o3UX0rmNL+8LmVhEd3aun2LXLulcI9y02gKhKE1rgqliZgwocmwg8V+vZat3+JLHPvxABtp8Icy1sUEbd1w==",
   "repository": "https://github.com/contentauth/c2pa-js",

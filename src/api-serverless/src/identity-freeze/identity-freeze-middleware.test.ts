@@ -107,6 +107,8 @@ describe('identityFreezeMiddleware', () => {
     };
     apiRouter.post('/profiles', reached);
     apiRouter.get('/profiles/:identity', reached);
+    apiRouter.post('/profiles/:identity/wave', reached);
+    apiRouter.delete('/profiles/:identity/wave', reached);
     apiRouter.post('/profiles/:identity/rep/rating', reached);
     apiRouter.post('/proxies/:proxyId/actions', reached);
     apiRouter.post('/drops', reached);
@@ -162,6 +164,44 @@ describe('identityFreezeMiddleware', () => {
       req.end();
     });
   }
+
+  it('only admits native curation preferences after both switches', async () => {
+    const env = jest.replaceProperty(process, 'env', {
+      ...process.env,
+      FEATURE_IDENTITY_ON_CHAIN: 'true',
+      FEATURE_WAVES_ON_CHAIN: 'false',
+      FEATURE_WAVES_FROZEN: 'false',
+      FEATURE_IDENTITY_FROZEN: 'false',
+      WAVES_SWITCH_ON_AT: ''
+    });
+    const path = '/api/profiles/alice/wave';
+    const body = {
+      wave_id: '0x' + 'a'.repeat(64),
+      profile_curation_id: 'curation'
+    };
+    try {
+      expect((await call('POST', path, body)).status).toBe(423);
+      process.env.FEATURE_WAVES_ON_CHAIN = 'true';
+      expect((await call('POST', path, body)).status).toBe(200);
+      expect((await call('DELETE', path)).status).toBe(200);
+      for (const invalid of [
+        { ...body, wave_id: 'legacy' },
+        { wave_id: body.wave_id },
+        { ...body, profile_curation_id: ' ' }
+      ]) {
+        expect((await call('POST', path, invalid)).status).toBe(423);
+      }
+      expect((await call('POST', '/api/profiles', body)).status).toBe(423);
+      expect((await call('POST', path + '/other', body)).status).toBe(423);
+      process.env.FEATURE_WAVES_FROZEN = 'true';
+      expect((await call('POST', path, body)).status).toBe(423);
+      process.env.FEATURE_WAVES_FROZEN = 'false';
+      process.env.FEATURE_IDENTITY_FROZEN = 'true';
+      expect((await call('DELETE', path)).status).toBe(423);
+    } finally {
+      env.restore();
+    }
+  });
 
   it('refuses identity writes with 423 and the freeze code when on', async () => {
     process.env[FLAG] = 'true';

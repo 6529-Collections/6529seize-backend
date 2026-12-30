@@ -1,3 +1,4 @@
+import { previewOrigins } from './wave-peer/preview';
 const PRODUCTION_WEB_APP_ORIGIN = 'https://6529.io';
 const STAGING_WEB_APP_ORIGIN = 'https://staging.6529.io';
 
@@ -62,6 +63,7 @@ export function getAllowedWebAuthCredentialOrigins(
 ): string[] {
   return uniqueStrings([
     ...getDefaultWebAppOriginsForApiHost(apiHostHeader),
+    ...(apiHostHeader === 'api.staging.6529.io' ? previewOrigins() : []),
     ...getConfiguredWebAppOrigins(),
     ...getDeprecatedWebAuthCredentialOrigins()
   ]);
@@ -71,6 +73,7 @@ export function getWebAppSignatureDomains(): string[] {
   return uniqueStrings(
     [
       ...getDefaultWebAppOrigins(),
+      ...previewOrigins(),
       ...getConfiguredWebAppOrigins(),
       ...getDeprecatedWebAuthCredentialOrigins()
     ]

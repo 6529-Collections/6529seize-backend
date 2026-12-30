@@ -3,9 +3,16 @@ import 'tsconfig-paths/register';
 import * as dbMigrationsLoop from '../../dbMigrationsLoop';
 import { DataSource } from 'typeorm';
 import * as Entities from '@/entities/entities';
+import {
+  IdentityContentBlockEntity,
+  IdentityContentPinEntity,
+  IdentityContentUploadEntity,
+  IdentityContentWatchStateEntity
+} from '@/entities/IIdentityContent';
 import { doInDbContext } from '@/secrets';
 import { sqlExecutor } from '@/sql-executor';
 import { installLegacyCompetitionGetFacade } from '@/competitions/legacy-competition-get-facade';
+import { createSpecValidatorsRoot } from '@/api/openapi-validation/spec-validators-directory-for-tests';
 import {
   getTestDatabaseNamePrefix,
   getTestWorkerCount,
@@ -66,9 +73,16 @@ module.exports = async (globalConfig?: unknown) => {
         database: `${databasePrefix}_${workerId}`,
         charset: 'utf8mb4',
         timezone: 'Etc/UTC',
-        entities: Object.values(Entities).filter(
-          (entity) => typeof entity === 'function'
-        ),
+        // These four tables are created by a separate production scope.
+        entities: [
+          ...Object.values(Entities).filter(
+            (entity) => typeof entity === 'function'
+          ),
+          IdentityContentBlockEntity,
+          IdentityContentPinEntity,
+          IdentityContentUploadEntity,
+          IdentityContentWatchStateEntity
+        ],
         synchronize: true
       });
       try {
@@ -106,4 +120,7 @@ module.exports = async (globalConfig?: unknown) => {
 
   // 4️⃣  Make container handle available in global scope
   (global as any).__MYSQL__ = container;
+
+  // 5️⃣  One folder for the run's generated OpenAPI validators (route tests)
+  createSpecValidatorsRoot();
 };

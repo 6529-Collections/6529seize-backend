@@ -2,9 +2,15 @@
   "kuboVersion": "0.43.1",
   "kuboCommit": "acc53c093810a8fe9a4bc2f023f0b1e0c1d629b5",
   "s3Commit": "e4823540f59b71ce7969213faed4608c237a7296",
-  "goVersion": "1.26.10",
-  "goLinuxAmd64Sha256": "ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5",
+  "goVersion": "1.26.12",
+  "goNetVersion": "v0.64.0",
+  "grpcVersion": "v1.83.2",
+  "goJoseVersion": "v4.1.6",
+  "compressVersion": "v1.20.2",
+  "otelSdkVersion": "v1.47.0",
+  "dtlsVersion": "v3.1.14",
+  "goLinuxAmd64Sha256": "625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f",
   "repositoryVersion": 18,
-  "nginxVersion": "1.30.6-1~noble",
-  "nginxDebSha256": "86f0f503139203e8d75f1832b309ec084b0de5dfb6b72e11d0327790d3ffb90b"
+  "nginxVersion": "1.30.9-1~noble",
+  "nginxDebSha256": "bb2ec24df989d0023df0120c94749ffc9369a29e42c591015a7233050f78a7b2"
 }

@@ -166,6 +166,7 @@ function fakeDb({
     id,
     [MOVED_ON_CHAIN_COLUMN]: 0,
     ...Object.fromEntries(STAY_REASONS.map((reason) => [reason, 0])),
+    stays: 0,
     ...rows[id]
   });
   const present = (names: readonly string[]) =>
@@ -289,6 +290,78 @@ describe('the chain index, after the switch-on', () => {
     await scope.waveScopes(['a'], {});
     expect(fake.of(`from ${CHAIN_INDEX_STATE_TABLE_NAME}`)).toHaveLength(2);
     expect(fake.of(`where w.id in`)[1].sql).not.toContain(READS_THE_CHAIN);
+  });
+});
+
+describe('stays_on_site (staysForDisplay)', () => {
+  beforeEach(() => {
+    process.env.WAVES_SWITCH_ON_AT = '2026-11-28T00:00:00Z';
+    process.env[RECORDS_WAVE_ID_ENV] = 'none';
+    process.env[CHAIN_NETWORK_ID_ENV] = NETWORK;
+  });
+
+  it('once the index is ready, reads only whether the chain holds each wave, timed', async () => {
+    const fake = fakeDb({ rows: { a: { stays: 1 } } });
+    const { scope } = service(fake.db, true);
+    const timer = { start: jest.fn(), stop: jest.fn() };
+    const stays = await scope.staysForDisplay(['a', 'b', 'a', ''], {
+      timer: timer as any
+    });
+    expect(Array.from(stays.entries())).toEqual([
+      ['a', true],
+      ['b', false]
+    ]);
+    const [read] = fake.of('where w.id in');
+    expect(read.params.waveIds).toEqual(['a', 'b']);
+    expect(read.sql).toContain(READS_THE_CHAIN);
+    expect(read.sql).toContain(' as stays from waves w ');
+    // No reason's column, so no group, curation or decision lookups.
+    for (const reason of STAY_REASONS)
+      expect(read.sql).not.toContain(` as ${reason}`);
+    expect(read.sql).not.toContain('community_groups');
+    expect(timer.start).toHaveBeenCalledWith(
+      'WavesScopeService->staysForDisplay'
+    );
+    expect(timer.stop).toHaveBeenCalledWith(
+      'WavesScopeService->staysForDisplay'
+    );
+  });
+
+  it('while the rule decides, reads the rule in its stays condition', async () => {
+    const fake = fakeDb({ state: null, rows: { a: { stays: 1 } } });
+    const { scope } = service(fake.db, true);
+    expect((await scope.staysForDisplay(['a'], {})).get('a')).toBe(true);
+    const [read] = fake.of('where w.id in');
+    expect(read.sql).not.toContain(READS_THE_CHAIN);
+    expect(read.sql).toContain(HELD_ANY);
+    expect(read.sql).toContain('community_groups');
+  });
+
+  it('keeps an answer for a minute, outside transactions, and none for a missing wave', async () => {
+    const fake = fakeDb({ rows: { a: { stays: 1 } } });
+    const { scope } = service(fake.db, true);
+    const missingRow = fake.db.execute.getMockImplementation()!;
+    fake.db.execute.mockImplementation(async (sql, params) =>
+      (await missingRow(sql, params)).filter(
+        (row: { id?: string }) => row.id !== 'gone'
+      )
+    );
+    await scope.staysForDisplay(['a', 'gone'], {});
+    expect((await scope.staysForDisplay(['a', 'gone'], {})).get('gone')).toBe(
+      false
+    );
+    const reads = fake.of('where w.id in');
+    expect(reads.map((it) => it.params.waveIds)).toEqual([
+      ['a', 'gone'],
+      ['gone']
+    ]);
+    // Inside a transaction: read on its connection, every time.
+    const connection = { connection: {} } as any;
+    await scope.staysForDisplay(['b'], { connection });
+    await scope.staysForDisplay(['b'], { connection });
+    expect(
+      fake.of('where w.id in').filter((it) => it.params.waveIds[0] === 'b')
+    ).toHaveLength(2);
   });
 });
 
@@ -502,6 +575,30 @@ describe('statement sizes', () => {
         expect(formattedBytes(read)).toBeLessThan(PROXY_PIN_STATEMENT_BYTES);
       writeSize(
         'wave statement',
+        SCOPE_WAVE_IDS_PER_STATEMENT,
+        state,
+        formattedBytes(reads[0])
+      );
+    }
+  );
+
+  it.each(STATES)(
+    'reads stays_on_site in statements of at most 80 chain ids, each under the pin size (%s)',
+    async (state, switchedOn, readiness) => {
+      const fake = fakeIn(readiness);
+      const { scope } = service(fake.db, switchedOn);
+      const waveIds = ids(200);
+      expect((await scope.staysForDisplay(waveIds, {})).size).toBe(200);
+      const reads = fake.of('where w.id in');
+      expect(reads.map((it) => it.params.waveIds.length)).toEqual([
+        SCOPE_WAVE_IDS_PER_STATEMENT,
+        SCOPE_WAVE_IDS_PER_STATEMENT,
+        40
+      ]);
+      for (const read of reads)
+        expect(formattedBytes(read)).toBeLessThan(PROXY_PIN_STATEMENT_BYTES);
+      writeSize(
+        'stays statement',
         SCOPE_WAVE_IDS_PER_STATEMENT,
         state,
         formattedBytes(reads[0])

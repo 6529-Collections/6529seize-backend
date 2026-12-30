@@ -11,6 +11,26 @@ function validate(level: { min: number | null; max: number | null }) {
   });
 }
 
+describe('GroupDescriptionSchema TDH defaults', () => {
+  it.each([{}, { is_beneficiary_of_grant_id: null }])(
+    'accepts an absent or null grant and defaults to TDH with %j',
+    (grant) => {
+      const result = GroupDescriptionSchema.validate({
+        tdh: {},
+        owns_nfts: [],
+        identity_addresses: null,
+        ...grant
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.value.tdh).toEqual({
+        inclusion_strategy: 'TDH',
+        min: null,
+        max: null
+      });
+    }
+  );
+});
+
 describe('GroupDescriptionSchema level bounds', () => {
   it('accepts levels above 100', () => {
     for (const level of [

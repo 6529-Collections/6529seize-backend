@@ -23,11 +23,11 @@ describe('SQS', () => {
 
     await sqs.send({
       message: { hello: 'world' },
-      queue: 'https://sqs.us-east-1.amazonaws.com/123/xtdh-start.fifo'
+      queue: 'https://sqs.us-east-1.amazonaws.com/123/example-queue.fifo'
     });
 
     expect(SendMessageCommand).toHaveBeenCalledWith({
-      QueueUrl: 'https://sqs.us-east-1.amazonaws.com/123/xtdh-start.fifo',
+      QueueUrl: 'https://sqs.us-east-1.amazonaws.com/123/example-queue.fifo',
       MessageBody: JSON.stringify({ hello: 'world' }),
       MessageGroupId: 'default'
     });
@@ -64,12 +64,12 @@ describe('SQS', () => {
 
     await sqs.send({
       message: { hello: 'world' },
-      queue: 'https://sqs.us-east-1.amazonaws.com/123/xtdh-start.fifo',
+      queue: 'https://sqs.us-east-1.amazonaws.com/123/example-queue.fifo',
       messageGroupId: 'custom-group'
     });
 
     expect(SendMessageCommand).toHaveBeenCalledWith({
-      QueueUrl: 'https://sqs.us-east-1.amazonaws.com/123/xtdh-start.fifo',
+      QueueUrl: 'https://sqs.us-east-1.amazonaws.com/123/example-queue.fifo',
       MessageBody: JSON.stringify({ hello: 'world' }),
       MessageGroupId: 'custom-group'
     });

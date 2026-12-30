@@ -21,7 +21,7 @@ import {
   requireRuleWallet
 } from './collect-rules.service';
 
-const id = z.string().uuid();
+const id = z.guid();
 const definitionSchema = z
   .object({
     profile_id: z.string().min(1).max(100),

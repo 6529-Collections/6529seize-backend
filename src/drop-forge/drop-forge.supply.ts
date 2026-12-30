@@ -50,36 +50,68 @@ async function finalizedSupplyBlock(
     !Number.isSafeInteger(head.timestamp) ||
     Math.abs(Date.now() / 1000 - head.timestamp) > 120
   )
-    throw new LaunchSafetyError('RPC latest block is stale');
+    throw new SupplyEvidenceError(evidence, 'RPC latest block is stale');
   const finalized = await provider.getBlock('finalized');
-  if (!checkpoint || !Number.isSafeInteger(Number(checkpoint.block)))
+  if (
+    !finalized?.hash ||
+    !Number.isSafeInteger(finalized.number) ||
+    !Number.isSafeInteger(finalized.timestamp) ||
+    finalized.number > head.number ||
+    finalized.timestamp > head.timestamp
+  )
+    throw new SupplyEvidenceError(
+      evidence,
+      'Finalized supply block is unavailable'
+    );
+  const end = data.phases.at(-1)!.end;
+  if (finalized.timestamp <= end || finalized.number < minimumBlock)
+    throw new SupplyEvidenceError(
+      evidence,
+      'Waiting for finalized post-mint evidence',
+      'FINALITY'
+    );
+  if (!checkpoint)
+    throw new SupplyEvidenceError(
+      evidence,
+      'Transaction indexing has not completed through the comparison block',
+      'INDEXING',
+      minimumBlock
+    );
+  if (!Number.isSafeInteger(Number(checkpoint.block)))
     throw new LaunchSafetyError(
       'Transaction indexing has not completed through the comparison block'
     );
   const block =
-    finalized && Number(checkpoint.block) < finalized.number
+    Number(checkpoint.block) < finalized.number
       ? await provider.getBlock(Number(checkpoint.block))
       : finalized;
   if (
     !block?.hash ||
     !Number.isSafeInteger(block.number) ||
     !Number.isSafeInteger(block.timestamp) ||
-    !finalized ||
     block.number > finalized.number ||
-    finalized.number > head.number ||
-    block.timestamp > finalized.timestamp ||
-    finalized.timestamp > head.timestamp
+    block.timestamp > finalized.timestamp
   )
-    throw new LaunchSafetyError('Finalized supply block is unavailable');
+    throw new SupplyEvidenceError(
+      evidence,
+      'Finalized supply block is unavailable'
+    );
   Object.assign(evidence, {
     block_number: block.number,
     block_hash: block.hash,
     block_timestamp: block.timestamp
   });
-  if (block.timestamp <= data.phases.at(-1)!.end || block.number < minimumBlock)
-    throw new LaunchSafetyError('Waiting for finalized post-mint evidence');
-  if (finalized.timestamp - block.timestamp > 300)
-    throw new LaunchSafetyError(FINALIZED_INDEXING_LAG_WARNING);
+  if (
+    finalized.timestamp - block.timestamp > 300 ||
+    block.timestamp <= end ||
+    block.number < minimumBlock
+  )
+    throw new SupplyEvidenceError(
+      evidence,
+      'Waiting for transaction indexing to catch up',
+      'INDEXING',
+      minimumBlock
+    );
   return { number: block.number, hash: block.hash, timestamp: block.timestamp };
 }
 
@@ -156,11 +188,13 @@ export async function verifyIndexedSupply(
     evidence.status = 'VERIFIED';
     return evidence;
   } catch (error) {
+    if (error instanceof SupplyEvidenceError) throw error;
     throw new SupplyEvidenceError(
       evidence,
       error instanceof LaunchSafetyError
         ? error.message
-        : 'RPC or database supply verification is unavailable'
+        : 'RPC or database supply verification is unavailable',
+      error instanceof LaunchSafetyError ? 'INVALID' : undefined
     );
   }
 }

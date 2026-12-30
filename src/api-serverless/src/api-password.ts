@@ -1,4 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
+import { Logger } from '@/logging';
+
+const logger = Logger.get('API_PASSWORD');
 
 /** Longest password compared, in UTF-8 bytes; longer values never match. */
 export const MAX_API_PASSWORD_BYTES = 512;
@@ -20,7 +23,21 @@ function toPaddedBytes(value: string): ApiPasswordBytes {
 export function apiPasswords(
   configured: string | undefined
 ): ApiPasswordBytes[] {
-  return configured ? configured.split(',').map(toPaddedBytes) : [];
+  if (!configured) {
+    return [];
+  }
+  const passwords: ApiPasswordBytes[] = [];
+  for (const entry of configured.split(',')) {
+    const bytes = toPaddedBytes(entry);
+    if (bytes.length > MAX_API_PASSWORD_BYTES) {
+      logger.warn(
+        `Ignoring API_PASSWORD entry exceeding ${MAX_API_PASSWORD_BYTES} UTF-8 bytes (${bytes.length} bytes)`
+      );
+      continue;
+    }
+    passwords.push(bytes);
+  }
+  return passwords;
 }
 
 /**

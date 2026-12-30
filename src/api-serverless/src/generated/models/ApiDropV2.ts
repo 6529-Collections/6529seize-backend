@@ -54,6 +54,10 @@ export class ApiDropV2 {
     'serial_no': number;
     'created_at': number;
     'updated_at'?: number;
+    /**
+    * Last millisecond of the standard author edit window since the Unix epoch, or null when disabled. Wave descriptions are exempt. Other editing restrictions still apply.
+    */
+    'editable_until'?: number | null;
     'is_signed': boolean;
     /**
     * True when the drop\'s current content is the body of an author\'s device signed create or edit event, the same state as a non-null current_event_id from GET /drops/{dropId}/signed-events. False otherwise, including when the viewer cannot see the drop\'s content or its author is anonymous. Treat a missing value as false.
@@ -142,6 +146,12 @@ export class ApiDropV2 {
         {
             "name": "updated_at",
             "baseName": "updated_at",
+            "type": "number",
+            "format": "int64"
+        },
+        {
+            "name": "editable_until",
+            "baseName": "editable_until",
             "type": "number",
             "format": "int64"
         },

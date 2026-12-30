@@ -276,4 +276,53 @@ describe('DropVotingService', () => {
       }
     });
   });
+
+  it.each([
+    WaveCreditType.TDH,
+    WaveCreditType.XTDH,
+    WaveCreditType.TDH_PLUS_XTDH
+  ])(
+    'credits TDH alone in a %s wave now that xTDH is retired',
+    async (votingCreditType) => {
+      (wavesDb.findWavesByIds as jest.Mock).mockResolvedValue([
+        aWave(
+          {
+            type: WaveType.RANK,
+            max_votes_per_identity_to_drop: null,
+            voting_credit_type: votingCreditType,
+            voting_credit_scope: WaveCreditScope.WAVE
+          },
+          {
+            id: 'wave-1',
+            name: 'Wave 1',
+            serial_no: 1
+          }
+        )
+      ]);
+      (identitiesDb.getIdentityByProfileId as jest.Mock).mockResolvedValue({
+        tdh: 10,
+        xtdh: 50.7
+      });
+
+      const result = await service.findCreditLeftForVotingForDrops(
+        'profile-1',
+        [
+          {
+            id: 'drop-1',
+            wave_id: 'wave-1',
+            drop_type: DropType.PARTICIPATORY
+          } as any
+        ]
+      );
+
+      // TDH 10, 2 votes already in the wave and all on this drop.
+      expect(result).toEqual({
+        'drop-1': {
+          min: -10,
+          current: 2,
+          max: 10
+        }
+      });
+    }
+  );
 });

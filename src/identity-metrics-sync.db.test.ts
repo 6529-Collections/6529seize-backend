@@ -383,8 +383,8 @@ describeWithSeed(
         })
       ).resolves.toBe('BUDGET_USED');
 
-      // xTDH applies between invocations, as its identity snapshot does:
-      // new xtdh, level_raw from the row's current rep and tdh. One row is
+      // xTDH applies between invocations, as its retired identity snapshot
+      // did: new xtdh, level_raw from the row's current rep and tdh. One row is
       // already synced, one is still pending.
       const rows = await readIdentities();
       const touched = [rows[0], rows[rows.length - 1]];

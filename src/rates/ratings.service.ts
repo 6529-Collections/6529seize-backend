@@ -1,3 +1,5 @@
+import { profileRatingDisplay } from '@/api/profiles/profile-rating-display';
+import { isHelpBotCreditCategory } from '@/identity-chain-mirror/help-bot-credit-category';
 import { inSequence } from '@/db/in-sequence';
 import { Request } from 'express';
 import { json2csv } from 'json-2-csv';
@@ -13,7 +15,8 @@ import {
 import { identityFetcher } from '../api-serverless/src/identities/identity.fetcher';
 import {
   normalizePage,
-  normalizePageSize
+  normalizePageSize,
+  Page
 } from '../api-serverless/src/page-request';
 import {
   repService,
@@ -84,6 +87,7 @@ import {
   RatingsDb,
   RatingSnapshotRow,
   RatingStats,
+  RatingWithProfileInfo,
   UpdateRatingRequest
 } from './ratings.db';
 
@@ -1083,10 +1087,12 @@ export class RatingsService {
   }
 
   async getRatingsByRatersForMatter({
+    onCompleted,
     queryParams,
     identity,
     matter
   }: {
+    onCompleted?: () => void;
     queryParams: GetProfileRatingsRequest['query'];
     identity: string;
     matter: RateMatter;
@@ -1104,22 +1110,52 @@ export class RatingsService {
         page: 1
       };
     }
+    let cic = new Map<string, number>();
+    const display =
+      params.category && isHelpBotCreditCategory(params.category)
+        ? null
+        : await profileRatingDisplay(
+            params.profileId,
+            params.given ? 'outgoing' : 'incoming',
+            matter,
+            (totals) => {
+              cic = new Map(totals);
+              onCompleted?.();
+            }
+          );
     return this.ratingsDb
-      .getRatingsByRatersForMatter({ ...params, profileId: params.profileId })
-      .then(async (page) => {
-        const profileIds = page.data.map((it) => it.profile_id);
-        const profileReps = await this.repService.getRepForProfiles(profileIds);
-        return {
+      .getRatingsByRatersForMatter({
+        ...params,
+        profileId: params.profileId,
+        displayRows: display?.contributors(params.category)
+      })
+      .then((page) =>
+        this.withLevels({
           ...page,
-          data: page.data.map<ApiRatingWithProfileInfoAndLevel>((result) => ({
-            ...result,
-            level: calculateLevel({
-              tdh: creditTdh(result.tdh, result.xtdh),
-              rep: profileReps[result.profile_id] ?? 0
-            })
+          data: page.data.map((row) => ({
+            ...row,
+            cic: cic.get(row.profile_id) ?? row.cic
           }))
-        };
-      });
+        })
+      );
+  }
+
+  /** Adds each rater's `level` to a page of ratings by raters. */
+  async withLevels(
+    page: Page<RatingWithProfileInfo>
+  ): Promise<ApiRatingWithProfileInfoAndLevelPage> {
+    const profileIds = page.data.map((it) => it.profile_id);
+    const profileReps = await this.repService.getRepForProfiles(profileIds);
+    return {
+      ...page,
+      data: page.data.map<ApiRatingWithProfileInfoAndLevel>((result) => ({
+        ...result,
+        level: calculateLevel({
+          tdh: creditTdh(result.tdh, result.xtdh),
+          rep: profileReps[result.profile_id] ?? 0
+        })
+      }))
+    };
   }
 
   private async getRatingsSearchParamsFromRequest({

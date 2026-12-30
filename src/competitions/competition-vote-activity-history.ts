@@ -54,8 +54,7 @@ function activityValue(column: string, nativeValue: string): string {
  * The old wave and profile log shape for vote activity. Historical log fields
  * come from the original record. New events use the accepted vote mutation.
  */
-const voteActivityProjectionSql = `
-  select
+export const voteActivityProjectionColumnsSql = `
     coalesce(h.legacy_activity_id, concat(h.competition_id, ':', h.sequence)) id,
     h.activity_profile_id profile_id,
     h.activity_target_id target_id,
@@ -68,14 +67,34 @@ const voteActivityProjectionSql = `
     h.activity_created_at created_at,
     h.activity_author_id additional_data_1,
     h.activity_wave_id additional_data_2,
-    ${activityValue('competition_id', 'h.competition_id')} competition_id
+    ${activityValue('competition_id', 'h.competition_id')} competition_id`;
+
+const voteActivityProjectionSql = `
+  select${voteActivityProjectionColumnsSql}
   from ${COMPETITION_VOTE_HISTORY_TABLE} h`;
 
 export const competitionVoteActivityLogsSql = `${voteActivityProjectionSql}
   where h.activity_wave_id is not null`;
 
-export const archivedCompetitionVoteActivitySql = `${voteActivityProjectionSql}
+const archivedCompetitionVoteActivityRowsSql = `
+  from ${COMPETITION_VOTE_HISTORY_TABLE} h
   where h.activity_only = 1 and h.competition_id = :competitionId`;
+
+export const archivedCompetitionVoteActivitySql = `
+  select${voteActivityProjectionColumnsSql}${archivedCompetitionVoteActivityRowsSql}`;
+
+/**
+ * The same rows with the id as stored, read through one of the retained-log
+ * indexes, which hold that column. MySQL ignores the hint while the index is
+ * missing, so the read works before the index is built.
+ */
+export function archivedCompetitionVoteActivityByIndexSql(
+  index: string
+): string {
+  return `
+  select /*+ INDEX(h ${index}) */${voteActivityProjectionColumnsSql},
+    h.legacy_activity_id stored_id${archivedCompetitionVoteActivityRowsSql}`;
+}
 
 export const profileActivityWithVoteHistorySql = `(
   select ${profileActivityLogColumns.join(', ')} from ${PROFILES_ACTIVITY_LOGS_TABLE}

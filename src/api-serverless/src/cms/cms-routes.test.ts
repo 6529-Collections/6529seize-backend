@@ -1,25 +1,5 @@
-const mockRoutes: { method: string; path: string; handler: any }[] = [];
-
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: () => {
-    const register =
-      (method: string) =>
-      (path: string, ...handlers: any[]) => {
-        mockRoutes.push({ method, path, handler: handlers.at(-1) });
-      };
-    return {
-      get: register('get'),
-      post: register('post'),
-      put: register('put'),
-      delete: register('delete'),
-      use: jest.fn()
-    };
-  }
-}));
-
 jest.mock('@/api/auth/auth', () => ({
-  getAuthenticationContext: jest.fn().mockResolvedValue({}),
-  needsAuthenticatedUser: () => jest.fn()
+  getAuthenticationContext: jest.fn().mockResolvedValue({})
 }));
 
 jest.mock('./cms.api.service', () => ({
@@ -27,37 +7,27 @@ jest.mock('./cms.api.service', () => ({
 }));
 
 import { cmsApiService } from './cms.api.service';
-
-require('./cms.routes');
+import { handlePublishCmsPackage } from './cms-writes.handlers';
 
 const HASH =
   'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 function publish(body: Record<string, unknown>) {
-  const route = mockRoutes.find(
-    (it) =>
-      it.method === 'post' && it.path === '/sites/:site_id/published-packages'
-  );
-  if (!route) throw new Error('publish route not registered');
-  const res = { status: jest.fn().mockReturnThis(), send: jest.fn() };
-  return route.handler(
-    {
-      params: { site_id: 'site-1' },
-      body: {
-        package_hash: HASH,
-        payload_hash: HASH,
-        schema: '6529.cms.package.v1',
-        title: 'Title',
-        static_path: '/punk6529/index.html',
-        package_json: {},
-        storage: [{ provider: 'ipfs', uri: 'ipfs://x', pinned: true }],
-        signature: {},
-        ...body
-      },
-      get: jest.fn()
+  return handlePublishCmsPackage({
+    params: { site_id: 'site-1' },
+    body: {
+      package_hash: HASH,
+      payload_hash: HASH,
+      schema: '6529.cms.package.v1',
+      title: 'Title',
+      static_path: '/punk6529/index.html',
+      package_json: {},
+      storage: [{ provider: 'ipfs', uri: 'ipfs://x', pinned: true }],
+      signature: {},
+      ...body
     },
-    res
-  );
+    get: jest.fn()
+  } as never);
 }
 
 describe('POST /cms/sites/:site_id/published-packages', () => {

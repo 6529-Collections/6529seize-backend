@@ -45,10 +45,6 @@ describe('rebuild registry', () => {
     // checks then cover its writes.
     expect(result.orderLeftOut).toEqual([
       {
-        step: 'identity.nftdelegation-logs-after-freeze',
-        tables: ['nftdelegation_logs_after_freeze']
-      },
-      {
         step: 'holdings.ethereum',
         tables: [
           'transactions',

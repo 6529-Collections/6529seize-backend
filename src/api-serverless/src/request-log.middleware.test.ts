@@ -189,6 +189,7 @@ describe('requestLogMiddleware', () => {
 });
 
 describe('identitySourceHeaderMiddleware', () => {
+  const voteStamp = '0x' + '17'.repeat(32) + ':42:0x' + '32'.repeat(32);
   let baseUrl = '';
   let server: ReturnType<ReturnType<typeof express>['listen']>;
 
@@ -200,6 +201,24 @@ describe('identitySourceHeaderMiddleware', () => {
       // Marked after an await, as a lookup marks it.
       await new Promise((resolve) => setTimeout(resolve, 1));
       loggerContext.setIdentitySource('mirror');
+      res.json({ ok: true });
+    });
+    app.get('/api/wave-display/:source', async (req, res) => {
+      await Promise.resolve();
+      if (req.params.source === 'existing') {
+        res.setHeader('X-6529-Display', 'finalized');
+      }
+      res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id');
+      res.setHeader('X-6529-Leaderboard-Order', 'finalized');
+      loggerContext.setVoteStamp(voteStamp);
+      if (req.params.source === 'conflict')
+        loggerContext.setVoteStamp(voteStamp.replace(':42:', ':43:'));
+      if (req.params.source === 'mixed')
+        loggerContext.setWaveDisplay('finalized');
+      if (req.params.source === 'error') res.status(500);
+      loggerContext.setWaveDisplay(
+        req.params.source === 'fallback' ? 'finalized' : 'completed'
+      );
       res.json({ ok: true });
     });
     app.get('/api/from-chain', async (_req, res) => {
@@ -218,6 +237,38 @@ describe('identitySourceHeaderMiddleware', () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it('exposes the Wave display source per request without replacing a prior header', async () => {
+    const results = await Promise.all(
+      ['ok', 'fallback', 'existing'].map((path) =>
+        fetch(`${baseUrl}/api/wave-display/${path}`)
+      )
+    );
+    expect(results.map((r) => r.headers.get('X-6529-Display'))).toEqual([
+      'completed',
+      'finalized',
+      'finalized'
+    ]);
+    const exposed = results[0].headers.get('Access-Control-Expose-Headers');
+    expect(exposed).toContain('X-Request-Id');
+    expect(exposed).toContain('X-6529-Display');
+    expect(exposed).toContain('X-6529-Leaderboard-Order');
+    expect(exposed).toContain('X-6529-Vote-Stamp');
+    expect(results.map((r) => r.headers.get('X-6529-Vote-Stamp'))).toEqual([
+      voteStamp,
+      null,
+      null
+    ]);
+    for (const source of ['mixed', 'conflict', 'error']) {
+      const r = await fetch(`${baseUrl}/api/wave-display/${source}`);
+      expect(r.headers.has('X-6529-Vote-Stamp')).toBe(false);
+      expect(r.headers.get('Access-Control-Expose-Headers')).not.toContain(
+        'X-6529-Vote-Stamp'
+      );
+    }
+    const plain = await fetch(`${baseUrl}/api/from-chain`);
+    expect(plain.headers.has('X-6529-Display')).toBe(false);
   });
 
   it('marks a response that used an identity answered from the mirror', async () => {

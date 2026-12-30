@@ -1,0 +1,446 @@
+{
+  "description": "Wave 3 batch C (identity and notification writes): refusals only. Every request is refused before anything is written: no token (401), no profile (403, as a pool wallet with no profile), the caller's own identity (400), unknown handles, wave ids and wallets with no profile (404), bodies or ids that fail validation (400). POST /api/notifications/wave-subscription/read is the one path whose matching registration changes in batch C (from the hand-wired /:id/read to the generated subscribeToWaveNotifications); its answer must stay the same for all three callers. Run with --allow-writes on staging, RECORD_DIFF_BEARER_TOKEN for a test identity with a profile and RECORD_DIFF_BEARER_TOKEN_NOPROFILE for a wallet with none.",
+  "ignore": [],
+  "ignoreHeaders": [],
+  "requests": [
+    {
+      "name": "mute, no token",
+      "method": "POST",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "unmute, no token",
+      "method": "DELETE",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "follow, no token",
+      "method": "POST",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      }
+    },
+    {
+      "name": "unfollow, no token",
+      "method": "DELETE",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      }
+    },
+    {
+      "name": "mark all read, no token",
+      "method": "POST",
+      "path": "/api/notifications/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "mark one read, no token",
+      "method": "POST",
+      "path": "/api/notifications/1/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "mark wave read, no token",
+      "method": "POST",
+      "path": "/api/notifications/wave/no-such-wave-idn-c/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {}
+    },
+    {
+      "name": "wave subscribe, no token",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/no-such-wave-idn-c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {}
+    },
+    {
+      "name": "wave unsubscribe, no token",
+      "method": "DELETE",
+      "path": "/api/notifications/wave-subscription/no-such-wave-idn-c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      }
+    },
+    {
+      "name": "mute, no profile",
+      "method": "POST",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "unmute, no profile",
+      "method": "DELETE",
+      "path": "/api/identities/punk6529/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "follow, no profile",
+      "method": "POST",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "unfollow, no profile",
+      "method": "DELETE",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "mark all read, no profile",
+      "method": "POST",
+      "path": "/api/notifications/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "mark one read, no profile",
+      "method": "POST",
+      "path": "/api/notifications/1/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "mark wave read, no profile",
+      "method": "POST",
+      "path": "/api/notifications/wave/no-such-wave-idn-c/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {},
+      "auth": "noprofile"
+    },
+    {
+      "name": "wave subscribe, no profile",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/no-such-wave-idn-c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {},
+      "auth": "noprofile"
+    },
+    {
+      "name": "wave unsubscribe, no profile",
+      "method": "DELETE",
+      "path": "/api/notifications/wave-subscription/no-such-wave-idn-c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "mute self",
+      "method": "POST",
+      "path": "/api/identities/nativeqa0929/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "unmute self",
+      "method": "DELETE",
+      "path": "/api/identities/nativeqa0929/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mute unknown handle",
+      "method": "POST",
+      "path": "/api/identities/no-such-identity-idn-c/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "unmute unknown handle",
+      "method": "DELETE",
+      "path": "/api/identities/no-such-identity-idn-c/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mute wallet with no profile",
+      "method": "POST",
+      "path": "/api/identities/0x0000000000000000000000000000000000000001/mute",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "follow unknown handle",
+      "method": "POST",
+      "path": "/api/identities/no-such-identity-idn-c/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      },
+      "auth": true
+    },
+    {
+      "name": "unfollow unknown handle",
+      "method": "DELETE",
+      "path": "/api/identities/no-such-identity-idn-c/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      },
+      "auth": true
+    },
+    {
+      "name": "follow wallet with no profile",
+      "method": "POST",
+      "path": "/api/identities/0x0000000000000000000000000000000000000001/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [
+          "DROP_CREATED"
+        ]
+      },
+      "auth": true
+    },
+    {
+      "name": "follow without actions",
+      "method": "POST",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {},
+      "auth": true
+    },
+    {
+      "name": "follow unknown action",
+      "method": "POST",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [
+          "NOT_AN_ACTION"
+        ]
+      },
+      "auth": true
+    },
+    {
+      "name": "follow extra key",
+      "method": "POST",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "actions": [],
+        "extra": true
+      },
+      "auth": true
+    },
+    {
+      "name": "unfollow without actions",
+      "method": "DELETE",
+      "path": "/api/identities/punk6529/subscriptions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {},
+      "auth": true
+    },
+    {
+      "name": "mark one read, id abc",
+      "method": "POST",
+      "path": "/api/notifications/abc/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mark one read, id all",
+      "method": "POST",
+      "path": "/api/notifications/all/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mark one read, id 1.5",
+      "method": "POST",
+      "path": "/api/notifications/1.5/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "auth": true
+    },
+    {
+      "name": "mark wave read, unknown wave",
+      "method": "POST",
+      "path": "/api/notifications/wave/no-such-wave-idn-c/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {},
+      "auth": true
+    },
+    {
+      "name": "mark wave read, negative serial",
+      "method": "POST",
+      "path": "/api/notifications/wave/no-such-wave-idn-c/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "read_through_serial_no": -1
+      },
+      "auth": true
+    },
+    {
+      "name": "mark wave read, extra key",
+      "method": "POST",
+      "path": "/api/notifications/wave/no-such-wave-idn-c/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "other": true
+      },
+      "auth": true
+    },
+    {
+      "name": "wave subscribe, subscribed not boolean",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/no-such-wave-idn-c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "subscribed": "maybe"
+      },
+      "auth": true
+    },
+    {
+      "name": "wave subscribe, unknown group",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/no-such-wave-idn-c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "enabled_group_notifications": [
+          "NOT_A_GROUP"
+        ]
+      },
+      "auth": true
+    },
+    {
+      "name": "wave subscribe, extra key",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/no-such-wave-idn-c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {
+        "other": true
+      },
+      "auth": true
+    },
+    {
+      "name": "wave-subscription/read, no token",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {}
+    },
+    {
+      "name": "wave-subscription/read, no profile",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {},
+      "auth": "noprofile"
+    },
+    {
+      "name": "wave-subscription/read, with profile",
+      "method": "POST",
+      "path": "/api/notifications/wave-subscription/read",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave3-identities-notifications"
+      },
+      "body": {},
+      "auth": true
+    }
+  ]
+}

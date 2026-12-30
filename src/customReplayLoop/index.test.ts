@@ -43,6 +43,25 @@ describe('customReplayLoop handler', () => {
     expect(doInDbContext).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      'WYVERN_GRADIENT_DUTCH_PRICE_REPAIR',
+      '0xc035fa4d762759025c8ec53b4700a570ca403d9ce0efcf264024a078c46fdcb4'
+    ],
+    [
+      'SEAPORT_MEMES_SALE_PRICE_REPAIR',
+      '0x58eb6a17b75e4ce39b5d329621a877d819430fe47c0bf05eca6a1f2c23aad2c5'
+    ]
+  ])(
+    'rejects another collection’s hash for %s before opening the database',
+    async (job, hash) => {
+      await expect(
+        invoke({ job, transaction_hash: hash, mode: 'APPLY' })
+      ).rejects.toThrow('requires a known transaction_hash');
+      expect(doInDbContext).not.toHaveBeenCalled();
+    }
+  );
+
   it('refuses an unreviewed Seaport transaction before connecting to the database', async () => {
     await expect(
       invoke({

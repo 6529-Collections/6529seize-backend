@@ -1,4 +1,3 @@
-import fetch from 'node-fetch';
 import { Logger } from './logging';
 
 const logger = Logger.get('NOTIFIER_DISCORD');
@@ -61,13 +60,14 @@ export async function sendDiscordUpdate(
   }
 
   try {
-    await fetch(webhookUrl, {
+    const response = await fetch(webhookUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
       body: JSON.stringify(postData)
     });
+    await response.body?.cancel();
     logger.info(`[DISCORD ${category} UPDATE SENT] : [MESSAGE ${message}]`);
   } catch (error) {
     logger.error(`[DISCORD ${category} UPDATE ERROR] : [${error}]`);

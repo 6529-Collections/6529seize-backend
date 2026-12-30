@@ -301,11 +301,21 @@ describe('WavesChainObjectsMirror in the database', () => {
     ).toEqual([
       { data_key: 'wave_display.rules.custom', data_value: 'Be kind' }
     ]);
-    // identity_subscriptions.target_id (varchar(50)) can't hold a chain
-    // id: the creator's follow waits for the column to be widened.
+    // The creator follows the wave, as 6529.io's create does.
     expect(
-      await sqlExecutor.execute(`select 1 from ${IDENTITY_SUBSCRIPTIONS_TABLE}`)
-    ).toEqual([]);
+      await sqlExecutor.execute(
+        `select subscriber_id, target_id, target_type, target_action, wave_id
+           from ${IDENTITY_SUBSCRIPTIONS_TABLE}`
+      )
+    ).toEqual([
+      {
+        subscriber_id: 'profile-1',
+        target_id: W,
+        target_type: 'WAVE',
+        target_action: 'DROP_CREATED',
+        wave_id: W
+      }
+    ]);
     expect(
       await sqlExecutor.execute(
         `select identity_id, wave_id from ${WAVE_GROUP_NOTIFICATION_SUBSCRIPTIONS_TABLE}`

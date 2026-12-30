@@ -1,0 +1,45 @@
+{
+  "description": "Wave 3 B4: GET /drops/{dropId}/curations, the drop's curations and whether each holds it. Read for the winner of the memes wave's first decision and for a drop on the curation wave's leaderboard (both from /api/settings), with an unknown drop. 99% of production calls are signed in; signed-in requests run only against a local API.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: settings",
+      "path": "/api/settings",
+      "capture": {
+        "memes": "/memes_wave_id",
+        "curation": "/curation_wave_id"
+      }
+    },
+    {
+      "name": "seed: first memes decision",
+      "path": "/api/waves/{memes}/decisions?page_size=1&sort_direction=ASC",
+      "capture": {
+        "winner": "/data/0/winners/0/drop/id"
+      }
+    },
+    {
+      "name": "seed: a curation wave drop",
+      "path": "/api/waves/{curation}/leaderboard?page_size=1",
+      "capture": {
+        "curationDrop": "/drops/0/id"
+      }
+    },
+    {
+      "name": "curations of a decided memes drop",
+      "path": "/api/drops/{winner}/curations"
+    },
+    {
+      "name": "curations of a curation wave drop",
+      "path": "/api/drops/{curationDrop}/curations"
+    },
+    {
+      "name": "curations, unknown drop",
+      "path": "/api/drops/no-such-drop-b4/curations"
+    },
+    {
+      "name": "curations of a decided memes drop, signed in",
+      "path": "/api/drops/{winner}/curations",
+      "auth": true
+    }
+  ]
+}

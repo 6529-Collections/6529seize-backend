@@ -1,4 +1,4 @@
-import { prepLatestDropsSearchQuery } from './drops.routes';
+import { prepLatestDropsSearchQuery } from './latest-drops.handlers';
 
 jest.mock('passport', () => ({
   authenticate: jest.fn(

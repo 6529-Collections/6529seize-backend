@@ -11,6 +11,7 @@ import { competitionEntryDropHooks } from '@/competitions/competition-entry-drop
 import { CompetitionRecord } from '@/competitions/competition.repository';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import { ConnectionWrapper } from '@/sql-executor';
+import { Timer } from '@/time';
 import { userGroupsService } from '@/api-serverless/src/community-members/user-groups.service';
 import { waveScoreService } from '@/api/waves/wave-score.service';
 import { waveDropMetricsRefreshService } from '@/drops/wave-drop-metrics-refresh.service';
@@ -51,7 +52,7 @@ describe('DeleteDropUseCase', () => {
       applyDeletedDropMetricsDelta: jest.fn().mockResolvedValue(undefined),
       insertDeletedDrop: jest.fn().mockResolvedValue(undefined)
     };
-    const reactionsService = {
+    const reactionsDb = {
       deleteReactionsByDrop: jest.fn().mockResolvedValue(undefined)
     };
     const dropVotingService = {
@@ -81,7 +82,7 @@ describe('DeleteDropUseCase', () => {
 
     return {
       useCase: new DeleteDropUseCase(
-        reactionsService as any,
+        reactionsDb,
         dropVotingService as any,
         dropsDb as any,
         dropBookmarksDb as any,
@@ -92,6 +93,7 @@ describe('DeleteDropUseCase', () => {
         wavesApiDb as any
       ),
       dropsDb,
+      reactionsDb,
       dropVotingService,
       artCurationTokenWatchService,
       attachmentsDb,
@@ -99,6 +101,42 @@ describe('DeleteDropUseCase', () => {
       wavesApiDb
     };
   }
+
+  it('stops edit cleanup when deleting reactions in the transaction fails', async () => {
+    const { useCase, reactionsDb, dropsDb, dropPollsDb } = createUseCase({
+      drop: {
+        id: 'drop-1',
+        wave_id: 'wave-1',
+        author_id: 'author-1',
+        serial_no: 7,
+        drop_type: DropType.CHAT
+      },
+      wave: { description_drop_id: 'description-drop' }
+    });
+    const connection = {} as ConnectionWrapper<unknown>;
+    const timer = new Timer('edit');
+    const failure = new Error('Could not delete reactions');
+    reactionsDb.deleteReactionsByDrop.mockRejectedValueOnce(failure);
+
+    await expect(
+      useCase.execute(
+        {
+          drop_id: 'drop-1',
+          deleter_id: 'author-1',
+          deletion_purpose: 'UPDATE'
+        },
+        { timer, connection }
+      )
+    ).rejects.toBe(failure);
+
+    expect(dropsDb.deleteDropEntity).toHaveBeenCalledTimes(1);
+    expect(reactionsDb.deleteReactionsByDrop).toHaveBeenCalledTimes(1);
+    const [dropId, ctx] = reactionsDb.deleteReactionsByDrop.mock.calls[0];
+    expect(dropId).toBe('drop-1');
+    expect(ctx.connection).toBe(connection);
+    expect(ctx.timer).toBe(timer);
+    expect(dropPollsDb.deleteByDropId).not.toHaveBeenCalled();
+  });
 
   it.each([DropType.CHAT, DropType.PARTICIPATORY])(
     'only bypasses the competition owner for chat edit cleanup (%s)',
@@ -245,6 +283,93 @@ describe('DeleteDropUseCase', () => {
     }
   );
 
+  it.each([
+    {
+      variant: "the author's delete",
+      model: { deleter_id: 'author', deletion_purpose: 'DELETE' as const },
+      actor: 'author'
+    },
+    {
+      variant: "a wave admin's delete",
+      model: { deleter_id: 'creator', deletion_purpose: 'DELETE' as const },
+      actor: 'creator'
+    },
+    {
+      variant: "the backend's delete",
+      model: { deletion_purpose: 'SYSTEM_DELETE' as const },
+      actor: null
+    },
+    {
+      variant: 'an edit',
+      model: { deleter_id: 'author', deletion_purpose: 'UPDATE' as const },
+      actor: undefined
+    }
+  ])(
+    'passes the locked entries to the entry delete step for $variant only when the drop is deleted for good',
+    async ({ model, actor }) => {
+      const connection = {} as any;
+      const { useCase } = createUseCase({
+        drop: {
+          id: 'drop-1',
+          wave_id: 'wave-1',
+          author_id: 'author',
+          serial_no: 7,
+          drop_type: DropType.PARTICIPATORY
+        },
+        wave: {
+          description_drop_id: 'description',
+          admin_drop_deletion_enabled: true,
+          created_by: 'creator'
+        }
+      });
+      const entries = [
+        {
+          id: 'entry',
+          competition_id: 'competition',
+          wave_id: 'wave-1',
+          drop_id: 'drop-1',
+          submitter_id: 'author',
+          status: CompetitionEntryStatus.ACTIVE
+        }
+      ] as Awaited<ReturnType<typeof competitionEntryDropHooks.lockForDelete>>;
+      const lock = jest
+        .mocked(competitionEntryDropHooks.lockForDelete)
+        .mockResolvedValue(entries);
+      const beforeDelete = jest.mocked(competitionEntryDropHooks.beforeDelete);
+      lock.mockClear();
+      beforeDelete.mockClear();
+      jest
+        .spyOn(
+          waveDropMetricsRefreshService,
+          'markWaveDropMetricsDirtyBestEffort'
+        )
+        .mockResolvedValue(undefined);
+      jest
+        .spyOn(waveScoreService, 'markWaveScoresDirtyBestEffort')
+        .mockResolvedValue(undefined);
+
+      await useCase.execute({ drop_id: 'drop-1', ...model }, { connection });
+
+      if (actor === undefined) {
+        // An edit replaces the drop's rows and keeps its entries.
+        expect(lock).not.toHaveBeenCalled();
+        expect(beforeDelete).not.toHaveBeenCalled();
+        return;
+      }
+      expect(lock).toHaveBeenCalledTimes(1);
+      expect(beforeDelete).toHaveBeenCalledTimes(1);
+      expect(beforeDelete).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'drop-1' }),
+        entries,
+        actor,
+        { timer: undefined, connection }
+      );
+      expect(lock.mock.invocationCallOrder[0]).toBeLessThan(
+        beforeDelete.mock.invocationCallOrder[0]
+      );
+    }
+  );
+
   it('allows backend deletes without a user deleter and records the original drop author', async () => {
     const connection = {} as any;
     const drop = {
@@ -262,6 +387,7 @@ describe('DeleteDropUseCase', () => {
     const {
       useCase,
       dropsDb,
+      reactionsDb,
       artCurationTokenWatchService,
       attachmentsDb,
       dropPollsDb
@@ -304,6 +430,10 @@ describe('DeleteDropUseCase', () => {
       'drop-1',
       { timer: undefined, connection }
     );
+    expect(reactionsDb.deleteReactionsByDrop).toHaveBeenCalledWith('drop-1', {
+      timer: undefined,
+      connection
+    });
     expect(attachmentsDb.deleteDropAttachments).toHaveBeenCalledWith('drop-1', {
       timer: undefined,
       connection

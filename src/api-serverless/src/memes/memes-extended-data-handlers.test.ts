@@ -8,6 +8,7 @@ import fc from 'fast-check';
 import { MEMES_EXTENDED_SORT } from '@/api/api-filters';
 import type { GetMemesExtendedDataRequest } from '@/api/generated/routes/operations';
 import { handleGetMemesExtendedData } from './memes-extended-data.handlers';
+import { BadRequestException } from '@/exceptions';
 
 function request(query: Record<string, unknown>): GetMemesExtendedDataRequest {
   return {
@@ -91,13 +92,14 @@ describe('handleGetMemesExtendedData sort', () => {
     );
   });
 
-  it('fails a repeated sort_direction before any query, as before the move', async () => {
-    // The inline route called toUpperCase on the array too, so this was
-    // already a 500; the record-diff run compares it.
+  it('refuses a repeated sort_direction with 400 before any query', async () => {
+    // It used to fail with a TypeError (a 500); rule 5 makes it a 400.
     mockFetchMemesExtended.mockReset();
     await expect(
       handleGetMemesExtendedData(request({ sort_direction: ['asc', 'desc'] }))
-    ).rejects.toThrow(TypeError);
+    ).rejects.toThrow(
+      new BadRequestException('sort_direction must be a single value')
+    );
     expect(mockFetchMemesExtended).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { FetchError } from 'node-fetch';
+import { FetchError } from '@/http/request-once';
 import { nftRefreshObserver, expectedFetchFailure } from './refresh-outcome';
 import { validateLinkUrl } from '@/nft-links/nft-link-resolver.validator';
 import {

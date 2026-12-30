@@ -27,6 +27,7 @@ import {
   SubscriptionLog,
   SubscriptionMode
 } from '../entities/ISubscription';
+import { DbPoolName } from '@/db-query.options';
 import { Logger } from '../logging';
 import { getMaxMemeId } from '../nftsLoop/db.nfts';
 import { sendDiscordUpdate } from '../notifier-discord';
@@ -67,6 +68,10 @@ import {
   splitFinalList,
   persistSubscriptions
 } from './db.subscriptions';
+import {
+  fetchDailySubscriptionEligibilityBasis,
+  SubscriptionEligibilityBasis
+} from './subscription-eligibility.db';
 import { MINIMUM_SUBSCRIPTION_ELIGIBILITY } from './subscription-eligibility';
 import {
   mergeUpcomingSubscriptions,
@@ -78,6 +83,8 @@ import {
   resolveRequestedSubscriptionCount
 } from './subscription-final-count';
 
+const PRIMARY = { forcePool: DbPoolName.WRITE };
+
 const logger = Logger.get('SUBSCRIPTIONS');
 
 export async function updateSubscriptions() {
@@ -88,19 +95,34 @@ export async function updateSubscriptions() {
   const autoSubscriptions = await fetchAllAutoSubscriptions();
   logger.info(`[FOUND ${autoSubscriptions.length} AUTO SUBSCRIPTIONS]`);
 
-  const maxMemeId = await getMaxMemeId();
+  const maxMemeId = await getMaxMemeId(false, PRIMARY);
   const nextMemeId = maxMemeId + 1;
+  const eligibilityBasis =
+    await fetchDailySubscriptionEligibilityBasis(nextMemeId);
 
   logger.info(
-    `[MAX CURRENT MEME ${maxMemeId}] [IDENTITY WRITERS ${writeMode}]`
+    `[MAX CURRENT MEME ${maxMemeId}] [IDENTITY WRITERS ${writeMode}] [ELIGIBILITY SEASON ${eligibilityBasis.seasonId ?? 'none'}]`
   );
+
+  // Check legacy candidates before the identity upload. The rollback copy
+  // can include subscribers who are absent from the identity list.
+  const { autoSubscriptionsDelta, eligibilityByKey } =
+    await prepareLegacySubscriptions(
+      nextMemeId,
+      autoSubscriptions,
+      eligibilityBasis
+    );
 
   // After the identity switch the identity tables build and publish the
   // list; the legacy tables are written the same rows, with the same ids.
   let identityList: IdentityListBuild | null = null;
   let identityUpload: NFTFinalSubscriptionUpload | null = null;
   if (writeMode === 'TRUTH') {
-    identityList = await buildIdentityList({ tokenId: nextMemeId, buildAtMs });
+    identityList = await buildIdentityList({
+      tokenId: nextMemeId,
+      buildAtMs,
+      eligibilityBasis
+    });
     identityUpload = await uploadFinalSubscriptions(
       MEMES_CONTRACT,
       nextMemeId,
@@ -118,10 +140,15 @@ export async function updateSubscriptions() {
     notes: []
   };
   try {
-    await populateAutoSubscriptionsForMemeId(nextMemeId, autoSubscriptions);
+    await populateAutoSubscriptionsForMemeId(
+      nextMemeId,
+      autoSubscriptionsDelta,
+      eligibilityByKey
+    );
     legacy = await buildFinalSubscription(
       nextMemeId,
       autoSubscriptions,
+      eligibilityByKey,
       identityList && identityUpload
         ? { list: identityList, upload: identityUpload }
         : null
@@ -162,7 +189,7 @@ export async function updateSubscriptions() {
   // The comparisons come last: nothing the identity side does can hold up
   // or fail the published list's notices.
   if (writeMode === 'SHADOW') {
-    await shadowIdentityList(nextMemeId, buildAtMs, legacy);
+    await shadowIdentityList(nextMemeId, buildAtMs, legacy, eligibilityBasis);
   } else if (identityList) {
     try {
       await reportListComparison(writeMode, identityList, legacy);
@@ -198,9 +225,10 @@ export async function updateSubscriptions() {
   }
 }
 
-async function populateAutoSubscriptionsForMemeId(
+async function prepareLegacySubscriptions(
   newMeme: number,
-  autoSubscriptions: SubscriptionMode[]
+  autoSubscriptions: SubscriptionMode[],
+  eligibilityBasis: SubscriptionEligibilityBasis
 ) {
   const newMemeSubscriptions = await fetchAllNftSubscriptions(
     MEMES_CONTRACT,
@@ -210,18 +238,30 @@ async function populateAutoSubscriptionsForMemeId(
     `[NEW MEME ID ${newMeme}] : [SUBSCRIPTIONS ${newMemeSubscriptions.length}]`
   );
 
-  const newMemeSubscriptionKeys = new Set<string>();
-  newMemeSubscriptions.forEach((n) => {
-    if (n.consolidation_key) {
-      newMemeSubscriptionKeys.add(n.consolidation_key.toLowerCase());
-    }
-  });
-  const autoSubscriptionsDelta = autoSubscriptions.filter(
-    (s) =>
-      !s.consolidation_key ||
-      !newMemeSubscriptionKeys.has(s.consolidation_key.toLowerCase())
+  const existing = new Set(
+    newMemeSubscriptions.map((s) => s.consolidation_key?.toLowerCase())
   );
+  const autoSubscriptionsDelta = autoSubscriptions.filter(
+    (s) => !existing.has(s.consolidation_key?.toLowerCase())
+  );
+  const eligibilityByKey = await fetchSubscriptionEligibilityForKeys(
+    [
+      ...newMemeSubscriptions
+        .filter((s) => s.subscribed)
+        .map((s) => s.consolidation_key),
+      ...autoSubscriptionsDelta.map((s) => s.consolidation_key)
+    ],
+    PRIMARY,
+    eligibilityBasis
+  );
+  return { autoSubscriptionsDelta, eligibilityByKey };
+}
 
+async function populateAutoSubscriptionsForMemeId(
+  newMeme: number,
+  autoSubscriptionsDelta: SubscriptionMode[],
+  eligibilityByKey: ReadonlyMap<string, number>
+) {
   if (autoSubscriptionsDelta.length === 0) {
     logger.info(`[NO AUTO SUBSCRIPTIONS TO ADD...SKIPPING]`);
   } else {
@@ -232,9 +272,6 @@ async function populateAutoSubscriptionsForMemeId(
     const newSubscriptions: NFTSubscription[] = [];
     const newSubscriptionLogs: SubscriptionLog[] = [];
 
-    const eligibilityByKey = await fetchSubscriptionEligibilityForKeys(
-      autoSubscriptionsDelta.map((s) => s.consolidation_key)
-    );
     autoSubscriptionsDelta.forEach((s) => {
       let subscribedCount = 1;
       const eligibilityCount = s.consolidation_key
@@ -353,7 +390,8 @@ async function sharedIdRows(
 async function shadowIdentityList(
   tokenId: number,
   buildAtMs: number,
-  legacy: LegacyBuild
+  legacy: LegacyBuild,
+  eligibilityBasis: SubscriptionEligibilityBasis
 ): Promise<IdentityListBuild | null> {
   const { legacyRows } = legacy;
   try {
@@ -370,6 +408,7 @@ async function shadowIdentityList(
     const list = await buildIdentityList({
       tokenId,
       buildAtMs,
+      eligibilityBasis,
       idOf: (identity) => legacyIdOf.get(identity)
     });
     await reportListComparison('SHADOW', list, legacy);
@@ -520,6 +559,7 @@ interface LegacyBuild {
 async function buildFinalSubscription(
   newMeme: number,
   autoSubscriptions: SubscriptionMode[],
+  eligibilityByKey: ReadonlyMap<string, number>,
   identity: IdentityTruth | null
 ): Promise<LegacyBuild> {
   logger.info(`[BUILDING FINAL SUBSCRIPTION FOR MEME #${newMeme}]`);
@@ -528,7 +568,12 @@ async function buildFinalSubscription(
   const dateStr = now.toIsoDateString();
 
   const { finalSubscriptions, newSubscriptionLogs } =
-    await createFinalSubscriptions(newMeme, dateStr, autoSubscriptions);
+    await createFinalSubscriptions(
+      newMeme,
+      dateStr,
+      autoSubscriptions,
+      eligibilityByKey
+    );
 
   // Split before publishing, so the published list and the final rows hold
   // the same subscribers; a key that must wait is on neither.
@@ -573,7 +618,8 @@ async function buildFinalSubscription(
 async function createFinalSubscriptions(
   newMeme: number,
   dateStr: string,
-  autoSubscriptions: SubscriptionMode[]
+  autoSubscriptions: SubscriptionMode[],
+  eligibilityByKey: ReadonlyMap<string, number>
 ) {
   const newMemeSubscriptions = await fetchAllNftSubscriptions(
     MEMES_CONTRACT,
@@ -610,9 +656,6 @@ async function createFinalSubscriptions(
       }
     }
   });
-  const eligibilityByKey = await fetchSubscriptionEligibilityForKeys(
-    filteredSubscriptions.map((sub) => sub.consolidation_key)
-  );
 
   const subscriptionPromises = filteredSubscriptions.map(async (sub) => {
     const balance = sub.consolidation_key
@@ -677,7 +720,7 @@ async function addFundedFinalSubscription(
   sub: NFTSubscription,
   balance: SubscriptionBalance,
   autoSub: SubscriptionMode | undefined,
-  eligibilityByKey: Map<string, number>,
+  eligibilityByKey: ReadonlyMap<string, number>,
   newMeme: number,
   dateStr: string
 ): Promise<{

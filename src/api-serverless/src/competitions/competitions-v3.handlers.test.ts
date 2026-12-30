@@ -327,10 +327,16 @@ it.each([
   'submitted_at',
   'trend'
 ])('forwards leaderboard sort %s in the competition scope', async (sort) => {
+  const setHeader = jest.fn();
   await handleListCompetitionLeaderboardV3({
     params: { wave_id: 'wave-a', competition_id: competitionId },
-    query: { sort }
+    query: { sort },
+    res: { setHeader }
   } as never);
+  expect(setHeader).toHaveBeenCalledWith(
+    'X-6529-Leaderboard-Order',
+    'finalized'
+  );
   expect(competitionService.listLeaderboard).toHaveBeenLastCalledWith(
     'wave-a',
     competitionId,

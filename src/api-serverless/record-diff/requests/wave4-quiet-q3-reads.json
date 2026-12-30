@@ -1,0 +1,101 @@
+{
+  "description": "Wave 4 quiet batch Q3, anonymous: GET /api/waves/{id} on the public identity, RANK and APPROVE waves, a trailing slash, an unknown query parameter, the private \"Native Phase 3 private child\" wave (404 for an anonymous caller), unknown uuid and chain ids and an id that is neither; then the identity and private waves again with a malformed token (\"auth\": \"bad\") and with a well-formed token whose signature is wrong (\"auth\": \"forged\"), which the route treats as anonymous and answers past the shared cache. Neither token is a real credential. Recorded with --fresh, so every answer comes from the API itself; cache hits and If-None-Match are in the probe script beside it. Every request names the tool in its user agent. Signed-in requests are in wave4-quiet-q3-signed-in.json.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "identity wave",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "rank wave",
+      "path": "/api/waves/0cf342e4-471c-47f4-8574-c13f4c7f5109",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "approve wave",
+      "path": "/api/waves/4a447457-22ca-4a00-87f1-a69c51d7379a",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "identity wave: trailing slash",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "identity wave: unknown query parameter",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89?q3=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "private wave, anonymous",
+      "path": "/api/waves/ad98ba4b-52a0-448c-b322-6ab7d92efb4c",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "unknown uuid",
+      "path": "/api/waves/00000000-0000-0000-0000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "unknown chain id",
+      "path": "/api/waves/0xabababababababababababababababababababababababababababababababab",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "neither uuid nor chain id",
+      "path": "/api/waves/not-a-wave",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3"
+      }
+    },
+    {
+      "name": "identity wave, malformed token",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89",
+      "auth": "bad",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-bad-token"
+      }
+    },
+    {
+      "name": "private wave, malformed token",
+      "path": "/api/waves/ad98ba4b-52a0-448c-b322-6ab7d92efb4c",
+      "auth": "bad",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-bad-token"
+      }
+    },
+    {
+      "name": "identity wave, forged token",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89",
+      "auth": "forged",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-bad-token"
+      }
+    },
+    {
+      "name": "private wave, forged token",
+      "path": "/api/waves/ad98ba4b-52a0-448c-b322-6ab7d92efb4c",
+      "auth": "forged",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q3-bad-token"
+      }
+    }
+  ]
+}

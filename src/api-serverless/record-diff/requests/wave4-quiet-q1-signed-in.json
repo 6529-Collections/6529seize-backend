@@ -1,0 +1,219 @@
+{
+  "description": "Wave 4 quiet batch Q1, signed in as nativeqa0929 (a profile, no admin rights): the reads that need or take a token. GETs only: nothing is created, changed or marked read. The distribution overview answers 403 (not a subscriptions admin); its 200 path is covered by a route test, not recorded. Bookmarks, followed waves and pins are whatever nativeqa0929 has. Ids come from the seed request; the seed itself moves with new drops. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: light drops, signed in",
+      "path": "/api/light-drops?limit=20",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      },
+      "capture": {
+        "wave": "/0/wave_id",
+        "serial": "/0/serial_no",
+        "older": "/19/serial_no"
+      }
+    },
+    {
+      "name": "cms my sites",
+      "path": "/api/cms/my/sites",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "cms my sites: trailing slash",
+      "path": "/api/cms/my/sites/",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "distribution overview: not an admin",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/588/overview",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "distribution overview: id not a number, not an admin",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/seven/overview",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "bookmarked drops",
+      "path": "/api/drops-bookmarked",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "bookmarked drops: trailing slash",
+      "path": "/api/drops-bookmarked/",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "bookmarked drops: page size, ascending",
+      "path": "/api/drops-bookmarked?page=1&page_size=5&sort_direction=ASC",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "bookmarked drops: in wave",
+      "path": "/api/drops-bookmarked?wave_id={wave}",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "bookmarked drops: page 0",
+      "path": "/api/drops-bookmarked?page=0",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "bookmarked drops: bad sort direction",
+      "path": "/api/drops-bookmarked?sort_direction=SIDEWAYS",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "feed",
+      "path": "/api/feed",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "feed: serial",
+      "path": "/api/feed?serial_no_less_than={serial}",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "drop ids",
+      "path": "/api/drop-ids?wave_id={wave}&min_serial_no={older}&max_serial_no={serial}",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "light drops: max serial",
+      "path": "/api/light-drops?limit=20&max_serial_no={serial}",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "light drops: max serial in wave",
+      "path": "/api/light-drops?limit=20&max_serial_no={serial}&wave_id={wave}",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "waves overview: most subscribed",
+      "path": "/api/waves-overview?limit=20&offset=0&type=MOST_SUBSCRIBED",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "waves overview: followed only",
+      "path": "/api/waves-overview?limit=20&type=RECENTLY_DROPPED_TO&only_waves_followed_by_authenticated_user=true",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "waves overview: pinned",
+      "path": "/api/waves-overview?limit=20&type=MOST_SUBSCRIBED&pinned=PINNED",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "waves overview: not pinned",
+      "path": "/api/waves-overview?limit=5&type=MOST_SUBSCRIBED&pinned=NOT_PINNED",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "waves overview: direct messages",
+      "path": "/api/waves-overview?limit=5&type=RECENTLY_DROPPED_TO&direct_message=true",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "waves overview: no type",
+      "path": "/api/waves-overview?limit=2",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "favourite waves: nativeqa0929",
+      "path": "/api/waves-overview/favourites-of-identity/nativeqa0929?limit=5",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "hot waves",
+      "path": "/api/waves-overview/hot",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "hot waves: exclude followed",
+      "path": "/api/waves-overview/hot?exclude_followed=true",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    },
+    {
+      "name": "hot waves: bad exclude followed",
+      "path": "/api/waves-overview/hot?exclude_followed=maybe",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q1-signed-in"
+      }
+    }
+  ]
+}

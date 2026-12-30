@@ -33,7 +33,8 @@ export const PROFILE_CMS_ARCHIVE_SCHEMA = '6529.cms.archive.v1' as const;
 const cid = z.string().refine(isCmsCid, 'not a raw sha2-256 CIDv1');
 const millis = z.number().int().nonnegative();
 const nullableMillis = millis.nullable();
-const json = z.unknown();
+// Older archives may omit raw JSON fields when no value was recorded.
+const json = z.unknown().optional();
 
 const archivePackageSchema = z
   .object({

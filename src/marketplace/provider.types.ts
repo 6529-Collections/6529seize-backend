@@ -155,6 +155,7 @@ export class MarketValidationError extends Error {
   constructor(
     readonly code:
       | 'INVALID_INTENT'
+      | 'OFFER_EXPIRY_TOO_SOON'
       | 'UNSUPPORTED_PROTOCOL'
       | 'UNSUPPORTED_ACTION'
       | 'UNSUPPORTED_ZONE'
@@ -163,7 +164,12 @@ export class MarketValidationError extends Error {
       | 'AMOUNT_MISMATCH'
       | 'INVALID_SIGNATURE'
       | 'PROVIDER_UNAVAILABLE',
-    message: string
+    message: string,
+    /**
+     * The provider may have acted (a publish it did not confirm): the API
+     * answers it as a fault, not as a designed retry.
+     */
+    readonly outcomeUnknown = false
   ) {
     super(message);
     Object.setPrototypeOf(this, MarketValidationError.prototype);

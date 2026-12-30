@@ -1,9 +1,5 @@
 import { assertUnreachable } from '../../../../assertions';
-import { Time } from '../../../../time';
-import {
-  CreateXTdhGrantCommand,
-  XTdhGrantModel
-} from '../../../../xtdh/xtdh-grant.models';
+import { XTdhGrantModel } from '../../../../xtdh/xtdh-grant.models';
 import { collections } from '../../../../collections';
 import { identityFetcher } from '../../identities/identity.fetcher';
 import { XTdhGrantStatus } from '../../../../entities/IXTdhGrant';
@@ -12,7 +8,6 @@ import { RequestContext } from '../../../../request.context';
 import { XTdhGrantSearchRequestApiModel } from './xtdh-grant-search-request.api-model';
 import { BadRequestException } from '../../../../exceptions';
 import { redactStoredText } from '../../../../provider-secret-redaction';
-import { ApiXTdhCreateGrant } from '../../generated/models/ApiXTdhCreateGrant';
 import { ApiXTdhGrant } from '../../generated/models/ApiXTdhGrant';
 import { ApiXTdhGrantTargetChain } from '../../generated/models/ApiXTdhGrantTargetChain';
 import { ApiXTdhGrantTargetTokenMode } from '../../generated/models/ApiXTdhGrantTargetTokenMode';
@@ -24,28 +19,6 @@ import {
 
 export class XTdhGrantApiConverter {
   constructor(private readonly xTdhRepository: XTdhRepository) {}
-
-  public fromApiCreateXTdhGrantToModel({
-    apiCreateXTdhGrant,
-    grantorId
-  }: {
-    apiCreateXTdhGrant: ApiXTdhCreateGrant;
-    grantorId: string;
-  }): CreateXTdhGrantCommand {
-    return {
-      grantor_id: grantorId,
-      target_chain: this.resolveTargetChainFromApiValue(
-        apiCreateXTdhGrant.target_chain
-      ),
-      target_contract: apiCreateXTdhGrant.target_contract,
-      target_tokens: apiCreateXTdhGrant.target_tokens,
-      valid_to: apiCreateXTdhGrant.valid_to
-        ? Time.millis(apiCreateXTdhGrant.valid_to)
-        : null,
-      rate: apiCreateXTdhGrant.rate,
-      is_irrevocable: apiCreateXTdhGrant.is_irrevocable
-    };
-  }
 
   public async fromXTdhGrantModelToApiXTdhGrant(
     model: XTdhGrantModel,

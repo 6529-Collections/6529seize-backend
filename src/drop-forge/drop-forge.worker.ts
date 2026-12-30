@@ -1,3 +1,6 @@
+import { reconcileAirdrops } from './drop-forge.airdrops';
+import { airdropAttempts } from './drop-forge.airdrops.repository';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import {
   dueActions,
   reportActionFailure,
@@ -22,10 +25,17 @@ import {
   mirrorCompletion,
   recordObservedCompletion
 } from '@/drop-forge/drop-forge.completion';
-import { reconcileManual } from '@/drop-forge/drop-forge.manual';
+import {
+  assertManualProofCanonical,
+  MuseumTransferEvidenceError,
+  reconcileManual,
+  verifiedMuseumReverts
+} from '@/drop-forge/drop-forge.manual';
 import { recordWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
+import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
   PUBLIC_SUBSCRIPTION_AIRDROP_LABEL,
+  launchPreparationSeconds,
   sourceMatchesLaunch,
   SUBMISSION_CUTOFF_SECONDS
 } from '@/drop-forge/drop-forge.plan';
@@ -65,6 +75,11 @@ import {
 } from '@/drop-forge/drop-forge.settings';
 import { DropForgeSettingsEntity } from '@/entities/IDropForgeSettings';
 import { FINALIZED_INDEXING_LAG_WARNING } from '@/drop-forge/drop-forge.supply';
+import {
+  deferSupplyVerification,
+  isSupplyWait,
+  VERIFICATION_RETRY_SECONDS
+} from '@/drop-forge/drop-forge.verification';
 
 const logger = Logger.get('DROP_FORGE_LAUNCH');
 const MANUAL_RESEARCH_RETRY_DELAYS = [60, 300, 900, 900, 900];
@@ -74,15 +89,43 @@ type PendingSigner = { launch_id: string | null; action_id: string | null };
 const runnable = (record: LaunchRecord) =>
   ['ARMED', 'RUNNING'].includes(record.state);
 
-const hasSettledIndexingBlock = (record: LaunchRecord) =>
-  record.state === 'BLOCKED' &&
-  record.error === FINALIZED_INDEXING_LAG_WARNING &&
-  record.data.actions.length > 0 &&
-  record.data.actions.every(isLaunchActionSettled);
+const legacyIndexingBlock = (record: LaunchRecord) =>
+  record.state === 'BLOCKED' && record.error === FINALIZED_INDEXING_LAG_WARNING;
+
+function canFinalizeInactive(record: LaunchRecord): boolean {
+  if (
+    !record.data.actions.length ||
+    !record.data.actions.every(isLaunchActionSettled)
+  )
+    return false;
+  if (record.state === 'BLOCKED') return legacyIndexingBlock(record);
+  return (
+    (record.state === 'PAUSED' || runnable(record)) &&
+    !!record.data.manual_transactions?.some(
+      (proof) =>
+        proof.state === 'CONFIRMED' &&
+        (proof.action === 'PAY_ARTIST' || proof.action === 'RESEARCH_AIRDROP')
+    )
+  );
+}
+
+function clearObsoleteIndexingBlock(record: LaunchRecord): void {
+  if (!legacyIndexingBlock(record) || record.data.indexing_delay) return;
+  // Only clear the old indexing error after a fresh check narrows the wait
+  // to Ethereum finality. Never infer permission to resume scheduling.
+  if (
+    record.data.actions.some(
+      (action) => action.supply_evidence?.wait_for === 'FINALITY'
+    )
+  ) {
+    record.state = 'PAUSED';
+    record.error = null;
+  }
+}
 
 function needsInactiveReconciliation(record: LaunchRecord): boolean {
   const proofs = record.data.manual_transactions ?? [];
-  if (hasSettledIndexingBlock(record)) {
+  if (canFinalizeInactive(record)) {
     return (
       !record.data.manual_lease &&
       !proofs.some(
@@ -102,6 +145,20 @@ function isTemporaryLaunchRead(error: unknown): boolean {
     error instanceof LaunchRpcUnavailableError ||
     (!(error instanceof LaunchSafetyError) && isRetryableProviderError(error))
   );
+}
+
+function researchReadFailure(error: unknown) {
+  const temporary = isTemporaryLaunchRead(error);
+  if (!temporary && !(error instanceof LaunchSafetyError)) throw error;
+  return {
+    retryable:
+      temporary ||
+      (error instanceof SupplyEvidenceError && error.issue !== 'INVALID'),
+    message:
+      error instanceof LaunchSafetyError
+        ? error.message
+        : 'RPC verification temporarily unavailable'
+  };
 }
 
 const RETRYABLE_RECONCILIATION_SQL_CODES = new Set([
@@ -145,9 +202,9 @@ function handleInactiveReconciliationError(
   targeted: boolean,
   checkingReceipts: boolean
 ): boolean {
-  const settledIndexingBlock = hasSettledIndexingBlock(record);
+  const finalizing = canFinalizeInactive(record);
   if (
-    settledIndexingBlock &&
+    finalizing &&
     !checkingReceipts &&
     isRetryableReconciliationSqlError(error)
   ) {
@@ -155,11 +212,7 @@ function handleInactiveReconciliationError(
     // MySQL already aborted it or completion flags were partially written.
     throw error;
   }
-  if (
-    settledIndexingBlock &&
-    checkingReceipts &&
-    isTemporaryLaunchRead(error)
-  ) {
+  if (finalizing && checkingReceipts && isTemporaryLaunchRead(error)) {
     if (targeted) throw error;
     logger.warn(
       `Claim #${record.data.claim_id}: settled launch verification deferred after a temporary RPC read failure`
@@ -244,6 +297,7 @@ function clearUnsubmittedAction(
   delete action.unsigned_tx;
   delete action.signed_tx;
   delete action.hash;
+  delete action.confirmations;
   delete action.broadcast_possible;
   pending.launch_id = null;
   pending.action_id = null;
@@ -275,13 +329,10 @@ export class DropForgeWorker {
           : await this.repository.active(await this.chain.now(), ctx);
         for (const candidate of candidates) {
           const record = await this.repository.lockLaunch(candidate.id, ctx);
-          if (await this.reconcileDisabled(record, ctx, settings, targeted))
+          if (
+            !(await this.canReserveCandidate(record, ctx, settings, targeted))
+          )
             continue;
-          if (!runnable(record)) {
-            await this.reconcileInactive(record, ctx, targeted);
-            continue;
-          }
-          if (record.data.events.some(isPendingLaunchReport)) continue;
           const reserved = await this.reserveCandidate(
             record,
             pending,
@@ -309,6 +360,39 @@ export class DropForgeWorker {
       await this.sign(walletId, work);
     }
     await this.reconcile(walletId, work.record.id);
+  }
+
+  private async canReserveCandidate(
+    record: LaunchRecord,
+    ctx: RequestContext,
+    settings: DropForgeSettingsEntity,
+    targeted: boolean
+  ): Promise<boolean> {
+    if (await this.reconcileAirdropReservations(record, ctx)) return false;
+    if (await this.reconcileDisabled(record, ctx, settings, targeted))
+      return false;
+    if (!runnable(record)) {
+      await this.reconcileInactive(record, ctx, targeted);
+      return false;
+    }
+    return !record.data.events.some(isPendingLaunchReport);
+  }
+
+  private async reconcileAirdropReservations(
+    record: LaunchRecord,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    const attempts = await airdropAttempts.list(record.id, ctx);
+    const { changed, held } = await reconcileAirdrops(
+      attempts,
+      this.config,
+      record.data.claim_id,
+      record,
+      (...args) => this.chain.inspectTransaction!(...args),
+      ctx
+    );
+    if (changed) await this.repository.save(record, ctx);
+    return held;
   }
 
   private async reconcileDisabled(
@@ -380,22 +464,27 @@ export class DropForgeWorker {
         ctx
       );
       checkingReceipts = true;
+      const verifiedReceipts = new Map<string, ChainReceipt>();
       const ready = await reconcileManual(
         record,
         this.chain,
         this.config,
-        metadata
+        metadata,
+        verifiedReceipts
       );
       await this.observeVerifiedManualConfiguration(record, ready);
-      if (ready) await this.reconcileResearchAfterManual(record);
-      const canCloseLaunch = ready && hasSettledIndexingBlock(record);
+      if (ready) {
+        await this.reconcileResearchAfterManual(record);
+        clearObsoleteIndexingBlock(record);
+      }
+      const canCloseLaunch = ready && canFinalizeInactive(record);
       if (canCloseLaunch) {
         assertPhaseScopedPlan(record.data);
-        await this.assertCanonical(record, 'all');
+        await this.assertCanonical(record, verifiedReceipts);
       }
       checkingReceipts = false;
       await mirrorCompletion(record, ctx);
-      if (canCloseLaunch && hasSettledIndexingBlock(record))
+      if (canCloseLaunch && canFinalizeInactive(record))
         completeLaunchIfSettled(record);
     } catch (error) {
       if (
@@ -472,10 +561,7 @@ export class DropForgeWorker {
     return { record, action };
   }
 
-  private async assertCanonical(
-    record: LaunchRecord,
-    receipts: 'latest' | 'all' = 'latest'
-  ): Promise<void> {
+  private async assertRecoveryWinners(record: LaunchRecord): Promise<void> {
     for (const action of record.data.actions) {
       for (const recovery of [
         ...(action.recovery_history ?? []),
@@ -492,19 +578,40 @@ export class DropForgeWorker {
           );
       }
     }
+  }
+
+  private async assertCanonical(
+    record: LaunchRecord,
+    closingReceipts?: Map<string, ChainReceipt>
+  ): Promise<void> {
+    await this.assertRecoveryWinners(record);
+    // At closure, also verify earlier partial credits that have no action hash.
+    // Reuse reads only within this tick and still check each proof's metadata.
+    if (closingReceipts) {
+      for (const proof of record.data.manual_transactions ?? []) {
+        if (proof.state === 'CONFIRMED')
+          await assertManualProofCanonical(
+            proof,
+            this.chain,
+            this.config,
+            closingReceipts
+          );
+      }
+    }
     const confirmed = record.data.actions.filter(
       (it) => it.state === 'CONFIRMED' && !!it.hash
     );
     // Closing an inactive launch can include receipts mined out of plan order.
-    for (const previous of receipts === 'all'
-      ? confirmed
-      : confirmed.slice(-1)) {
-      const receipt = await this.chain.receipt(previous.hash!);
+    for (const previous of closingReceipts ? confirmed : confirmed.slice(-1)) {
+      const receipt =
+        closingReceipts?.get(previous.hash!) ??
+        (await this.chain.receipt(previous.hash!));
       if (
         !receipt ||
         receipt.blockHash !== previous.block_hash ||
         receipt.status !== 1 ||
-        receipt.confirmations < this.config.confirmations
+        receipt.confirmations <
+          launchActionConfirmations(previous.kind, this.config.confirmations)
       )
         throw new LaunchSafetyError(
           'A previously confirmed transaction is no longer canonical'
@@ -601,6 +708,13 @@ export class DropForgeWorker {
         this.expireAction(record, action, now, attempt);
         return null;
       }
+      if (action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM)
+        await verifiedMuseumReverts(
+          this.config,
+          this.chain,
+          record.data.claim_id,
+          ctx
+        );
       attempt.enter('check_supply');
       const remaining = await this.eligibleAirdropCapacity(record, action, now);
       if (remaining === null || this.deferAction(record, action, now, attempt))
@@ -670,6 +784,7 @@ export class DropForgeWorker {
   ): void {
     const outsideWindow = now >= action.deadline - SUBMISSION_CUTOFF_SECONDS;
     if (outsideWindow && action.window_reported) return;
+    if (this.deferBeforeSubmission(record, action, error, now)) return;
     const message =
       error instanceof LaunchSafetyError
         ? error.message
@@ -688,6 +803,20 @@ export class DropForgeWorker {
     if (outsideWindow || walletRetry === null)
       reportPhaseCompletion(record, action, true);
     if (outsideWindow) action.window_reported = true;
+  }
+
+  private deferBeforeSubmission(
+    record: LaunchRecord,
+    action: LaunchAction,
+    error: unknown,
+    now: number
+  ): boolean {
+    if (now >= action.deadline - SUBMISSION_CUTOFF_SECONDS) return false;
+    const atRisk =
+      now + launchPreparationSeconds(this.config, 1) >= action.deadline;
+    if (!deferSupplyVerification(record, error, action, atRisk)) return false;
+    action.retry_at = now + VERIFICATION_RETRY_SECONDS;
+    return true;
   }
 
   private async rankedAirdropCapacity(
@@ -721,15 +850,18 @@ export class DropForgeWorker {
         return;
       }
     } catch (error) {
-      const temporary = isTemporaryLaunchRead(error);
-      if (!temporary && !(error instanceof LaunchSafetyError)) throw error;
+      const { retryable, message } = researchReadFailure(error);
       // If the chain clock failed, the wall clock can only gate error reporting.
       if (check.at > now) return;
-      const message =
-        error instanceof LaunchSafetyError
-          ? error.message
-          : 'RPC verification temporarily unavailable';
-      if (temporary || error instanceof SupplyEvidenceError)
+      if (deferSupplyVerification(record, error, action)) {
+        action.research_recheck = {
+          block,
+          failures: 0,
+          retry_at: now + VERIFICATION_RETRY_SECONDS
+        };
+        return;
+      }
+      if (retryable)
         this.deferManualResearchCheck(record, action, block, now, message);
       else this.flagManualResearchReview(record, action, block, now, message);
       return;
@@ -1067,7 +1199,9 @@ export class DropForgeWorker {
         }
         action.signed_tx = raw;
         action.hash = signed.hash!;
+        delete action.confirmations;
         action.broadcast_possible = false;
+        delete action.broadcast_accepted;
         action.state = 'SIGNED';
         addLaunchEvent(record, `Signed ${action.id}: ${action.hash}`);
         await this.repository.save(record, ctx);
@@ -1110,6 +1244,11 @@ export class DropForgeWorker {
           await this.repository.save(record, ctx);
           return;
         }
+        if (this.deferBeforeSubmission(record, action, error, now)) {
+          clearUnsubmittedAction(action, pending);
+          await this.repository.save(record, ctx);
+          return;
+        }
         action.state = 'PENDING';
         clearAirdropCap(action);
         delete action.unsigned_tx;
@@ -1145,18 +1284,8 @@ export class DropForgeWorker {
         )!;
         if (action.state !== 'SIGNED' || action.recovery) return;
         const receipt = await this.chain.receipt(action.hash!);
-        if (receipt && receipt.confirmations >= this.config.confirmations) {
-          await this.applyVerifiedReceipt(
-            record,
-            action,
-            receipt,
-            pending,
-            await this.chain.now()
-          );
-          await mirrorCompletion(record, ctx);
-          await this.repository.save(record, ctx);
-          return;
-        }
+        const work = { action, pending };
+        if (await this.reconcileReceipt(record, work, receipt, ctx)) return;
         if (hasPendingManualWork(record)) {
           await this.deferSignedActionToManualWork(
             record,
@@ -1183,35 +1312,13 @@ export class DropForgeWorker {
           // Inclusion may happen between the first receipt and nonce reads.
           const included = await this.chain.receipt(action.hash!);
           if (included) {
-            if (included.confirmations >= this.config.confirmations) {
-              await this.applyVerifiedReceipt(
-                record,
-                action,
-                included,
-                pending,
-                await this.chain.now()
-              );
-              await mirrorCompletion(record, ctx);
-              await this.repository.save(record, ctx);
-            }
+            await this.reconcileReceipt(record, work, included, ctx);
             return;
           }
           setLaunchState(
             record,
             'BLOCKED',
             'Signer nonce was consumed without a canonical receipt; manual recovery required'
-          );
-          await this.repository.save(record, ctx);
-          return;
-        }
-        if (
-          (await this.chain.now()) >=
-          action.deadline - SUBMISSION_CUTOFF_SECONDS
-        ) {
-          setLaunchState(
-            record,
-            'BLOCKED',
-            `Execution deadline reached for ${action.id}; outstanding transaction still requires reconciliation`
           );
           await this.repository.save(record, ctx);
           return;
@@ -1226,6 +1333,61 @@ export class DropForgeWorker {
       {}
     );
     if (proceed) await this.reconcile(walletId, launch);
+  }
+
+  private async reconcileReceipt(
+    record: LaunchRecord,
+    { action, pending }: { action: LaunchAction; pending: PendingSigner },
+    receipt: ChainReceipt | null,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    if (!receipt && action.settlement_retry_at !== undefined) {
+      // We already saw a confirmed transaction. A missing receipt is never
+      // permission to broadcast it again while verifying delivery.
+      delete action.supply_evidence?.wait_for;
+      setLaunchState(
+        record,
+        'BLOCKED',
+        'Confirmed transaction receipt disappeared during verification. Check the transaction before continuing.'
+      );
+      await this.repository.save(record, ctx);
+      return true;
+    }
+    const required = launchActionConfirmations(
+      action.kind,
+      this.config.confirmations
+    );
+    if (!receipt || receipt.confirmations < required) {
+      if (this.updateReceiptProgress(action, receipt))
+        await this.repository.saveConfirmationProgress(record, ctx);
+      return false;
+    }
+    const settlementChanged = await this.applyVerifiedReceipt(
+      record,
+      action,
+      receipt,
+      pending,
+      await this.chain.now()
+    );
+    const progressChanged =
+      action.state === 'SIGNED' && this.updateReceiptProgress(action, receipt);
+    if (settlementChanged) {
+      await mirrorCompletion(record, ctx);
+      await this.repository.save(record, ctx);
+    } else if (progressChanged) {
+      await this.repository.saveConfirmationProgress(record, ctx);
+    }
+    return true;
+  }
+
+  private updateReceiptProgress(
+    action: LaunchAction,
+    receipt: ChainReceipt | null
+  ): boolean {
+    if (action.kind !== 'INITIALIZE' && action.kind !== 'AIRDROP') return false;
+    if (action.confirmations === receipt?.confirmations) return false;
+    action.confirmations = receipt?.confirmations;
+    return true;
   }
 
   private async deferSignedActionToManualWork(
@@ -1248,6 +1410,35 @@ export class DropForgeWorker {
     await this.repository.save(record, ctx);
   }
 
+  private async stopExpiredBroadcast(
+    record: LaunchRecord,
+    action: LaunchAction,
+    ctx: RequestContext,
+    now: number
+  ): Promise<boolean> {
+    if (now < action.deadline - SUBMISSION_CUTOFF_SECONDS) return false;
+    // Stop all submissions at the cutoff. An acknowledged transaction can
+    // still land during the confirmation window, so keep watching its hash.
+    if (action.broadcast_accepted && now < action.deadline) {
+      if (action.retry_at !== undefined || action.supply_evidence?.wait_for) {
+        delete action.retry_at;
+        delete action.supply_evidence?.wait_for;
+        await this.repository.save(record, ctx);
+      }
+      return true;
+    }
+    action.window_reported = true;
+    delete action.supply_evidence?.wait_for;
+    delete action.retry_at;
+    setLaunchState(
+      record,
+      'BLOCKED',
+      `Execution deadline reached for ${action.id}; outstanding transaction still requires reconciliation`
+    );
+    await this.repository.save(record, ctx);
+    return true;
+  }
+
   private async broadcastAction(
     record: LaunchRecord,
     { action, pending }: { action: LaunchAction; pending: PendingSigner },
@@ -1256,6 +1447,7 @@ export class DropForgeWorker {
   ): Promise<true | void> {
     const now = await this.chain.now();
     if (
+      (await this.stopExpiredBroadcast(record, action, ctx, now)) ||
       waitingForWalletRetry(record, action, now) ||
       (action.retry_at ?? 0) > now
     )
@@ -1287,6 +1479,7 @@ export class DropForgeWorker {
     attempt.enter('broadcast_transaction');
     try {
       await this.chain.broadcast(action.signed_tx!);
+      action.broadcast_accepted = true;
       if (record.data.wallet_blocks)
         delete record.data.wallet_blocks[launchGroup(action)];
     } catch (error) {
@@ -1318,6 +1511,16 @@ export class DropForgeWorker {
     await this.repository.save(record, ctx);
   }
 
+  private async supplyWaitClock(previous: number): Promise<number> {
+    try {
+      return await this.chain.now();
+    } catch (error) {
+      if (!isTemporaryLaunchRead(error)) throw error;
+      // Only used to persist a wait. Sending still requires a fresh clock.
+      return previous;
+    }
+  }
+
   private async verifyBeforeBroadcast(
     record: LaunchRecord,
     { action, pending }: { action: LaunchAction; pending: PendingSigner },
@@ -1327,10 +1530,25 @@ export class DropForgeWorker {
     attempt: LaunchAttempt
   ): Promise<boolean> {
     try {
+      if (action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM)
+        await verifiedMuseumReverts(
+          this.config,
+          this.chain,
+          record.data.claim_id,
+          ctx
+        );
       await this.chain.verify(record.data, action, false, artistPaymentCap);
-      return true;
     } catch (error) {
-      if (error instanceof LaunchWalletBlockError) {
+      // Finality and indexing reads can cross the cutoff while we wait.
+      if (isSupplyWait(error)) {
+        const checkedAt = await this.supplyWaitClock(now);
+        if (await this.stopExpiredBroadcast(record, action, ctx, checkedAt))
+          return false;
+        this.deferBeforeSubmission(record, action, error, checkedAt);
+      } else if (
+        error instanceof LaunchWalletBlockError ||
+        error instanceof MuseumTransferEvidenceError
+      ) {
         const attempted = { ...action };
         if (action.broadcast_possible === false)
           clearUnsubmittedAction(action, pending);
@@ -1358,6 +1576,8 @@ export class DropForgeWorker {
       await this.repository.save(record, ctx);
       return false;
     }
+    const checkedAt = await this.chain.now();
+    return !(await this.stopExpiredBroadcast(record, action, ctx, checkedAt));
   }
 
   private async applyVerifiedReceipt(
@@ -1366,10 +1586,10 @@ export class DropForgeWorker {
     receipt: ChainReceipt,
     pending: PendingSigner,
     now: number
-  ): Promise<void> {
-    if (action.settlement_error) return;
+  ): Promise<boolean> {
+    if (action.settlement_error) return false;
     if (receipt.status === 1 && this.chain.verifySettlement) {
-      if ((action.settlement_retry_at ?? 0) > now) return;
+      if ((action.settlement_retry_at ?? 0) > now) return false;
       const attempt = new LaunchAttempt('verify_settlement', 'read_receipt');
       try {
         await this.chain.verifySettlement(
@@ -1379,31 +1599,51 @@ export class DropForgeWorker {
           receipt
         );
       } catch (error) {
-        reportActionFailure(
+        if (deferSupplyVerification(record, error, action)) {
+          action.settlement_retry_at = now + VERIFICATION_RETRY_SECONDS;
+          return true;
+        }
+        this.reportSettlementFailure(
           record,
           action,
           now,
-          error instanceof Error
-            ? error.message
-            : 'Settlement verification failed',
           error,
-          receipt.fee_wei,
-          { attempt }
+          receipt,
+          attempt
         );
-        action.settlement_retry_at = action.retry_at;
-        if (!(error instanceof SupplyEvidenceError)) {
-          action.settlement_error = action.attempt_error;
-          setLaunchState(
-            record,
-            'BLOCKED',
-            'Confirmed transaction evidence differs from the intended delivery; retain its hash and wallet reservation for operator reconciliation'
-          );
-        }
-        return;
+        return true;
       }
     }
     delete action.settlement_retry_at;
     this.applyReceipt(record, action, receipt, pending, now);
+    return true;
+  }
+
+  private reportSettlementFailure(
+    record: LaunchRecord,
+    action: LaunchAction,
+    now: number,
+    error: unknown,
+    receipt: ChainReceipt,
+    attempt: LaunchAttempt
+  ): void {
+    reportActionFailure(
+      record,
+      action,
+      now,
+      error instanceof Error ? error.message : 'Settlement verification failed',
+      error,
+      receipt.fee_wei,
+      { attempt }
+    );
+    action.settlement_retry_at = action.retry_at;
+    if (error instanceof SupplyEvidenceError) return;
+    action.settlement_error = action.attempt_error;
+    setLaunchState(
+      record,
+      'BLOCKED',
+      'Confirmed transaction evidence differs from the intended delivery; retain its hash and wallet reservation for operator reconciliation'
+    );
   }
 
   private applyReceipt(
@@ -1415,6 +1655,7 @@ export class DropForgeWorker {
   ): void {
     action.block_number = receipt.blockNumber;
     action.block_hash = receipt.blockHash;
+    delete action.confirmations;
     action.state = receipt.status === 1 ? 'CONFIRMED' : 'FAILED';
     pending.launch_id = null;
     pending.action_id = null;

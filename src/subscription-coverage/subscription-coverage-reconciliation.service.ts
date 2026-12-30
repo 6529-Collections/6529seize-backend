@@ -181,6 +181,7 @@ function toForecast(
     mode: sourceMode(source),
     subscribeAllEditions: source.mode?.subscribeAllEditions ?? false,
     eligibilityCount: source.eligibilityCount,
+    rollover: source.rollover,
     ...balance,
     mintPriceWei: MEMES_MINT_PRICE_WEI,
     selections: source.selections,

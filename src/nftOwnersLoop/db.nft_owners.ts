@@ -7,6 +7,7 @@ import {
 } from '../entities/INFTOwner';
 import { Logger } from '../logging';
 import {
+  deleteAll,
   deleteConsolidations,
   insertWithoutUpdate,
   resetRepository
@@ -123,26 +124,28 @@ export async function persistConsolidatedNftOwners(
   deleteDelta: Set<string>,
   reset?: boolean
 ) {
-  if (reset) {
-    logger.info(`[RESETTING CONSOLIDATED NFT OWNERS...]`);
-    const repo = getDataSource().getRepository(ConsolidatedNFTOwner);
-    await resetRepository(repo, upsertDelta);
-    logger.info(`[INSERTED ${upsertDelta.length} CONSOLIDATED NFT OWNERS]`);
-  } else {
-    logger.info(`[UPSERTING CONSOLIDATED NFT OWNERS...]`);
-    await getDataSource().transaction(async (manager) => {
-      const repo = manager.getRepository(ConsolidatedNFTOwner);
+  logger.info(
+    reset
+      ? '[RESETTING CONSOLIDATED NFT OWNERS...]'
+      : '[UPSERTING CONSOLIDATED NFT OWNERS...]'
+  );
+  // Keep the old snapshot readable until its complete replacement commits.
+  await getDataSource().transaction(async (manager) => {
+    const repo = manager.getRepository(ConsolidatedNFTOwner);
+    if (reset) {
+      await deleteAll(repo);
+    } else {
       const deleted = await deleteConsolidations(repo, deleteDelta);
       logger.info(`[DELETED ${deleted} CONSOLIDATED NFT OWNERS]`);
-      for (
-        let i = 0;
-        i < upsertDelta.length;
-        i += CONSOLIDATED_INSERT_BATCH_SIZE
-      ) {
-        const chunk = upsertDelta.slice(i, i + CONSOLIDATED_INSERT_BATCH_SIZE);
-        await insertWithoutUpdate(repo, chunk);
-      }
-      logger.info(`[INSERTED ${upsertDelta.length} CONSOLIDATED NFT OWNERS]`);
-    });
-  }
+    }
+    for (
+      let i = 0;
+      i < upsertDelta.length;
+      i += CONSOLIDATED_INSERT_BATCH_SIZE
+    ) {
+      const chunk = upsertDelta.slice(i, i + CONSOLIDATED_INSERT_BATCH_SIZE);
+      await insertWithoutUpdate(repo, chunk);
+    }
+  });
+  logger.info(`[INSERTED ${upsertDelta.length} CONSOLIDATED NFT OWNERS]`);
 }

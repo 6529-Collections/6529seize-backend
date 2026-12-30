@@ -1,9 +1,13 @@
-import fetch, { RequestInit as NodeFetchRequestInit } from 'node-fetch';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
+import { singleNetworkMuseumAirdrop } from '@/minting-claims/memes-airdrop-policy';
+import { discardResponseBody } from '@/api/http-response';
 import { PDFDocument } from 'pdf-lib';
 import { fetchDistributionPhotoLinks } from '@/api/distribution-photos/api.distribution_photos.db';
 import {
   fetchDistributionAirdrops,
   fetchDistributionOverview,
+  fetchDistributionPhaseAirdrops,
   fetchDistributionsByPhase,
   PhaseDistributionData
 } from '@/api/distributions/api.distributions.db';
@@ -40,13 +44,14 @@ interface GitHubFileInfo {
   type: 'file' | 'dir';
 }
 
-const API_BASE = 'https://api.github.com/repos';
+// Address every Git operation by ID so a rename cannot redirect a write.
+const DISTRIBUTION_REPO_ID = 508593097;
+const DISTRIBUTION_OWNER_ID = 108035322;
+const API_BASE = `https://api.github.com/repositories/${DISTRIBUTION_REPO_ID}`;
 const REQUEST_TIMEOUT_MS = 15_000;
 
 export class GitHubDistributionService {
   private readonly logger = Logger.get(this.constructor.name);
-  private readonly owner = '6529-Collections';
-  private readonly repo = 'thememecards';
   private readonly branch = 'main';
 
   private getToken(): string {
@@ -156,6 +161,27 @@ export class GitHubDistributionService {
       );
     }
 
+    if (
+      overview.airdrop_policy === ApiMemesAirdropPolicy.Epoch1 &&
+      (overview.network_museum_airdrops_count ?? 0) > 0
+    ) {
+      throw new BadRequestException(
+        'Epoch 1 does not allow a Network Museum airdrop. Remove the allocation before publishing.'
+      );
+    }
+
+    if (overview.airdrop_policy === ApiMemesAirdropPolicy.NetworkMuseum) {
+      const museumRows = await fetchDistributionPhaseAirdrops(
+        contract,
+        cardId,
+        DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      );
+      if (!singleNetworkMuseumAirdrop(museumRows))
+        throw new BadRequestException(
+          'Expected one Network Museum wallet with one copy. Check the distribution.'
+        );
+    }
+
     const photos = await fetchDistributionPhotoLinks(contract, cardId);
     if (photos.length === 0) {
       throw new BadRequestException(
@@ -236,7 +262,7 @@ export class GitHubDistributionService {
     return { name, email, date };
   }
 
-  private api(path: string, options: NodeFetchRequestInit = {}) {
+  private api(path: string, options: RequestInit = {}) {
     const token = this.getToken();
     const rawHeaders = options.headers;
     const extraHeaders =
@@ -246,8 +272,9 @@ export class GitHubDistributionService {
       typeof (rawHeaders as { get?: unknown }).get !== 'function'
         ? (rawHeaders as Record<string, string>)
         : {};
-    const init: NodeFetchRequestInit = {
+    const init: RequestInit = {
       ...options,
+      redirect: 'error',
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${token}`,
@@ -256,7 +283,31 @@ export class GitHubDistributionService {
         ...extraHeaders
       }
     };
-    return fetch(`${API_BASE}/${this.owner}/${this.repo}${path}`, init);
+    return fetch(`${API_BASE}${path}`, init);
+  }
+
+  private async verifyDistributionRepository(): Promise<void> {
+    const response = await this.api('');
+    if (!response.ok) {
+      await discardResponseBody(response);
+      throw new Error(
+        `Failed to verify distribution repository: ${response.status}`
+      );
+    }
+    const repo = (await response.json()) as {
+      id?: number;
+      owner?: { id?: number };
+      private?: boolean;
+    };
+    if (
+      repo?.id !== DISTRIBUTION_REPO_ID ||
+      repo?.owner?.id !== DISTRIBUTION_OWNER_ID ||
+      repo?.private !== false
+    ) {
+      throw new Error(
+        'Unexpected distribution repository identity or visibility'
+      );
+    }
   }
 
   private async uploadDistributionFiles(
@@ -268,6 +319,7 @@ export class GitHubDistributionService {
     phaseCsvFiles: PhaseCsvFiles[]
   ): Promise<{ uploadedFiles: string[]; deletedFiles: string[] }> {
     const folderPath = `card${cardId}`;
+    await this.verifyDistributionRepository();
     const existingFiles = await this.listFolderContents(folderPath);
     const deletedFiles = existingFiles
       .filter((f) => f.type === 'file')
@@ -300,7 +352,7 @@ export class GitHubDistributionService {
     }
 
     const committer = this.getCommitterInfo();
-    const refResp = await this.api(`/git/refs/heads/${this.branch}`);
+    const refResp = await this.api(`/git/ref/heads/${this.branch}`);
     if (!refResp.ok) {
       throw new Error(
         `Failed to get ref: ${refResp.status} - ${await refResp.text()}`
@@ -431,6 +483,7 @@ export class GitHubDistributionService {
         `Failed to update ref: ${updateRefResp.status} - ${await updateRefResp.text()}`
       );
     }
+    await discardResponseBody(updateRefResp);
     try {
       await saveGitHubDistributionPublication(
         contract,
@@ -458,6 +511,7 @@ export class GitHubDistributionService {
     );
 
     if (contentResp.status === 404) {
+      await discardResponseBody(contentResp);
       this.logger.info(`Folder ${folderPath} does not exist yet`);
       return [];
     }

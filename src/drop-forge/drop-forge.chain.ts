@@ -12,6 +12,7 @@ import {
   Result
 } from 'ethers';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import type { LaunchAttempt } from '@/drop-forge/drop-forge.attempt';
 import {
   LaunchAction,
@@ -126,7 +127,11 @@ export interface LaunchChain {
     claim: number,
     hash: string,
     sender?: string
-  ): Promise<{ calldata: string; receipt: ChainReceipt | null }>;
+  ): Promise<{
+    calldata: string;
+    receipt: ChainReceipt | null;
+    nonce?: number;
+  }>;
   inspectRecovery?(hash: string): Promise<string>;
   prepareRecovery?(
     data: LaunchData,
@@ -194,6 +199,25 @@ export async function creatorAdmin(
   return adminAbi.decodeFunctionResult('isAdmin', result)[0] === true;
 }
 
+export function claimRemaining(
+  data: Pick<LaunchData, 'claim_id' | 'edition_size'>,
+  claim: Result | null
+): number {
+  const total = Number(claim?.total);
+  if (
+    !claim ||
+    Number(claim.tokenId) !== data.claim_id ||
+    Number(claim.totalMax) !== data.edition_size ||
+    !Number.isSafeInteger(total) ||
+    total < 0 ||
+    total > data.edition_size
+  )
+    throw new LaunchSafetyError(
+      'On-chain supply does not match the frozen claim'
+    );
+  return data.edition_size - total;
+}
+
 export async function readDropForgeClaim(
   provider: JsonRpcProvider,
   data: Pick<LaunchData, 'contract' | 'claim_id' | 'proxy'>,
@@ -251,7 +275,7 @@ export async function inspectDropForgeTransaction(
   hash: string,
   sender?: string,
   readReceipt = (hash: string) => readDropForgeReceipt(provider, hash)
-): Promise<{ calldata: string; receipt: ChainReceipt | null }> {
+): Promise<{ calldata: string; receipt: ChainReceipt | null; nonce?: number }> {
   const tx = await rpcWithDeadline(provider.getTransaction(hash));
   if (!tx)
     throw new LaunchSafetyError(
@@ -278,7 +302,8 @@ export async function inspectDropForgeTransaction(
   if (
     decoded.name === 'airdrop' &&
     receipt?.status === 1 &&
-    receipt.confirmations >= config.confirmations
+    receipt.confirmations >=
+      launchActionConfirmations('AIRDROP', config.confirmations)
   ) {
     const mined = await rpcWithDeadline(provider.getTransactionReceipt(hash));
     if (mined?.blockHash !== receipt.blockHash)
@@ -295,7 +320,7 @@ export async function inspectDropForgeTransaction(
       mined.logs
     );
   }
-  return { calldata: tx.data, receipt };
+  return { calldata: tx.data, receipt, nonce: tx.nonce };
 }
 
 export class EthereumLaunchChain implements LaunchChain {
@@ -315,7 +340,7 @@ export class EthereumLaunchChain implements LaunchChain {
     this.assertBinding(data);
     const head = await rpcWithDeadline(this.provider.getBlockNumber());
     const current = await this.readClaim(data, head);
-    const remaining = this.claimRemaining(data, current);
+    const remaining = claimRemaining(data, current);
     if (remaining > 0) return remaining;
 
     // A temporary chain tip must not irreversibly skip the rest of a launch.
@@ -323,25 +348,9 @@ export class EthereumLaunchChain implements LaunchChain {
       data,
       Math.max(0, head - this.config.confirmations + 1)
     );
-    if (this.claimRemaining(data, confirmed) !== 0)
+    if (claimRemaining(data, confirmed) !== 0)
       throw new LaunchSafetyError('Waiting for sold-out supply to confirm');
     return 0;
-  }
-
-  private claimRemaining(data: LaunchData, claim: Result | null): number {
-    const total = Number(claim?.total);
-    if (
-      !claim ||
-      Number(claim.tokenId) !== data.claim_id ||
-      Number(claim.totalMax) !== data.edition_size ||
-      !Number.isSafeInteger(total) ||
-      total < 0 ||
-      total > data.edition_size
-    )
-      throw new LaunchSafetyError(
-        'On-chain supply does not match the frozen claim'
-      );
-    return data.edition_size - total;
   }
 
   async nonce(address: string, pending: boolean): Promise<number> {
@@ -721,7 +730,11 @@ export class EthereumLaunchChain implements LaunchChain {
     claim: number,
     hash: string,
     sender?: string
-  ): Promise<{ calldata: string; receipt: ChainReceipt | null }> {
+  ): Promise<{
+    calldata: string;
+    receipt: ChainReceipt | null;
+    nonce?: number;
+  }> {
     return inspectDropForgeTransaction(
       this.config,
       this.provider,
@@ -820,6 +833,12 @@ export class EthereumLaunchChain implements LaunchChain {
           minimumBlock
         )
       );
+      if (
+        data.indexing_delay &&
+        evidence.block_number !== undefined &&
+        evidence.block_number >= (data.indexing_delay.minimum_block ?? 0)
+      )
+        delete data.indexing_delay;
       if (action) action.supply_evidence = evidence;
       return evidence;
     } catch (error) {
@@ -986,14 +1005,12 @@ export class EthereumLaunchChain implements LaunchChain {
   }
 
   private async readConfirmedConfiguration(
-    data: LaunchData
+    data: LaunchData,
+    confirmations: number
   ): Promise<Result | null> {
     try {
       const head = await rpcWithDeadline(this.provider.getBlockNumber());
-      return await this.readClaim(
-        data,
-        Math.max(0, head - this.config.confirmations + 1)
-      );
+      return await this.readClaim(data, Math.max(0, head - confirmations + 1));
     } catch (error) {
       if (isProviderAccessDenied(error)) throw error;
       const retryable = isError(error, 'CALL_EXCEPTION')
@@ -1021,7 +1038,10 @@ export class EthereumLaunchChain implements LaunchChain {
     if (isResearchAirdrop(action)) return this.researchCompleted(data, action);
     if (!['INITIALIZE', 'UPDATE', 'METADATA'].includes(action.kind))
       return null;
-    const claim = await this.readConfirmedConfiguration(data);
+    const claim = await this.readConfirmedConfiguration(
+      data,
+      launchActionConfirmations(action.kind, this.config.confirmations)
+    );
     if (!claim) return null;
     if (Number(claim.tokenId) !== data.claim_id)
       throw new LaunchSafetyError(

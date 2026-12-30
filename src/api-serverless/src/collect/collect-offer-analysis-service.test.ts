@@ -289,7 +289,7 @@ describe('private group offer analysis service', () => {
   });
 
   it('validates proposed expiry before obtaining market or account snapshots', async () => {
-    for (const offset of [299, 86400 * 31])
+    for (const offset of [299, 3599, 86400 * 31])
       await expect(
         analyzeCollectOffers(
           auth,

@@ -1,10 +1,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type {
+  OpenApiModuleExport,
   OpenApiOperationContract,
   OpenApiOperationValidators,
   OpenApiValidatorKind,
-  OpenApiValidatorName,
   OpenApiValidatorSet
 } from '@/api/openapi-validation/openapi-validation.types';
 
@@ -12,14 +12,15 @@ import type {
 // CommonJS module per operation and kind (`<operationId>.request.js`,
 // `<operationId>.response.js`), so the API's cold start does not parse them
 // and a container loads only the operations it validates. `manifest.json`
-// lists what each module exports; it must match the bundle's contracts.
+// lists what each module exports; it must match the bundle's contracts. A
+// response module exports `r` and `k` (its unlisted response keys).
 
 export const OPENAPI_VALIDATORS_MANIFEST = 'manifest.json';
 /** What the generator allows as an operationId, so it is safe as a file name. */
 const OPERATION_ID = /^[A-Za-z_$][\w$]*$/;
 
 type ManifestOperation = Readonly<
-  Record<OpenApiValidatorKind, ReadonlyArray<OpenApiValidatorName>>
+  Record<OpenApiValidatorKind, ReadonlyArray<OpenApiModuleExport>>
 >;
 
 /** What the generator writes to `manifest.json`. */
@@ -27,19 +28,24 @@ export type OpenApiValidatorsManifest = {
   readonly operations: Readonly<Record<string, ManifestOperation>>;
 };
 
-/** The validators each kind of module must export for a contract. */
+/** What each kind of module must export for a contract. */
 export function expectedValidators(
   contract: OpenApiOperationContract
 ): ManifestOperation {
-  const request: OpenApiValidatorName[] = [];
+  const request: OpenApiModuleExport[] = [];
   if (contract.validatesParams) request.push('p');
   if (contract.body) request.push('b');
-  return { request, response: contract.validatesResponse ? ['r'] : [] };
+  return { request, response: contract.validatesResponse ? ['r', 'k'] : [] };
+}
+
+/** `k` lists keys and is not counted as a validator. */
+function validatorCount(names: ReadonlyArray<OpenApiModuleExport>): number {
+  return names.filter((name) => name !== 'k').length;
 }
 
 function sameNames(
   actual: unknown,
-  expected: ReadonlyArray<OpenApiValidatorName>
+  expected: ReadonlyArray<OpenApiModuleExport>
 ): boolean {
   return (
     Array.isArray(actual) &&
@@ -94,8 +100,8 @@ export function openOpenApiValidators(
       );
     }
     expected.set(operationId, names);
-    requestValidators += names.request.length;
-    responseValidators += names.response.length;
+    requestValidators += validatorCount(names.request);
+    responseValidators += validatorCount(names.response);
   }
   return {
     requestValidators,

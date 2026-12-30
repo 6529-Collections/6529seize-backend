@@ -34,11 +34,6 @@ test('all configured background workers are enrolled; APIs remain separate and e
       false
     );
     assert.equal(
-      policies.find((p) => p.service === 'externalCollectionSnapshottingLoop')
-        ?.expectedOverlap,
-      false
-    );
-    assert.equal(
       policies.find((p) => p.service === 'helpBotDailyActivityCreditLoop')
         ?.expectedOverlap,
       true

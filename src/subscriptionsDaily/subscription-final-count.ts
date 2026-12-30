@@ -27,11 +27,8 @@ export function resolveRequestedSubscriptionCount(
     | undefined,
   eligibilityCount: number
 ): number {
-  if (
-    autoSubscription?.subscribe_all_editions &&
-    subscription.automatic_subscription
-  ) {
-    return eligibilityCount;
+  if (autoSubscription && subscription.automatic_subscription) {
+    return autoSubscription.subscribe_all_editions ? eligibilityCount : 1;
   }
 
   return subscription.subscribed_count;

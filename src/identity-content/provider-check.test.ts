@@ -4,15 +4,41 @@ import { checkProviders } from './provider-check';
 const PEER = '12D3KooWMadeUpPeerForTestsOnly000000000000000000001';
 const OTHER = '12D3KooWMadeUpPeerForTestsOnly000000000000000000002';
 
-const answer = (status: number, body: unknown = null) => ({
-  ok: status >= 200 && status < 300,
-  status,
-  json: async () => body
-});
+const answer = (status: number, body: unknown = null) =>
+  new Response(JSON.stringify(body), { status });
 
 describe('checkProviders', () => {
+  it('keeps a 404 as not listed when discarding the body fails', async () => {
+    const cancel = jest.fn().mockRejectedValue(new Error('stream failed'));
+    const reply = new Response(new ReadableStream({ cancel }), { status: 404 });
+    const report = await checkProviders(['missing'], {
+      peerId: PEER,
+      fetchImpl: jest.fn().mockResolvedValue(reply)
+    });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(report.notListedCids).toEqual(['missing']);
+    expect(report.failures).toEqual({});
+  });
+
+  it('enforces the routing limit on actual body bytes', async () => {
+    const payload = JSON.stringify({ Providers: [{ ID: PEER }] });
+    const exact = new Response(payload.padEnd(1_048_576));
+    const large = new Response(payload.padEnd(1_048_577));
+    const fetchImpl = jest
+      .fn()
+      .mockResolvedValueOnce(exact)
+      .mockResolvedValueOnce(large);
+    const report = await checkProviders(['one', 'two'], {
+      peerId: PEER,
+      fetchImpl,
+      concurrency: 1
+    });
+    expect(report).toMatchObject({ listed: 1, failures: { error: 1 } });
+  });
+
   it('counts the CIDs the peer provides, those it does not, and failed asks', async () => {
-    const fetchImpl = jest.fn(async (url: string) => {
+    const fetchImpl = jest.fn(async (input: Parameters<typeof fetch>[0]) => {
+      const url = String(input);
       if (url.endsWith('/listed')) {
         return answer(200, {
           Providers: [
@@ -38,7 +64,7 @@ describe('checkProviders', () => {
       {
         peerId: PEER,
         routingUrl: 'https://routing.example/',
-        fetchImpl: fetchImpl as any
+        fetchImpl
       }
     );
 

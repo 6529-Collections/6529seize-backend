@@ -33,7 +33,7 @@ jest.mock('passport', () => ({
  * `x-6529-router`; never raise it. A new endpoint goes in `openapi.yaml`
  * with `x-6529-router` instead.
  */
-const HAND_WIRED_ROUTE_CEILING = 269;
+const HAND_WIRED_ROUTE_CEILING = 47;
 
 /** Spec operations with no route here: `METHOD /path` as in `openapi.yaml`. */
 const SPEC_ONLY_OPERATIONS: readonly { key: string; reason: string }[] = [
@@ -88,6 +88,109 @@ interface SpecOperation {
   readonly key: string;
   readonly generated: boolean;
 }
+
+const MEMES = '0x33fd426905f149f8376e227d0c9d3340aad17af1';
+
+/**
+ * GET requests that two routes both match, and the route that answers each
+ * today. Express answers from the first matching route; generated routes put
+ * literal segments before parameters, so moving one of these routes to
+ * `x-6529-router` can change the answer unless `registerAfter` keeps it.
+ */
+const OVERLAP_WINNERS: readonly { path: string; route: string }[] = [
+  {
+    path: '/subscriptions/consolidation/coverage/airdrop-address',
+    route: '/subscriptions/consolidation/{}/airdrop-address'
+  },
+  {
+    path: '/subscriptions/consolidation/coverage/0xabc',
+    route: '/subscriptions/consolidation/coverage/{}'
+  },
+  ...['details', 'top-up', 'upcoming-memes', 'logs', 'redeemed'].map(
+    (read) => ({
+      path: `/subscriptions/consolidation/${read}/airdrop-address`,
+      route: `/subscriptions/consolidation/${read}/{}`
+    })
+  ),
+  {
+    path: '/subscriptions/consolidation/0xabc/airdrop-address',
+    route: '/subscriptions/consolidation/{}/airdrop-address'
+  },
+  {
+    path: `/minting-claims/actions/${MEMES}/types`,
+    route: '/minting-claims/actions/{}/types'
+  },
+  {
+    path: `/minting-claims/actions/${MEMES}/1`,
+    route: '/minting-claims/actions/{}/{}'
+  },
+  ...['roots', 'airdrops', 'allowlists'].flatMap((read) => [
+    {
+      path: `/minting-claims/actions/p2/${read}`,
+      route: `/minting-claims/{}/{}/${read}`
+    },
+    {
+      path: `/minting-claims/${MEMES}/claims/${read}`,
+      route: `/minting-claims/{}/{}/${read}`
+    }
+  ]),
+  {
+    path: '/minting-claims/actions/claims/5',
+    route: '/minting-claims/{}/claims/{}'
+  },
+  {
+    path: '/minting-claims/actions/claims/types',
+    route: '/minting-claims/{}/claims/{}'
+  },
+  {
+    path: '/minting-claims/actions/claims/roots',
+    route: '/minting-claims/{}/{}/roots'
+  },
+  {
+    path: '/minting-claims/actions/claims',
+    route: '/minting-claims/{}/claims'
+  },
+  {
+    path: `/minting-claims/${MEMES}/claims/5`,
+    route: '/minting-claims/{}/claims/{}'
+  },
+  {
+    path: `/minting-claims/${MEMES}/claims`,
+    route: '/minting-claims/{}/claims'
+  },
+  {
+    path: `/minting-claims/${MEMES}/584/roots`,
+    route: '/minting-claims/{}/{}/roots'
+  },
+  {
+    path: `/minting-claims/${MEMES}/584/0xabc/proofs/0xdef`,
+    route: '/minting-claims/{}/{}/{}/proofs/{}'
+  },
+  // The allowlist reads were one hand-wired route, mounted before the
+  // generated NextGen reads; the neighbours below still reach it (404 {}).
+  {
+    path: '/nextgen/merkle_roots/allowlist_merkle',
+    route: '/nextgen/merkle_roots/{}'
+  },
+  ...['collections', 'tokens', 'allowlist_phases'].map((read) => ({
+    path: `/nextgen/${read}/allowlist_merkle`,
+    route: '/nextgen/{}/allowlist_merkle'
+  })),
+  ...[
+    'collections/allowlist_merkle/logs',
+    'collections/allowlist_merkle/tokens',
+    'collections/allowlist_merkle/traits',
+    'collections/allowlist_merkle/ultimate_trait_set',
+    'tokens/allowlist_merkle/traits',
+    'proofs/allowlist_merkle/0xabc',
+    'burn_proofs/allowlist_merkle/1'
+  ].map((read) => ({
+    path: `/nextgen/${read}`,
+    route: '/nextgen/{}/allowlist_merkle/{}'
+  })),
+  { path: '/nextgen/collections/1', route: '/nextgen/collections/{}' },
+  { path: '/nextgen/collections/1/logs', route: '/nextgen/collections/{}/logs' }
+];
 
 const HTTP_METHODS = [
   'get',
@@ -379,5 +482,19 @@ describe('API route coverage', () => {
         return [`${key} is caught by ${by ? by.key : 'nothing'}`];
       });
     expect(shadowed).toEqual([]);
+  });
+
+  it('answers each overlapping request from the route that answers it today', () => {
+    const passThrough = new Set(
+      routes.filter(isPassThrough).map(({ route }) => route)
+    );
+    const answered = OVERLAP_WINNERS.map(({ path: requestPath }) => {
+      const winner = dispatch(stack, 'get', requestPath, (candidate) =>
+        passThrough.has(candidate)
+      );
+      const by = routes.find((candidate) => candidate.route === winner);
+      return { path: requestPath, route: by ? template(by.path) : 'nothing' };
+    });
+    expect(answered).toEqual(OVERLAP_WINNERS);
   });
 });

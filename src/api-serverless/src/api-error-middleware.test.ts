@@ -10,7 +10,11 @@ import {
   markBodyParserErrors
 } from '@/api/api-error-middleware';
 import { WriteBusyException } from '@/api/write-transaction-budget';
-import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
+import {
+  BadRequestException,
+  CustomApiCompliantException,
+  ExactErrorResponseException
+} from '@/exceptions';
 import { SqlParameterValueError } from '@/db/sql-named-parameters';
 
 type FakeResponse = {
@@ -125,6 +129,96 @@ function parserError(
     body: rawBody
   });
 }
+
+describe('customErrorMiddleware exact error responses', () => {
+  it.each<[string, number, unknown]>([
+    ['an empty object', 404, {}],
+    ['a legacy failure object', 400, { success: false, error: 'bad file' }],
+    ['plain text', 404, 'Not found']
+  ])('answers %s with its own status and body', (_name, status, body) => {
+    const res = fakeResponse();
+    const next = jest.fn();
+    customErrorMiddleware()(
+      new ExactErrorResponseException(status, body),
+      {} as never,
+      res as never,
+      next
+    );
+    expect(res.statusCode).toBe(status);
+    expect(res.body).toBe(body);
+    expect(res.headers['Retry-After']).toBeUndefined();
+    expect(next).toHaveBeenCalledWith();
+  });
+
+  it('refuses a status that is not an error', () => {
+    for (const status of [200, 302, 399, 600, 404.5]) {
+      expect(() => new ExactErrorResponseException(status, {})).toThrow(
+        'needs a 4xx or 5xx status'
+      );
+    }
+  });
+
+  it('serves exactly what the handler would have sent itself', async () => {
+    // Both routes answer the case under test; nothing comes from the request.
+    let current: { status: number; body: unknown } = { status: 404, body: {} };
+    const app = express();
+    app.get('/sent', (_req, res) => {
+      res.status(current.status).send(current.body);
+    });
+    app.get('/thrown', () => {
+      throw new ExactErrorResponseException(current.status, current.body);
+    });
+    app.use(customErrorMiddleware());
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const { port } = server.address() as AddressInfo;
+    const get = (path: string) =>
+      new Promise<{
+        status?: number;
+        type?: string;
+        length?: string;
+        etag?: string;
+        body: string;
+      }>((resolve, reject) => {
+        http
+          .get({ host: '127.0.0.1', port, path, agent: false }, (response) => {
+            const chunks: Buffer[] = [];
+            response.on('data', (chunk: Buffer) => chunks.push(chunk));
+            response.on('end', () =>
+              resolve({
+                status: response.statusCode,
+                type: response.headers['content-type'],
+                length: response.headers['content-length'],
+                etag: response.headers.etag,
+                body: Buffer.concat(chunks).toString('utf8')
+              })
+            );
+          })
+          .on('error', reject);
+      });
+    try {
+      await fc.assert(
+        fc.asyncProperty(
+          fc.integer({ min: 400, max: 599 }),
+          fc.oneof(
+            fc.dictionary(fc.string(), fc.jsonValue({ maxDepth: 2 }), {
+              maxKeys: 5
+            }),
+            fc.array(fc.jsonValue({ maxDepth: 2 }), { maxLength: 5 }),
+            fc.string()
+          ),
+          async (status, body) => {
+            current = { status, body };
+            expect(await get('/thrown')).toEqual(await get('/sent'));
+          }
+        ),
+        { numRuns: 50 }
+      );
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+});
 
 describe('customErrorMiddleware request bodies the parser rejected', () => {
   const rawBody = `{'planted': 'PlantedRequestBody0123'}`;

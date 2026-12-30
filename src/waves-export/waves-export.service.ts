@@ -1,9 +1,15 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { compactDrop } from './waves-export.compact';
 import {
   WavesExportStoppedError,
   WavesExportUsageError
 } from './waves-export.errors';
-import { groupCriteriaReasons, groupRaterKeys } from './waves-export.groups';
+import {
+  assertGroupCanMove,
+  groupCriteriaReasons,
+  groupRaterKeys
+} from './waves-export.groups';
 import { compareCodePoints } from './waves-export.json';
 import type { ReplicaLagRecord } from './waves-export.replica-lag';
 import {
@@ -53,6 +59,8 @@ export interface WavesExportRun {
   readonly stages: readonly WavesExportStage[];
   /** The replica lag check this run started on (null when none was given). */
   readonly replica_lag: ReplicaLagRecord | null;
+  /** Set only after this run finished writing all group files. */
+  readonly group_files_sha256?: string;
 }
 
 /**
@@ -69,6 +77,14 @@ export const STAYING_WAVES_FILE = 'waves_staying.json';
  * changed since the waves stage.
  */
 export const STAYING_GROUPS_FILE = 'groups_staying.json';
+
+const GROUP_FILES = [
+  'groups.json',
+  'group_lists.json',
+  'group_members.json',
+  'group_users.json',
+  STAYING_GROUPS_FILE
+];
 
 /**
  * The curations of the waves written, by wave: every wave of waves_v3.json
@@ -373,6 +389,7 @@ export class WavesExport {
     const startedAt = (this.options.now ?? Date.now)();
     const runs = await raw.load<WavesExportRun[]>(EXPORT_RUNS_FILE, []);
     await this.refuseAnotherFreeze(runs);
+    await this.checkPriorGroups(runs);
     if (this.options.stages.includes('waves')) {
       // Before the run's record, so a records wave the database doesn't
       // have refuses a run without tying the OUT to it.
@@ -391,6 +408,14 @@ export class WavesExport {
       const stageStart = Date.now();
       this.log(`== ${stage}`);
       await this.runStage(stage);
+      if (stage === 'groups') {
+        const index = runs.length - 1;
+        runs[index] = {
+          ...runs[index],
+          group_files_sha256: await this.groupFilesDigest()
+        };
+        await raw.save(EXPORT_RUNS_FILE, runs);
+      }
       this.log(
         `== ${stage} done in ${Math.round((Date.now() - stageStart) / 1000)} s`
       );
@@ -744,6 +769,66 @@ export class WavesExport {
     this.log(`logs: ${entries.length} entries, ${rows} rows`);
   }
 
+  /** Hash a fixed sequence of file hashes without parsing membership data. */
+  private async groupFilesDigest(): Promise<string> {
+    const digest = createHash('sha256');
+    for (const name of GROUP_FILES) {
+      const hash = createHash('sha256');
+      for await (const chunk of createReadStream(this.options.raw.path(name))) {
+        hash.update(chunk);
+      }
+      digest.update(hash.digest());
+    }
+    return digest.digest('hex');
+  }
+
+  /** Only a complete matching set from the latest groups stage can resume. */
+  private async checkPriorGroups(runs: WavesExportRun[]): Promise<void> {
+    const raw = this.options.raw;
+    const prior = [...runs]
+      .reverse()
+      .find((run) => run.stages.includes('groups'));
+    const expected = prior?.group_files_sha256;
+    if (!raw.exists('groups.json')) {
+      if (
+        GROUP_FILES.some((name) => raw.exists(name)) ||
+        expected != null ||
+        (prior && !this.options.stages.includes('groups'))
+      ) {
+        throw new WavesExportUsageError(
+          'Group membership has no group definitions. Use a fresh export directory.'
+        );
+      }
+      return;
+    }
+    const groups = await raw.load<Record<string, Json>>('groups.json');
+    if (!groups || typeof groups !== 'object' || Array.isArray(groups)) {
+      throw new WavesExportUsageError('Invalid group definitions.');
+    }
+    for (const [id, group] of Object.entries(groups)) {
+      if (group?._error === 404 && Object.keys(group).length === 1) continue;
+      if (
+        group?.id !== id ||
+        group._error != null ||
+        groupStayReason(group, this.options.freezeMs)
+      ) {
+        throw new WavesExportUsageError(
+          'Unverified group scope. Use a fresh export directory.'
+        );
+      }
+      assertGroupCanMove(group.group);
+    }
+    if (
+      !expected ||
+      !GROUP_FILES.every((name) => raw.exists(name)) ||
+      expected !== (await this.groupFilesDigest())
+    ) {
+      throw new WavesExportUsageError(
+        'Incomplete or changed group export. Use a fresh export directory.'
+      );
+    }
+  }
+
   private async stageGroups(): Promise<void> {
     const raw = this.options.raw;
     const waves = await raw.load<Record<string, WaveV3>>('waves_v3.json');
@@ -779,6 +864,7 @@ export class WavesExport {
         );
         continue;
       }
+      assertGroupCanMove(group.group);
       groups[id] = group;
     }
     const lists: Record<string, Record<string, string[]>> = {};

@@ -9,6 +9,7 @@ import {
   dbSupplier,
   LazyDbAccessCompatibleService
 } from '@/sql-executor';
+import { redactStoredText } from '@/provider-secret-redaction';
 import { RequestContext } from '@/request.context';
 import { Timer } from '@/time';
 
@@ -60,7 +61,10 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
           (:id, :owner_profile_id, :original_file_name, :kind, :declared_mime, :detected_mime, :status,
            :original_bucket, :original_key, :size_bytes, :sha256, :guardduty_status, :verdict,
            :ipfs_cid, :ipfs_url, :error_reason, :created_at, :updated_at)`,
-        attachment,
+        {
+          ...attachment,
+          error_reason: redactStoredText(attachment.error_reason)
+        },
         connection ? { wrappedConnection: connection } : undefined
       );
     } finally {
@@ -423,13 +427,24 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /**
+   * The columns an update may write. A failed attachment's reason can be an
+   * error's own message, so it is stored without credentials; createAttachment
+   * does the same for the insert, which covers every write of the column.
+   */
   private getAllowedAttachmentPatch(patch: AttachmentPatch): AttachmentPatch {
-    return PATCHABLE_ATTACHMENT_COLUMNS.reduce((acc, column) => {
+    const allowedPatch = PATCHABLE_ATTACHMENT_COLUMNS.reduce((acc, column) => {
       if (hasOwn(patch, column)) {
         acc[column] = patch[column];
       }
       return acc;
     }, {} as AttachmentPatch);
+    if (hasOwn(allowedPatch, 'error_reason')) {
+      allowedPatch.error_reason = redactStoredText(
+        allowedPatch.error_reason as AttachmentEntity['error_reason']
+      );
+    }
+    return allowedPatch;
   }
 }
 

@@ -1,61 +1,31 @@
 import { asyncRouter } from '../async.router';
-import {
-  getAuthenticationContext,
-  getWalletOrThrow,
-  maybeAuthenticatedUser,
-  needsAuthenticatedUser
-} from '../auth/auth';
+import { getWalletOrThrow, needsAuthenticatedUser } from '../auth/auth';
 import { Request, Response } from 'express';
 import { ApiResponse } from '../api-response';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { ForbiddenException, NotFoundException } from '../../../exceptions';
 import * as Joi from 'joi';
-import {
-  CicStatement,
-  CicStatementGroup
-} from '../../../entities/ICICStatement';
-import {
-  GetProfileRatingsRequest,
-  ratingsService
-} from '../../../rates/ratings.service';
+import { CicStatementGroup } from '../../../entities/ICICStatement';
+import { ratingsService } from '../../../rates/ratings.service';
 import { RateMatter } from '../../../entities/IRating';
 import { cicService } from '../../../cic/cic.service';
-import {
-  GetRaterAggregatedRatingRequest,
-  getRaterInfoFromRequest,
-  RateProfileRequest
-} from './rating.helper';
+import { getRaterInfoFromRequest, RateProfileRequest } from './rating.helper';
 import { giveReadReplicaTimeToCatchUp } from '../api-helpers';
 import { ApiChangeProfileCicRating } from '../generated/models/ApiChangeProfileCicRating';
-import { ApiCicContributorsPage } from '../generated/models/ApiCicContributorsPage';
-import { ApiCicOverview } from '../generated/models/ApiCicOverview';
-import { ApiRepDirection } from '../generated/models/ApiRepDirection';
-import { ApiCicStatement } from '@/api/generated/models/ApiCicStatement';
-import { ApiCicStatementGroup } from '@/api/generated/models/ApiCicStatementGroup';
 import { ApiCreateProfileCicStatement } from '@/api/generated/models/ApiCreateProfileCicStatement';
-import type { ApiProfileRaterCicState } from '@/api/generated/models/ApiProfileRaterCicState';
-import { ApiRatingWithProfileInfoAndLevelPage } from '../generated/models/ApiRatingWithProfileInfoAndLevelPage';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
 import { ApiIdentity } from '../generated/models/ApiIdentity';
 import { ProfileClassification } from '../../../entities/IProfile';
 import { enums } from '../../../enums';
-import { RequestContext } from '@/request.context';
-import { profileCicOverviewApiService } from './profile-cic-overview.api.service';
-import { moderationPresentationService } from '@/content-moderation/moderation-presentation.service';
 import { ApiCreateOrUpdateProfileCicStatementSchema } from '@/api/profiles/profile-cic.schemas';
+import { toApiCicStatement } from '@/api/profiles/profiles.handlers';
 
 const router = asyncRouter({ mergeParams: true });
-
-function toApiCicStatement(statement: CicStatement): ApiCicStatement {
-  return {
-    ...statement,
-    statement_group: enums.resolveOrThrow(
-      ApiCicStatementGroup,
-      statement.statement_group
-    )
-  };
-}
+router.use((req, res, next) => {
+  if (req.method === 'GET') res.setHeader('X-6529-Display', 'finalized');
+  next();
+});
 
 function isAuthenticatedWalletProfileOwner(
   req: Request,
@@ -68,126 +38,6 @@ function isAuthenticatedWalletProfileOwner(
     ) ?? false
   );
 }
-
-router.get(
-  `/rating/:raterIdentity`,
-  async function (
-    req: GetRaterAggregatedRatingRequest,
-    res: Response<ApiResponse<ApiProfileRaterCicState>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const targetIdentityKey = req.params.identity.toLowerCase();
-    const raterIdentityKey = req.params.raterIdentity.toLowerCase();
-    const targetProfileId = await identityFetcher.getProfileIdByIdentityKey(
-      { identityKey: targetIdentityKey },
-      { timer }
-    );
-    const raterProfileId = await identityFetcher.getProfileIdByIdentityKey(
-      { identityKey: raterIdentityKey },
-      { timer }
-    );
-    const { rating: cicRatingByRater } =
-      targetProfileId && raterProfileId
-        ? await ratingsService.getAggregatedRatingOnMatter({
-            rater_profile_id: raterProfileId,
-            matter: RateMatter.CIC,
-            matter_category: RateMatter.CIC,
-            matter_target_id: targetProfileId
-          })
-        : { rating: 0 };
-    const cicRatingsLeftToGiveByRater = raterProfileId
-      ? await ratingsService.getRatesLeftOnMatterForProfile({
-          profile_id: raterProfileId,
-          matter: RateMatter.CIC
-        })
-      : 0;
-    res.send({
-      cic_rating_by_rater: cicRatingByRater,
-      cic_ratings_left_to_give_by_rater: cicRatingsLeftToGiveByRater
-    });
-  }
-);
-
-router.get(
-  `/ratings/by-rater`,
-  async function (
-    req: GetProfileRatingsRequest,
-    res: Response<ApiResponse<ApiRatingWithProfileInfoAndLevelPage>>
-  ) {
-    const result = await ratingsService.getRatingsByRatersForMatter({
-      queryParams: req.query,
-      identity: req.params.identity,
-      matter: RateMatter.CIC
-    });
-    res.send(result);
-  }
-);
-
-router.get(
-  `/overview`,
-  maybeAuthenticatedUser(),
-  async function (
-    req: Request<
-      { identity: string },
-      any,
-      any,
-      ApiCicOverviewQueryParams,
-      any
-    >,
-    res: Response<ApiResponse<ApiCicOverview>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const query = getValidatedByJoiOrThrow(
-      req.query,
-      ApiCicOverviewQuerySchema
-    );
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
-    const response = await profileCicOverviewApiService.getOverview(
-      {
-        identity: req.params.identity.toLowerCase(),
-        direction: query.direction,
-        page: query.page,
-        page_size: query.page_size
-      },
-      ctx
-    );
-    res.send(response);
-  }
-);
-
-router.get(
-  `/contributors`,
-  maybeAuthenticatedUser(),
-  async function (
-    req: Request<
-      { identity: string },
-      any,
-      any,
-      ApiCicContributorsQueryParams,
-      any
-    >,
-    res: Response<ApiResponse<ApiCicContributorsPage>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const query = getValidatedByJoiOrThrow(
-      req.query,
-      ApiCicContributorsQuerySchema
-    );
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
-    const response = await profileCicOverviewApiService.getContributors(
-      {
-        identity: req.params.identity.toLowerCase(),
-        direction: query.direction,
-        page: query.page,
-        page_size: query.page_size
-      },
-      ctx
-    );
-    res.send(response);
-  }
-);
 
 router.post(
   `/rating`,
@@ -214,73 +64,6 @@ router.post(
     );
     await giveReadReplicaTimeToCatchUp();
     res.status(201).send({});
-  }
-);
-
-router.get(
-  `/statements`,
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiCicStatement[]>>
-  ) {
-    const identity = req.params.identity.toLowerCase();
-    const resolvedProfileId = await identityFetcher.getProfileIdByIdentityKey(
-      { identityKey: identity },
-      { timer: Timer.getFromRequest(req) }
-    );
-    if (resolvedProfileId) {
-      const statements =
-        await cicService.getCicStatementsByProfileId(resolvedProfileId);
-      const visibleStatements =
-        await moderationPresentationService.cicStatements(statements, {
-          timer: Timer.getFromRequest(req)
-        });
-      res.status(200).send(visibleStatements.map(toApiCicStatement));
-    } else {
-      res.status(200).send([]);
-    }
-  }
-);
-
-router.get(
-  `/statements/:statementId`,
-  async function (
-    req: Request<
-      {
-        identity: string;
-        statementId: string;
-      },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiCicStatement>>
-  ) {
-    const identity = req.params.identity.toLowerCase();
-    const statementId = req.params.statementId;
-    const resolvedProfileId =
-      await identityFetcher.getProfileIdByIdentityKeyOrThrow(
-        { identityKey: identity },
-        { timer: Timer.getFromRequest(req) }
-      );
-    const statement = await cicService.getCicStatementByIdAndProfileIdOrThrow({
-      id: statementId,
-      profile_id: resolvedProfileId
-    });
-    const [visibleStatement] =
-      await moderationPresentationService.cicStatements([statement], {
-        timer: Timer.getFromRequest(req)
-      });
-    res.status(200).send(toApiCicStatement(visibleStatement));
   }
 );
 
@@ -388,37 +171,5 @@ const ChangeProfileCicRatingSchema: Joi.ObjectSchema<ApiChangeProfileCicRating> 
   Joi.object({
     amount: Joi.number().integer().required()
   });
-
-const ApiCicOverviewQuerySchema: Joi.ObjectSchema<ApiCicOverviewQueryParams> =
-  Joi.object<ApiCicOverviewQueryParams>({
-    direction: Joi.string()
-      .valid(...Object.values(ApiRepDirection))
-      .optional()
-      .default(ApiRepDirection.Incoming),
-    page: Joi.number().integer().min(1).optional().default(1),
-    page_size: Joi.number().integer().min(1).max(200).optional().default(5)
-  });
-
-const ApiCicContributorsQuerySchema: Joi.ObjectSchema<ApiCicContributorsQueryParams> =
-  Joi.object<ApiCicContributorsQueryParams>({
-    direction: Joi.string()
-      .valid(...Object.values(ApiRepDirection))
-      .optional()
-      .default(ApiRepDirection.Incoming),
-    page: Joi.number().integer().min(1).optional().default(1),
-    page_size: Joi.number().integer().min(1).max(200).optional().default(50)
-  });
-
-interface ApiCicOverviewQueryParams {
-  readonly direction: 'incoming' | 'outgoing';
-  readonly page: number;
-  readonly page_size: number;
-}
-
-interface ApiCicContributorsQueryParams {
-  readonly direction: 'incoming' | 'outgoing';
-  readonly page: number;
-  readonly page_size: number;
-}
 
 export default router;

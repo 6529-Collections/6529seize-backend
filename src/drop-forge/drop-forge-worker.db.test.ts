@@ -1,3 +1,5 @@
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { storeEvidence } from '@/drop-forge/drop-forge.evidence';
 import { JsonRpcProvider, Transaction, ZeroAddress } from 'ethers';
 import { DropForgeWorker } from '@/drop-forge/drop-forge.worker';
 import {
@@ -12,11 +14,18 @@ import {
   LaunchChain
 } from '@/drop-forge/drop-forge.chain';
 import {
+  LaunchData,
   LaunchWalletBlockError,
+  SupplyEvidenceError,
+  isPendingLaunchReport,
   LaunchRpcUnavailableError
 } from '@/drop-forge/drop-forge.types';
+import { RESEARCH_AIRDROP_ADDRESS } from '@/drop-forge/drop-forge.research';
+import { mapLaunch } from '@/drop-forge/drop-forge.service';
 import {
+  museumReceiptCases,
   testConfig,
+  testMuseumSource,
   testLaunchData,
   testPlan,
   testSource,
@@ -28,6 +37,7 @@ import { sqlExecutor } from '@/sql-executor';
 import { buildLaunchPlan } from '@/drop-forge/drop-forge.plan';
 import { updateForgeSettings } from '@/drop-forge/drop-forge.settings';
 import { formatLaunchReport } from '@/drop-forge/drop-forge.reports';
+import * as supply from '@/drop-forge/drop-forge.supply';
 
 describe('Drop Forge durable worker', () => {
   beforeEach(clearDropForgeTestTables);
@@ -129,6 +139,160 @@ describe('Drop Forge durable worker', () => {
     expect(saved.data.actions[1].hash).toBeUndefined();
     expect(saved.data.manual_transactions?.[0].state).toBe('PENDING');
   });
+  const museumClaim = 595;
+  const museumId = launchId(
+    testConfig.chainId,
+    testConfig.creator,
+    museumClaim
+  );
+  const readMuseum = () => repository.find(museumId, {});
+  const museumHash = '0x' + '99'.repeat(32);
+  async function seedMuseumPlan() {
+    const data = buildLaunchPlan(
+      testConfig,
+      museumClaim,
+      testPlan,
+      testMuseumSource,
+      0
+    );
+    data.actions[0].state = 'CONFIRMED';
+    jest.mocked(repository.source).mockResolvedValue(testMuseumSource);
+    await repository.putDraft(museumId, 0, data, {});
+    await repository.change(
+      museumId,
+      (record) => {
+        record.state = 'ARMED';
+      },
+      {}
+    );
+    return data;
+  }
+
+  async function seedSignedMuseum(
+    broadcastPossible: boolean,
+    priorAction?: string
+  ) {
+    const walletId = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
+    const data = await seedMuseumPlan();
+    const action = data.actions[1];
+    const unsigned = Transaction.from(await chain.prepare(data, action));
+    unsigned.data = encodeLaunchAction(data, action);
+    const raw = await signer.sign(unsigned.unsignedSerialized);
+    await repository.wallet(
+      walletId,
+      async (pending, ctx) => {
+        await repository.change(
+          museumId,
+          (record) => {
+            record.data = data;
+            action.state = 'SIGNED';
+            action.hash = Transaction.from(raw).hash!;
+            action.signed_tx = raw;
+            action.broadcast_possible = broadcastPossible;
+            pending.action_id = action.id;
+            pending.launch_id = museumId;
+          },
+          ctx
+        );
+        await storeEvidence(
+          testConfig,
+          museumClaim,
+          museumHash,
+          priorAction,
+          ctx,
+          undefined,
+          true
+        );
+      },
+      {}
+    );
+
+    return { walletId, raw };
+  }
+
+  describe.each(museumReceiptCases)(
+    'Museum transfer flagged under Team with a $description',
+    ({ receipt, error }) => {
+      beforeEach(() => {
+        chain.receipt.mockImplementation(async (hash) =>
+          hash === museumHash ? receipt : null
+        );
+      });
+
+      it('checks the earlier transfer before preparing an automatic send', async () => {
+        await seedMuseumPlan();
+        await storeEvidence(
+          testConfig,
+          museumClaim,
+          museumHash,
+          'TEAM_AIRDROP',
+          {},
+          undefined,
+          true
+        );
+
+        await worker.tick(museumId);
+
+        expect(chain.receipt).toHaveBeenCalledWith(museumHash);
+        if (error) {
+          expect(chain.prepare).not.toHaveBeenCalled();
+          expect(signer.sign).not.toHaveBeenCalled();
+          expect(chain.broadcast).not.toHaveBeenCalled();
+          expect((await readMuseum())!.data.actions[1].attempt_error).toContain(
+            error
+          );
+        } else {
+          expect(chain.prepare).toHaveBeenCalledTimes(1);
+          expect(chain.prepare.mock.calls[0][1].label).toBe(
+            DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+          );
+        }
+      });
+
+      it('rechecks the earlier transfer after signing and before broadcast', async () => {
+        const { raw } = await seedSignedMuseum(false, 'TEAM_AIRDROP');
+        await worker.tick(museumId);
+        expect(chain.receipt).toHaveBeenCalledWith(museumHash);
+        if (error) {
+          expect(chain.broadcast).not.toHaveBeenCalled();
+          expect((await readMuseum())!.data.actions[1].attempt_error).toContain(
+            error
+          );
+        } else {
+          expect(chain.broadcast).toHaveBeenCalledTimes(1);
+          expect(chain.broadcast).toHaveBeenCalledWith(raw);
+        }
+      });
+    }
+  );
+
+  it.each([false, true])(
+    'holds a Museum signature only if broadcast was possible: %s',
+    async (broadcastPossible) => {
+      const { walletId, raw } = await seedSignedMuseum(broadcastPossible);
+      await worker.tick(museumId);
+
+      expect(chain.broadcast).not.toHaveBeenCalled();
+      const saved = (await readMuseum())!;
+      expect(saved.data.actions[1].state).toBe(
+        broadcastPossible ? 'SIGNED' : 'PENDING'
+      );
+      expect(saved.data.actions[1].signed_tx).toBe(
+        broadcastPossible ? raw : undefined
+      );
+      expect(saved.data.actions[1].attempt_error).toContain(
+        'outcome is still uncertain'
+      );
+      await repository.wallet(
+        walletId,
+        async (pending) => {
+          expect(pending.launch_id).toBe(broadcastPossible ? museumId : null);
+        },
+        {}
+      );
+    }
+  );
+
   it.each([
     { capacity: 0, phase2: [], publicDrop: [], unfilled: [8, 3] },
     { capacity: 4, phase2: [3, 1], publicDrop: [], unfilled: [4, 3] },
@@ -289,7 +453,7 @@ describe('Drop Forge durable worker', () => {
       }
     }
   );
-  it('reports disabled due actions once without signing or completing them, then resumes within the window', async () => {
+  it('audits disabled due actions once without signing or completing them, then resumes within the window', async () => {
     await updateForgeSettings(testConfig, testConfig.signer, {
       revision: 0,
       automation_enabled: false,
@@ -298,6 +462,7 @@ describe('Drop Forge durable worker', () => {
     await worker.tick(id);
     const first = await read();
     expect(first!.data.actions[0].state).toBe('PENDING');
+    expect(first!.data.events.filter(isPendingLaunchReport)).toEqual([]);
     expect(
       first!.data.events.filter((event) =>
         event.content.includes('launch automation disabled')
@@ -319,6 +484,247 @@ describe('Drop Forge durable worker', () => {
     await start();
     expect(signer.sign).toHaveBeenCalledTimes(1);
   });
+  it('retains the signed Research transaction and settlement delay across a MySQL reload and missing receipt', async () => {
+    const walletId = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
+    const data = testLaunchData();
+    const research = data.actions.find(
+      (action) => action.id === 'research-airdrop'
+    )!;
+    const raw = await signer.sign(await chain.prepare(data, research));
+    const hash = Transaction.from(raw).hash!;
+    await repository.wallet(
+      walletId,
+      async (pending, ctx) => {
+        await repository.change(
+          id,
+          async (record) => {
+            const action = record.data.actions.find(
+              (item) => item.id === research.id
+            )!;
+            action.state = 'SIGNED';
+            action.hash = hash;
+            action.signed_tx = raw;
+            action.broadcast_possible = true;
+            pending.launch_id = id;
+            pending.action_id = action.id;
+          },
+          ctx
+        );
+      },
+      {}
+    );
+    chain.now.mockResolvedValue(20000);
+    chain.receipt.mockResolvedValue({
+      status: 1,
+      blockNumber: 100,
+      blockHash: 'canonical',
+      confirmations: 12
+    });
+    chain.verifySettlement = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: 1 },
+          'Indexing',
+          'INDEXING',
+          100
+        )
+      );
+    await worker.tick(id);
+    const saved = (await read())!;
+    expect(saved.data.indexing_delay).toMatchObject({
+      since: expect.any(Number),
+      minimum_block: 100
+    });
+    expect(
+      saved.data.actions.find((item) => item.id === research.id)
+    ).toMatchObject({
+      hash,
+      state: 'SIGNED',
+      settlement_retry_at: 20060,
+      supply_evidence: { wait_for: 'INDEXING' }
+    });
+    expect(
+      mapLaunch(saved).actions.find((item) => item.id === research.id)
+        ?.waiting_for_finalized_supply
+    ).toBe(true);
+    const restarted = new DropForgeWorker(
+      testConfig,
+      new DropForgeRepository(),
+      chain,
+      signer
+    );
+    await restarted.tick(id);
+    expect(chain.verifySettlement).toHaveBeenCalledTimes(1);
+    chain.receipt.mockResolvedValue(null);
+    await restarted.tick(id);
+    const blocked = (await read())!;
+    expect(blocked.state).toBe('BLOCKED');
+    expect(blocked.error).toContain('receipt disappeared');
+    expect(
+      mapLaunch(blocked).actions.find((item) => item.id === research.id)
+        ?.waiting_for_finalized_supply
+    ).toBeUndefined();
+    expect(
+      blocked.data.actions.find((item) => item.id === research.id)
+    ).toMatchObject({ hash, state: 'SIGNED', settlement_retry_at: 20060 });
+    await repository.wallet(
+      walletId,
+      async (pending) => {
+        expect(pending).toMatchObject({
+          launch_id: id,
+          action_id: research.id
+        });
+      },
+      {}
+    );
+    expect(signer.sign).toHaveBeenCalledTimes(1);
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  });
+  it('replays #587 with automation off, one manual confirmation per transfer and no stale block', async () => {
+    await updateForgeSettings(testConfig, testConfig.signer, {
+      revision: 0,
+      automation_enabled: false,
+      pay_artist_enabled: false
+    });
+    const time = jest.spyOn(Date, 'now').mockReturnValue(200000000);
+    chain.now.mockImplementation(async () => Date.now() / 1000);
+    const researchHash = '0x' + 'ab'.repeat(32);
+    const paymentHash = '0x' + 'cd'.repeat(32);
+    const receipt = {
+      status: 1,
+      confirmations: 12,
+      blockHash: 'research',
+      blockNumber: 26649047
+    };
+    const paid = { ...receipt, blockHash: 'payment', blockNumber: 26649050 };
+    chain.receipt.mockImplementation(async (hash) =>
+      hash === paymentHash ? paid : receipt
+    );
+    chain.inspectTransaction = jest.fn().mockResolvedValue({
+      calldata: claimAbi.encodeFunctionData('airdrop', [
+        testConfig.creator,
+        587,
+        [RESEARCH_AIRDROP_ADDRESS],
+        [121]
+      ]),
+      receipt
+    });
+    const verifier = new EthereumLaunchChain(testConfig, {} as JsonRpcProvider);
+    jest.spyOn(supply, 'verifyIndexedSupply').mockResolvedValueOnce({
+      status: 'VERIFIED',
+      checked_at: Date.now(),
+      block_number: 26648995
+    });
+    chain.inspectPayment = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: Date.now() },
+          'Indexing',
+          'INDEXING'
+        )
+      )
+      .mockImplementation(async (data: LaunchData) => {
+        await verifier.verifiedSupply(data);
+        return paid;
+      });
+    chain.completed = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new SupplyEvidenceError(
+          { status: 'WAITING', checked_at: Date.now() },
+          'Finality',
+          'FINALITY'
+        )
+      )
+      .mockResolvedValue({ total: 310 });
+    await repository.change(
+      id,
+      async (record) => {
+        record.state = 'PAUSED';
+        record.data.claim_id = 587;
+        record.data.edition_size = 310;
+        record.data.manual_lease = {
+          id: 'hold',
+          action: 'RESEARCH_AIRDROP',
+          previous_state: 'ARMED',
+          nonce: 1,
+          wallet: testWallet.address
+        };
+        for (const action of record.data.actions) {
+          if (action.kind === 'PAY_ARTIST')
+            action.payment = {
+              recipient: testWallet.address,
+              amount_wei: '3590950000000000000',
+              paid_count: 55,
+              subscriptions_count: 0
+            };
+          else if (action.id !== 'research-airdrop') action.state = 'CONFIRMED';
+        }
+      },
+      {}
+    );
+    await worker.tick(id);
+    const held = (await read())!;
+    expect(held.data.events.filter(isPendingLaunchReport)).toEqual([]);
+    expect(held.data.events.filter((event) => event.audit_only)).toHaveLength(
+      2
+    );
+    await repository.change(
+      id,
+      async (record) => {
+        delete record.data.manual_lease;
+        record.state = 'ARMED';
+        record.data.manual_transactions = [
+          { hash: researchHash, action: 'RESEARCH_AIRDROP', state: 'PENDING' },
+          { hash: paymentHash, action: 'PAY_ARTIST', state: 'PENDING' }
+        ];
+      },
+      {}
+    );
+    await worker.tick(id);
+    await worker.tick(id);
+    const pending = (await read())!;
+    expect(chain.inspectPayment).toHaveBeenCalledTimes(1);
+    expect(pending.state).toBe('ARMED');
+    expect(pending.data.indexing_delay).toEqual({ since: 200000 });
+    const payment = mapLaunch(pending).actions.at(-1)!;
+    expect(payment.waiting_for_finalized_supply).toBe(true);
+    expect(payment.supply_evidence).not.toHaveProperty('wait_for');
+    time.mockReturnValue(200060000);
+    await worker.tick(id);
+    const waiting = (await read())!;
+    expect(waiting.error).toBeNull();
+    expect(waiting.data.indexing_delay).toBeUndefined();
+    expect(
+      mapLaunch(waiting).actions.at(-2)?.waiting_for_finalized_supply
+    ).toBe(true);
+    expect(waiting.data.actions.at(-1)?.state).toBe('CONFIRMED');
+    time.mockReturnValue(200120000);
+    await worker.tick(id);
+    await worker.tick(id);
+    const done = (await read())!;
+    expect(done.state).toBe('COMPLETED');
+    const reports = done.data.events
+      .filter(isPendingLaunchReport)
+      .map((event) => formatLaunchReport(done.data, event));
+    expect(reports).toHaveLength(3);
+    expect(reports[0]).toContain('Research airdrop confirmed manually');
+    expect(reports[0]).toContain('121 cards · 1 wallet');
+    expect(reports[0]).toContain('/tx/' + researchHash);
+    expect(reports[1]).toContain(
+      'Artist payment confirmed manually · 3.59095 ETH'
+    );
+    expect(reports[1]).toContain('/tx/' + paymentHash);
+    expect(reports[2]).toContain(
+      'Launch complete. Final supply verified after the manual Research airdrop.'
+    );
+    expect(done.data.events.some((event) => event.error)).toBe(false);
+    expect(signer.sign).not.toHaveBeenCalled();
+    expect(chain.broadcast).not.toHaveBeenCalled();
+  });
+
   it('does not persist or broadcast a signature when settings are disabled during KMS signing', async () => {
     const sign = signer.sign.getMockImplementation()!;
     signer.sign.mockImplementationOnce(async (unsigned) => {
@@ -796,12 +1202,22 @@ describe('Drop Forge durable worker', () => {
     );
     await worker.tick();
     expect(chain.broadcast).toHaveBeenCalledTimes(1);
-    chain.receipt.mockResolvedValue({
+    const revision = (await read())!.revision;
+    const receipt = {
       status: 1,
       blockNumber: 100,
       blockHash: 'block',
-      confirmations: 12
+      confirmations: 5
+    };
+    chain.receipt.mockResolvedValue(receipt);
+    await worker.tick();
+    const confirming = (await read())!;
+    expect(confirming.revision).toBe(revision);
+    expect(confirming.data.actions[0]).toMatchObject({
+      state: 'SIGNED',
+      confirmations: 5
     });
+    chain.receipt.mockResolvedValue({ ...receipt, confirmations: 6 });
     await worker.tick();
     expect((await read())!.state).toBe('PAUSED');
     expect((await read())!.data.actions[0].state).toBe('CONFIRMED');

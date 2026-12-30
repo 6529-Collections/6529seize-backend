@@ -1,4 +1,5 @@
 import { PDFDocument, PDFName, PDFRef, rgb, StandardFonts } from 'pdf-lib';
+import { AttachmentsDb } from './attachments.db';
 import { AttachmentsProcessingService } from './attachments-processing.service';
 import { AttachmentKind, AttachmentStatus } from '@/entities/IAttachment';
 import {
@@ -57,6 +58,40 @@ describe('AttachmentsProcessingService PDF validation', () => {
       kind: AttachmentKind.PDF
     });
   }
+
+  it('accepts CSV text and rejects a PDF presented as CSV', async () => {
+    const csv = { kind: AttachmentKind.CSV };
+    const text = Buffer.from('name,value\nexample,1\n');
+    await expect(detectMimeTypeMethod.call(service, text, csv)).resolves.toBe(
+      'text/csv'
+    );
+    const pdf = await createPdf(1);
+    await expect(detectMimeTypeMethod.call(service, pdf, csv)).rejects.toThrow(
+      'CSV attachment appears to be binary (application/pdf)'
+    );
+  });
+
+  it('allows a text CSV whose first column is named DRACO', async () => {
+    const csv = { kind: AttachmentKind.CSV };
+    const text = Buffer.from('DRACO,name\nx,1\n');
+    await expect(detectMimeTypeMethod.call(service, text, csv)).resolves.toBe(
+      'text/csv'
+    );
+  });
+
+  it.each([
+    Buffer.from([2, 2, 1, 1, 0, 0]),
+    Buffer.from(',name\nx,\0\n'),
+    Buffer.from(',name\nx,\x01\n'),
+    Buffer.from(',name\nx,\u0085\n'),
+    Buffer.from([44, 97, 10, 255])
+  ])('rejects binary or invalid UTF-8 after DRACO (%#)', async (suffix) => {
+    const data = Buffer.concat([Buffer.from('DRACO'), suffix]);
+    const csv = { kind: AttachmentKind.CSV };
+    await expect(detectMimeTypeMethod.call(service, data, csv)).rejects.toThrow(
+      'CSV attachment appears to be binary'
+    );
+  });
 
   it('accepts a parseable PDF', async () => {
     const fileBuffer = await createPdf(1);
@@ -460,6 +495,50 @@ describe('AttachmentsProcessingService deliveries', () => {
       AttachmentStatus.FAILED
     ]);
   });
+
+  it.each([
+    [
+      'without a credential it holds',
+      'failed: https://user:PlantedAttachmentKey0123456789abc@ipfs.example.test/add',
+      'failed: https://[redacted]@ipfs.example.test/add'
+    ],
+    ['as it is when it holds none', 'IPFS stalled', 'IPFS stalled']
+  ])(
+    "stores a failed publish's own message %s, and still throws the same error",
+    async (_name, message, stored) => {
+      const h = harness(AttachmentStatus.VERIFYING);
+      const execute = jest.fn(
+        async (_sql: string, _params?: Record<string, unknown>) => undefined
+      );
+      const db = new AttachmentsDb(
+        () =>
+          ({
+            execute,
+            executeNativeQueriesInTransaction: (
+              run: (connection: object) => Promise<unknown>
+            ) => run({}),
+            getAffectedRows: () => 1
+          }) as never
+      );
+      h.db.transitionAttachmentStatus.mockImplementation((transition) =>
+        db.transitionAttachmentStatus(transition as never)
+      );
+      const failure = new Error(message);
+      h.uploader.uploadDirectory.mockRejectedValue(failure);
+
+      await expect(h.deliver(10)).rejects.toBe(failure);
+
+      expect(failure.message).toBe(message);
+      // A WebSocket outbox insert can follow the attachment update.
+      const failed = execute.mock.calls.find(
+        ([, params]) => params?.status === AttachmentStatus.FAILED
+      );
+      expect(failed?.[1]).toMatchObject({
+        status: AttachmentStatus.FAILED,
+        error_reason: stored
+      });
+    }
+  );
 
   it('still blocks content violations on the last delivery', async () => {
     const h = harness(AttachmentStatus.VERIFYING);

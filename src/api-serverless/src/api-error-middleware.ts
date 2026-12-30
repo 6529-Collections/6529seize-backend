@@ -3,10 +3,15 @@ import {
   ApiCompliantException,
   apiCompliantErrorBody,
   BadRequestException,
-  CustomApiCompliantException
+  CustomApiCompliantException,
+  ExactErrorResponseException,
+  isDesignedRetryResponse
 } from '@/exceptions';
 import { SqlParameterValueError } from '@/db/sql-named-parameters';
 import { redactErrorInPlace } from '@/provider-secret-redaction';
+import { Logger } from '@/logging';
+
+const logger = Logger.get('API_ERROR');
 
 /** Errors passed on by a body parser wrapped with markBodyParserErrors. */
 const bodyParserErrors = new WeakSet<object>();
@@ -79,13 +84,22 @@ function bodyParserClientError(err: unknown): ApiCompliantException | null {
  * Maps API errors to responses. An error with `retryAfterSeconds` (such as
  * a write that gave up on a lock) also sends Retry-After.
  */
-/** Sends an API error, with Retry-After when it carries retryAfterSeconds. */
+/**
+ * Sends an API error, with Retry-After when it carries retryAfterSeconds. An
+ * exact error response is sent with its own body, unchanged.
+ */
 export function sendApiError(err: ApiCompliantException, res: Response): void {
   const retryAfter = (err as { retryAfterSeconds?: unknown }).retryAfterSeconds;
   if (typeof retryAfter === 'number') {
     res.set('Retry-After', String(retryAfter));
   }
-  res.status(err.getStatusCode()).send(apiCompliantErrorBody(err));
+  res
+    .status(err.getStatusCode())
+    .send(
+      err instanceof ExactErrorResponseException
+        ? err.body
+        : apiCompliantErrorBody(err)
+    );
 }
 
 /**
@@ -105,10 +119,26 @@ export function toApiCompliantError(
   return bodyParserClientError(err);
 }
 
+/**
+ * One warning per designed retry response, which Sentry no longer captures:
+ * `[DESIGNED_RETRY] {"label":"PROVIDER_UNAVAILABLE","status":503}`. Count
+ * them by label in Logs Insights; the request record has the route.
+ */
+export function logDesignedRetryResponse(err: unknown): void {
+  if (!isDesignedRetryResponse(err)) return;
+  logger.warn(
+    `[DESIGNED_RETRY] ${JSON.stringify({
+      label: err.designedRetryLabel,
+      status: err.getStatusCode()
+    })}`
+  );
+}
+
 export function customErrorMiddleware() {
   return (err: Error, _: Request, res: Response, next: NextFunction) => {
     const apiError = toApiCompliantError(err);
     if (apiError) {
+      logDesignedRetryResponse(apiError);
       sendApiError(apiError, res);
       next();
     } else {

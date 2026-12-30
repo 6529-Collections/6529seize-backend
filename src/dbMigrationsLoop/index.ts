@@ -2,6 +2,7 @@ import {
   CompetitionScoreResetEntity,
   CompetitionScoreResetStateEntity
 } from '@/entities/ICompetitionScoreReset';
+import { WAVE_PEER_SCHEMA, wavePeerOperator } from './wave-peer-operator';
 import { expandCompetitionVoteHistory } from './competition-vote-activity-schema';
 import {
   COMPETITION_SCORE_RESETS_SCOPE,
@@ -69,12 +70,46 @@ import {
   applyMarketDepthKindFirstActivityIndex,
   MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE
 } from './market-depth-kind-first-activity-index';
+import {
+  applyProfileRatingRaterIndex,
+  PROFILE_RATING_RATER_INDEX_SCOPE
+} from './profile-rating-rater-index';
+import { IdentityChainRatingEventEntity } from '@/entities/IIdentityChainMirror';
+import {
+  applyProfileActivityLogWaveIndex,
+  PROFILE_ACTIVITY_LOG_WAVE_INDEX_SCOPE
+} from './profile-activity-log-wave-index';
+import { ProfileActivityLog } from '@/entities/IProfileActivityLog';
+import {
+  applyCompetitionOutboxCreatedEntryIndex,
+  COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE,
+  isCompetitionOutboxCreatedEntryColumnStatement
+} from './competition-outbox-created-entry-index';
+import {
+  CompetitionOutboxEntity,
+  CompetitionVoteHistoryEntity
+} from '@/entities/ICompetitionRuntime';
+import {
+  applyCompetitionVoteHistoryRetainedIndexes,
+  COMPETITION_VOTE_HISTORY_RETAINED_INDEXES_SCOPE
+} from './competition-vote-history-retained-indexes';
+import {
+  applyTransactionsAddressDateIndexes,
+  TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE
+} from './transactions-address-date-indexes';
+import { Transaction } from '@/entities/ITransaction';
+import {
+  applyDistributionNormalizedPhasesIndex,
+  DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE
+} from './distribution-normalized-phases-index';
+import { DistributionNormalized } from '@/entities/IDistribution';
 import { NFTHistoryReplayJobEntity } from '@/entities/INFTHistoryReplayJob';
 import { NFTHistoryEventEntity } from '@/entities/INFTHistoryEvent';
 import { DropEntity } from '@/entities/IDrop';
 import { applyWaveScoreInputIndexSchema } from './wave-score-input-index-schema';
 import { widenGlobalTdhHistoryBeforeSchemaSync } from './global-tdh-history-schema';
 import { widenConsolidationKeysBeforeSchemaSync } from './consolidation-key-schema';
+import { widenWaveIdColumnsBeforeSchemaSync } from './wave-id-columns-schema';
 import { E2eeBlobChunkEntity, E2eeBlobEntity } from '@/entities/IE2ee';
 import {
   E2EE_BLOB_MIGRATION_SCOPE,
@@ -163,10 +198,19 @@ function schemaScope(event: unknown, scheduledInvocation: boolean) {
       scope !== MARKET_DEPTH_COLLECTION_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_TOKEN_KIND_ACTIVITY_INDEX_SCOPE &&
       scope !== MARKET_DEPTH_KIND_FIRST_ACTIVITY_INDEX_SCOPE &&
+      scope !== PROFILE_RATING_RATER_INDEX_SCOPE &&
+      scope !== PROFILE_ACTIVITY_LOG_WAVE_INDEX_SCOPE &&
+      scope !== COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE &&
+      scope !== TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE &&
+      scope !== COMPETITION_VOTE_HISTORY_RETAINED_INDEXES_SCOPE &&
+      scope !== DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE &&
       scope !== 'voting-credit-returns' &&
       scope !== 'validator-wallets' &&
       scope !== 'validator-accounts' &&
       scope !== 'identity-content' &&
+      scope !== WAVE_PEER_SCHEMA &&
+      scope !== 'wave-id-columns' &&
+      scope !== 'wave-creator-follows' &&
       scope !== 'nft-history-events' &&
       scope !== 'nft-history-replay' &&
       scope !== 'wave-score-input-index' &&
@@ -226,6 +270,36 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     ? { schemaSync: { acknowledgedDestructivePlanSha256 } }
     : {};
   logger.info(`[RUNNING]`);
+  if (scope === WAVE_PEER_SCHEMA) {
+    return doInDbContext(
+      () => wavePeerOperator(event as Record<string, unknown>),
+      { logger, syncEntities: false, skipRedis: true }
+    );
+  }
+  if (scope === 'wave-id-columns' || scope === 'wave-creator-follows') {
+    await doInDbContext(
+      async () => {
+        if (appFeatures.isDbMigrateDisabled()) {
+          throw new Error('Wave id migrations are disabled');
+        }
+        if (scope === 'wave-id-columns') {
+          await widenWaveIdColumnsBeforeSchemaSync();
+          return;
+        }
+        // After the mirror rolls out, include waves it created during the copy.
+        // This directory holds only the width check and the creator backfill.
+        // Keep the usual ledger so a later full run respects unfollows.
+        const migrations = await DBMigrate.getInstance(true, {
+          config: './database.json',
+          env: 'main',
+          cmdOptions: { 'migrations-dir': './wave-id-migrations' }
+        });
+        await migrations.up();
+      },
+      { logger, syncEntities: false, skipRedis: true }
+    );
+    return { schema_scope: scope };
+  }
   if (scope === 'competition-score-resets') {
     await doInDbContext(() => Promise.resolve(), {
       logger,
@@ -461,6 +535,104 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
     );
     return { schema_scope: scope, changed_indexes: changedIndexes };
   }
+  if (scope === PROFILE_RATING_RATER_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(applyProfileRatingRaterIndex, {
+      logger,
+      entities: [IdentityChainRatingEventEntity],
+      syncEntities: false,
+      skipRedis: true
+    });
+    logger.info(
+      `[FINISHED PROFILE RATING RATER INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === PROFILE_ACTIVITY_LOG_WAVE_INDEX_SCOPE) {
+    // Operator-run only: a full run never builds this index.
+    const changedIndexes = await doInDbContext(
+      applyProfileActivityLogWaveIndex,
+      {
+        logger,
+        entities: [ProfileActivityLog],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED PROFILE ACTIVITY LOG WAVE INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === COMPETITION_OUTBOX_CREATED_ENTRY_INDEX_SCOPE) {
+    // Syncing the outbox entity adds the virtual created_entry_id column (a
+    // metadata-only change, with TypeORM's own bookkeeping); the step then
+    // builds its index online. A plan with any other statement is refused
+    // before anything is applied.
+    const changedIndexes = await doInDbContext(
+      applyCompetitionOutboxCreatedEntryIndex,
+      {
+        logger,
+        entities: [CompetitionOutboxEntity],
+        syncEntities: true,
+        skipRedis: true,
+        schemaSync: {
+          ...(acknowledgedDestructivePlanSha256
+            ? { acknowledgedDestructivePlanSha256 }
+            : {}),
+          allowStatement: isCompetitionOutboxCreatedEntryColumnStatement
+        }
+      }
+    );
+    logger.info(
+      `[FINISHED COMPETITION OUTBOX CREATED ENTRY INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === TRANSACTIONS_ADDRESS_DATE_INDEXES_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyTransactionsAddressDateIndexes,
+      {
+        logger,
+        entities: [Transaction],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED TRANSACTIONS ADDRESS DATE INDEXES] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === COMPETITION_VOTE_HISTORY_RETAINED_INDEXES_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyCompetitionVoteHistoryRetainedIndexes,
+      {
+        logger,
+        entities: [CompetitionVoteHistoryEntity],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED COMPETITION VOTE HISTORY RETAINED INDEXES] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
+  if (scope === DISTRIBUTION_NORMALIZED_PHASES_INDEX_SCOPE) {
+    const changedIndexes = await doInDbContext(
+      applyDistributionNormalizedPhasesIndex,
+      {
+        logger,
+        entities: [DistributionNormalized],
+        syncEntities: false,
+        skipRedis: true
+      }
+    );
+    logger.info(
+      `[FINISHED DISTRIBUTION NORMALIZED PHASES INDEX] changed_indexes=${changedIndexes}`
+    );
+    return { schema_scope: scope, changed_indexes: changedIndexes };
+  }
   if (scope === 'nft-link-page-retry') {
     await doInDbContext(
       async () => {
@@ -512,6 +684,7 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         // or lengths.
         await widenGlobalTdhHistoryBeforeSchemaSync();
         await widenConsolidationKeysBeforeSchemaSync();
+        await widenWaveIdColumnsBeforeSchemaSync();
         await expandCompetitionVoteHistory();
         await synchronizeSchemaBounded(getDataSource(), {
           acknowledgedDestructivePlanSha256
@@ -521,6 +694,12 @@ export const handler = sentryContext.wrapLambdaHandler(async (event, aws) => {
         await applyMarketDepthCollectionActivityIndex();
         await applyMarketDepthTokenKindActivityIndex();
         await applyMarketDepthKindFirstActivityIndex();
+        await applyProfileRatingRaterIndex();
+        await applyCompetitionOutboxCreatedEntryIndex();
+        await applyTransactionsAddressDateIndexes();
+        await applyCompetitionVoteHistoryRetainedIndexes();
+        // Not idx_distribution_normalized_phases: its build blocks writes
+        // (LOCK=SHARED), so it runs only through its own scope, when chosen.
       }
       if (scope === 'full') {
         // After the schema sync adds the column. Scheduled runs pick up

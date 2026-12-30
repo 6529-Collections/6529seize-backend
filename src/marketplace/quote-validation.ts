@@ -1,4 +1,3 @@
-import { TypedDataEncoder } from 'ethers';
 import { isMarketCriteriaOffer } from '@/marketplace/seaport-criteria';
 import { z } from 'zod';
 import {
@@ -27,6 +26,11 @@ import {
   parseMarketValue,
   SEAPORT_ORDER_TYPES
 } from '@/marketplace/seaport.schema';
+import {
+  SEAPORT_DOMAIN,
+  seaportOrderDigest,
+  seaportOrderHash
+} from '@/marketplace/seaport.hash';
 
 const intentSchema = z
   .object({
@@ -245,27 +249,18 @@ export function validateMarketOrder(
   if (creating && total !== BigInt(i.maxTotalWei))
     reject('The new order price changed.');
   const typedData = {
-    domain: {
-      name: 'Seaport' as const,
-      version: '1.6' as const,
-      chainId: 1 as const,
-      verifyingContract: MARKET_SEAPORT
-    },
+    domain: { ...SEAPORT_DOMAIN },
     primaryType: 'OrderComponents' as const,
     types: SEAPORT_ORDER_TYPES,
     message: c
   };
-  const orderHash = TypedDataEncoder.hashStruct(
-    'OrderComponents',
-    SEAPORT_ORDER_TYPES,
-    c
-  );
+  const orderHash = seaportOrderHash(c);
   if (i.order && orderHash.toLowerCase() !== i.order.orderHash.toLowerCase())
     reject('The signed order hash changed.');
   return {
     protocolAddress: MARKET_SEAPORT,
     orderHash,
-    digest: TypedDataEncoder.hash(typedData.domain, typedData.types, c),
+    digest: seaportOrderDigest(orderHash),
     components: c,
     typedData,
     totalWei: total.toString(),

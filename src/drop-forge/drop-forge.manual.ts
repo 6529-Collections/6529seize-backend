@@ -1,4 +1,9 @@
-import { TransactionDescription } from 'ethers';
+import { formatEther, TransactionDescription } from 'ethers';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import {
+  deferSupplyVerification,
+  VERIFICATION_RETRY_SECONDS
+} from '@/drop-forge/drop-forge.verification';
 import {
   claimAbi,
   LaunchChain,
@@ -17,10 +22,53 @@ import {
 } from '@/drop-forge/drop-forge.groups';
 import { addLaunchEvent } from '@/drop-forge/drop-forge.repository';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { manualClaimConfirmations } from '@/drop-forge/drop-forge.policy';
+import {
+  evidenceForClaim,
+  isMuseumEvidence
+} from '@/drop-forge/drop-forge.evidence';
+import type { RequestContext } from '@/request.context';
 import {
   creditManualResearch,
   isResearchAirdrop
 } from '@/drop-forge/drop-forge.research';
+
+export function plannedMuseumWallet(data?: LaunchRecord['data']) {
+  return data?.actions.find(
+    (it) => it.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  )?.recipients[0]?.address;
+}
+
+export function isNetworkMuseumTransfer(
+  decoded: TransactionDescription | null,
+  museumWallet: string | undefined
+): boolean {
+  if (decoded?.name !== 'airdrop') return false;
+  const wallets = decoded.args[2] as string[];
+  const amounts = decoded.args[3] as bigint[];
+  return (
+    wallets.length === 1 &&
+    wallets[0].toLowerCase() === museumWallet?.toLowerCase() &&
+    amounts.length === 1 &&
+    amounts[0] === BigInt(1)
+  );
+}
+
+export function museumCopiesInTransfer(
+  decoded: TransactionDescription | null,
+  museumWallet: string | undefined
+): bigint {
+  if (decoded?.name !== 'airdrop') return BigInt(0);
+  const recipients = decoded.args[2] as string[];
+  const amounts = decoded.args[3] as bigint[];
+  return recipients.reduce(
+    (copies, address, index) =>
+      address.toLowerCase() === museumWallet?.toLowerCase()
+        ? copies + (amounts[index] ?? BigInt(0))
+        : copies,
+    BigInt(0)
+  );
+}
 
 export function matchesManualAction(
   label: string | undefined,
@@ -31,6 +79,8 @@ export function matchesManualAction(
   if (!hint) return true;
   if (hint === 'ARTIST_AIRDROP') return label === 'Airdrop - Artist';
   if (hint === 'TEAM_AIRDROP') return label === 'Airdrop - Team';
+  if (hint === 'NETWORK_MUSEUM_AIRDROP')
+    return label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM;
   const isPublic = label?.toLowerCase().includes('public') === true;
   if (hint === 'PUBLIC_PHASE_AIRDROP')
     return isPublic || (!separatePublic && phase === 2);
@@ -73,34 +123,39 @@ async function assertRecoveryCanonical(
   }
 }
 
-async function assertLatestManualCanonical(
-  record: LaunchRecord,
+export async function assertManualProofCanonical(
+  proof: ManualProof,
   chain: LaunchChain,
-  config: DropForgeConfig
+  config: DropForgeConfig,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<void> {
-  const latest = [...(record.data.manual_transactions ?? [])]
-    .filter((it) => it.state === 'CONFIRMED' || it.state === 'FAILED')
-    .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))[0];
-  if (!latest) return;
-  const receipt = await chain.receipt(latest.hash);
-  const expectedStatus = latest.state === 'FAILED' ? 0 : 1;
+  const receipt =
+    verifiedReceipts?.get(proof.hash) ?? (await chain.receipt(proof.hash));
+  const expectedStatus = proof.state === 'FAILED' ? 0 : 1;
   if (
     receipt?.status !== expectedStatus ||
-    receipt.blockHash !== latest.block_hash ||
-    receipt.confirmations < config.confirmations
+    receipt.blockHash !== proof.block_hash ||
+    receipt.confirmations <
+      manualClaimConfirmations(proof.method, config.confirmations)
   )
     throw new LaunchSafetyError(
       'A confirmed manual transaction is no longer canonical'
     );
+  verifiedReceipts?.set(proof.hash, receipt);
 }
 
 export async function assertCanonicalManualHistory(
   record: LaunchRecord,
   chain: LaunchChain,
-  config: DropForgeConfig
+  config: DropForgeConfig,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<void> {
   await assertRecoveryCanonical(record, chain, config);
-  await assertLatestManualCanonical(record, chain, config);
+  const latest = [...(record.data.manual_transactions ?? [])]
+    .filter((it) => it.state === 'CONFIRMED' || it.state === 'FAILED')
+    .sort((a, b) => (b.block_number ?? 0) - (a.block_number ?? 0))[0];
+  if (latest)
+    await assertManualProofCanonical(latest, chain, config, verifiedReceipts);
 }
 
 function manualAllocations(
@@ -126,6 +181,39 @@ function availableAirdrops(record: LaunchRecord): LaunchAction[] {
       !isResearchAirdrop(it) &&
       manualAllocationAvailable(it)
   );
+}
+
+export function hasReservedNonMuseumAllocation(
+  data: LaunchRecord['data'] | undefined,
+  actionHint: string | undefined,
+  museumWallet: string | undefined,
+  copies = BigInt(1)
+): boolean {
+  if (!data || !museumWallet || actionHint === 'NETWORK_MUSEUM_AIRDROP')
+    return false;
+  const matchingActions = data.actions.filter(
+    (action) =>
+      action.kind === 'AIRDROP' &&
+      action.label !== DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM &&
+      !isResearchAirdrop(action) &&
+      manualAllocationAvailable(action) &&
+      matchesManualAction(
+        action.label,
+        action.phase,
+        actionHint,
+        !!data.separate_public_airdrops
+      )
+  );
+  const remaining = matchingActions
+    .flatMap((action) => action.remaining_recipients ?? action.recipients)
+    .reduce(
+      (count, row) =>
+        row.address.toLowerCase() === museumWallet?.toLowerCase()
+          ? count + BigInt(row.amount)
+          : count,
+      BigInt(0)
+    );
+  return remaining >= copies;
 }
 
 function assertUnambiguousAllocations(
@@ -214,11 +302,48 @@ function creditPlannedAirdrops(
   proof: ManualProof,
   receipt: ChainReceipt
 ): void {
+  if (proof.batches) {
+    for (const batch of proof.batches) {
+      const allocations = new Map<string, number>();
+      for (const row of batch.recipients) {
+        const address = row.wallet.toLowerCase();
+        allocations.set(address, (allocations.get(address) ?? 0) + row.amount);
+      }
+      creditCategory(
+        record,
+        availableAirdrops(record),
+        allocations,
+        { ...proof, action: batch.action },
+        receipt
+      );
+    }
+    return;
+  }
   const allocations = manualAllocations(
     decoded,
     'Invalid manual airdrop amount'
   );
-  const available = availableAirdrops(record);
+  const museum = plannedMuseumWallet(record.data);
+  const copies = museumCopiesInTransfer(decoded, museum);
+  const accountedFor =
+    !proof.action &&
+    copies > BigInt(0) &&
+    hasReservedNonMuseumAllocation(record.data, undefined, museum, copies);
+  const available = availableAirdrops(record).filter(
+    (action) =>
+      !accountedFor ||
+      action.label !== DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  );
+  creditCategory(record, available, allocations, proof, receipt);
+}
+
+function creditCategory(
+  record: LaunchRecord,
+  available: LaunchAction[],
+  allocations: Map<string, number>,
+  proof: ManualProof,
+  receipt: ChainReceipt
+) {
   if (!proof.action) assertUnambiguousAllocations(available, allocations);
   const selected = available.filter((it) =>
     matchesManualAction(
@@ -264,6 +389,16 @@ function applyManualTransaction(
       )
     )
       creditPlannedAirdrops(record, decoded, proof, receipt);
+    else if (
+      (!proof.action || proof.action === 'NETWORK_MUSEUM_AIRDROP') &&
+      isNetworkMuseumTransfer(decoded, plannedMuseumWallet(record.data)) &&
+      record.data.actions.some(
+        (action) => action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      )
+    )
+      throw new LaunchSafetyError(
+        'Network Museum airdrop already completed; review the additional transfer before resuming'
+      );
   }
   if (
     decoded.name === 'updateClaim' &&
@@ -276,6 +411,16 @@ function applyManualTransaction(
     record.data.metadata = publishedMetadata;
   }
   recordManualProof(record, decoded, proof, receipt);
+}
+
+function manualAirdropNotice(
+  action: ManualProof['action']
+): string | undefined {
+  if (action === 'RESEARCH_AIRDROP')
+    return 'Research airdrop confirmed manually';
+  if (action === 'NETWORK_MUSEUM_AIRDROP')
+    return 'Network Museum airdrop confirmed';
+  return undefined;
 }
 
 function recordManualProof(
@@ -292,15 +437,18 @@ function recordManualProof(
   proof.state = 'CONFIRMED';
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
+  const notice =
+    decoded.name === 'airdrop' ? manualAirdropNotice(proof.action) : undefined;
+  const description = notice ?? `Manual ${decoded.name} confirmed`;
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: Manual ${decoded.name} confirmed: ${proof.hash}`,
+    `Claim #${record.data.claim_id}: ${description}: ${proof.hash}`,
     false,
     {
       audit_only:
         decoded.name === 'initializeClaim' ||
         (decoded.name === 'updateClaim' && proof.phase !== undefined) ||
-        (decoded.name === 'airdrop' && proof.action !== 'RESEARCH_AIRDROP'),
+        (decoded.name === 'airdrop' && !notice),
       fee_wei: receipt.fee_wei,
       airdrop_counts:
         decoded.name === 'airdrop'
@@ -371,7 +519,17 @@ async function reconcileArtistPayment(
     throw new LaunchSafetyError(
       'Artist payment cannot be credited while its signed intent is unresolved'
     );
-  const receipt = await chain.inspectPayment(record.data, action, proof.hash);
+  const now = Math.floor(Date.now() / 1000);
+  if ((proof.verification_retry_at ?? 0) > now) return false;
+  delete proof.verification_retry_at;
+  let receipt: ChainReceipt | null;
+  try {
+    receipt = await chain.inspectPayment(record.data, action, proof.hash);
+  } catch (error) {
+    if (!deferSupplyVerification(record, error, action)) throw error;
+    proof.verification_retry_at = now + VERIFICATION_RETRY_SECONDS;
+    return false;
+  }
   proof.mined = receipt !== null;
   proof.confirmations = receipt?.confirmations;
   if (!receipt || receipt.confirmations < config.confirmations) return false;
@@ -386,9 +544,12 @@ async function reconcileArtistPayment(
   proof.method = 'PAY_ARTIST';
   proof.block_number = receipt.blockNumber;
   proof.block_hash = receipt.blockHash;
+  const amount = action.payment
+    ? ` · ${formatEther(action.payment.amount_wei)} ETH`
+    : '';
   addLaunchEvent(
     record,
-    `Claim #${record.data.claim_id}: Manual artist payment confirmed (${action.id}): ${proof.hash}`,
+    `Claim #${record.data.claim_id}: Artist payment confirmed manually${amount} · ${proof.hash}`,
     false,
     { fee_wei: receipt.fee_wei }
   );
@@ -422,7 +583,8 @@ async function reconcileContractProof(
       : 'configuration';
   if (
     !receipt ||
-    receipt.confirmations < config.confirmations ||
+    receipt.confirmations <
+      manualClaimConfirmations(decoded.name, config.confirmations) ||
     waitsForEarlierProof(decoded.name, scope, waiting)
   ) {
     waiting.add(scope);
@@ -457,10 +619,11 @@ export async function reconcileManual(
   record: LaunchRecord,
   chain: LaunchChain,
   config: DropForgeConfig,
-  publishedMetadata: string = record.data.metadata
+  publishedMetadata: string = record.data.metadata,
+  verifiedReceipts?: Map<string, ChainReceipt>
 ): Promise<boolean> {
   if (record.data.manual_lease) return false;
-  await assertCanonicalManualHistory(record, chain, config);
+  await assertCanonicalManualHistory(record, chain, config, verifiedReceipts);
   const pending = (record.data.manual_transactions ?? []).filter(
     (proof) => proof.state === 'PENDING'
   );
@@ -488,4 +651,49 @@ export async function reconcileManual(
     }
   }
   return waiting.size === 0;
+}
+
+export class MuseumTransferEvidenceError extends LaunchSafetyError {}
+
+export async function verifiedMuseumReverts(
+  config: DropForgeConfig,
+  chain: Pick<LaunchChain, 'receipt'>,
+  claim: number,
+  ctx: RequestContext
+): Promise<Map<string, ChainReceipt>> {
+  const requiredConfirmations = manualClaimConfirmations(
+    'airdrop',
+    config.confirmations
+  );
+  const proofs = (await evidenceForClaim(config, claim, ctx)).filter(
+    isMuseumEvidence
+  );
+  // Check every result first. A faster failed lookup must not mask a successful transfer.
+  const results = await Promise.allSettled(
+    proofs.map(async ({ hash }) => ({
+      hash,
+      receipt: await chain.receipt(hash)
+    }))
+  );
+  if (
+    results.some(
+      (result) =>
+        result.status === 'fulfilled' && result.value.receipt?.status === 1
+    )
+  )
+    throw new LaunchSafetyError(
+      'The Network Museum airdrop is already completed. Review the recorded transaction before resuming.'
+    );
+
+  // Only confirmed reverts clear the guard.
+  const reverts = results.map((result) => {
+    if (result.status === 'rejected') throw result.reason;
+    const { hash, receipt } = result.value;
+    if (receipt?.status !== 0 || receipt.confirmations < requiredConfirmations)
+      throw new MuseumTransferEvidenceError(
+        `The Network Museum airdrop outcome is still uncertain. Check transaction ${hash} in the sending wallet. Drop Forge requires a confirmed revert before it can retry.`
+      );
+    return [hash.toLowerCase(), receipt] as const;
+  });
+  return new Map(reverts);
 }

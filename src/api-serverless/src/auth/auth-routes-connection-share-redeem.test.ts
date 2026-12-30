@@ -1,14 +1,5 @@
-const mockRouterGet = jest.fn();
-const mockRouterPost = jest.fn();
 const getRedisClientMock = jest.fn();
 const redeemConnectionShareMock = jest.fn();
-
-jest.mock('../async.router', () => ({
-  asyncRouter: () => ({
-    get: mockRouterGet,
-    post: mockRouterPost
-  })
-}));
 
 jest.mock('@/redis', () => ({
   getRedisClient: () => getRedisClientMock()
@@ -57,12 +48,12 @@ jest.mock('../proxies/proxy.api.service', () => ({
 }));
 
 import { CONNECTION_SHARE_REDEEM_FAILURE_LIMIT } from './connection-share-redeem-guard';
-import './auth.routes';
+import { handleRedeemWalletConnectionShare } from './connection-share.handlers';
+import { generatedAuthRoute } from './generated-auth-route-for-tests';
 
-const redeemHandler = getRouteHandler(
-  mockRouterPost,
-  '/connection-share/redeem'
-);
+const redeemHandler = generatedAuthRoute(handleRedeemWalletConnectionShare, {
+  successStatus: 201
+}).at(-1)!;
 const VALID_CODE = 'a'.repeat(64);
 const UNKNOWN_CODE = 'b'.repeat(64);
 const REDEEMED = {
@@ -214,17 +205,4 @@ function makeResponse() {
   };
   response.status.mockReturnValue(response);
   return response;
-}
-
-function getRouteHandler(
-  mockRouterMethod: jest.Mock,
-  path: string
-): (...args: any[]) => any {
-  const registration = mockRouterMethod.mock.calls.find(
-    ([registeredPath]) => registeredPath === path
-  );
-  if (!registration) {
-    throw new Error(`Route ${path} was not registered`);
-  }
-  return registration.at(-1);
 }

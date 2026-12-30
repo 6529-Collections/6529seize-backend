@@ -35,7 +35,7 @@ function response(
     ok: status === 200,
     body,
     finalUrl: url,
-    headers: new (require('node-fetch').Headers)()
+    headers: new Headers()
   };
 }
 

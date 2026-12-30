@@ -7,6 +7,7 @@ jest.mock('@/db-api', () => ({
 import fc from 'fast-check';
 import type { GetGradientsRequest } from '@/api/generated/routes/operations';
 import { handleGetGradients } from './nft-lists.handlers';
+import { BadRequestException } from '@/exceptions';
 
 const GRADIENT_SORTS = ['id', 'tdh'];
 
@@ -92,13 +93,14 @@ describe('handleGetGradients sort', () => {
     );
   });
 
-  it('fails a repeated sort_direction before any query, as before the move', async () => {
-    // The inline route called toUpperCase on the array too, so this was
-    // already a 500; the record-diff run compares it.
+  it('refuses a repeated sort_direction with 400 before any query', async () => {
+    // It used to fail with a TypeError (a 500); rule 5 makes it a 400.
     mockFetchGradients.mockReset();
     await expect(
       handleGetGradients(request({ sort_direction: ['asc', 'desc'] }))
-    ).rejects.toThrow(TypeError);
+    ).rejects.toThrow(
+      new BadRequestException('sort_direction must be a single value')
+    );
     expect(mockFetchGradients).not.toHaveBeenCalled();
   });
 });

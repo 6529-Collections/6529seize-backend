@@ -1,12 +1,25 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { ACTIVITY_EVENTS_TABLE } from '@/constants';
 
+/**
+ * Characters `target_id` holds: a chain id (66 characters) of a wave or drop
+ * made on the 6529 Network fits. The column was varchar(50);
+ * `widenWaveIdColumnsBeforeSchemaSync` widens it before the schema sync, in
+ * the same run. Change it only that way: the sync changes a varchar length,
+ * in either direction, by dropping the column and adding it back empty.
+ */
+export const ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH = 100;
+
 @Entity(ACTIVITY_EVENTS_TABLE)
 export class ActivityEventEntity {
   @PrimaryGeneratedColumn('increment', { type: 'bigint' })
   readonly id!: bigint;
   @Index('activity_events_target_id_idx')
-  @Column({ type: 'varchar', length: 50, nullable: false })
+  @Column({
+    type: 'varchar',
+    length: ACTIVITY_EVENT_TARGET_ID_MAX_LENGTH,
+    nullable: false
+  })
   readonly target_id!: string;
   @Index('activity_events_target_type_idx')
   @Column({ type: 'varchar', length: 50, nullable: false })

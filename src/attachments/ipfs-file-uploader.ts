@@ -1,7 +1,5 @@
-import fetch from 'node-fetch';
+import { IPFS_FIXED_PROFILE_CHUNK_BYTES } from '@/decentralized-media/ipfs-fixed-profile-cid';
 import { Logger } from '@/logging';
-
-const FormData = require('form-data');
 
 type IpfsDirectoryFile = {
   fileName: string;
@@ -34,6 +32,94 @@ function getFileUploadPath(): string {
   const query = params.toString();
   const path = directoryPath.slice(0, queryStart);
   return query ? `${path}?${query}` : path;
+}
+
+/**
+ * The add path of the fixed CID profile (ipfs-fixed-profile-cid.ts): CIDv1,
+ * raw leaves and 262,144-byte chunks. kubo's defaults give the rest of the
+ * profile: sha2-256 and the balanced layout with 174 links per node.
+ */
+function getFixedCidProfileUploadPath(): string {
+  const filePath = getFileUploadPath();
+  const queryStart = filePath.indexOf('?');
+  const path = queryStart < 0 ? filePath : filePath.slice(0, queryStart);
+  const params = new URLSearchParams(
+    queryStart < 0 ? '' : filePath.slice(queryStart + 1)
+  );
+  params.set('pin', 'true');
+  params.set('cid-version', '1');
+  params.set('raw-leaves', 'true');
+  params.set('chunker', `size-${IPFS_FIXED_PROFILE_CHUNK_BYTES}`);
+  return `${path}?${params.toString()}`;
+}
+
+function uploadUrl(value: string, base?: URL): URL {
+  try {
+    const target = new URL(value, base);
+    if (target.protocol === 'http:' || target.protocol === 'https:') {
+      return target;
+    }
+  } catch {
+    // Do not include an endpoint or Location with userinfo in the error.
+  }
+  throw new Error('Invalid IPFS upload URL');
+}
+
+// Native fetch rejects URL credentials. Accept them from the configured
+// endpoint only, then keep the header within that exact origin.
+function uploadHeaders(url: URL): Headers | undefined {
+  if (!url.username && !url.password) return undefined;
+  try {
+    const user = decodeURIComponent(url.username);
+    const password = decodeURIComponent(url.password);
+    const basic = Buffer.from(`${user}:${password}`).toString('base64');
+    return new Headers({ Authorization: `Basic ${basic}` });
+  } catch {
+    throw new Error('Invalid IPFS endpoint encoding');
+  } finally {
+    url.username = '';
+    url.password = '';
+  }
+}
+
+// Reissue a redirected POST so fetch generates a matching boundary for each
+// form. Keep one deadline for the whole add, including the response body.
+async function postMultipart(
+  endpoint: string,
+  form: FormData,
+  signal: AbortSignal
+): Promise<Response> {
+  let url = uploadUrl(endpoint);
+  const headers = uploadHeaders(url);
+  let post = true;
+  for (let redirects = 0; ; redirects++) {
+    const response = await fetch(url.href, {
+      headers,
+      method: post ? 'POST' : 'GET',
+      body: post ? form : undefined,
+      redirect: 'manual',
+      signal
+    });
+    const location = response.headers.get('location');
+    if (!location || ![301, 302, 303, 307, 308].includes(response.status)) {
+      return response;
+    }
+    await response.body?.cancel();
+    if (redirects >= 20) {
+      throw new Error('Too many IPFS upload redirects');
+    }
+    const target = uploadUrl(location, url);
+    if (target.username || target.password) {
+      throw new Error('Unexpected IPFS redirect userinfo');
+    }
+    if (target.origin !== url.origin) {
+      throw new Error('IPFS upload redirected to a different origin');
+    }
+    if ([301, 302, 303].includes(response.status)) {
+      post = false;
+    }
+    url = target;
+  }
 }
 
 export class IpfsFileUploader {
@@ -78,6 +164,23 @@ export class IpfsFileUploader {
     return { cid, url: `ipfs://${cid}` };
   }
 
+  /**
+   * Adds and pins one file on its own under the fixed CID profile, so its CID
+   * is the one `ipfsFixedProfileCid` computes from the same bytes. The caller
+   * compares the two: a node set up with other import defaults answers with
+   * another CID.
+   */
+  public async uploadFileWithFixedCidProfile(file: IpfsDirectoryFile): Promise<{
+    cid: string;
+    url: string;
+  }> {
+    const cid = await this.add([file], getFixedCidProfileUploadPath());
+    this.logger.info(
+      `Uploaded file to IPFS under the fixed profile cid=${cid}`
+    );
+    return { cid, url: `ipfs://${cid}` };
+  }
+
   private async add(
     files: IpfsDirectoryFile[],
     uploadPath: string
@@ -89,21 +192,20 @@ export class IpfsFileUploader {
 
     const form = new FormData();
     for (const file of files) {
-      form.append('file', file.fileBuffer, {
-        filename: file.fileName,
-        contentType: file.contentType
-      });
+      // Blob already snapshots the bytes. Do not copy a large upload twice.
+      const bytes = file.fileBuffer;
+      const view =
+        bytes.buffer instanceof ArrayBuffer
+          ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : Uint8Array.from(bytes);
+      const part = new Blob([view], { type: file.contentType });
+      form.append('file', part, file.fileName);
     }
 
-    const response = await fetch(
+    const response = await postMultipart(
       `${apiEndpoint.replace(/\/$/, '')}${uploadPath}`,
-      {
-        method: 'POST',
-        body: form as any,
-        headers: typeof form.getHeaders === 'function' ? form.getHeaders() : {},
-        // node-fetch also aborts reading the body when this signal fires.
-        signal: AbortSignal.timeout(IPFS_UPLOAD_TIMEOUT_MS) as any
-      }
+      form,
+      AbortSignal.timeout(IPFS_UPLOAD_TIMEOUT_MS)
     );
 
     const body = await response.text();

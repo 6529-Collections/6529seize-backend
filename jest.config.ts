@@ -14,6 +14,8 @@ const config: Config = {
     '^@/(.*)$': '<rootDir>/src/$1'
   },
   transform: {
+    '[/\\\\]file-type-esm[/\\\\]core\\.js$':
+      '<rootDir>/scripts/jest-file-type-transform.cjs',
     '^.+\\.ts?$': 'ts-jest',
     // @noble/post-quantum (D258(b) device approval) and the @noble 2.x
     // packages it imports ship ES modules only: rewrite those, and only
@@ -21,7 +23,7 @@ const config: Config = {
     [NOBLE_ESM_FILES]: '<rootDir>/scripts/jest-esm-to-cjs.cjs'
   },
   transformIgnorePatterns: [
-    '<rootDir>/node_modules/(?!@noble/(post-quantum|curves|ciphers)/)'
+    '<rootDir>/node_modules/(?!file-type-esm/|@noble/(post-quantum|curves|ciphers)/)'
   ],
   modulePathIgnorePatterns: ['<rootDir>/src/.*/dist/'],
   testPathIgnorePatterns: [

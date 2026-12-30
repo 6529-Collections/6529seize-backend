@@ -15,6 +15,7 @@ export * from '../models/ApiAddRememeTokenErrorsNftsInner';
 export * from '../models/ApiAggregatedActivity';
 export * from '../models/ApiAggregatedActivityMemes';
 export * from '../models/ApiAggregatedActivityPage';
+export * from '../models/ApiAggregatedActivityRow';
 export * from '../models/ApiAlchemyContractMetadataBatchRequest';
 export * from '../models/ApiAlchemyContractMetadataBatchResponse';
 export * from '../models/ApiAlchemyContractMetadataRequest';
@@ -315,6 +316,8 @@ export * from '../models/ApiCompleteAttachmentMultipartUploadRequest';
 export * from '../models/ApiCompleteMultipartUploadRequest';
 export * from '../models/ApiCompleteMultipartUploadRequestPart';
 export * from '../models/ApiCompleteMultipartUploadResponse';
+export * from '../models/ApiCompletedIdentity';
+export * from '../models/ApiCompletedWave';
 export * from '../models/ApiConsolidatedTdh';
 export * from '../models/ApiConsolidatedTdhMetrics';
 export * from '../models/ApiConsolidatedTdhMetricsCollector';
@@ -355,6 +358,7 @@ export * from '../models/ApiCreateCompetitionEntryRequest';
 export * from '../models/ApiCreateCompetitionRequest';
 export * from '../models/ApiCreateConnectionShareRequest';
 export * from '../models/ApiCreateConnectionShareResponse';
+export * from '../models/ApiCreateDropConflict';
 export * from '../models/ApiCreateDropMedia';
 export * from '../models/ApiCreateDropPart';
 export * from '../models/ApiCreateDropPollRequest';
@@ -391,6 +395,7 @@ export * from '../models/ApiCreateProfileCmsWalletGallerySnapshotRequest';
 export * from '../models/ApiCreateWaveConfig';
 export * from '../models/ApiCreateWaveDropRequest';
 export * from '../models/ApiCreateWaveHubRequest';
+export * from '../models/ApiCreateWaveMediaUploadUrlRequest';
 export * from '../models/ApiCreateWaveMetadataRequest';
 export * from '../models/ApiCreateWaveOutcome';
 export * from '../models/ApiCreateWaveOutcomeDistributionItem';
@@ -433,6 +438,8 @@ export * from '../models/ApiDropContextProfileContext';
 export * from '../models/ApiDropCuration';
 export * from '../models/ApiDropCurationRequest';
 export * from '../models/ApiDropForgeAction';
+export * from '../models/ApiDropForgeAirdropBatch';
+export * from '../models/ApiDropForgeAirdropReservation';
 export * from '../models/ApiDropForgeControlRequest';
 export * from '../models/ApiDropForgeFundingRequest';
 export * from '../models/ApiDropForgeFundingResponse';
@@ -460,6 +467,8 @@ export * from '../models/ApiDropHiddenState';
 export * from '../models/ApiDropId';
 export * from '../models/ApiDropMainType';
 export * from '../models/ApiDropMedia';
+export * from '../models/ApiDropMediaIpfsPinRequest';
+export * from '../models/ApiDropMediaIpfsPinResponse';
 export * from '../models/ApiDropMediaStatus';
 export * from '../models/ApiDropMentionedUser';
 export * from '../models/ApiDropMetadata';
@@ -621,7 +630,9 @@ export * from '../models/ApiIdentityActivity';
 export * from '../models/ApiIdentityAndSubscriptionActions';
 export * from '../models/ApiIdentityContentBlock';
 export * from '../models/ApiIdentityContentBlockRequest';
+export * from '../models/ApiIdentityContentCapabilities';
 export * from '../models/ApiIdentityContentDocumentUpload';
+export * from '../models/ApiIdentityContentImage';
 export * from '../models/ApiIdentityContentImageUpload';
 export * from '../models/ApiIdentityContentUploadResult';
 export * from '../models/ApiIdentityMuteState';
@@ -707,6 +718,7 @@ export * from '../models/ApiMemeLabMarketData';
 export * from '../models/ApiMemeLabMedia';
 export * from '../models/ApiMemeLabPage';
 export * from '../models/ApiMemeLabStats';
+export * from '../models/ApiMemesAirdropPolicy';
 export * from '../models/ApiMemesExtendedData';
 export * from '../models/ApiMemesExtendedDataNft';
 export * from '../models/ApiMemesExtendedDataPage';
@@ -770,6 +782,8 @@ export * from '../models/ApiNextgenTdhPage';
 export * from '../models/ApiNextgenToken';
 export * from '../models/ApiNextgenTokenData';
 export * from '../models/ApiNextgenTokenGenerator';
+export * from '../models/ApiNextgenTokenTdh';
+export * from '../models/ApiNextgenTokenTdhRank';
 export * from '../models/ApiNextgenTokenTrait';
 export * from '../models/ApiNextgenTraitSet';
 export * from '../models/ApiNextgenTraitSetOwner';
@@ -899,6 +913,7 @@ export * from '../models/ApiRefreshPushInstallationBadgeRequest';
 export * from '../models/ApiRefreshPushInstallationBadgeResponse';
 export * from '../models/ApiRegisterDeviceGrantRequest';
 export * from '../models/ApiRegisterPushNotificationTokenRequest';
+export * from '../models/ApiRegisterPushNotificationTokenResponse';
 export * from '../models/ApiRememe';
 export * from '../models/ApiRememeContractMetadata';
 export * from '../models/ApiRememeImageMetadata';
@@ -914,6 +929,7 @@ export * from '../models/ApiRememePayload';
 export * from '../models/ApiRememeUploadItem';
 export * from '../models/ApiRememesPage';
 export * from '../models/ApiRememesUploadsPage';
+export * from '../models/ApiRemoveReactionFromDropRequest';
 export * from '../models/ApiRenameDeviceRequest';
 export * from '../models/ApiRepCategoriesPage';
 export * from '../models/ApiRepCategory';
@@ -972,6 +988,7 @@ export * from '../models/ApiSubscriptionCoverageScheduleBasis';
 export * from '../models/ApiSubscriptionCoverageSource';
 export * from '../models/ApiSubscriptionCoverageStatus';
 export * from '../models/ApiSubscriptionCoverageUnknownReason';
+export * from '../models/ApiSubscriptionEligibilityRollover';
 export * from '../models/ApiSubwavesSort';
 export * from '../models/ApiTargetAndSubscriptionActions';
 export * from '../models/ApiTdhBoostRules';
@@ -1043,6 +1060,7 @@ export * from '../models/ApiWaveDecisionAward';
 export * from '../models/ApiWaveDecisionPause';
 export * from '../models/ApiWaveDecisionV2';
 export * from '../models/ApiWaveDecisionWinner';
+export * from '../models/ApiWaveDecisionWinnerAward';
 export * from '../models/ApiWaveDecisionWinnerV2';
 export * from '../models/ApiWaveDecisionsPage';
 export * from '../models/ApiWaveDecisionsPageV2';
@@ -1053,6 +1071,8 @@ export * from '../models/ApiWaveGroupRole';
 export * from '../models/ApiWaveGroupValidationRequest';
 export * from '../models/ApiWaveGroupValidationResponse';
 export * from '../models/ApiWaveLog';
+export * from '../models/ApiWaveLogsUnavailable';
+export * from '../models/ApiWaveMediaUploadMimeType';
 export * from '../models/ApiWaveMentionSearchResult';
 export * from '../models/ApiWaveMetadata';
 export * from '../models/ApiWaveMetadataType';
@@ -1078,6 +1098,14 @@ export * from '../models/ApiWaveParticipationRequirement';
 export * from '../models/ApiWaveParticipationSubmissionStrategy';
 export * from '../models/ApiWaveParticipationSubmissionStrategyIdentityConf';
 export * from '../models/ApiWaveParticipationSubmissionStrategyType';
+export * from '../models/ApiWavePeerAssociation';
+export * from '../models/ApiWavePeerAssociationStatus';
+export * from '../models/ApiWavePeerCheckpoint';
+export * from '../models/ApiWavePeerCheckpointQuery';
+export * from '../models/ApiWavePeerConsent';
+export * from '../models/ApiWavePeerConsentReceipt';
+export * from '../models/ApiWavePendingEntries';
+export * from '../models/ApiWavePendingEntry';
 export * from '../models/ApiWavePoll';
 export * from '../models/ApiWaveRepCategoriesPage';
 export * from '../models/ApiWaveRepCategory';
@@ -1118,6 +1146,7 @@ export * from '../models/ApiXTdhCollectionsPage';
 export * from '../models/ApiXTdhContribution';
 export * from '../models/ApiXTdhContributionsPage';
 export * from '../models/ApiXTdhCreateGrant';
+export * from '../models/ApiXTdhDisabledError';
 export * from '../models/ApiXTdhGlobalStats';
 export * from '../models/ApiXTdhGrant';
 export * from '../models/ApiXTdhGrantStatus';
@@ -1200,6 +1229,7 @@ import { ApiAddRememeTokenErrorsNftsInnerClass } from '../models/ApiAddRememeTok
 import { ApiAggregatedActivity } from '../models/ApiAggregatedActivity';
 import { ApiAggregatedActivityMemes } from '../models/ApiAggregatedActivityMemes';
 import { ApiAggregatedActivityPage } from '../models/ApiAggregatedActivityPage';
+import { ApiAggregatedActivityRow } from '../models/ApiAggregatedActivityRow';
 import { ApiAlchemyContractMetadataBatchRequest } from '../models/ApiAlchemyContractMetadataBatchRequest';
 import { ApiAlchemyContractMetadataBatchResponse } from '../models/ApiAlchemyContractMetadataBatchResponse';
 import { ApiAlchemyContractMetadataRequest , ApiAlchemyContractMetadataRequestChainEnum   } from '../models/ApiAlchemyContractMetadataRequest';
@@ -1500,6 +1530,8 @@ import { ApiCompleteAttachmentMultipartUploadRequest } from '../models/ApiComple
 import { ApiCompleteMultipartUploadRequest } from '../models/ApiCompleteMultipartUploadRequest';
 import { ApiCompleteMultipartUploadRequestPart } from '../models/ApiCompleteMultipartUploadRequestPart';
 import { ApiCompleteMultipartUploadResponse      } from '../models/ApiCompleteMultipartUploadResponse';
+import { ApiCompletedIdentity } from '../models/ApiCompletedIdentity';
+import { ApiCompletedWave     , ApiCompletedWaveSiteStateEnum     } from '../models/ApiCompletedWave';
 import { ApiConsolidatedTdh } from '../models/ApiConsolidatedTdh';
 import { ApiConsolidatedTdhMetrics                   } from '../models/ApiConsolidatedTdhMetrics';
 import { ApiConsolidatedTdhMetricsCollector } from '../models/ApiConsolidatedTdhMetricsCollector';
@@ -1540,6 +1572,7 @@ import { ApiCreateCompetitionEntryRequest } from '../models/ApiCreateCompetition
 import { ApiCreateCompetitionRequest } from '../models/ApiCreateCompetitionRequest';
 import { ApiCreateConnectionShareRequest , ApiCreateConnectionShareRequestTargetClientTypeEnum   , ApiCreateConnectionShareRequestClientTypeEnum     } from '../models/ApiCreateConnectionShareRequest';
 import { ApiCreateConnectionShareResponse    , ApiCreateConnectionShareResponseTargetClientTypeEnum    } from '../models/ApiCreateConnectionShareResponse';
+import { ApiCreateDropConflict } from '../models/ApiCreateDropConflict';
 import { ApiCreateDropMedia } from '../models/ApiCreateDropMedia';
 import { ApiCreateDropPart } from '../models/ApiCreateDropPart';
 import { ApiCreateDropPollRequest } from '../models/ApiCreateDropPollRequest';
@@ -1576,12 +1609,13 @@ import { ApiCreateProfileCmsWalletGallerySnapshotRequest } from '../models/ApiCr
 import { ApiCreateWaveConfig          } from '../models/ApiCreateWaveConfig';
 import { ApiCreateWaveDropRequest } from '../models/ApiCreateWaveDropRequest';
 import { ApiCreateWaveHubRequest } from '../models/ApiCreateWaveHubRequest';
+import { ApiCreateWaveMediaUploadUrlRequest    } from '../models/ApiCreateWaveMediaUploadUrlRequest';
 import { ApiCreateWaveMetadataRequest } from '../models/ApiCreateWaveMetadataRequest';
 import { ApiCreateWaveOutcome        } from '../models/ApiCreateWaveOutcome';
 import { ApiCreateWaveOutcomeDistributionItem } from '../models/ApiCreateWaveOutcomeDistributionItem';
 import { ApiCreatedProfileCmsAgentGrant } from '../models/ApiCreatedProfileCmsAgentGrant';
 import { ApiCuratedProfileWaveDropsPage } from '../models/ApiCuratedProfileWaveDropsPage';
-import { ApiCurationDrop                                          } from '../models/ApiCurationDrop';
+import { ApiCurationDrop                                           } from '../models/ApiCurationDrop';
 import { ApiCurationDropsPage } from '../models/ApiCurationDropsPage';
 import { ApiDecentralizedMediaProtocol } from '../models/ApiDecentralizedMediaProtocol';
 import { ApiDecentralizedMediaResolution          } from '../models/ApiDecentralizedMediaResolution';
@@ -1604,7 +1638,7 @@ import { ApiDistributionGitHubPublication } from '../models/ApiDistributionGitHu
 import { ApiDmDropsUnreadCount } from '../models/ApiDmDropsUnreadCount';
 import { ApiDmUnreadConversationState } from '../models/ApiDmUnreadConversationState';
 import { ApiDmUnreadSnapshot } from '../models/ApiDmUnreadSnapshot';
-import { ApiDrop                                            } from '../models/ApiDrop';
+import { ApiDrop                                             } from '../models/ApiDrop';
 import { ApiDropAndDropVote } from '../models/ApiDropAndDropVote';
 import { ApiDropAndWave } from '../models/ApiDropAndWave';
 import { ApiDropAttachmentReference } from '../models/ApiDropAttachmentReference';
@@ -1617,17 +1651,19 @@ import { ApiDropCompetitionEntryReference } from '../models/ApiDropCompetitionEn
 import { ApiDropContextProfileContext } from '../models/ApiDropContextProfileContext';
 import { ApiDropCuration } from '../models/ApiDropCuration';
 import { ApiDropCurationRequest } from '../models/ApiDropCurationRequest';
-import { ApiDropForgeAction                , ApiDropForgeActionKindEnum  , ApiDropForgeActionStateEnum          } from '../models/ApiDropForgeAction';
+import { ApiDropForgeAction                  , ApiDropForgeActionKindEnum  , ApiDropForgeActionStateEnum          } from '../models/ApiDropForgeAction';
+import { ApiDropForgeAirdropBatch } from '../models/ApiDropForgeAirdropBatch';
+import { ApiDropForgeAirdropReservation  , ApiDropForgeAirdropReservationStateEnum       } from '../models/ApiDropForgeAirdropReservation';
 import { ApiDropForgeControlRequest , ApiDropForgeControlRequestOperationEnum   } from '../models/ApiDropForgeControlRequest';
 import { ApiDropForgeFundingRequest } from '../models/ApiDropForgeFundingRequest';
 import { ApiDropForgeFundingResponse } from '../models/ApiDropForgeFundingResponse';
 import { ApiDropForgeJob     , ApiDropForgeJobKindEnum  , ApiDropForgeJobStatusEnum      } from '../models/ApiDropForgeJob';
 import { ApiDropForgeJobRequest  , ApiDropForgeJobRequestKindEnum     } from '../models/ApiDropForgeJobRequest';
-import { ApiDropForgeLaunch    , ApiDropForgeLaunchStateEnum             } from '../models/ApiDropForgeLaunch';
+import { ApiDropForgeLaunch      , ApiDropForgeLaunchStateEnum             } from '../models/ApiDropForgeLaunch';
 import { ApiDropForgeListPage } from '../models/ApiDropForgeListPage';
 import { ApiDropForgeListPageRowsInner } from '../models/ApiDropForgeListPageRowsInner';
 import { ApiDropForgeManualProgress , ApiDropForgeManualProgressStateEnum      } from '../models/ApiDropForgeManualProgress';
-import { ApiDropForgeManualRequest, ApiDropForgeManualRequestActionEnum  , ApiDropForgeManualRequestOperationEnum     } from '../models/ApiDropForgeManualRequest';
+import { ApiDropForgeManualRequest, ApiDropForgeManualRequestActionEnum  , ApiDropForgeManualRequestOperationEnum      } from '../models/ApiDropForgeManualRequest';
 import { ApiDropForgeManualResponse } from '../models/ApiDropForgeManualResponse';
 import { ApiDropForgePhase } from '../models/ApiDropForgePhase';
 import { ApiDropForgePhaseInput } from '../models/ApiDropForgePhaseInput';
@@ -1645,6 +1681,8 @@ import { ApiDropHiddenState } from '../models/ApiDropHiddenState';
 import { ApiDropId } from '../models/ApiDropId';
 import { ApiDropMainType } from '../models/ApiDropMainType';
 import { ApiDropMedia         } from '../models/ApiDropMedia';
+import { ApiDropMediaIpfsPinRequest } from '../models/ApiDropMediaIpfsPinRequest';
+import { ApiDropMediaIpfsPinResponse } from '../models/ApiDropMediaIpfsPinResponse';
 import { ApiDropMediaStatus } from '../models/ApiDropMediaStatus';
 import { ApiDropMentionedUser } from '../models/ApiDropMentionedUser';
 import { ApiDropMetadata } from '../models/ApiDropMetadata';
@@ -1677,7 +1715,7 @@ import { ApiDropSubscriptionActions } from '../models/ApiDropSubscriptionActions
 import { ApiDropSubscriptionTargetAction } from '../models/ApiDropSubscriptionTargetAction';
 import { ApiDropTraceItem } from '../models/ApiDropTraceItem';
 import { ApiDropType } from '../models/ApiDropType';
-import { ApiDropV2                                     } from '../models/ApiDropV2';
+import { ApiDropV2                                      } from '../models/ApiDropV2';
 import { ApiDropV2ContextProfileContext } from '../models/ApiDropV2ContextProfileContext';
 import { ApiDropV2Page } from '../models/ApiDropV2Page';
 import { ApiDropV2PageWithoutCount } from '../models/ApiDropV2PageWithoutCount';
@@ -1689,7 +1727,7 @@ import { ApiDropVoteSummary } from '../models/ApiDropVoteSummary';
 import { ApiDropVoter } from '../models/ApiDropVoter';
 import { ApiDropVotersPage } from '../models/ApiDropVotersPage';
 import { ApiDropWinningContext } from '../models/ApiDropWinningContext';
-import { ApiDropWithoutWave                                         } from '../models/ApiDropWithoutWave';
+import { ApiDropWithoutWave                                          } from '../models/ApiDropWithoutWave';
 import { ApiDropWithoutWavesPageWithoutCount } from '../models/ApiDropWithoutWavesPageWithoutCount';
 import { ApiDropsLeaderboardPage } from '../models/ApiDropsLeaderboardPage';
 import { ApiDropsLeaderboardPageV2 } from '../models/ApiDropsLeaderboardPageV2';
@@ -1806,7 +1844,9 @@ import { ApiIdentityActivity } from '../models/ApiIdentityActivity';
 import { ApiIdentityAndSubscriptionActions } from '../models/ApiIdentityAndSubscriptionActions';
 import { ApiIdentityContentBlock } from '../models/ApiIdentityContentBlock';
 import { ApiIdentityContentBlockRequest , ApiIdentityContentBlockRequestReasonEnum    } from '../models/ApiIdentityContentBlockRequest';
+import { ApiIdentityContentCapabilities } from '../models/ApiIdentityContentCapabilities';
 import { ApiIdentityContentDocumentUpload } from '../models/ApiIdentityContentDocumentUpload';
+import { ApiIdentityContentImage } from '../models/ApiIdentityContentImage';
 import { ApiIdentityContentImageUpload, ApiIdentityContentImageUploadContentTypeEnum    } from '../models/ApiIdentityContentImageUpload';
 import { ApiIdentityContentUploadResult, ApiIdentityContentUploadResultStatusEnum       } from '../models/ApiIdentityContentUploadResult';
 import { ApiIdentityMuteState } from '../models/ApiIdentityMuteState';
@@ -1892,6 +1932,7 @@ import { ApiMemeLabMarketData } from '../models/ApiMemeLabMarketData';
 import { ApiMemeLabMedia } from '../models/ApiMemeLabMedia';
 import { ApiMemeLabPage } from '../models/ApiMemeLabPage';
 import { ApiMemeLabStats } from '../models/ApiMemeLabStats';
+import { ApiMemesAirdropPolicy } from '../models/ApiMemesAirdropPolicy';
 import { ApiMemesExtendedData                                    , ApiMemesExtendedDataTokenTypeEnum                              } from '../models/ApiMemesExtendedData';
 import { ApiMemesExtendedDataNft       , ApiMemesExtendedDataNftTokenTypeEnum                              } from '../models/ApiMemesExtendedDataNft';
 import { ApiMemesExtendedDataPage } from '../models/ApiMemesExtendedDataPage';
@@ -1955,6 +1996,8 @@ import { ApiNextgenTdhPage   , ApiNextgenTdhPageNextEnum   } from '../models/Api
 import { ApiNextgenToken } from '../models/ApiNextgenToken';
 import { ApiNextgenTokenData } from '../models/ApiNextgenTokenData';
 import { ApiNextgenTokenGenerator } from '../models/ApiNextgenTokenGenerator';
+import { ApiNextgenTokenTdh } from '../models/ApiNextgenTokenTdh';
+import { ApiNextgenTokenTdhRank } from '../models/ApiNextgenTokenTdhRank';
 import { ApiNextgenTokenTrait } from '../models/ApiNextgenTokenTrait';
 import { ApiNextgenTraitSet } from '../models/ApiNextgenTraitSet';
 import { ApiNextgenTraitSetOwner } from '../models/ApiNextgenTraitSetOwner';
@@ -2084,6 +2127,7 @@ import { ApiRefreshPushInstallationBadgeRequest } from '../models/ApiRefreshPush
 import { ApiRefreshPushInstallationBadgeResponse } from '../models/ApiRefreshPushInstallationBadgeResponse';
 import { ApiRegisterDeviceGrantRequest } from '../models/ApiRegisterDeviceGrantRequest';
 import { ApiRegisterPushNotificationTokenRequest } from '../models/ApiRegisterPushNotificationTokenRequest';
+import { ApiRegisterPushNotificationTokenResponse } from '../models/ApiRegisterPushNotificationTokenResponse';
 import { ApiRememe                 , ApiRememeS3ImageProcessingStatusEnum     , ApiRememeSourceEnum    } from '../models/ApiRememe';
 import { ApiRememeContractMetadata } from '../models/ApiRememeContractMetadata';
 import { ApiRememeImageMetadata } from '../models/ApiRememeImageMetadata';
@@ -2099,6 +2143,7 @@ import { ApiRememePayload } from '../models/ApiRememePayload';
 import { ApiRememeUploadItem } from '../models/ApiRememeUploadItem';
 import { ApiRememesPage } from '../models/ApiRememesPage';
 import { ApiRememesUploadsPage } from '../models/ApiRememesUploadsPage';
+import { ApiRemoveReactionFromDropRequest } from '../models/ApiRemoveReactionFromDropRequest';
 import { ApiRenameDeviceRequest } from '../models/ApiRenameDeviceRequest';
 import { ApiRepCategoriesPage } from '../models/ApiRepCategoriesPage';
 import { ApiRepCategory } from '../models/ApiRepCategory';
@@ -2157,6 +2202,7 @@ import { ApiSubscriptionCoverageScheduleBasis } from '../models/ApiSubscriptionC
 import { ApiSubscriptionCoverageSource } from '../models/ApiSubscriptionCoverageSource';
 import { ApiSubscriptionCoverageStatus } from '../models/ApiSubscriptionCoverageStatus';
 import { ApiSubscriptionCoverageUnknownReason } from '../models/ApiSubscriptionCoverageUnknownReason';
+import { ApiSubscriptionEligibilityRollover } from '../models/ApiSubscriptionEligibilityRollover';
 import { ApiSubwavesSort } from '../models/ApiSubwavesSort';
 import { ApiTargetAndSubscriptionActions } from '../models/ApiTargetAndSubscriptionActions';
 import { ApiTdhBoostRules } from '../models/ApiTdhBoostRules';
@@ -2228,6 +2274,7 @@ import { ApiWaveDecisionAward       } from '../models/ApiWaveDecisionAward';
 import { ApiWaveDecisionPause } from '../models/ApiWaveDecisionPause';
 import { ApiWaveDecisionV2 } from '../models/ApiWaveDecisionV2';
 import { ApiWaveDecisionWinner } from '../models/ApiWaveDecisionWinner';
+import { ApiWaveDecisionWinnerAward        } from '../models/ApiWaveDecisionWinnerAward';
 import { ApiWaveDecisionWinnerV2 } from '../models/ApiWaveDecisionWinnerV2';
 import { ApiWaveDecisionsPage } from '../models/ApiWaveDecisionsPage';
 import { ApiWaveDecisionsPageV2 } from '../models/ApiWaveDecisionsPageV2';
@@ -2238,6 +2285,8 @@ import { ApiWaveGroupRole } from '../models/ApiWaveGroupRole';
 import { ApiWaveGroupValidationRequest } from '../models/ApiWaveGroupValidationRequest';
 import { ApiWaveGroupValidationResponse } from '../models/ApiWaveGroupValidationResponse';
 import { ApiWaveLog } from '../models/ApiWaveLog';
+import { ApiWaveLogsUnavailable , ApiWaveLogsUnavailableCodeEnum    } from '../models/ApiWaveLogsUnavailable';
+import { ApiWaveMediaUploadMimeType } from '../models/ApiWaveMediaUploadMimeType';
 import { ApiWaveMentionSearchResult } from '../models/ApiWaveMentionSearchResult';
 import { ApiWaveMetadata } from '../models/ApiWaveMetadata';
 import { ApiWaveMetadataType } from '../models/ApiWaveMetadataType';
@@ -2263,6 +2312,14 @@ import { ApiWaveParticipationRequirement } from '../models/ApiWaveParticipationR
 import { ApiWaveParticipationSubmissionStrategy   } from '../models/ApiWaveParticipationSubmissionStrategy';
 import { ApiWaveParticipationSubmissionStrategyIdentityConf   } from '../models/ApiWaveParticipationSubmissionStrategyIdentityConf';
 import { ApiWaveParticipationSubmissionStrategyType } from '../models/ApiWaveParticipationSubmissionStrategyType';
+import { ApiWavePeerAssociation } from '../models/ApiWavePeerAssociation';
+import { ApiWavePeerAssociationStatus } from '../models/ApiWavePeerAssociationStatus';
+import { ApiWavePeerCheckpoint } from '../models/ApiWavePeerCheckpoint';
+import { ApiWavePeerCheckpointQuery , ApiWavePeerCheckpointQueryPurposeEnum     } from '../models/ApiWavePeerCheckpointQuery';
+import { ApiWavePeerConsent       , ApiWavePeerConsentDisclosureVersionEnum    } from '../models/ApiWavePeerConsent';
+import { ApiWavePeerConsentReceipt       , ApiWavePeerConsentReceiptDisclosureVersionEnum      } from '../models/ApiWavePeerConsentReceipt';
+import { ApiWavePendingEntries } from '../models/ApiWavePendingEntries';
+import { ApiWavePendingEntry } from '../models/ApiWavePendingEntry';
 import { ApiWavePoll } from '../models/ApiWavePoll';
 import { ApiWaveRepCategoriesPage } from '../models/ApiWaveRepCategoriesPage';
 import { ApiWaveRepCategory } from '../models/ApiWaveRepCategory';
@@ -2303,6 +2360,7 @@ import { ApiXTdhCollectionsPage } from '../models/ApiXTdhCollectionsPage';
 import { ApiXTdhContribution } from '../models/ApiXTdhContribution';
 import { ApiXTdhContributionsPage } from '../models/ApiXTdhContributionsPage';
 import { ApiXTdhCreateGrant       } from '../models/ApiXTdhCreateGrant';
+import { ApiXTdhDisabledError , ApiXTdhDisabledErrorCodeEnum   } from '../models/ApiXTdhDisabledError';
 import { ApiXTdhGlobalStats } from '../models/ApiXTdhGlobalStats';
 import { ApiXTdhGrant                 } from '../models/ApiXTdhGrant';
 import { ApiXTdhGrantStatus } from '../models/ApiXTdhGrantStatus';
@@ -2321,7 +2379,7 @@ import { CreateDirectMessageWaveRequest } from '../models/CreateDirectMessageWav
 import { CreateWalletAuthSession201ResponseClass } from '../models/CreateWalletAuthSession201Response';
 import { DistributionNormalized } from '../models/DistributionNormalized';
 import { DistributionNormalizedPage } from '../models/DistributionNormalizedPage';
-import { DistributionOverview } from '../models/DistributionOverview';
+import { DistributionOverview          } from '../models/DistributionOverview';
 import { DistributionPhasesPage } from '../models/DistributionPhasesPage';
 import { DistributionPhoto } from '../models/DistributionPhoto';
 import { DistributionPhotoCompleteRequest } from '../models/DistributionPhotoCompleteRequest';
@@ -2329,7 +2387,7 @@ import { DistributionPhotoCompleteRequestPhoto } from '../models/DistributionPho
 import { DistributionPhotoCompleteResponse } from '../models/DistributionPhotoCompleteResponse';
 import { DistributionPhotosPage } from '../models/DistributionPhotosPage';
 import { LogoutWalletAuthSessionRequestClass } from '../models/LogoutWalletAuthSessionRequest';
-import { MintingClaim } from '../models/MintingClaim';
+import { MintingClaim                    } from '../models/MintingClaim';
 import { MintingClaimAnimationDetailsClass } from '../models/MintingClaimAnimationDetails';
 import { MintingClaimAnimationDetailsGlb , MintingClaimAnimationDetailsGlbFormatEnum    } from '../models/MintingClaimAnimationDetailsGlb';
 import { MintingClaimAnimationDetailsHtml, MintingClaimAnimationDetailsHtmlFormatEnum   } from '../models/MintingClaimAnimationDetailsHtml';
@@ -2503,6 +2561,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiCompetitionRulesInputTypeEnum",
     "ApiCompetitionSortDirection",
     "ApiCompetitionType",
+    "ApiCompletedWaveSiteStateEnum",
     "ApiConsolidatedTdhMetricsCollector",
     "ApiConsolidatedTdhMetricsContent",
     "ApiConsolidatedTdhMetricsSort",
@@ -2519,6 +2578,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiDecentralizedMediaProtocol",
     "ApiDropForgeActionKindEnum",
     "ApiDropForgeActionStateEnum",
+    "ApiDropForgeAirdropReservationStateEnum",
     "ApiDropForgeControlRequestOperationEnum",
     "ApiDropForgeJobKindEnum",
     "ApiDropForgeJobStatusEnum",
@@ -2609,6 +2669,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiMemeCollaborationInvitationStatusEnum",
     "ApiMemeCollaborationResponseRequestActionEnum",
     "ApiMemeLabTokenTypeEnum",
+    "ApiMemesAirdropPolicy",
     "ApiMemesExtendedDataTokenTypeEnum",
     "ApiMemesExtendedDataNftTokenTypeEnum",
     "ApiModeratedProfileStatus",
@@ -2720,6 +2781,8 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWaveCreditScope",
     "ApiWaveCreditType",
     "ApiWaveGroupRole",
+    "ApiWaveLogsUnavailableCodeEnum",
+    "ApiWaveMediaUploadMimeType",
     "ApiWaveMetadataType",
     "ApiWaveOutcomeCredit",
     "ApiWaveOutcomeSubType",
@@ -2728,6 +2791,9 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWaveParticipationIdentitySubmissionWhoCanBeSubmitted",
     "ApiWaveParticipationRequirement",
     "ApiWaveParticipationSubmissionStrategyType",
+    "ApiWavePeerCheckpointQueryPurposeEnum",
+    "ApiWavePeerConsentDisclosureVersionEnum",
+    "ApiWavePeerConsentReceiptDisclosureVersionEnum",
     "ApiWaveScoreSort",
     "ApiWaveSubscriptionTargetAction",
     "ApiWaveType",
@@ -2735,6 +2801,7 @@ let enumsMap: Set<string> = new Set<string>([
     "ApiWavesOverviewType",
     "ApiWavesPinFilter",
     "ApiWavesV2ListType",
+    "ApiXTdhDisabledErrorCodeEnum",
     "ApiXTdhGrantStatus",
     "ApiXTdhGrantTargetChain",
     "ApiXTdhGrantTargetTokenMode",
@@ -2764,6 +2831,7 @@ let typeMap: {[index: string]: any} = {
     "ApiAggregatedActivity": ApiAggregatedActivity,
     "ApiAggregatedActivityMemes": ApiAggregatedActivityMemes,
     "ApiAggregatedActivityPage": ApiAggregatedActivityPage,
+    "ApiAggregatedActivityRow": ApiAggregatedActivityRow,
     "ApiAlchemyContractMetadataBatchRequest": ApiAlchemyContractMetadataBatchRequest,
     "ApiAlchemyContractMetadataBatchResponse": ApiAlchemyContractMetadataBatchResponse,
     "ApiAlchemyContractMetadataRequest": ApiAlchemyContractMetadataRequest,
@@ -3045,6 +3113,8 @@ let typeMap: {[index: string]: any} = {
     "ApiCompleteMultipartUploadRequest": ApiCompleteMultipartUploadRequest,
     "ApiCompleteMultipartUploadRequestPart": ApiCompleteMultipartUploadRequestPart,
     "ApiCompleteMultipartUploadResponse": ApiCompleteMultipartUploadResponse,
+    "ApiCompletedIdentity": ApiCompletedIdentity,
+    "ApiCompletedWave": ApiCompletedWave,
     "ApiConsolidatedTdh": ApiConsolidatedTdh,
     "ApiConsolidatedTdhMetrics": ApiConsolidatedTdhMetrics,
     "ApiConsolidatedTdhMetricsPage": ApiConsolidatedTdhMetricsPage,
@@ -3078,6 +3148,7 @@ let typeMap: {[index: string]: any} = {
     "ApiCreateCompetitionRequest": ApiCreateCompetitionRequest,
     "ApiCreateConnectionShareRequest": ApiCreateConnectionShareRequest,
     "ApiCreateConnectionShareResponse": ApiCreateConnectionShareResponse,
+    "ApiCreateDropConflict": ApiCreateDropConflict,
     "ApiCreateDropMedia": ApiCreateDropMedia,
     "ApiCreateDropPart": ApiCreateDropPart,
     "ApiCreateDropPollRequest": ApiCreateDropPollRequest,
@@ -3114,6 +3185,7 @@ let typeMap: {[index: string]: any} = {
     "ApiCreateWaveConfig": ApiCreateWaveConfig,
     "ApiCreateWaveDropRequest": ApiCreateWaveDropRequest,
     "ApiCreateWaveHubRequest": ApiCreateWaveHubRequest,
+    "ApiCreateWaveMediaUploadUrlRequest": ApiCreateWaveMediaUploadUrlRequest,
     "ApiCreateWaveMetadataRequest": ApiCreateWaveMetadataRequest,
     "ApiCreateWaveOutcome": ApiCreateWaveOutcome,
     "ApiCreateWaveOutcomeDistributionItem": ApiCreateWaveOutcomeDistributionItem,
@@ -3155,6 +3227,8 @@ let typeMap: {[index: string]: any} = {
     "ApiDropCuration": ApiDropCuration,
     "ApiDropCurationRequest": ApiDropCurationRequest,
     "ApiDropForgeAction": ApiDropForgeAction,
+    "ApiDropForgeAirdropBatch": ApiDropForgeAirdropBatch,
+    "ApiDropForgeAirdropReservation": ApiDropForgeAirdropReservation,
     "ApiDropForgeControlRequest": ApiDropForgeControlRequest,
     "ApiDropForgeFundingRequest": ApiDropForgeFundingRequest,
     "ApiDropForgeFundingResponse": ApiDropForgeFundingResponse,
@@ -3180,6 +3254,8 @@ let typeMap: {[index: string]: any} = {
     "ApiDropHiddenState": ApiDropHiddenState,
     "ApiDropId": ApiDropId,
     "ApiDropMedia": ApiDropMedia,
+    "ApiDropMediaIpfsPinRequest": ApiDropMediaIpfsPinRequest,
+    "ApiDropMediaIpfsPinResponse": ApiDropMediaIpfsPinResponse,
     "ApiDropMentionedUser": ApiDropMentionedUser,
     "ApiDropMetadata": ApiDropMetadata,
     "ApiDropMetadataResponse": ApiDropMetadataResponse,
@@ -3327,7 +3403,9 @@ let typeMap: {[index: string]: any} = {
     "ApiIdentityAndSubscriptionActions": ApiIdentityAndSubscriptionActions,
     "ApiIdentityContentBlock": ApiIdentityContentBlock,
     "ApiIdentityContentBlockRequest": ApiIdentityContentBlockRequest,
+    "ApiIdentityContentCapabilities": ApiIdentityContentCapabilities,
     "ApiIdentityContentDocumentUpload": ApiIdentityContentDocumentUpload,
+    "ApiIdentityContentImage": ApiIdentityContentImage,
     "ApiIdentityContentImageUpload": ApiIdentityContentImageUpload,
     "ApiIdentityContentUploadResult": ApiIdentityContentUploadResult,
     "ApiIdentityMuteState": ApiIdentityMuteState,
@@ -3469,6 +3547,8 @@ let typeMap: {[index: string]: any} = {
     "ApiNextgenToken": ApiNextgenToken,
     "ApiNextgenTokenData": ApiNextgenTokenData,
     "ApiNextgenTokenGenerator": ApiNextgenTokenGenerator,
+    "ApiNextgenTokenTdh": ApiNextgenTokenTdh,
+    "ApiNextgenTokenTdhRank": ApiNextgenTokenTdhRank,
     "ApiNextgenTokenTrait": ApiNextgenTokenTrait,
     "ApiNextgenTraitSet": ApiNextgenTraitSet,
     "ApiNextgenTraitSetOwner": ApiNextgenTraitSetOwner,
@@ -3590,6 +3670,7 @@ let typeMap: {[index: string]: any} = {
     "ApiRefreshPushInstallationBadgeResponse": ApiRefreshPushInstallationBadgeResponse,
     "ApiRegisterDeviceGrantRequest": ApiRegisterDeviceGrantRequest,
     "ApiRegisterPushNotificationTokenRequest": ApiRegisterPushNotificationTokenRequest,
+    "ApiRegisterPushNotificationTokenResponse": ApiRegisterPushNotificationTokenResponse,
     "ApiRememe": ApiRememe,
     "ApiRememeContractMetadata": ApiRememeContractMetadata,
     "ApiRememeImageMetadata": ApiRememeImageMetadata,
@@ -3605,6 +3686,7 @@ let typeMap: {[index: string]: any} = {
     "ApiRememeUploadItem": ApiRememeUploadItem,
     "ApiRememesPage": ApiRememesPage,
     "ApiRememesUploadsPage": ApiRememesUploadsPage,
+    "ApiRemoveReactionFromDropRequest": ApiRemoveReactionFromDropRequest,
     "ApiRenameDeviceRequest": ApiRenameDeviceRequest,
     "ApiRepCategoriesPage": ApiRepCategoriesPage,
     "ApiRepCategory": ApiRepCategory,
@@ -3654,6 +3736,7 @@ let typeMap: {[index: string]: any} = {
     "ApiSubscriptionCoverageNotificationRisk": ApiSubscriptionCoverageNotificationRisk,
     "ApiSubscriptionCoveragePoint": ApiSubscriptionCoveragePoint,
     "ApiSubscriptionCoverageRecommendedTopUp": ApiSubscriptionCoverageRecommendedTopUp,
+    "ApiSubscriptionEligibilityRollover": ApiSubscriptionEligibilityRollover,
     "ApiTargetAndSubscriptionActions": ApiTargetAndSubscriptionActions,
     "ApiTdhBoostRules": ApiTdhBoostRules,
     "ApiTdhEdition": ApiTdhEdition,
@@ -3720,6 +3803,7 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveDecisionPause": ApiWaveDecisionPause,
     "ApiWaveDecisionV2": ApiWaveDecisionV2,
     "ApiWaveDecisionWinner": ApiWaveDecisionWinner,
+    "ApiWaveDecisionWinnerAward": ApiWaveDecisionWinnerAward,
     "ApiWaveDecisionWinnerV2": ApiWaveDecisionWinnerV2,
     "ApiWaveDecisionsPage": ApiWaveDecisionsPage,
     "ApiWaveDecisionsPageV2": ApiWaveDecisionsPageV2,
@@ -3729,6 +3813,7 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveGroupValidationRequest": ApiWaveGroupValidationRequest,
     "ApiWaveGroupValidationResponse": ApiWaveGroupValidationResponse,
     "ApiWaveLog": ApiWaveLog,
+    "ApiWaveLogsUnavailable": ApiWaveLogsUnavailable,
     "ApiWaveMentionSearchResult": ApiWaveMentionSearchResult,
     "ApiWaveMetadata": ApiWaveMetadata,
     "ApiWaveMetrics": ApiWaveMetrics,
@@ -3746,6 +3831,14 @@ let typeMap: {[index: string]: any} = {
     "ApiWaveParticipationConfig": ApiWaveParticipationConfig,
     "ApiWaveParticipationSubmissionStrategy": ApiWaveParticipationSubmissionStrategy,
     "ApiWaveParticipationSubmissionStrategyIdentityConf": ApiWaveParticipationSubmissionStrategyIdentityConf,
+    "ApiWavePeerAssociation": ApiWavePeerAssociation,
+    "ApiWavePeerAssociationStatus": ApiWavePeerAssociationStatus,
+    "ApiWavePeerCheckpoint": ApiWavePeerCheckpoint,
+    "ApiWavePeerCheckpointQuery": ApiWavePeerCheckpointQuery,
+    "ApiWavePeerConsent": ApiWavePeerConsent,
+    "ApiWavePeerConsentReceipt": ApiWavePeerConsentReceipt,
+    "ApiWavePendingEntries": ApiWavePendingEntries,
+    "ApiWavePendingEntry": ApiWavePendingEntry,
     "ApiWavePoll": ApiWavePoll,
     "ApiWaveRepCategoriesPage": ApiWaveRepCategoriesPage,
     "ApiWaveRepCategory": ApiWaveRepCategory,
@@ -3779,6 +3872,7 @@ let typeMap: {[index: string]: any} = {
     "ApiXTdhContribution": ApiXTdhContribution,
     "ApiXTdhContributionsPage": ApiXTdhContributionsPage,
     "ApiXTdhCreateGrant": ApiXTdhCreateGrant,
+    "ApiXTdhDisabledError": ApiXTdhDisabledError,
     "ApiXTdhGlobalStats": ApiXTdhGlobalStats,
     "ApiXTdhGrant": ApiXTdhGrant,
     "ApiXTdhGrantToken": ApiXTdhGrantToken,

@@ -1,14 +1,14 @@
 {
   "upstream_integrity": "sha512-7n2o3UX0rmNL+8LmVhEd3aun2LXLulcI9y02gKhKE1rgqliZgwocmwg8V+vZat3+JLHPvxABtp8Icy1sUEbd1w==",
-  "patched_archive_sha256": "204385114d335027a9db3c1b2ea4abdb9e6ef071aec41cf7ba9bd825a8200880",
-  "patched_archive_size": 58943,
+  "patched_archive_sha256": "f9ae10a727587aa84541e9f6cb0a6e58dce908aa6b07cb3d9d7109e87d5dffb8",
+  "patched_archive_size": 59025,
   "omitted_native_binaries": [
     "package/dist/index.node"
   ],
   "files": {
     "package/6529-PATCH.md": {
-      "sha256": "64495369045964fe6126e005bb59274ef4d871c7895a6c816eb86c692e965ff1",
-      "size": 3857,
+      "sha256": "329f14f5fb83bcb4c0ae329f28868a0997bae4b2b507966a62987dd744adaceb",
+      "size": 4061,
       "unchanged_upstream": false
     },
     "package/Cargo.toml": {
@@ -192,8 +192,8 @@
       "unchanged_upstream": true
     },
     "package/package.json": {
-      "sha256": "b2e44fc5d75b7085513d48d636276b227d02ed99d8713ddb31fc7cf52155dc31",
-      "size": 3135,
+      "sha256": "16d40f8a08e6dcc6949a2865b12ba7e1fc422975a51fb34798dc30379d043b0a",
+      "size": 3114,
       "unchanged_upstream": false
     },
     "package/scripts/native-assets.json": {

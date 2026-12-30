@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { FetchError } from 'node-fetch';
+import { FetchError } from '@/http/request-once';
 import { Logger } from '@/logging';
 import { loggerContext } from '@/logger-context';
 import type { NftRefreshObserver } from '@/nft-links/nft-refresh-observer';

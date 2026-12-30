@@ -13,7 +13,7 @@ const hash = (bytes: Buffer | string) =>
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
 const uploaderStateSchema = z.object({
   transaction: z
-    .record(z.unknown())
+    .record(z.string(), z.unknown())
     .and(z.object({ id: z.string().regex(/^[\w-]{43}$/) })),
   data_base64: z.literal(''),
   chunkIndex: z.number().int().min(0).max(10000),

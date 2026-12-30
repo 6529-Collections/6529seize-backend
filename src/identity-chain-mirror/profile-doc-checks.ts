@@ -64,10 +64,32 @@ import type { ProfileDocStatement } from './profile-doc';
  * rows.
  */
 
+/**
+ * Values from an identity's own import document (from the chain's import
+ * list, CID-checked). A value equal to its import-document counterpart is
+ * exempt from FORMAT checks, never from SAFETY checks.
+ *
+ * Currently only statements have FORMAT checks (`avatar`, `banners`, and
+ * `website` only have SAFETY checks, which exemptions never bypass).
+ * Statements are compared as `(group, type, value, comment)` multisets,
+ * ignoring position.
+ *
+ * Known gap: values carried over from an identity that was merged away are
+ * not exempt (only the surviving identity's own import document is used).
+ */
+export interface ImportExemptions {
+  readonly statements: readonly ProfileDocStatement[];
+}
+
 /** Which checks a document gets: SAFETY always, FORMAT unless the import's. */
 export interface DocChecks {
   /** Written by the identity import: SAFETY checks only. */
   readonly imported: boolean;
+  /**
+   * Values from the identity's own import document, exempt from FORMAT
+   * checks (never from SAFETY checks) when unchanged in a post-import doc.
+   */
+  readonly exempt?: ImportExemptions | null;
   /**
    * False for a reader that doesn't use the statements: none are read,
    * checked or given back. The other fields get their checks as before.
@@ -234,38 +256,117 @@ function acceptedStatement(
   return null;
 }
 
+function statementMultisetKey(statement: ProfileDocStatement): string {
+  return JSON.stringify([
+    statement.group,
+    statement.type,
+    statement.value,
+    statement.comment
+  ]);
+}
+
+function toKept(
+  statement: ProfileDocStatement
+): ProfileDocStatement & KeptStatement {
+  return {
+    ...statement,
+    statement_group: statement.group as CicStatementGroup,
+    statement_value: statement.value
+  };
+}
+
 /**
  * The statements taken, in the order given (the order they are written
  * in), each as the document gives it: every one must be safe, and for a
- * document after the import the FORMAT checks follow. Each value left out
- * is named in `problems`.
+ * document after the import the FORMAT checks follow except for statements
+ * matching the import document's `(group, type, value, comment)` multiset.
+ *
+ * Cap order when exemptions apply: safe exempt statements are counted
+ * toward per-type (NFT-account) and 100-statement caps BEFORE new
+ * statements, regardless of document position. Each value left out is
+ * named in `problems`.
  */
 export function checkedStatements(
   statements: readonly NamedDocStatement[],
   problems: string[],
-  { imported }: DocChecks
+  { imported, exempt }: DocChecks
 ): ProfileDocStatement[] {
   const kept: (ProfileDocStatement & KeptStatement)[] = [];
-  for (const it of statements) {
-    const unsafe = unsafeStatement(it);
+  if (imported || !exempt?.statements.length) {
+    for (const it of statements) {
+      const unsafe = unsafeStatement(it);
+      if (unsafe !== null) {
+        problems.push(`${it.name}: ${unsafe}`);
+        continue;
+      }
+      const statement = imported
+        ? unnamed(it)
+        : acceptedStatement(it, kept, problems);
+      if (statement === null) continue;
+      kept.push(toKept(statement));
+    }
+    return kept.map(({ group, type, value, comment }) => ({
+      group,
+      type,
+      value,
+      comment
+    }));
+  }
+
+  const remaining = new Map<string, number>();
+  for (const s of exempt.statements) {
+    const key = statementMultisetKey(s);
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
+
+  const exemptItems: { index: number; item: NamedDocStatement }[] = [];
+  const newItems: { index: number; item: NamedDocStatement }[] = [];
+  for (let index = 0; index < statements.length; index++) {
+    const item = statements[index];
+    const key = statementMultisetKey(item);
+    const count = remaining.get(key) ?? 0;
+    if (count > 0) {
+      remaining.set(key, count - 1);
+      exemptItems.push({ index, item });
+    } else {
+      newItems.push({ index, item });
+    }
+  }
+
+  const acceptedByIndex = new Map<number, ProfileDocStatement>();
+
+  // Phase 1: safe exempt statements first so they count toward caps before
+  // any new statements are checked. Like `imported: true`, exempt statements
+  // skip all FORMAT checks (including per-type/100-statement caps and
+  // duplicate checks inside `statementRefusal`) so legacy imported rows are
+  // preserved, while occupying `kept` slots against Phase 2 new statements.
+  for (const { index, item } of exemptItems) {
+    const unsafe = unsafeStatement(item);
     if (unsafe !== null) {
-      problems.push(`${it.name}: ${unsafe}`);
+      problems.push(`${item.name}: ${unsafe}`);
       continue;
     }
-    const statement = imported
-      ? unnamed(it)
-      : acceptedStatement(it, kept, problems);
-    if (statement === null) continue;
-    kept.push({
-      ...statement,
-      statement_group: statement.group as CicStatementGroup,
-      statement_value: statement.value
-    });
+    const statement = unnamed(item);
+    kept.push(toKept(statement));
+    acceptedByIndex.set(index, statement);
   }
-  return kept.map(({ group, type, value, comment }) => ({
-    group,
-    type,
-    value,
-    comment
-  }));
+
+  // Phase 2: new statements checked against the caps already holding the
+  // surviving exempt statements.
+  for (const { index, item } of newItems) {
+    const unsafe = unsafeStatement(item);
+    if (unsafe !== null) {
+      problems.push(`${item.name}: ${unsafe}`);
+      continue;
+    }
+    const statement = acceptedStatement(item, kept, problems);
+    if (statement === null) continue;
+    kept.push(toKept(statement));
+    acceptedByIndex.set(index, statement);
+  }
+
+  return statements.flatMap((_, index) => {
+    const statement = acceptedByIndex.get(index);
+    return statement ? [statement] : [];
+  });
 }

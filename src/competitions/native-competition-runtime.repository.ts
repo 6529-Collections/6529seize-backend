@@ -808,6 +808,54 @@ export class NativeCompetitionRuntimeRepository extends LazyDbAccessCompatibleSe
     return changed || this.db.getAffectedRows(removed) > 0;
   }
 
+  /**
+   * An entry's stored place, read with a locking read under the caller's
+   * competition lock: a transaction whose snapshot predates that lock (a
+   * REPEATABLE READ caller of the drop delete) still reads the place the
+   * latest leaderboard write left. Null without a row or a place.
+   */
+  public async lockLeaderboardRank(
+    competitionId: string,
+    entryId: string,
+    ctx: RequestContext
+  ): Promise<number | null> {
+    this.requireTransaction(ctx);
+    const [row] = await this.query<{ rank: number | string | null }>(
+      'lockLeaderboardRank',
+      `select \`rank\` from ${COMPETITION_LEADERBOARD_ENTRIES_TABLE}
+      where competition_id = :competitionId and entry_id = :entryId for update`,
+      { competitionId, entryId },
+      ctx
+    );
+    return row?.rank == null ? null : Number(row.rank);
+  }
+
+  /**
+   * Closes the gap a removed entry leaves in a stored leaderboard: every
+   * active entry placed below `removedRank` moves up one place, which is the
+   * place a recomputation of the same standings gives it. An entry tied with
+   * the removed one shares its place and keeps it. Rows whose entry is gone
+   * (retained published snapshots) are never ranked by saveLeaderboard and
+   * stay as they are. Returns whether any place moved.
+   */
+  public async closeLeaderboardRankGap(
+    competitionId: string,
+    removedRank: number,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    this.requireTransaction(ctx);
+    const moved = await this.query<unknown>(
+      'closeLeaderboardRankGap',
+      `update ${COMPETITION_LEADERBOARD_ENTRIES_TABLE} lb
+      join ${COMPETITION_ENTRIES_TABLE} e on e.id = lb.entry_id and e.competition_id = lb.competition_id
+      set lb.\`rank\` = lb.\`rank\` - 1
+      where lb.competition_id = :competitionId and e.status = 'ACTIVE' and lb.\`rank\` > :removedRank`,
+      { competitionId, removedRank },
+      ctx
+    );
+    return this.db.getAffectedRows(moved) > 0;
+  }
+
   public async listPauses(
     competitionId: string,
     ctx: RequestContext

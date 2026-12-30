@@ -1,4 +1,4 @@
-import fetch from 'node-fetch';
+import { readLimitedResponse } from '@/http/read-limited-response';
 import { MAX_BLOCK_BYTES, rawCidOf } from './raw-cid';
 
 /**
@@ -40,12 +40,6 @@ export interface GatewayCheckReport {
   mismatchedCids: string[];
 }
 
-type FetchResponse = {
-  readonly ok: boolean;
-  readonly status: number;
-  buffer(): Promise<Buffer>;
-};
-
 export interface GatewayCheckOptions {
   readonly gateways?: readonly string[];
   readonly fetchImpl?: typeof fetch;
@@ -60,16 +54,18 @@ async function ask(
   timeoutMs: number
 ): Promise<{ bytes: Buffer } | { failure: string }> {
   try {
-    const response = (await fetchImpl(
+    const response = await fetchImpl(
       `${gateway.replace(/\/+$/, '')}/ipfs/${cid}?format=raw`,
       {
         headers: { Accept: 'application/vnd.ipld.raw' },
-        size: MAX_BLOCK_BYTES + 1,
-        signal: AbortSignal.timeout(timeoutMs) as any
-      } as any
-    )) as unknown as FetchResponse;
-    if (!response.ok) return { failure: String(response.status) };
-    return { bytes: await response.buffer() };
+        signal: AbortSignal.timeout(timeoutMs)
+      }
+    );
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return { failure: String(response.status) };
+    }
+    return { bytes: await readLimitedResponse(response, MAX_BLOCK_BYTES + 1) };
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
     return {

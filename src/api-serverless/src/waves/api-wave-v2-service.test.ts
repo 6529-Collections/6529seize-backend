@@ -370,7 +370,8 @@ describe('ApiWaveV2Service', () => {
         offset: 1,
         authenticated_user_id: 'viewer-1',
         exclude_followed: false
-      })
+      }),
+      ctx
     );
     expect(result).toEqual({
       data: [{ id: 'wave-1' }],

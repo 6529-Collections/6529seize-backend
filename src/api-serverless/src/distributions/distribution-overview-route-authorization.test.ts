@@ -30,6 +30,10 @@ jest.mock('@/api/auth/auth', () => {
         req.user = { wallet };
         next();
       },
+    maybeAuthenticatedUser:
+      () => (_req: unknown, _res: unknown, next: () => void) =>
+        next(),
+    getAuthenticationContext: jest.fn(),
     getAuthenticatedWalletOrNull: (req: { user?: { wallet: string } }) =>
       req.user?.wallet.toLowerCase() ?? null,
     getWalletOrThrow: jest.fn()
@@ -45,7 +49,8 @@ jest.mock('@/api/distributions/api.distributions.db', () => ({
 
 jest.mock('@/api/distributions/api.distributions.service', () => ({
   insertAutomaticAirdropsForPhase: jest.fn(),
-  populateDistributionNormalized: jest.fn()
+  populateDistributionNormalized: jest.fn(),
+  replaceMemesTeamAirdrops: jest.fn()
 }));
 
 jest.mock('@/api/distributions/github-distribution.service', () => ({
@@ -56,14 +61,25 @@ jest.mock('@/mint-log/mint-log-recorder', () => ({
   mintLogRecorder: { write: jest.fn() }
 }));
 
+jest.mock('@/mint-log/mint-log-preparation', () => ({
+  loggedPreparationWrite: jest.fn(),
+  loggedPreparationReset: jest.fn()
+}));
+
 import express, { NextFunction, Request, Response } from 'express';
 import { Server } from 'node:http';
+import { sendApiError } from '@/api/api-error-middleware';
 import { cacheKey } from '@/api/api-helpers';
 import { ApiCompliantException } from '@/exceptions';
+import { MEMES_CONTRACT } from '@/constants';
+import { replaceMemesTeamAirdrops } from '@/api/distributions/api.distributions.service';
+import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
+import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { evictRedisCacheForPathWithTimeout, redisGet } from '@/redis';
 import { githubDistributionService } from '@/api/distributions/github-distribution.service';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import router from '@/api/distributions/api.distributions.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 
 const ADMIN_WALLET = '0x00000000000000000000000000000000000000aa';
 const NON_ADMIN_WALLET = '0x00000000000000000000000000000000000000bb';
@@ -71,12 +87,16 @@ const CONTRACT = '0x33fd426905f149f8376e227d0c9d3340aad17af1';
 const OVERVIEW_PATH = `/api/distributions/${CONTRACT}/7/overview`;
 const ADMIN_OVERVIEW = { phases: [{ name: 'Phase 0', total: 123 }] };
 
+// The overview is a generated route; the github-upload write that evicts its
+// cache is still hand-wired. Both mount as in production: hand-wired first.
 function createTestApp() {
   const app = express();
+  app.use(express.json());
   app.use('/api', router);
+  app.use('/api', generatedOpenApiRoutes);
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof ApiCompliantException) {
-      res.status(err.getStatusCode()).send({ error: err.message });
+      sendApiError(err, res);
       return;
     }
     res.status(500).send({ error: 'Something went wrong...' });
@@ -105,8 +125,12 @@ async function withServer<T>(
   }
 }
 
-async function getOverview(baseUrl: string, wallet?: string) {
-  const response = await fetch(`${baseUrl}${OVERVIEW_PATH}`, {
+async function getOverview(
+  baseUrl: string,
+  wallet?: string,
+  path: string = OVERVIEW_PATH
+) {
+  const response = await fetch(`${baseUrl}${path}`, {
     headers: wallet ? { 'x-test-wallet': wallet } : {}
   });
   return {
@@ -148,6 +172,37 @@ describe('GET /distributions/:contract/:id/overview authorization', () => {
     jest.mocked(redisGet).mockClear();
   });
 
+  it('returns a conflict when an admin uploads a Team CSV for a Network Museum claim', async () => {
+    jest
+      .mocked(loggedPreparationWrite)
+      .mockImplementationOnce((args) => args.write({}));
+    jest
+      .mocked(replaceMemesTeamAirdrops)
+      .mockRejectedValueOnce(
+        new LaunchSafetyError(
+          'Team airdrops are unavailable under the Network Museum policy'
+        )
+      );
+    await withServer(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/api/distributions/${MEMES_CONTRACT}/595/team-airdrops`,
+        {
+          method: 'POST',
+          headers: {
+            'x-test-wallet': ADMIN_WALLET,
+            'content-type': 'application/json'
+          },
+          body: JSON.stringify({ csv: `${ADMIN_WALLET},1` })
+        }
+      );
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        success: false,
+        error: 'Team airdrops are unavailable under the Network Museum policy'
+      });
+    });
+  });
+
   it('serves the overview to admins and caches it', async () => {
     await withServer(async (baseUrl) => {
       const first = await getOverview(baseUrl, ADMIN_WALLET);
@@ -165,6 +220,23 @@ describe('GET /distributions/:contract/:id/overview authorization', () => {
         body: ADMIN_OVERVIEW
       });
       expect(mockFetchDistributionOverview).toHaveBeenCalledTimes(1);
+      // The handler gets the same arguments as the hand-wired route gave it.
+      expect(mockFetchDistributionOverview).toHaveBeenCalledWith(CONTRACT, 7);
+    });
+  });
+
+  it('answers a card id that is not a number with the old 400 body', async () => {
+    await withServer(async (baseUrl) => {
+      const response = await getOverview(
+        baseUrl,
+        ADMIN_WALLET,
+        `/api/distributions/${CONTRACT}/seven/overview`
+      );
+      expect(response).toMatchObject({
+        status: 400,
+        body: { success: false, error: 'Invalid id parameter' }
+      });
+      expect(mockFetchDistributionOverview).not.toHaveBeenCalled();
     });
   });
 

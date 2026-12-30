@@ -126,6 +126,7 @@ const CLAIM_SENDS_PER_RUN = 20;
 export const CLAIM_CATCH_UP_PER_RUN = 50;
 /** A feed read answered `gone` is asked again this many times first. */
 const GONE_RETRIES = 2;
+const MAX_QUIET_ADVANCE = 950;
 /**
  * A full read reads at most this far below the run's height, at the feed's
  * height (the nodes keep 64); further behind, it waits for the feed.
@@ -148,6 +149,12 @@ export interface WavesChainIndexReport {
   feedFrom: number | null;
   feedNext: number | null;
   feedBatches: number;
+  logProgress?: {
+    eventsNext: number | null;
+    trustFrom: number;
+    entryRereads: number;
+    voteRereads: number;
+  };
   reread: Record<string, number>;
   votes: number;
   /** Events written to the log. */
@@ -499,6 +506,12 @@ export class WavesChainIndex {
       throw error;
     }
     report.feedNext = state.feedNext;
+    report.logProgress = {
+      eventsNext: state.eventsNext,
+      trustFrom: state.trustFrom,
+      entryRereads: state.voteRereads.entries.length,
+      voteRereads: state.voteRereads.votes.length
+    };
     report.full.generation = state.generation;
     report.full.phase = state.fullPhase;
     return report;
@@ -564,6 +577,97 @@ export class WavesChainIndex {
     }
   }
 
+  private canAdvanceQuiet(state: WavesChainIndexState) {
+    return (
+      state.network &&
+      state.feedPart === 0 &&
+      !state.fullPhase &&
+      state.lastFullAt !== null &&
+      !state.lastError &&
+      state.generation >= state.trustFrom &&
+      !state.voteRereads.entries.length &&
+      !state.voteRereads.votes.length
+    );
+  }
+
+  // A filtered finalized page can legitimately omit every block. Advance
+  // only the event watermark, with the usual write-before-apply transaction.
+  // A failed save can leave this ahead of feedNext; replay never rewinds it.
+  private async recordQuiet(
+    state: WavesChainIndexState,
+    page: ChainFeedPage,
+    end: number
+  ): Promise<WavesChainIndexState> {
+    const from = state.eventsNext;
+    if (
+      !from ||
+      !this.canAdvanceQuiet(state) ||
+      page.network !== state.network ||
+      page.atHead ||
+      page.from !== from ||
+      !Number.isSafeInteger(from) ||
+      from < 1 ||
+      !Number.isSafeInteger(end) ||
+      end <= from ||
+      end - from > MAX_QUIET_ADVANCE ||
+      !Number.isSafeInteger(page.through) ||
+      page.through < end - 1 ||
+      page.nextHeight !== page.through + 1 ||
+      String(page.next) !== String(page.nextHeight)
+    )
+      return state;
+    let previous = from - 1;
+    for (const block of page.blocks) {
+      if (
+        !Number.isSafeInteger(block.height) ||
+        block.height <= previous ||
+        block.height > page.through ||
+        block.complete !== true ||
+        block.recordsFrom !== 0 ||
+        (block.height < end && block.records.length !== 0)
+      )
+        return state;
+      previous = block.height;
+    }
+    await this.db.writeEvents([], end, state.scanState);
+    return { ...state, eventsNext: end };
+  }
+
+  // At most one extra finalized page per run, from the actual log cursor.
+  // A missing *older* page must never trigger the ordinary feed gap reset.
+  private async verifyQuietPrefix(
+    state: WavesChainIndexState,
+    height: number,
+    deadline: number
+  ): Promise<WavesChainIndexState> {
+    const { eventsNext, feedNext } = state;
+    if (
+      !eventsNext ||
+      !feedNext ||
+      eventsNext >= feedNext ||
+      feedNext > height + 1 ||
+      !Number.isSafeInteger(eventsNext) ||
+      eventsNext < 1 ||
+      !Number.isSafeInteger(feedNext) ||
+      this.now() >= deadline ||
+      !this.canAdvanceQuiet(state)
+    )
+      return state;
+    let page: ChainFeedPage;
+    try {
+      page = await this.api.feed(eventsNext, FEED_FAMILIES);
+    } catch {
+      return state;
+    }
+    if (this.now() >= deadline) return state;
+    const end = Math.min(
+      feedNext,
+      eventsNext + MAX_QUIET_ADVANCE,
+      page.nextHeight
+    );
+    return this.recordQuiet(state, page, end);
+  }
+
   /**
    * Applies the feed from the cursor up to H in batches of about
    * BATCH_READS reads, each batch's events logged first, saving the cursor
@@ -582,7 +686,7 @@ export class WavesChainIndex {
     deadline: number,
     report: WavesChainIndexReport
   ): Promise<WavesChainIndexState> {
-    let state = initial;
+    let state = await this.verifyQuietPrefix(initial, height, deadline);
     let next = state.feedNext as number;
     const stamp = { height, generation: state.generation };
     const carry: { value: EventCarry } = {
@@ -610,6 +714,12 @@ export class WavesChainIndex {
       let batch = emptyFeedEffects();
       let batchBlocks: ChainFeedBlock[] = [];
       const apply = async (to: number) => {
+        if (
+          !batchBlocks.length &&
+          state.eventsNext === next &&
+          next === state.feedNext
+        )
+          state = await this.recordQuiet(state, page, to);
         state = await this.logEvents(
           state,
           batchBlocks,

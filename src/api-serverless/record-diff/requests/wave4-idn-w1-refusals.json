@@ -1,0 +1,684 @@
+{
+  "description": "Wave 4 identities and notifications, W1 (18 writes moved to generated routes, and the Cache-Control option on 10 content moderation operations): refusals on staging, before and after. Run once as an identity with a profile and once as one without. Nothing is created: requests without a token (401), no profile (403), bodies that fail validation (400), ids that exist nowhere (404, all end in -w1 or are the zero uuid), chain drop ids moderation does not take yet (409), not an admin or moderator (403), and two requests that succeed but change nothing (unblocking a profile not blocked, deleting a device not registered). Needs --allow-writes because of the methods. Every request names the tool in its user agent. The diff skips Content-Length; check-w4-w1-headers.mjs checks Cache-Control and the push register headers in the recordings.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "blockProfile without token",
+      "method": "PUT",
+      "path": "/api/content-moderation/profiles/no-such-profile-w1/block",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "blockProfile unknown profile",
+      "method": "PUT",
+      "path": "/api/content-moderation/profiles/no-such-profile-w1/block",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "unblockProfile without token",
+      "method": "DELETE",
+      "path": "/api/content-moderation/profiles/no-such-profile-w1/block",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "unblockProfile of a profile not blocked (changes nothing)",
+      "method": "DELETE",
+      "path": "/api/content-moderation/profiles/no-such-profile-w1/block",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "hideDrop without token",
+      "method": "PUT",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/hide",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "hideDrop unknown drop",
+      "method": "PUT",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/hide",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "hideDrop unknown chain id",
+      "method": "PUT",
+      "path": "/api/content-moderation/drops/0xabababababababababababababababababababababababababababababababab/hide",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "unhideDrop without token",
+      "method": "DELETE",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/hide",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "unhideDrop chain id (not open yet)",
+      "method": "DELETE",
+      "path": "/api/content-moderation/drops/0xabababababababababababababababababababababababababababababababab/hide",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "reportDrop without token",
+      "method": "POST",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/reports",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {
+        "reason": "SPAM"
+      }
+    },
+    {
+      "name": "reportDrop unknown drop",
+      "method": "POST",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/reports",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "reason": "SPAM"
+      }
+    },
+    {
+      "name": "withdrawContentModerationReport without token",
+      "method": "DELETE",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/reports/mine",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "withdrawContentModerationReport unknown drop",
+      "method": "DELETE",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/reports/mine",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "drop decision tombstone without token",
+      "method": "POST",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/decision",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {}
+    },
+    {
+      "name": "drop decision tombstone",
+      "method": "POST",
+      "path": "/api/content-moderation/drops/no-such-drop-w1/decision",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "profile status tombstone without token",
+      "method": "POST",
+      "path": "/api/content-moderation/profiles/no-such-profile-w1/status",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {}
+    },
+    {
+      "name": "profile status tombstone",
+      "method": "POST",
+      "path": "/api/content-moderation/profiles/no-such-profile-w1/status",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "createMentionAlias without token",
+      "method": "POST",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {}
+    },
+    {
+      "name": "createMentionAlias empty body",
+      "method": "POST",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "createMentionAlias duplicate members",
+      "method": "POST",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "alias": "openapiw1",
+        "member_profile_ids": [
+          "no-such-profile-w1",
+          "no-such-profile-w1"
+        ]
+      }
+    },
+    {
+      "name": "updateMentionAlias without token",
+      "method": "PUT",
+      "path": "/api/mention-aliases/not-a-uuid",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {}
+    },
+    {
+      "name": "updateMentionAlias bad body",
+      "method": "PUT",
+      "path": "/api/mention-aliases/not-a-uuid",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "alias": "x"
+      }
+    },
+    {
+      "name": "updateMentionAlias bad id",
+      "method": "PUT",
+      "path": "/api/mention-aliases/not-a-uuid",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "alias": "openapiw1",
+        "member_profile_ids": [
+          "no-such-profile-w1"
+        ]
+      }
+    },
+    {
+      "name": "updateMentionAlias unknown alias",
+      "method": "PUT",
+      "path": "/api/mention-aliases/00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "alias": "openapiw1",
+        "member_profile_ids": [
+          "no-such-profile-w1"
+        ]
+      }
+    },
+    {
+      "name": "deleteMentionAlias without token",
+      "method": "DELETE",
+      "path": "/api/mention-aliases/not-a-uuid",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "deleteMentionAlias bad id",
+      "method": "DELETE",
+      "path": "/api/mention-aliases/not-a-uuid",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "deleteMentionAlias unknown alias",
+      "method": "DELETE",
+      "path": "/api/mention-aliases/00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "registerPushNotificationToken without token",
+      "method": "POST",
+      "path": "/api/push-notifications/register",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {
+        "device_id": "no-such-device-w1",
+        "token": "not-a-real-token-w1",
+        "platform": "android"
+      }
+    },
+    {
+      "name": "registerPushNotificationToken empty body",
+      "method": "POST",
+      "path": "/api/push-notifications/register",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "registerPushNotificationToken another profile",
+      "method": "POST",
+      "path": "/api/push-notifications/register",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "device_id": "no-such-device-w1",
+        "token": "not-a-real-token-w1",
+        "platform": "android",
+        "profile_id": "no-such-profile-w1"
+      }
+    },
+    {
+      "name": "deleteDevice without token",
+      "method": "DELETE",
+      "path": "/api/push-notifications/devices/no-such-device-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "deleteDevice unknown device (changes nothing)",
+      "method": "DELETE",
+      "path": "/api/push-notifications/devices/no-such-device-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "updatePushNotificationSettings without token",
+      "method": "PUT",
+      "path": "/api/push-notifications/settings/no-such-device-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {
+        "drop_quoted": true
+      }
+    },
+    {
+      "name": "updatePushNotificationSettings bad body",
+      "method": "PUT",
+      "path": "/api/push-notifications/settings/no-such-device-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "drop_quoted": "yes"
+      }
+    },
+    {
+      "name": "createAttachmentMultipartUpload without token",
+      "method": "POST",
+      "path": "/api/attachments/multipart-upload",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {
+        "content_type": "text/csv",
+        "file_name": "w1.csv"
+      }
+    },
+    {
+      "name": "createAttachmentMultipartUpload type not allowed",
+      "method": "POST",
+      "path": "/api/attachments/multipart-upload",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "content_type": "image/png",
+        "file_name": "w1.png"
+      }
+    },
+    {
+      "name": "uploadPartOfAttachmentMultipartUpload without token",
+      "method": "POST",
+      "path": "/api/attachments/multipart-upload/part",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {}
+    },
+    {
+      "name": "uploadPartOfAttachmentMultipartUpload empty body",
+      "method": "POST",
+      "path": "/api/attachments/multipart-upload/part",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "uploadPartOfAttachmentMultipartUpload unknown upload",
+      "method": "POST",
+      "path": "/api/attachments/multipart-upload/part",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "upload_id": "no-such-upload-w1",
+        "key": "no-such-key-w1",
+        "part_no": 1
+      }
+    },
+    {
+      "name": "completeAttachmentMultipartUpload without token",
+      "method": "POST",
+      "path": "/api/attachments/multipart-upload/completion",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {}
+    },
+    {
+      "name": "completeAttachmentMultipartUpload empty body",
+      "method": "POST",
+      "path": "/api/attachments/multipart-upload/completion",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "completeAttachmentMultipartUpload unknown attachment",
+      "method": "POST",
+      "path": "/api/attachments/multipart-upload/completion",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "attachment_id": "no-such-attachment-w1",
+        "upload_id": "no-such-upload-w1",
+        "key": "no-such-key-w1",
+        "parts": [
+          {
+            "etag": "no-such-etag",
+            "part_no": 1
+          }
+        ]
+      }
+    },
+    {
+      "name": "patchMintingClaim without token",
+      "method": "PATCH",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/999999",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {
+        "name": "w1"
+      }
+    },
+    {
+      "name": "patchMintingClaim not an admin",
+      "method": "PATCH",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/999999",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "name": "w1"
+      }
+    },
+    {
+      "name": "postMintingClaimArweaveUpload without token",
+      "method": "POST",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/999999/arweave-upload",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "postMintingClaimArweaveUpload not an admin",
+      "method": "POST",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims/999999/arweave-upload",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "postMintingClaimAction without token",
+      "method": "POST",
+      "path": "/api/minting-claims/actions/0x33fd426905f149f8376e227d0c9d3340aad17af1/999999",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {
+        "action": "initialize_claim",
+        "completed": true
+      }
+    },
+    {
+      "name": "postMintingClaimAction not an admin",
+      "method": "POST",
+      "path": "/api/minting-claims/actions/0x33fd426905f149f8376e227d0c9d3340aad17af1/999999",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {
+        "action": "initialize_claim",
+        "completed": true
+      }
+    },
+    {
+      "name": "getModerationAccess without token",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/access",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "getModerationAccess",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/access",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "getModerationChecks without token",
+      "method": "GET",
+      "path": "/api/content-moderation/checks",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "getModerationChecks",
+      "method": "GET",
+      "path": "/api/content-moderation/checks",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "getModerationReviewCases without token",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/cases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "getModerationReviewCases",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/cases",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "getModerationCounts without token",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/counts",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "getModerationCounts",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/counts",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "getModerationCheck without token",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/no-such-check-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "getModerationCheck",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/no-such-check-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderationCheckAction without token",
+      "method": "POST",
+      "path": "/api/content-moderation/checks/no-such-check-w1/actions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "body": {}
+    },
+    {
+      "name": "moderationCheckAction",
+      "method": "POST",
+      "path": "/api/content-moderation/checks/no-such-check-w1/actions",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "getModerationReportCheck without token",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/report/no-such-report-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "getModerationReportCheck",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/report/no-such-report-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "getModerationProfileCheck without token",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/profile/no-such-profile-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "getModerationProfileCheck",
+      "method": "GET",
+      "path": "/api/content-moderation/checks/profile/no-such-profile-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "getContentModerationBlockActivity without token",
+      "method": "GET",
+      "path": "/api/content-moderation/block-activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "getContentModerationBlockActivity",
+      "method": "GET",
+      "path": "/api/content-moderation/block-activity",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      },
+      "auth": true
+    },
+    {
+      "name": "getPublicContentModerationProfileStatus unknown profile",
+      "method": "GET",
+      "path": "/api/content-moderation/profiles/no-such-profile-w1/status",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    },
+    {
+      "name": "content moderation unknown path",
+      "method": "GET",
+      "path": "/api/content-moderation/no-such-route-w1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-idn-w1"
+      }
+    }
+  ]
+}

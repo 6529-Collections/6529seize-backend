@@ -3,6 +3,7 @@ import type {
   MarketPrepared,
   MarketPrepareRequest
 } from '@/marketplace/market-preparation';
+import { offerExpiryTooSoon } from '@/marketplace/offer-expiry';
 import { MarketPreparation } from '@/marketplace/market-preparation';
 import { marketOperationsDb } from '@/marketplace/market-operations.db';
 import { collectingDb } from '@/collecting/collecting.db';
@@ -175,6 +176,105 @@ describe('market service authorization and first payload exposure', () => {
     expect(MarketPreparation).not.toHaveBeenCalled();
     expect(marketOperationsDb.transition).not.toHaveBeenCalled();
   });
+  it('records a refused offer once and does not retry it on the same key', async () => {
+    const expired = { ...request, expires_at: 1900000300 };
+    const error = offerExpiryTooSoon();
+    const prepare = jest.fn().mockRejectedValue(error);
+    (MarketPreparation as jest.Mock).mockImplementation(() => ({ prepare }));
+    const failed = {
+      id: 'operation',
+      state: 'FAILED',
+      error_code: error.code
+    };
+    (marketOperationsDb.create as jest.Mock)
+      .mockResolvedValueOnce({ created: true, operation: { id: failed.id } })
+      .mockResolvedValueOnce({ created: false, operation: failed });
+    await expect(
+      prepareMarketOperation(auth, expired, 'same-key')
+    ).rejects.toBe(error);
+    expect(marketOperationsDb.transition).toHaveBeenCalledWith(
+      failed.id,
+      ['PREPARING'],
+      'FAILED',
+      { errorCode: 'OFFER_EXPIRY_TOO_SOON' }
+    );
+    await expect(
+      prepareMarketOperation(auth, expired, 'same-key')
+    ).resolves.toBe(failed);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(marketOperationsDb.transition).toHaveBeenCalledTimes(1);
+  });
+  it.each(['REVIEW', 'APPROVAL', 'AWAITING_SIGNATURE'])(
+    'retains exact earlier short offer terms at %s and refuses once expired',
+    async (state) => {
+      const components = {
+        startTime: '1900000000',
+        endTime: '1900000300',
+        counter: '1',
+        conduitKey: 'test-conduit'
+      };
+      const signedOrder = { order: { orderHash: 'earlier-order', components } };
+      const row = {
+        id: 'operation',
+        state,
+        wallet,
+        request_json: { ...request, expires_at: 1900000300 },
+        prepared_json: {
+          intent: { kind: 'OFFER' },
+          signedOrder,
+          approvalTransactions: []
+        }
+      };
+      const snapshot = jest
+        .fn()
+        .mockResolvedValueOnce({ block_timestamp: 1900000299 })
+        .mockResolvedValueOnce({ block_timestamp: 1900000300 });
+      const approvals = jest.fn().mockResolvedValue([]);
+      (marketChain as jest.Mock).mockReturnValue({
+        rpc: { getCode: jest.fn().mockResolvedValue('0x') },
+        snapshot,
+        counter: jest.fn().mockResolvedValue('1'),
+        approvals
+      });
+      (marketOperationsDb.getForActor as jest.Mock).mockResolvedValue(row);
+      (marketOperationsDb.get as jest.Mock).mockResolvedValue(row);
+      await continueMarketOperation(row.id, auth);
+      expect(marketOperationsDb.transition).toHaveBeenCalledWith(
+        row.id,
+        ['REVIEW', 'APPROVAL', 'AWAITING_SIGNATURE'],
+        'AWAITING_SIGNATURE',
+        expect.objectContaining({
+          prepared: expect.objectContaining({ signedOrder })
+        })
+      );
+      expect(components.endTime).toBe('1900000300');
+      await expect(continueMarketOperation(row.id, auth)).rejects.toMatchObject(
+        {
+          code: 'ORDER_EXPIRED'
+        }
+      );
+      expect(approvals).toHaveBeenCalledTimes(1);
+      expect(marketOperationsDb.transition).toHaveBeenCalledTimes(1);
+      expect(MarketPreparation).not.toHaveBeenCalled();
+    }
+  );
+  it.each(['LIVE', 'PUBLISHING', 'UNKNOWN'])(
+    'does not publish an earlier offer again at %s',
+    async (state) => {
+      const row = {
+        id: 'operation',
+        state,
+        wallet,
+        request_json: { ...request, expires_at: 1900000300 }
+      };
+      (marketOperationsDb.getForActor as jest.Mock).mockResolvedValue(row);
+      await expect(
+        publishMarketOperation(row.id, auth, 'unused')
+      ).resolves.toBe(row);
+      expect(marketOperationsDb.transition).not.toHaveBeenCalled();
+      expect(MarketPreparation).not.toHaveBeenCalled();
+    }
+  );
   it('defaults history to twenty operations without losing historical-wallet scope', async () => {
     const rows = Array.from({ length: 21 }, (_, index) => ({
       id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,

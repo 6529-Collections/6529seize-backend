@@ -1,15 +1,6 @@
-import {
-  IDENTITIES_TABLE,
-  RATINGS_TABLE,
-  XTDH_GRANTS_TABLE
-} from '@/constants';
+import { IDENTITIES_TABLE, RATINGS_TABLE } from '@/constants';
 import { AuthenticationContext } from '@/auth-context';
 import { RateMatter } from '@/entities/IRating';
-import {
-  XTdhGrantEntity,
-  XTdhGrantStatus,
-  XTdhGrantTokenMode
-} from '@/entities/IXTdhGrant';
 import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
 import {
   aUserGroup,
@@ -24,8 +15,6 @@ import { profilesService } from '@/profiles/profiles.service';
 import { abusivenessCheckService } from '@/profiles/abusiveness-check.service';
 import { eventScheduler } from '@/events/event.scheduler';
 import { profileActivityLogsDb } from '@/profileActivityLogs/profile-activity-logs.db';
-import { xTdhRepository } from '@/xtdh/xtdh.repository';
-import { reReviewRatesInXTdhGrantsUseCase } from '@/xtdh/re-review-rates-in-xtdh-grants.use-case';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
 
 const raterId = 'aaaaaaaa-aaaa-4aaa-8aaa-000000000181';
@@ -63,24 +52,6 @@ const high = aUserGroup(
   { id: 'rating-high', name: 'rating-high' }
 );
 const allGroups = [below, above, high];
-const grant: XTdhGrantEntity = {
-  id: 'rating-grant-original',
-  tokenset_id: null,
-  replaced_grant_id: null,
-  grantor_id: recipientId,
-  target_chain: 1,
-  target_contract: '0x0000000000000000000000000000000000000182',
-  target_partition: 'test-membership-grant',
-  token_mode: XTdhGrantTokenMode.ALL,
-  created_at: 1,
-  updated_at: 1,
-  valid_from: 1,
-  valid_to: null,
-  rate: 10,
-  status: XTdhGrantStatus.GRANTED,
-  error_details: null,
-  is_irrevocable: false
-};
 async function eligibleGroups() {
   return (
     await userGroupsService.getGroupsUserIsEligibleForByIds(
@@ -129,13 +100,6 @@ async function bulkRep(amount: number) {
     { targets: [{ address: recipientAddress, category: 'test-rep', amount }] },
     { authenticationContext: AuthenticationContext.fromProfileId(raterId) }
   );
-}
-
-async function reviewGrant(failAfterWrite = false) {
-  return sqlExecutor.executeNativeQueriesInTransaction(async (connection) => {
-    await reReviewRatesInXTdhGrantsUseCase.handle({ connection });
-    if (failAfterWrite) throw new Error('injected grant rollback');
-  });
 }
 
 describeWithSeed(
@@ -260,50 +224,6 @@ describeWithSeed(
         rep: { rep: 10 },
         ratings: [{ rating: 10 }]
       });
-    });
-
-    it('commits grant replacement and bulk status updates together', async () => {
-      await sqlExecutor.bulkInsert(
-        XTDH_GRANTS_TABLE,
-        [grant],
-        Object.keys(grant)
-      );
-      jest
-        .spyOn(xTdhRepository, 'getOverflowedGrantsWithGrantorRates')
-        .mockResolvedValue([{ ...grant, grantor_x_tdh_rate: 5 }]);
-      const statusUpdate = jest.spyOn(xTdhRepository, 'bulkUpdateStatus');
-      await reviewGrant();
-      expect(statusUpdate).toHaveBeenCalledTimes(1);
-      const rows = await sqlExecutor.execute<{
-        id: string;
-        status: string;
-        replaced_grant_id: string | null;
-      }>(
-        `SELECT id,status,replaced_grant_id FROM ${XTDH_GRANTS_TABLE} ORDER BY id`
-      );
-      expect(rows.find((row) => row.id === grant.id)?.status).toBe(
-        XTdhGrantStatus.DISABLED
-      );
-      expect(rows.some((row) => row.replaced_grant_id === grant.id)).toBe(true);
-    });
-
-    it('rolls back grant replacement and status updates after a caller error', async () => {
-      await sqlExecutor.bulkInsert(
-        XTDH_GRANTS_TABLE,
-        [grant],
-        Object.keys(grant)
-      );
-      jest
-        .spyOn(xTdhRepository, 'getOverflowedGrantsWithGrantorRates')
-        .mockResolvedValue([{ ...grant, grantor_x_tdh_rate: 5 }]);
-      await expect(reviewGrant(true)).rejects.toThrow(
-        'injected grant rollback'
-      );
-      expect(
-        await sqlExecutor.execute<{ id: string; status: string }>(
-          `SELECT id,status FROM ${XTDH_GRANTS_TABLE}`
-        )
-      ).toEqual([{ id: grant.id, status: XTdhGrantStatus.GRANTED }]);
     });
   }
 );

@@ -16,10 +16,11 @@ function creditSource(competition: Pick<Competition, 'voting'>): {
   params: Record<string, unknown>;
 } {
   // SQL column expressions form a closed allowlist, independent of caller text.
+  // xTDH is retired: XTDH and TDH_PLUS_XTDH waves credit TDH alone.
   const fields: Partial<Record<WaveCreditType, string>> = {
     [WaveCreditType.TDH]: 'i.tdh',
-    [WaveCreditType.XTDH]: 'i.xtdh',
-    [WaveCreditType.TDH_PLUS_XTDH]: '(i.tdh + i.xtdh)'
+    [WaveCreditType.XTDH]: 'i.tdh',
+    [WaveCreditType.TDH_PLUS_XTDH]: 'i.tdh'
   };
   const field = fields[competition.voting.credit_type as WaveCreditType];
   if (field)

@@ -11,6 +11,7 @@ import {
 import { RequestContext } from '@/request.context';
 import { Time, Timer } from '@/time';
 import { DbPoolName } from '@/db-query.options';
+import { redactStoredText } from '@/provider-secret-redaction';
 
 const hasOwn = (
   Object as ObjectConstructor & {
@@ -58,7 +59,11 @@ export class DropMediaUploadsDb extends LazyDbAccessCompatibleService {
           (:id, :profile_id, :source, :public_key, :public_url, :ingest_bucket, :ingest_key,
            :s3_upload_id, :declared_mime_type, :status, :error_reason, :drop_id, :wave_id,
            :created_at, :updated_at, :completed_at, :purpose)`,
-        { ...upload, purpose: upload.purpose ?? null },
+        {
+          ...upload,
+          error_reason: redactStoredText(upload.error_reason),
+          purpose: upload.purpose ?? null
+        },
         connection ? { wrappedConnection: connection } : undefined
       );
     } finally {
@@ -304,12 +309,21 @@ export class DropMediaUploadsDb extends LazyDbAccessCompatibleService {
     return rows.map((row) => row.drop_id);
   }
 
+  /**
+   * The columns an update may write. A failed upload's reason can be a
+   * provider's or an unclassified error's own message, so it is stored
+   * without credentials; createUpload does the same for the insert, which
+   * covers every write of the column.
+   */
   private getAllowedPatch(patch: DropMediaUploadPatch): DropMediaUploadPatch {
     const allowedPatch: DropMediaUploadPatch = {};
     for (const column of PATCHABLE_COLUMNS) {
       if (hasOwn(patch, column)) {
         allowedPatch[column] = patch[column] as never;
       }
+    }
+    if (hasOwn(allowedPatch, 'error_reason')) {
+      allowedPatch.error_reason = redactStoredText(allowedPatch.error_reason);
     }
     return allowedPatch;
   }

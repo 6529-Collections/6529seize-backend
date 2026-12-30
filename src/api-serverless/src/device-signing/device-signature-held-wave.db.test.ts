@@ -66,7 +66,7 @@ const write = jest.fn(async () => ({ id: 'drop-1' }));
 
 /**
  * Each route's unsigned write of a chat drop in the wave, as
- * drops.routes.ts hands it to the service.
+ * drops-writes.handlers.ts hands it to the service.
  */
 const ROUTES: readonly (readonly [
   string,

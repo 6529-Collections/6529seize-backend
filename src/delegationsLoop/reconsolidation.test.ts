@@ -1,10 +1,6 @@
 import { retrieveConsolidationsForWallets } from '@/db';
-import { ConsolidationEvent, EventType } from '@/entities/IDelegation';
 import { ConsolidatedTDH } from '@/entities/ITDH';
-import {
-  getAffectedWallets,
-  getAffectedWalletsForAddresses
-} from './reconsolidation';
+import { getAffectedWalletsForAddresses } from './reconsolidation';
 
 jest.mock('@/db', () => ({
   retrieveConsolidationsForWallets: jest.fn()
@@ -26,7 +22,7 @@ function currentTdhRow(wallets: string[]): ConsolidatedTDH {
   } as ConsolidatedTDH;
 }
 
-describe('getAffectedWallets', () => {
+describe('getAffectedWalletsForAddresses', () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });
@@ -51,18 +47,10 @@ describe('getAffectedWallets', () => {
       [C]: C
     });
 
-    const events: ConsolidationEvent[] = [
-      {
-        block: 3,
-        type: EventType.REVOKE,
-        wallet1: C.toUpperCase(),
-        wallet2: A.toUpperCase()
-      }
-    ];
-    const affected = await getAffectedWallets(events, [
-      currentTdhRow([A, C]),
-      currentTdhRow([B])
-    ]);
+    const affected = await getAffectedWalletsForAddresses(
+      [C.toUpperCase(), A.toUpperCase()],
+      [currentTdhRow([A, C]), currentTdhRow([B])]
+    );
 
     expect(Array.from(affected).sort((a, b) => a.localeCompare(b))).toEqual(
       [A, B, C].sort((a, b) => a.localeCompare(b))
@@ -70,7 +58,7 @@ describe('getAffectedWallets', () => {
     expect(mockedRetrieveConsolidationsForWallets).toHaveBeenCalledWith([C, A]);
   });
 
-  it('normalizes registration and revocation directions and handles multiple events together', async () => {
+  it('normalizes address case and handles several seeds together', async () => {
     const D = '0x000000000000000000000000000000000000000d';
     const E = '0x000000000000000000000000000000000000000e';
     mockedRetrieveConsolidationsForWallets.mockImplementation(async (wallets) =>
@@ -87,21 +75,8 @@ describe('getAffectedWallets', () => {
       )
     );
 
-    const affected = await getAffectedWallets(
-      [
-        {
-          block: 4,
-          type: EventType.REGISTER,
-          wallet1: B.toUpperCase(),
-          wallet2: A
-        },
-        {
-          block: 5,
-          type: EventType.REVOKE,
-          wallet1: D.toUpperCase(),
-          wallet2: E
-        }
-      ],
+    const affected = await getAffectedWalletsForAddresses(
+      [B.toUpperCase(), A, D.toUpperCase(), E],
       []
     );
 
@@ -117,15 +92,8 @@ describe('getAffectedWallets', () => {
       wallets: 'not-json'
     } as ConsolidatedTDH;
 
-    const affected = await getAffectedWallets(
-      [
-        {
-          block: 6,
-          type: EventType.REVOKE,
-          wallet1: A,
-          wallet2: B
-        }
-      ],
+    const affected = await getAffectedWalletsForAddresses(
+      [A, B],
       [malformedRow]
     );
 
@@ -139,17 +107,7 @@ describe('getAffectedWallets', () => {
       [D]: D
     });
 
-    const affected = await getAffectedWallets(
-      [
-        {
-          block: 7,
-          type: EventType.REGISTER,
-          wallet1: A,
-          wallet2: D
-        }
-      ],
-      []
-    );
+    const affected = await getAffectedWalletsForAddresses([A, D], []);
 
     expect(affected).toEqual(new Set([A, D, B, C]));
     expect(mockedRetrieveConsolidationsForWallets).toHaveBeenCalledTimes(1);
@@ -159,17 +117,12 @@ describe('getAffectedWallets', () => {
     mockedRetrieveConsolidationsForWallets.mockImplementation(async (wallets) =>
       Object.fromEntries(wallets.map((wallet) => [wallet, wallet]))
     );
-    const events: ConsolidationEvent[] = Array.from(
-      { length: 51 },
-      (_, index) => ({
-        block: index,
-        type: EventType.REGISTER,
-        wallet1: `wallet-${index}-a`,
-        wallet2: `wallet-${index}-b`
-      })
-    );
+    const wallets = Array.from({ length: 51 }, (_, index) => [
+      `wallet-${index}-a`,
+      `wallet-${index}-b`
+    ]).flat();
 
-    await getAffectedWallets(events, []);
+    await getAffectedWalletsForAddresses(wallets, []);
 
     expect(mockedRetrieveConsolidationsForWallets).toHaveBeenCalledTimes(2);
     mockedRetrieveConsolidationsForWallets.mock.calls.forEach(([wallets]) => {

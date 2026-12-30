@@ -647,6 +647,143 @@ test('critical delivery bypasses grouping, scheduling and the normal rate slot',
   assert.equal(h.metricCount(), 0);
 });
 
+const slowEndpoint = (
+  code: 'API_LATENCY_ALARM' | 'API_LATENCY_RECOVERY',
+  eventId: string,
+  value: number
+): Work => ({
+  kind: 'alert',
+  alert: {
+    ...alert,
+    eventId,
+    severity: code === 'API_LATENCY_ALARM' ? 'warning' : 'recovery',
+    code,
+    alarm: {
+      namespace: '6529/Api',
+      metric: 'Latency',
+      statistic: 'p95',
+      periodSeconds: 3600,
+      threshold: 2000,
+      endpoint: 'POST /api/drops',
+      value
+    }
+  }
+});
+
+test('the normal lane posts latency policy alerts one by one through its rate slot and still refuses the protected lane', async (t) => {
+  const h = harness(t);
+  const raised = slowEndpoint('API_LATENCY_ALARM', 'private-event:slow', 2483);
+  const recovered = slowEndpoint(
+    'API_LATENCY_RECOVERY',
+    'private-event:fast',
+    912
+  );
+  assert.deepEqual(await h.run(row(raised, 'private-sqs-slow')), {
+    batchItemFailures: []
+  });
+  // Paced like every post of this lane, but never grouped into a digest:
+  // each alert names its own endpoint.
+  assert.deepEqual(h.calls, [
+    'RESERVE',
+    'RATE_SLOT',
+    'SECRET',
+    'WEBHOOK',
+    'COMPLETE'
+  ]);
+  assert.deepEqual(await h.run(row(recovered, 'private-sqs-fast')), {
+    batchItemFailures: []
+  });
+  assert.equal(h.groups.size, 0);
+  assert.equal(h.scheduled.length, 0);
+  assert.deepEqual(
+    h.settled().map((entry) => [entry.outcome, entry.lane]),
+    [
+      ['DELIVERED', 'normal'],
+      ['DELIVERED', 'normal']
+    ]
+  );
+  const posts = h.payloads.map(
+    (payload) =>
+      (
+        JSON.parse(payload) as {
+          embeds: { title: string; description: string; color: number }[];
+        }
+      ).embeds[0]!
+  );
+  assert.deepEqual(
+    posts.map(({ title, color }) => [title, color]),
+    [
+      ['prod · private-service · API_LATENCY_ALARM', 0xf59e0b],
+      ['prod · private-service · API_LATENCY_RECOVERY', 0x22c55e]
+    ]
+  );
+  assert.equal(
+    posts[0]!.description,
+    'POST /api/drops: p95 latency over a 1-hour window is 2,483 ms, at or over its 2,000 ms alarm threshold.'
+  );
+  assert.equal(
+    posts[1]!.description,
+    'POST /api/drops: p95 latency over a 1-hour window is 912 ms, back under its 2,000 ms alarm threshold.'
+  );
+  // Nothing of the protected lane may post from this queue.
+  const refused = (
+    [
+      ['critical', 'PLATFORM_ALARM'],
+      ['warning', 'PLATFORM_ALARM'],
+      ['recovery', 'PLATFORM_RECOVERY'],
+      ['critical', 'UPTIME_FAILURE']
+    ] as const
+  ).map(([severity, code], index) =>
+    row(
+      {
+        kind: 'alert',
+        alert: {
+          ...alert,
+          eventId: `private-event:protected:${index}`,
+          severity,
+          code
+        }
+      } satisfies Work,
+      `private-sqs-protected-${index}`
+    )
+  );
+  assert.deepEqual(await h.run(...refused), {
+    batchItemFailures: refused.map(({ messageId }) => ({
+      itemIdentifier: messageId
+    }))
+  });
+  assert.equal(
+    h.calls.filter((operation) => operation === 'WEBHOOK').length,
+    2
+  );
+  assert.deepEqual(
+    h.failures().map((entry) => entry.operation),
+    ['PARSE', 'PARSE', 'PARSE', 'PARSE']
+  );
+});
+
+test('the protected lane refuses latency policy alerts and application errors', async (t) => {
+  const h = harness(t, 'critical');
+  const refused = [
+    row(
+      slowEndpoint('API_LATENCY_ALARM', 'private-event:slow', 2483),
+      'private-sqs-slow'
+    ),
+    row(
+      slowEndpoint('API_LATENCY_RECOVERY', 'private-event:fast', 912),
+      'private-sqs-fast'
+    ),
+    row({ kind: 'alert', alert } satisfies Work, 'private-sqs-error')
+  ];
+  assert.deepEqual(await h.run(...refused), {
+    batchItemFailures: refused.map(({ messageId }) => ({
+      itemIdentifier: messageId
+    }))
+  });
+  assert.equal(h.calls.includes('WEBHOOK'), false);
+  assert.equal(h.calls.includes('RESERVE'), false);
+});
+
 test('permanent rejection and malformed work settle only after archive and fallback acceptance', async (t) => {
   const h = harness(t, 'critical');
   h.responses.push(new Response(privateMarker, { status: 404 }));

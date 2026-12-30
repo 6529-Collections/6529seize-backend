@@ -8,6 +8,7 @@ import {
   SUBSCRIPTIONS_NFTS_FINAL_TABLE,
   SUBSCRIPTIONS_NFTS_TABLE
 } from '@/constants';
+import * as cutoff from '@/api/subscriptions/subscription-cutoff';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import {
@@ -163,7 +164,7 @@ describeWithSeed(
         automaticRow(558, 'auto', false),
         automaticRow(600, 'auto', false),
         automaticRow(599, 'auto', true, false),
-        automaticRow(557, 'one'),
+        { ...automaticRow(557, 'one'), subscribed_count: 1 },
         automaticRow(557, 'disabled'),
         automaticRow(557, 'auto', true, true, '0xother')
       ]
@@ -184,9 +185,30 @@ describeWithSeed(
   ],
   () => {
     afterEach(() => jest.restoreAllMocks());
-    beforeEach(() =>
-      jest.mocked(invalidateUpcomingSubscriptionCaches).mockReset()
-    );
+    beforeEach(() => {
+      jest.mocked(invalidateUpcomingSubscriptionCaches).mockReset();
+      jest.spyOn(cutoff, 'getSubscriptionCutoffMemeId').mockResolvedValue(556);
+    });
+
+    it('keeps the mint-day row visible and frozen through balance changes and a reset', async () => {
+      await sqlExecutor.bulkInsert(
+        SUBSCRIPTIONS_NFTS_TABLE,
+        [automaticRow(559)],
+        Object.keys(automaticRow(559))
+      );
+      await setEligibility(10);
+      jest.mocked(cutoff.getSubscriptionCutoffMemeId).mockResolvedValue(557);
+      await setEligibility(5);
+      const upcoming = await fetchUpcomingMemeSubscriptions('auto', 3);
+      expect(upcoming.map((row) => row.subscribed_count)).toEqual([10, 11, 5]);
+      await sqlExecutor.execute(
+        `UPDATE ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} SET sets = 7 WHERE consolidation_key = 'auto' AND season = 2`
+      );
+      await synchronizeAutomaticSubscriptionQuantitiesAfterReset();
+      expect((await saved(557))?.subscribed_count).toBe(10);
+      expect((await saved(558))?.subscribed_count).toBe(11);
+      expect((await saved(559))?.subscribed_count).toBe(7);
+    });
 
     it('bounds subscription and eligibility reads even when one consolidation has more than 500 future cards', async () => {
       await addSubscriptionPages();
@@ -204,6 +226,23 @@ describeWithSeed(
       expect(pageSizes).toEqual([500, 2]);
       expect((await saved(1500))?.subscribed_count).toBe(24);
       expect((await saved(600))?.subscribed_count).toBe(11);
+    });
+
+    it('skips a card that closes between reset pages', async () => {
+      await addSubscriptionPages();
+      // The newly closed card has a later row ID than the first 500 rows.
+      await sqlExecutor.bulkInsert(
+        SUBSCRIPTIONS_NFTS_TABLE,
+        [automaticRow(559)],
+        Object.keys(automaticRow(559))
+      );
+      jest
+        .mocked(cutoff.getSubscriptionCutoffMemeId)
+        .mockResolvedValueOnce(558)
+        .mockResolvedValue(559);
+      await synchronizeAutomaticSubscriptionQuantitiesAfterReset();
+      expect((await saved(559))?.subscribed_count).toBe(11);
+      expect((await saved(1500))?.subscribed_count).toBe(24);
     });
 
     it('reconciles reset pages in separate transactions and evicts each only after commit', async () => {
@@ -261,7 +300,6 @@ describeWithSeed(
         [558, 'auto'],
         [600, 'auto'],
         [599, 'auto'],
-        [557, 'one'],
         [557, 'disabled']
       ] as const) {
         expect((await saved(id, key))?.subscribed_count).toBe(11);
@@ -300,9 +338,13 @@ describeWithSeed(
       ).toBe(11);
     });
 
-    it('synchronizes when all-eligible preference is enabled while retaining manual future quantities', async () => {
+    it('synchronizes both edition preferences while retaining manual quantities and priority', async () => {
+      const before = await saved(557);
       await updateSubscribeAllEditions('auto', false);
-      expect((await saved(557))?.subscribed_count).toBe(11);
+      expect(await saved(557)).toEqual({ ...before, subscribed_count: 1 });
+      expect((await saved(600))?.subscribed_count).toBe(11);
+      expect((await saved(599))?.subscribed_count).toBe(11);
+      expect((await saved(555))?.subscribed_count).toBe(11);
       await updateSubscribeAllEditions('auto', true);
       expect((await saved(557))?.subscribed_count).toBe(24);
       expect((await saved(600))?.subscribed_count).toBe(11);
@@ -317,6 +359,7 @@ describeWithSeed(
 
     it('limits normal synchronization to the supplied consolidation keys', async () => {
       expect(await sync(['one'])).toEqual([]);
+      expect((await saved(557, 'one'))?.subscribed_count).toBe(1);
       expect((await saved(557))?.subscribed_count).toBe(11);
     });
 

@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import fc from 'fast-check';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { BadRequestException } from '@/exceptions';
-import { RedeemRefreshTokenRequestSchema } from './auth.routes';
+import { RedeemRefreshTokenRequestSchema } from './legacy-auth.handlers';
 
 function validate(body: unknown) {
   return getValidatedByJoiOrThrow(body, RedeemRefreshTokenRequestSchema);

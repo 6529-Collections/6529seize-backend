@@ -13,9 +13,9 @@ it('executes bounded native operations without invoking business processing', as
   );
   expect(result).toMatchObject({
     status: 'ok',
-    sharp: '0.35.5',
-    vips: '8.18.7',
-    heif: '1.23.5'
+    sharp: '0.35.6',
+    vips: '8.18.8',
+    heif: '1.23.7'
   });
   expect(business).not.toHaveBeenCalled();
 });

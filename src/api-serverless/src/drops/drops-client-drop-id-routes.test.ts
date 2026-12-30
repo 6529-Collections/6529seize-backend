@@ -11,7 +11,7 @@ import { identityFetcher } from '@/api/identities/identity.fetcher';
 import { dropCreationService } from '@/api/drops/drop-creation.api.service';
 import { dropSignatureVerifier } from '@/api/drops/drop-signature-verifier';
 import { dropHasher } from '@/api/drops/drop-hasher';
-import router from './drops.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 
 jest.mock('passport', () => ({
   authenticate: jest.fn(
@@ -63,7 +63,7 @@ describe('POST /drops with client_drop_id (waves R11-5)', () => {
   beforeAll(async () => {
     const app = express();
     app.use(express.json());
-    app.use('/drops', router);
+    app.use(generatedOpenApiRoutes);
     const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
       const status =
         error instanceof ApiCompliantException ? error.getStatusCode() : 500;

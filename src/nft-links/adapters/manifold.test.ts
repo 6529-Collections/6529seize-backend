@@ -1,4 +1,5 @@
-import fetch, { Response } from 'node-fetch';
+import fetch from '@/http/request-once';
+import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';
 import { Interface, JsonRpcProvider } from 'ethers';
 import { getProvider } from '@/nft-links/lib/onchain';
 import {
@@ -11,8 +12,8 @@ import { NftLinkResolver } from '../nft-link-resolver';
 import { validateLinkUrl } from '../nft-link-resolver.validator';
 import { routePublicNetworkToFixtures } from '@/tests/fixtures/public-network-fixture';
 
-jest.mock('node-fetch', () => ({
-  ...jest.requireActual('node-fetch'),
+jest.mock('@/http/request-once', () => ({
+  ...jest.requireActual('@/http/request-once'),
   __esModule: true,
   default: jest.fn()
 }));
@@ -43,13 +44,15 @@ const tokenUriInterface = new Interface([
 const call = jest.fn();
 
 function serveInstance(data: unknown) {
-  jest
-    .mocked(fetch)
-    .mockImplementation(async (url) =>
-      String(url) === apiUrl
-        ? new Response(JSON.stringify(data), { status: 200, url: apiUrl })
-        : new Response('', { status: 404, url: String(url) })
-    );
+  jest.mocked(fetch).mockImplementation(async (url) => {
+    if (String(url) !== apiUrl) {
+      return new SingleHopFixture('', { status: 404, url: String(url) });
+    }
+    return new SingleHopFixture(JSON.stringify(data), {
+      status: 200,
+      url: apiUrl
+    });
+  });
 }
 
 async function resolveInstance(data: unknown) {
@@ -78,7 +81,7 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
     const assetImage =
       'https://arweave.net/kbDa-llHdkVtJ5CIUlNoZEVcx6JyPDRwpaurGade6Jg';
     jest.mocked(fetch).mockResolvedValueOnce(
-      new Response(
+      new SingleHopFixture(
         JSON.stringify({
           id: 3474276592,
           appName: '1 of 1 Token',
@@ -245,7 +248,7 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
               setTimeout(
                 () =>
                   resolve(
-                    new Response(
+                    new SingleHopFixture(
                       String(url) === slugUrl
                         ? '<script>{"instanceId":1234567}</script>'
                         : JSON.stringify({
@@ -321,7 +324,7 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
       jest
         .mocked(fetch)
         .mockResolvedValueOnce(
-          new Response(
+          new SingleHopFixture(
             JSON.stringify({
               id: 1234567,
               publicData: {
@@ -334,7 +337,7 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
           )
         )
         .mockResolvedValueOnce(
-          new Response(
+          new SingleHopFixture(
             JSON.stringify({
               image_url: imageUrl,
               animation_url: animationUrl
@@ -389,7 +392,7 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
     jest
       .mocked(fetch)
       .mockResolvedValueOnce(
-        new Response(
+        new SingleHopFixture(
           JSON.stringify({
             id: 1234567,
             publicData: {
@@ -401,10 +404,13 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
         )
       )
       .mockResolvedValueOnce(
-        new Response(`<meta property="og:image" content="${imageUrl}">`, {
-          status: 200,
-          url: canonical.viewUrl
-        })
+        new SingleHopFixture(
+          `<meta property="og:image" content="${imageUrl}">`,
+          {
+            status: 200,
+            url: canonical.viewUrl
+          }
+        )
       );
 
     const card = await new NftLinkResolver().resolve(viewUrl, {});
@@ -472,13 +478,13 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
       jest
         .mocked(fetch)
         .mockResolvedValueOnce(
-          new Response(
+          new SingleHopFixture(
             '<script type="application/json">{"instanceId":1234567}</script>',
             { status: 200, url: slugUrl }
           )
         )
         .mockResolvedValueOnce(
-          new Response(
+          new SingleHopFixture(
             JSON.stringify({
               id,
               publicData: { selectedToken: token }
@@ -610,7 +616,7 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
     jest
       .mocked(fetch)
       .mockResolvedValueOnce(
-        new Response(
+        new SingleHopFixture(
           JSON.stringify({
             id: 1234567,
             publicData: { selectedToken: { name: token.name } }
@@ -619,10 +625,13 @@ describe('Manifold instance metadata through the real adapter and resolver', () 
         )
       )
       .mockResolvedValueOnce(
-        new Response(`<meta property="og:image" content="${imageUrl}">`, {
-          status: 200,
-          url: canonical.viewUrl
-        })
+        new SingleHopFixture(
+          `<meta property="og:image" content="${imageUrl}">`,
+          {
+            status: 200,
+            url: canonical.viewUrl
+          }
+        )
       );
     const card = await new NftLinkResolver().resolve(viewUrl, {});
     expect(card.asset.media?.imageUrl).toBe(imageUrl);

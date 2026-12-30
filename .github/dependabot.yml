@@ -46,6 +46,7 @@ updates:
     ignore:
       - dependency-name: actions/checkout
       - dependency-name: actions/setup-node
+      - dependency-name: actions/cache
       - dependency-name: aws-actions/configure-aws-credentials
       - dependency-name: sarisia/actions-status-discord
     groups:

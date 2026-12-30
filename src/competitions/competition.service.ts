@@ -377,7 +377,11 @@ export class CompetitionService {
     competitionId: string,
     request: CursorPageRequest,
     entryId: string | undefined,
-    ctx: RequestContext
+    ctx: RequestContext,
+    display?: (
+      competition: () => Promise<Competition>,
+      request: CompetitionPageRequest
+    ) => Promise<CompetitionPage<CompetitionVoter> | null>
   ): Promise<CompetitionPage<CompetitionVoter>> {
     if (entryId) await this.getEntry(waveId, competitionId, entryId, ctx);
     return await this.readPage(
@@ -387,8 +391,20 @@ export class CompetitionService {
       request,
       { entryId: entryId ?? null },
       ctx,
-      (resolved, page) =>
-        resolved.reader.listVoters(resolved.record, page, entryId)
+      async (resolved, page) => {
+        if (display && !entryId) {
+          const result = await display(
+            () =>
+              resolved.reader.getCompetition(
+                resolved.record,
+                Time.currentMillis()
+              ),
+            page
+          );
+          if (result) return result;
+        }
+        return resolved.reader.listVoters(resolved.record, page, entryId);
+      }
     );
   }
 

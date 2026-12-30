@@ -1,6 +1,9 @@
 import { isQueryTimeout } from '@/db/query-timeout';
 import { DropLogsQueryParams } from '@/drops/drops.db';
-import { CustomApiCompliantException } from '@/exceptions';
+import {
+  CustomApiCompliantException,
+  DesignedRetryResponse
+} from '@/exceptions';
 import { Logger } from '@/logging';
 import { redisGet, redisSetJson } from '@/redis';
 import { Time } from '@/time';
@@ -11,7 +14,13 @@ export const WAVE_LOGS_TIMEOUT_TTL = Time.seconds(60);
 
 const logger = Logger.get('WAVE_LOGS_TIMEOUT');
 
-export class WaveLogsUnavailableException extends CustomApiCompliantException {
+export class WaveLogsUnavailableException
+  extends CustomApiCompliantException
+  implements DesignedRetryResponse
+{
+  /** A designed retry with Retry-After guidance; Sentry skips it. */
+  readonly designedRetryLabel = WAVE_LOGS_TIMEOUT_CODE;
+
   constructor() {
     super(
       503,

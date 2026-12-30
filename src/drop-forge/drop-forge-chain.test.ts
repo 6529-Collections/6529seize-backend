@@ -544,7 +544,7 @@ describe('Drop Forge metadata and manual observation', () => {
       expect.objectContaining({ total: 0 })
     );
     expect(provider.call).toHaveBeenCalledWith(
-      expect.objectContaining({ blockTag: 89 })
+      expect.objectContaining({ blockTag: 95 })
     );
   });
   it('advances a compatible earlier configuration when an intermediate scheduled group was missed', async () => {

@@ -1,4 +1,3 @@
-import fetch from 'node-fetch';
 import { Readable } from 'node:stream';
 import sharp from 'sharp';
 import { PDFDocument } from 'pdf-lib';
@@ -8,10 +7,8 @@ import {
   embedDistributionPhoto
 } from './distribution-photo-download';
 
-jest.mock('node-fetch', () => ({ __esModule: true, default: jest.fn() }));
-const { Response } =
-  jest.requireActual<typeof import('node-fetch')>('node-fetch');
-const transport = jest.mocked(fetch);
+const transport = jest.spyOn(globalThis, 'fetch').mockReset();
+afterAll(() => transport.mockRestore());
 const uri = `https://arweave.net/${'a'.repeat(43)}`;
 const alternative = getArweaveFallbackUrls(uri)[0];
 let png: Buffer;
@@ -32,8 +29,10 @@ afterEach(() => {
 it.each([404, 503])(
   'recovers HTTP %s and accepts the alternate photo bytes',
   async (status) => {
+    const unavailable = new Response('unavailable', { status });
+    const cancel = jest.spyOn(unavailable.body!, 'cancel');
     transport
-      .mockResolvedValueOnce(new Response('unavailable', { status }))
+      .mockResolvedValueOnce(unavailable)
       .mockResolvedValueOnce(new Response(png));
     await expect(downloadDistributionPhoto(uri)).resolves.toEqual(png);
     expect(transport.mock.calls.map(([url]) => url)).toEqual([
@@ -41,6 +40,7 @@ it.each([404, 503])(
       alternative
     ]);
     expect(transport.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
   }
 );
 

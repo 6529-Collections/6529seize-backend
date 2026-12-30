@@ -19,6 +19,8 @@ export interface LoggerContextValue {
    * (ChainIdentityReads); the response then says so in a header.
    */
   identitySource?: 'mirror';
+  voteStamp?: string | null;
+  waveDisplay?: 'completed' | 'finalized' | 'mixed';
 }
 
 const storage = new AsyncLocalStorage<LoggerContextValue>();
@@ -40,6 +42,22 @@ export const loggerContext = {
     const store = storage.getStore();
     if (store) {
       store.jwtSub = jwtSub;
+    }
+  },
+  setWaveDisplay(source: 'completed' | 'finalized') {
+    const store = storage.getStore();
+    if (store) {
+      store.waveDisplay =
+        store.waveDisplay && store.waveDisplay !== source ? 'mixed' : source;
+    }
+  },
+  setVoteStamp(value: string) {
+    const store = storage.getStore();
+    if (store) {
+      store.voteStamp =
+        store.voteStamp === undefined || store.voteStamp === value
+          ? value
+          : null;
     }
   },
   setIdentitySource(source: 'mirror') {

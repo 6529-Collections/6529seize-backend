@@ -7,12 +7,12 @@ function createTestApp() {
   registerOpenApiSpecRoutes(
     app,
     'openapi: 3.0.3\ninfo:\n  title: 6529.io API\n',
-    {
+    () => ({
       openapi: '3.0.3',
       info: {
         title: '6529.io API'
       }
-    }
+    })
   );
   return app;
 }
