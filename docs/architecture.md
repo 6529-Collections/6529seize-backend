@@ -3965,14 +3965,14 @@ from the on-chain wallet. All execution flags default to disabled.
 
 ### Manual airdrop protection
 
-Claim creation selects the scheduled mint's airdrop policy. Starting with Meme
-595 it resolves `thememes.networkmuseum.6529.eth` on Ethereum mainnet and
-stores one copy for that wallet in the same transaction as the claim.
-A failed or zero-address lookup leaves preparation retryable. Neither manual
-nor automatic execution looks the name up again. Existing claims retain their
-recipient when ENS changes. Claim lists and details derive the policy from
-the mint schedule. When Phase 0 needs the Museum recipient, the Launch API
-checks operator access and reads the saved allocation for that card only.
+Claim lists and details derive the airdrop policy from the mint schedule.
+Starting with Meme 595, EMMA resolves `thememes.networkmuseum.6529.eth` on
+Ethereum mainnet before the first background or manual preparation write and
+records a one-copy allocation. An ENS failure rolls back that step and leaves
+the claim available for retry. Phase processing and Launch use the saved
+wallet. Reset Subscriptions removes the Museum allocation before launch so
+another preparation can resolve the current wallet. The Launch API checks
+operator access and reads the saved allocation for that card.
 
 The manual endpoint reserves each batch in `drop_forge_airdrops` before the
 wallet opens. Reservations belong to a chain, creator, claim and operator.

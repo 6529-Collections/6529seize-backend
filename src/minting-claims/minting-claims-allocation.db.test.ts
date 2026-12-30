@@ -8,7 +8,7 @@ import { mintingClaimsService } from '@/minting-claims/minting-claims.service';
 
 afterEach(() => jest.restoreAllMocks());
 
-it('secures the claim ID before resolving ENS and rolls the insert back if resolution fails', async () => {
+it('commits the Network Museum claim even when ENS is unavailable', async () => {
   const dropId = 'museum-claim-rollback';
   jest
     .spyOn(dropsDb, 'findDropById')
@@ -18,25 +18,14 @@ it('secures the claim ID before resolving ENS and rolls the insert back if resol
   jest.spyOn(memeCollaborationsDb, 'context').mockResolvedValue(null);
   jest.spyOn(mintingClaimsDb, 'getMaxClaimId').mockResolvedValue(594);
   jest.spyOn(mintingClaimsDb, 'getMaxSeasonId').mockResolvedValue(17);
-  const insert = jest.spyOn(mintingClaimsDb, 'createMintingClaim');
   const resolution = jest
     .spyOn(policy, 'resolveNetworkMuseumAllocation')
-    .mockImplementation(async () => {
-      const [, ctx] = insert.mock.calls[0];
-      const id = await mintingClaimsDb.findClaimIdByDropId(
-        MEMES_CONTRACT,
-        dropId,
-        ctx.connection
-      );
-      expect(id).toBe(595);
-      throw new Error('ENS unavailable');
-    });
+    .mockRejectedValue(new Error('ENS unavailable'));
 
-  await expect(
-    mintingClaimsService.createClaimForDropIfMissing(dropId)
-  ).rejects.toThrow('ENS unavailable');
-  expect(resolution).toHaveBeenCalledTimes(1);
+  await mintingClaimsService.createClaimForDropIfMissing(dropId);
+
+  expect(resolution).not.toHaveBeenCalled();
   await expect(
     mintingClaimsDb.findClaimIdByDropId(MEMES_CONTRACT, dropId)
-  ).resolves.toBeNull();
+  ).resolves.toBe(595);
 });

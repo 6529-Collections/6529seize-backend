@@ -1,3 +1,4 @@
+import { NetworkMuseumPreparationError } from '@/minting-claims/memes-airdrop-policy';
 import {
   DROP_FORGE_JOBS_TABLE,
   DROP_FORGE_PREPARATIONS_TABLE
@@ -265,7 +266,8 @@ export class DropForgeJobsRepository {
                 : 'FAILED';
             if (status === 'AWAITING_AUTH') result = storedJobResult(job);
             error =
-              error_ instanceof LaunchSafetyError
+              error_ instanceof LaunchSafetyError ||
+              error_ instanceof NetworkMuseumPreparationError
                 ? error_.message
                 : 'Preparation failed or timed out; retry with a new request ID after checking EMMA and source data';
           }

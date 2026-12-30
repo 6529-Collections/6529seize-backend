@@ -1,3 +1,4 @@
+import { clearNetworkMuseumAllocation } from '@/drop-forge/drop-forge.museum-preparation';
 import { RequestContext } from '@/request.context';
 import { resetDistributionPreparation } from '@/drop-forge/drop-forge.preparation.repository';
 import { Request } from 'express';
@@ -802,6 +803,7 @@ export async function resetAllowlistRows(
       resetAllowlistRows(contract, tokenId, { ...ctx, connection })
     );
   }
+  await clearNetworkMuseumAllocation(contract, tokenId, ctx);
   const contractLower = contract.toLowerCase();
   const mode = await subscriptionsIdentitySwitch.writeModeOrFail();
   const finals =
