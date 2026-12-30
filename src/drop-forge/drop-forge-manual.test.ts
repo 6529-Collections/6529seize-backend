@@ -1,4 +1,7 @@
 import { JsonRpcProvider } from 'ethers';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
+import { assertMuseumAirdropCanStart } from '@/drop-forge/drop-forge.operations';
 import {
   claimAbi,
   EthereumLaunchChain,
@@ -237,6 +240,15 @@ it('records confirmed manual research without crediting phase allocations or rep
   await reconcileManual(record, chain, testConfig);
   expect(inspectTransaction).toHaveBeenCalledTimes(1);
   expect(research.credited_tokens).toBe(18);
+  expect(record.data.events.filter((event) => !event.audit_only)).toMatchObject(
+    [
+      {
+        content: expect.stringContaining(
+          'Research airdrop confirmed manually: manual-hash'
+        )
+      }
+    ]
+  );
   chain.receipt.mockResolvedValue(null);
   await expect(reconcileManual(record, chain, testConfig)).rejects.toThrow(
     'canonical'
@@ -506,4 +518,78 @@ it('defers unconfirmed artist payment evidence and does not release a signed int
   );
   expect(payment.state).toBe('SIGNED');
   expect(inspect).toHaveBeenCalledTimes(1);
+});
+
+it('reconciles one Network Museum copy and protects the managed send against a retry', async () => {
+  const { record, receipt, chain, inspectTransaction } = setup(1);
+  const proof = record.data.manual_transactions![0];
+  const action = record.data.actions[1];
+  action.label = DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM;
+  action.recipients = [
+    {
+      address: NETWORK_MUSEUM_ALLOCATION.address,
+      amount: NETWORK_MUSEUM_ALLOCATION.count
+    }
+  ];
+  proof.action = 'NETWORK_MUSEUM_AIRDROP';
+  inspectTransaction.mockResolvedValue({
+    receipt,
+    calldata: claimAbi.encodeFunctionData('airdrop', [
+      record.data.contract,
+      record.data.claim_id,
+      [NETWORK_MUSEUM_ALLOCATION.address],
+      [1]
+    ])
+  });
+  expect(() => assertMuseumAirdropCanStart(record, proof.action)).toThrow(
+    'already submitted'
+  );
+  await reconcileManual(record, chain, testConfig);
+  await reconcileManual(record, chain, testConfig);
+  expect(action).toMatchObject({
+    state: 'CONFIRMED',
+    hash: proof.hash,
+    credited_tokens: 1
+  });
+  expect(inspectTransaction).toHaveBeenCalledTimes(1);
+  expect(record.data.events.filter((event) => !event.audit_only)).toMatchObject(
+    [
+      {
+        content: expect.stringContaining(
+          'Network Museum airdrop confirmed: manual-hash'
+        )
+      }
+    ]
+  );
+  expect(() => assertMuseumAirdropCanStart(record, proof.action)).toThrow(
+    'already submitted or completed'
+  );
+  expect(() =>
+    assertMuseumAirdropCanStart(record, 'PHASE0_AIRDROP')
+  ).not.toThrow();
+});
+
+it('flags an unclassified repeat Museum transfer when the original allocation is settled', async () => {
+  const { record, receipt, chain, inspectTransaction } = setup(1);
+  const action = record.data.actions[1];
+  action.label = DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM;
+  for (const planned of record.data.actions) {
+    if (planned.kind === 'AIRDROP') planned.state = 'CONFIRMED';
+  }
+  action.recipients = [
+    { address: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 }
+  ];
+  inspectTransaction.mockResolvedValue({
+    receipt,
+    calldata: claimAbi.encodeFunctionData('airdrop', [
+      record.data.contract,
+      record.data.claim_id,
+      [NETWORK_MUSEUM_ALLOCATION.address],
+      [1]
+    ])
+  });
+  await expect(reconcileManual(record, chain, testConfig)).rejects.toThrow(
+    'Network Museum airdrop already completed'
+  );
+  expect(record.data.manual_transactions?.[0].state).toBe('PENDING');
 });

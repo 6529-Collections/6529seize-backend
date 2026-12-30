@@ -49,7 +49,8 @@ jest.mock('@/api/distributions/api.distributions.db', () => ({
 
 jest.mock('@/api/distributions/api.distributions.service', () => ({
   insertAutomaticAirdropsForPhase: jest.fn(),
-  populateDistributionNormalized: jest.fn()
+  populateDistributionNormalized: jest.fn(),
+  replaceMemesTeamAirdrops: jest.fn()
 }));
 
 jest.mock('@/api/distributions/github-distribution.service', () => ({
@@ -60,11 +61,20 @@ jest.mock('@/mint-log/mint-log-recorder', () => ({
   mintLogRecorder: { write: jest.fn() }
 }));
 
+jest.mock('@/mint-log/mint-log-preparation', () => ({
+  loggedPreparationWrite: jest.fn(),
+  loggedPreparationReset: jest.fn()
+}));
+
 import express, { NextFunction, Request, Response } from 'express';
 import { Server } from 'node:http';
 import { sendApiError } from '@/api/api-error-middleware';
 import { cacheKey } from '@/api/api-helpers';
 import { ApiCompliantException } from '@/exceptions';
+import { MEMES_CONTRACT } from '@/constants';
+import { replaceMemesTeamAirdrops } from '@/api/distributions/api.distributions.service';
+import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
+import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
 import { evictRedisCacheForPathWithTimeout, redisGet } from '@/redis';
 import { githubDistributionService } from '@/api/distributions/github-distribution.service';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
@@ -81,6 +91,7 @@ const ADMIN_OVERVIEW = { phases: [{ name: 'Phase 0', total: 123 }] };
 // cache is still hand-wired. Both mount as in production: hand-wired first.
 function createTestApp() {
   const app = express();
+  app.use(express.json());
   app.use('/api', router);
   app.use('/api', generatedOpenApiRoutes);
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
@@ -159,6 +170,37 @@ describe('GET /distributions/:contract/:id/overview authorization', () => {
     mockFetchDistributionOverview.mockReset();
     mockFetchDistributionOverview.mockResolvedValue(ADMIN_OVERVIEW);
     jest.mocked(redisGet).mockClear();
+  });
+
+  it('returns a conflict when an admin uploads a Team CSV for a Network Museum claim', async () => {
+    jest
+      .mocked(loggedPreparationWrite)
+      .mockImplementationOnce((args) => args.write({}));
+    jest
+      .mocked(replaceMemesTeamAirdrops)
+      .mockRejectedValueOnce(
+        new LaunchSafetyError(
+          'Team airdrops are unavailable under the Network Museum policy'
+        )
+      );
+    await withServer(async (baseUrl) => {
+      const response = await fetch(
+        `${baseUrl}/api/distributions/${MEMES_CONTRACT}/595/team-airdrops`,
+        {
+          method: 'POST',
+          headers: {
+            'x-test-wallet': ADMIN_WALLET,
+            'content-type': 'application/json'
+          },
+          body: JSON.stringify({ csv: `${ADMIN_WALLET},1` })
+        }
+      );
+      expect(response.status).toBe(409);
+      await expect(response.json()).resolves.toEqual({
+        success: false,
+        error: 'Team airdrops are unavailable under the Network Museum policy'
+      });
+    });
   });
 
   it('serves the overview to admins and caches it', async () => {

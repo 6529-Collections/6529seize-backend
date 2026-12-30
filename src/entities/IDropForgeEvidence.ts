@@ -8,6 +8,7 @@ export class DropForgeEvidenceEntity {
   @Column({ type: 'int' }) claim_id!: number;
   @Column({ type: 'int' }) chain_id!: number;
   @Column({ type: 'varchar', length: 66 }) hash!: string;
+  @Column({ type: 'boolean', default: false }) museum_transfer!: boolean;
   @Column({ type: 'varchar', length: 64, nullable: true }) action!:
     | string
     | null;

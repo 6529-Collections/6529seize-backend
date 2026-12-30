@@ -1,5 +1,11 @@
+import {
+  airdropPolicyForMint,
+  NETWORK_MUSEUM_AIRDROP_POLICY
+} from '@/minting-claims/memes-airdrop-policy';
+import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import type { MintingClaim } from '@/api/generated/models/MintingClaim';
 import type { MintingClaimRow } from '@/api/minting-claims/api.minting-claims.db';
+import { isMemesContract } from '@/minting-claims/external-url';
 import { Logger } from '@/logging';
 
 function safeParseJson<T>(raw: string | null, fallback: T, label: string): T {
@@ -12,6 +18,26 @@ function safeParseJson<T>(raw: string | null, fallback: T, label: string): T {
       err
     });
     return fallback;
+  }
+}
+
+function getClaimAirdropPolicy(
+  contract: string,
+  claimId: number
+): ApiMemesAirdropPolicy | undefined {
+  if (!isMemesContract(contract)) {
+    return undefined;
+  }
+  try {
+    return airdropPolicyForMint(claimId) === NETWORK_MUSEUM_AIRDROP_POLICY
+      ? ApiMemesAirdropPolicy.NetworkMuseum
+      : ApiMemesAirdropPolicy.Epoch1;
+  } catch (error) {
+    // A claim outside the mint calendar can still be displayed without a policy.
+    if (error instanceof RangeError) {
+      return undefined;
+    }
+    throw error;
   }
 }
 
@@ -29,6 +55,7 @@ export function rowToMintingClaim(row: MintingClaimRow): MintingClaim {
       : undefined,
     drop_id: row.drop_id,
     contract: row.contract,
+    airdrop_policy: getClaimAirdropPolicy(row.contract, Number(row.claim_id)),
     claim_id: row.claim_id,
     image_location: row.image_location ?? undefined,
     animation_location: row.animation_location ?? undefined,

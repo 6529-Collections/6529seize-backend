@@ -862,20 +862,15 @@ describe('SubscriptionTests', () => {
 });
 
 function getDistributionSql(transaction: Transaction) {
-  const phases = DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map((phase) =>
-    phase.toLowerCase()
-  );
   return {
     sql: `SELECT COALESCE(SUM(count), 0) as count FROM ${DISTRIBUTION_TABLE} 
-        WHERE LOWER(wallet) = ?
-        AND LOWER(phase) IN (${DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map(() => '?').join(', ')})
-        AND LOWER(contract) = ?
-        AND card_id = ?;`,
+        WHERE contract = ? AND card_id = ? AND phase IN (${DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map(() => '?').join(', ')})
+        AND wallet = ?;`,
     params: [
-      transaction.to_address.toLowerCase(),
-      ...phases,
       transaction.contract.toLowerCase(),
-      transaction.token_id
+      transaction.token_id,
+      ...DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
+      transaction.to_address.toLowerCase()
     ]
   };
 }

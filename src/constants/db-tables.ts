@@ -500,3 +500,5 @@ export const VALIDATOR_ROSTER_DAYS_TABLE = 'validator_roster_days';
 export const MEMES_RUNS = 'drop_forge_memes_runs';
 export const MEMES_OPERATIONS = 'drop_forge_memes_operations';
 export const MEMES_HOLDS = 'drop_forge_memes_holds';
+
+export const DROP_FORGE_AIRDROPS_TABLE = 'drop_forge_airdrops';

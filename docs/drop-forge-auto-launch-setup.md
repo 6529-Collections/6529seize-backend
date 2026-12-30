@@ -325,19 +325,40 @@ AWS role/key provisioning and runtime configuration first, then deploy sequentia
 
 | Order | Deployment unit | What must be available before continuing |
 | ----- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`; synchronize launch, signer, evidence, preparation/jobs, settings, funding, readiness and `transaction_scan_checkpoints` tables |
+| 1 | Existing `dbMigrationsLoop` | Run with `db_schema_scope=full`. Verify the evidence column `museum_transfer`. On `drop_forge_airdrops`, verify the `submission` and `replacement_hash` columns and the unique chain and hash index. |
 | 2 | Existing `transactionsLoop` service | The configured creator consumer completes normal discovery. After enabling Automatic launch, inspect the bounded finalized scan coverage before post-mint execution |
 | 3 | New `dropForgeLaunchHandler` | Launch Lambda, queue/DLQ, alarms and shared Scheduler group |
 | 4 | New `memesDistributionHandler` | Distribution Lambda, queue/DLQ and alarms; watchdogs use the group from step 3 |
 | 5 | Existing `api` | Endpoints, targeted dispatch, mint-accounting evidence and mention resolution |
 | 6 | Frontend | Processing, Craft controls, execution/recovery and evidence display |
 
+The full migration also synchronizes launch, signer, preparation, job, settings,
+funding, readiness and `transaction_scan_checkpoints` tables.
+
+For the Network Museum release, update the schema first. Deploy the launch
+worker before the API so it observes manual reservations. Before releasing the
+web UI, verify the API supports manual batch reservations, `RECOVER_AIRDROP`,
+`ABANDON_AIRDROP` and the authenticated recipient lookup
+`GET /drop-forge/launches/{contract}/{claim_id}/network-museum-airdrop`.
+Verify the route with an authenticated Launch admin. A missing or invalid
+allocation returns 400, including for an unknown claim ID. A 404 on the
+correct URL means the route is unavailable, as on an older API. Update
+`memesDistributionHandler` and
+`transactionsProcessingLoop` before the claim writer. Release
+`claimsBuilder` last, before Meme 595 is created. The API and distribution
+worker need Ethereum mainnet access to resolve
+`thememes.networkmuseum.6529.eth` during EMMA preparation. If the lookup fails,
+correct the ENS record or restore RPC access, then retry preparation on the
+same claim. Reset Subscriptions clears the Museum allocation before launch,
+so the next preparation resolves the name again.
+
 The shared-calendar foundation is a separately merged prerequisite. Confirm its
 rollout in the target environment using [calendar maintenance](shared-memes-calendar.md).
-Already-current `claimsBuilder`, `subscriptionsDaily` and `helpBotReplyLoop` do not
-need redeployment for an automation-only release: their code is unchanged by this
-feature, and they are not reporting dependencies for `@dropforgeops`. The calendar
-guide also covers retired network settings and year-round timing coverage.
+For an automation-only release, already-current `subscriptionsDaily` and
+`helpBotReplyLoop` need no redeployment for `@dropforgeops` reporting.
+The Network Museum release requires the `claimsBuilder` deployment above even
+when the shared calendar is current. The calendar guide also covers retired
+network settings and year-round timing coverage.
 
 Apply the generated monitoring stack updates before enabling either workflow.
 No additional existing reporting-consumer redeploy is required for the new
