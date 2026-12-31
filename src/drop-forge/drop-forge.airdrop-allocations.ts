@@ -18,7 +18,10 @@ import {
   subscriptionRecipients
 } from './drop-forge.plan';
 import type { AirdropAttempt } from './drop-forge.airdrops.repository';
-import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
+import {
+  isNetworkMuseumDelivery,
+  usesNetworkMuseumPolicy
+} from '@/minting-claims/memes-airdrop-policy';
 
 const fixed: Record<string, string> = {
   NETWORK_MUSEUM_AIRDROP: museum,
@@ -76,9 +79,7 @@ function planned(claim: number, source: LaunchSource, action: string) {
   const rows = deriveAirdropRecipients(source.rows, [fixed[action]]);
   if (
     action === 'NETWORK_MUSEUM_AIRDROP' &&
-    (!usesNetworkMuseumPolicy(claim) ||
-      rows.length !== 1 ||
-      rows[0].amount !== 1)
+    (!usesNetworkMuseumPolicy(claim) || !isNetworkMuseumDelivery(rows))
   )
     throw new LaunchSafetyError(
       'Network Museum recipient is missing or invalid'

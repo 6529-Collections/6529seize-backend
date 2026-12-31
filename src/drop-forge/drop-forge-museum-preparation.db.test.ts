@@ -4,7 +4,8 @@ import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM as museumPhase } from '@/aird
 import { fetchDistributionPhaseAirdrops } from '@/api/distributions/api.distributions.db';
 import {
   populateDistribution,
-  populateDistributionNormalized
+  populateDistributionNormalized,
+  upsertAutomaticAirdropsForPhase
 } from '@/api/distributions/api.distributions.service';
 import * as emma from '@/api/subscriptions/api.subscriptions.allowlist';
 import { MEMES_CONTRACT, MINTING_CLAIMS_TABLE } from '@/constants';
@@ -12,7 +13,6 @@ import { DropForgeJobEntity } from '@/entities/IDropForgeLaunch';
 import * as ethereum from '@/ethereum-rpc/ethereum-rpc-provider';
 import { buildMintingClaimRowFromDrop } from '@/minting-claims/minting-claim-from-drop.builder';
 import { mintingClaimsDb } from '@/minting-claims/minting-claims.db';
-import { NETWORK_MUSEUM_ENS } from '@/minting-claims/memes-airdrop-policy';
 import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
 import { mintCard } from '@/mint-log/mint-log-parts';
@@ -28,7 +28,7 @@ import { createProcess, processStep } from './drop-forge.workflow';
 
 const claim = 595;
 const contract = MEMES_CONTRACT.toLowerCase();
-const museum = NETWORK_MUSEUM_ALLOCATION.address;
+const museum = NETWORK_MUSEUM_ALLOCATION.address.toLowerCase();
 const newMuseum = '0x' + '77'.repeat(20);
 const phaseOutput = {
   allowlists: [{ wallet: '0x' + '11'.repeat(20), amount: 1 }],
@@ -96,10 +96,17 @@ describe('Network Museum EMMA preparation', () => {
     jest.restoreAllMocks();
   });
 
-  it('fails the background job before writing phases, then saves one Museum copy on retry', async () => {
-    const resolveName = mockEns()
-      .mockRejectedValueOnce(new Error('RPC unavailable'))
-      .mockResolvedValue(museum);
+  it('rejects a stale destination before writing phases and saves one Safe copy after reset', async () => {
+    const resolveName = mockEns();
+    await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+      upsertAutomaticAirdropsForPhase(
+        contract,
+        claim,
+        museumPhase,
+        [{ address: newMuseum, count: 1 }],
+        connection
+      )
+    );
     jest.spyOn(emma, 'validateDistribution').mockResolvedValue({
       valid: true,
       statusText: 'OK',
@@ -148,10 +155,13 @@ describe('Network Museum EMMA preparation', () => {
     ).resolves.toMatchObject({
       status: 'FAILED',
       step: 0,
-      error: expect.stringContaining(NETWORK_MUSEUM_ENS)
+      error: expect.stringContaining('Expected one Network Museum')
     });
     expect(split).not.toHaveBeenCalled();
-    await expect(museumRows()).resolves.toEqual([]);
+    await expect(museumRows()).resolves.toEqual([
+      { wallet: newMuseum, amount: 1 }
+    ]);
+    await emma.resetAllowlist(contract, claim);
 
     const retry = await start();
     for (let step = 0; step < 5; step++) await run(retry.id);
@@ -163,26 +173,20 @@ describe('Network Museum EMMA preparation', () => {
     await expect(museumRows()).resolves.toEqual([
       { wallet: museum, amount: 1 }
     ]);
-    expect(resolveName.mock.calls).toEqual([
-      [NETWORK_MUSEUM_ENS],
-      [NETWORK_MUSEUM_ENS]
-    ]);
+    expect(resolveName).not.toHaveBeenCalled();
   });
 
-  it('rolls back a failed manual prep, saves the address once, and resolves again after reset', async () => {
-    const resolveName = mockEns()
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce(museum)
-      .mockResolvedValueOnce(newMuseum);
+  it('rolls back a failed manual write and restores the same Safe after reset without ENS', async () => {
+    const resolveName = mockEns().mockResolvedValue(newMuseum);
     const phase = jest.fn((ctx: RequestContext) =>
       populateDistribution(contract, claim, 'Phase 0', phaseOutput, ctx)
     );
-    await expect(manualWrite('dist.phase', phase)).rejects.toMatchObject({
-      message: expect.stringContaining(
-        'Could not resolve the Network Museum address'
-      )
-    });
-    expect(phase).not.toHaveBeenCalled();
+    await expect(
+      manualWrite('dist.phase', async () => {
+        throw new Error('phase write failed');
+      })
+    ).rejects.toThrow('phase write failed');
+    await expect(museumRows()).resolves.toEqual([]);
     await expect(
       dropForgePreparationRepository.readMode(contract, claim)
     ).resolves.toBe('UNSTARTED');
@@ -194,20 +198,19 @@ describe('Network Museum EMMA preparation', () => {
     await expect(museumRows()).resolves.toEqual([
       { wallet: museum, amount: 1 }
     ]);
-    expect(resolveName).toHaveBeenCalledTimes(2);
+    expect(resolveName).not.toHaveBeenCalled();
 
     await emma.resetAllowlist(contract, claim);
     await expect(museumRows()).resolves.toEqual([]);
     // Finalize may be the first action in the manual fallback.
     await manualWrite('dist.normalize', finalize);
     await expect(museumRows()).resolves.toEqual([
-      { wallet: newMuseum, amount: 1 }
+      { wallet: museum, amount: 1 }
     ]);
-    expect(resolveName).toHaveBeenCalledTimes(3);
+    expect(resolveName).not.toHaveBeenCalled();
   });
 
   it('preserves the Museum recipient when a manual-only send is reserved', async () => {
-    mockEns().mockResolvedValue(museum);
     await manualWrite('dist.phase', (ctx) =>
       populateDistribution(contract, claim, 'Phase 0', phaseOutput, ctx)
     );

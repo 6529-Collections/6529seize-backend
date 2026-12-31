@@ -210,6 +210,26 @@ describe('Drop Forge durable worker', () => {
     return { walletId, raw };
   }
 
+  it('stops a stale Museum plan before signing for a different wallet', async () => {
+    await seedMuseumPlan();
+    await repository.change(
+      museumId,
+      (record) => {
+        record.data.actions[1].recipients = [
+          { address: testConfig.receiver, amount: 1 }
+        ];
+      },
+      {}
+    );
+    await worker.tick(museumId);
+    expect(chain.prepare).not.toHaveBeenCalled();
+    expect(signer.sign).not.toHaveBeenCalled();
+    expect(chain.broadcast).not.toHaveBeenCalled();
+    expect((await readMuseum())!.data.actions[1].attempt_error).toContain(
+      'Network Museum Safe'
+    );
+  });
+
   describe.each(museumReceiptCases)(
     'Museum transfer flagged under Team with a $description',
     ({ receipt, error }) => {

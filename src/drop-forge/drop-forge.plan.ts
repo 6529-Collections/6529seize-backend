@@ -1,12 +1,15 @@
 import { createHash } from 'node:crypto';
-import { getAddress, ZeroAddress, ZeroHash } from 'ethers';
+import { getAddress, ZeroHash } from 'ethers';
 import { computeAllowlistMerkle } from '@/api/minting-claims/allowlist-merkle';
 import {
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
   DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
-import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
+import {
+  isNetworkMuseumDelivery,
+  usesNetworkMuseumPolicy
+} from '@/minting-claims/memes-airdrop-policy';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
@@ -254,11 +257,8 @@ function validateNetworkMuseumAllocation(
     DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
   ]);
   const required = usesNetworkMuseumPolicy(claim);
-  const [recipient] = museum;
   const valid = required
-    ? museum.length === 1 &&
-      recipient.address !== ZeroAddress &&
-      recipient.amount === 1 &&
+    ? isNetworkMuseumDelivery(museum) &&
       !rows.some((row) => row.phase === DISTRIBUTION_PHASE_AIRDROP_TEAM)
     : museum.length === 0;
   if (!valid)

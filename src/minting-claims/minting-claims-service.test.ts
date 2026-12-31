@@ -1,9 +1,5 @@
 import type { JsonRpcProvider } from 'ethers';
 import * as ethereum from '@/ethereum-rpc/ethereum-rpc-provider';
-import {
-  NETWORK_MUSEUM_ENS,
-  resolveNetworkMuseumAllocation
-} from './memes-airdrop-policy';
 import * as distributions from '@/api/distributions/api.distributions.service';
 import { sqlExecutor } from '@/sql-executor';
 import {
@@ -481,28 +477,4 @@ describe('Memes airdrop policy at the Epoch 2 boundary', () => {
       expect(wallets).toHaveBeenCalledTimes(claimId === 594 ? 1 : 0);
     }
   );
-
-  it('rejects missing and unavailable ENS and resolves later lookups independently', async () => {
-    const resolveName = jest
-      .fn()
-      .mockResolvedValueOnce(null)
-      .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce(NETWORK_MUSEUM_ALLOCATION.address)
-      .mockResolvedValueOnce('0x' + '77'.repeat(20));
-    jest
-      .spyOn(ethereum, 'getEthereumRpcProvider')
-      .mockReturnValue({ resolveName } as unknown as JsonRpcProvider);
-    await expect(resolveNetworkMuseumAllocation()).rejects.toThrow(
-      NETWORK_MUSEUM_ENS
-    );
-    await expect(resolveNetworkMuseumAllocation()).rejects.toThrow(
-      NETWORK_MUSEUM_ENS
-    );
-    const first = await resolveNetworkMuseumAllocation();
-    expect((await resolveNetworkMuseumAllocation()).address).toBe(
-      '0x' + '77'.repeat(20)
-    );
-    expect(first).toEqual(NETWORK_MUSEUM_ALLOCATION);
-    expect(resolveName.mock.calls).toEqual(Array(4).fill([NETWORK_MUSEUM_ENS]));
-  });
 });
