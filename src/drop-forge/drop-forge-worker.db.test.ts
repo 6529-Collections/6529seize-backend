@@ -170,11 +170,14 @@ describe('Drop Forge durable worker', () => {
 
   async function seedSignedMuseum(
     broadcastPossible: boolean,
-    priorAction?: string
+    priorAction?: string,
+    staleRecipient?: string
   ) {
     const walletId = `${testConfig.chainId}:${testConfig.signer.toLowerCase()}`;
     const data = await seedMuseumPlan();
     const action = data.actions[1];
+    if (staleRecipient)
+      action.recipients = [{ address: staleRecipient, amount: 1 }];
     const unsigned = Transaction.from(await chain.prepare(data, action));
     unsigned.data = encodeLaunchAction(data, action);
     const raw = await signer.sign(unsigned.unsignedSerialized);
@@ -227,6 +230,27 @@ describe('Drop Forge durable worker', () => {
     expect(chain.broadcast).not.toHaveBeenCalled();
     expect((await readMuseum())!.data.actions[1].attempt_error).toContain(
       'Network Museum Safe'
+    );
+  });
+
+  it('holds a previously signed Museum delivery to a different address without broadcasting', async () => {
+    const { walletId, raw } = await seedSignedMuseum(
+      true,
+      undefined,
+      testConfig.receiver
+    );
+    await worker.tick(museumId);
+    expect(chain.broadcast).not.toHaveBeenCalled();
+    const action = (await readMuseum())!.data.actions[1];
+    expect(action.attempt_error).toContain('Network Museum Safe');
+    expect(action.signed_tx).toBe(raw);
+    await repository.wallet(
+      walletId,
+      async (pending) => {
+        expect(pending.launch_id).toBe(museumId);
+        expect(pending.action_id).toBe(action.id);
+      },
+      {}
     );
   });
 
