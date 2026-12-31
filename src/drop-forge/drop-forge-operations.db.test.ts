@@ -2,7 +2,7 @@ import * as chain from './drop-forge.chain';
 import { coordinateAirdrop } from './drop-forge.airdrops';
 import { ApiDropForgeManualRequestOperationEnum as Op } from '@/api/generated/models/ApiDropForgeManualRequest';
 import * as policy from './drop-forge.policy';
-import { JsonRpcProvider } from 'ethers';
+import { Interface, JsonRpcProvider, ZeroAddress } from 'ethers';
 import * as rpc from '@/ethereum-rpc/ethereum-rpc-provider';
 import {
   readyLaunch,
@@ -42,6 +42,9 @@ import {
 } from '@/drop-forge/drop-forge.test-fixtures';
 import * as settings from '@/drop-forge/drop-forge.settings';
 import { clearDropForgeTestTables } from '@/drop-forge/drop-forge.db-test-fixtures';
+import { LaunchTransactionNotVisible } from '@/drop-forge/drop-forge.types';
+import { RESEARCH_AIRDROP_ADDRESS } from '@/drop-forge/drop-forge.research';
+
 beforeEach(async () => {
   await clearDropForgeTestTables();
   jest.spyOn(config, 'getDropForgeConfig').mockReturnValue(testConfig);
@@ -455,22 +458,38 @@ it('includes an uncommitted manual reservation in a status snapshot in the same 
 });
 
 it.each([
-  {
-    claim: 594,
-    action: 'PHASE0_AIRDROP',
-    source: testSource,
-    recipient: testSource.rows[0].wallet
-  },
-  {
-    claim: 595,
-    action: 'NETWORK_MUSEUM_AIRDROP',
-    source: testMuseumSource,
-    recipient: NETWORK_MUSEUM_ALLOCATION.address
-  }
-])(
-  'serializes competing manual-only $action operators before the wallet and after recording the hash',
-  async ({ claim, action, source, recipient }) => {
-    jest.mocked(dropForgeRepository.source).mockResolvedValue(source);
+  ['ARTIST_AIRDROP', 'Airdrop - Artist', 2, 20, 2],
+  ['TEAM_AIRDROP', 'Airdrop - Team', 27, 57, 2],
+  ['PHASE0_AIRDROP', 'Phase 0', 76, 100, 3],
+  ['PHASE1_AIRDROP', 'Phase 1', 15, 15, 7],
+  ['PHASE2_AIRDROP', 'Phase 2', 1, 1, 1],
+  ['PUBLIC_PHASE_AIRDROP', 'Public', 1, 1, 1],
+  ['NETWORK_MUSEUM_AIRDROP', 'Airdrop - Network Museum', 1, 1, 1],
+  ['RESEARCH_AIRDROP', 'Research', 1, 1, 1]
+] as const)(
+  'keeps %s reserved through publication delays and confirmation',
+  async (action, phase, wallets, copies, lookupMisses) => {
+    const claim = action === 'NETWORK_MUSEUM_AIRDROP' ? 595 : 594;
+    const recipients = Array.from({ length: wallets }, (_, index) => ({
+      wallet:
+        action === 'RESEARCH_AIRDROP'
+          ? RESEARCH_AIRDROP_ADDRESS
+          : action === 'NETWORK_MUSEUM_AIRDROP'
+            ? NETWORK_MUSEUM_ALLOCATION.address
+            : '0x' + (100 + index).toString(16).padStart(40, '0'),
+      amount: index === 0 ? copies - wallets + 1 : 1
+    }));
+    jest.mocked(dropForgeRepository.source).mockResolvedValue({
+      ...testSource,
+      edition: 310,
+      rows: recipients.map(({ wallet, amount }) => ({
+        wallet,
+        phase,
+        count: amount,
+        count_airdrop: amount,
+        count_allowlist: 0
+      }))
+    });
     jest.mocked(config.launchConfigured).mockReturnValue(false);
     jest
       .spyOn(policy, 'getDropForgePolicy')
@@ -478,19 +497,16 @@ it.each([
         typeof policy.getDropForgePolicy
       >);
     const getTransaction = jest.fn().mockResolvedValue(null);
+    const getTransactionReceipt = jest.fn().mockResolvedValue(null);
     jest.mocked(rpc.getEthereumRpcProvider).mockReturnValue({
       getTransactionCount: async () => 0,
       getTransaction,
-      getTransactionReceipt: async () => null
+      getTransactionReceipt,
+      getBlock: async () => ({ hash: 'canonical' })
     } as unknown as JsonRpcProvider);
     const reserve = {
       operation: Op.ReserveAirdrop,
-      batches: [
-        {
-          action,
-          recipients: [{ wallet: recipient, amount: 1 }]
-        }
-      ]
+      batches: [{ action, recipients }]
     };
     const operators = [testConfig.receiver, testConfig.signer];
     const results = await Promise.allSettled(
@@ -510,45 +526,93 @@ it.each([
     });
     if (result.status !== 'fulfilled') throw new Error('Reservation failed');
     const hash = '0x' + 'aa'.repeat(32);
-    await expect(
+    const submit = {
+      operation: Op.RecordAirdrop,
+      lease_id: result.value.lease_id!,
+      hash
+    };
+    const send = () => coordinateAirdrop(claim, operators[winner], submit, {});
+    const competingReservation = () =>
+      coordinateAirdrop(claim, operators[1 - winner], reserve, {});
+    const status = () =>
       coordinateAirdrop(
         claim,
         operators[winner],
-        {
-          operation: Op.RecordAirdrop,
-          lease_id: result.value.lease_id!,
-          hash: '0x' + 'dd'.repeat(32)
-        },
+        { operation: Op.AirdropStatus },
         {}
-      )
-    ).rejects.toThrow('not yet available');
-    getTransaction.mockResolvedValue({
+      );
+    for (let index = 0; index < lookupMisses; index++) {
+      await expect(send()).rejects.toBeInstanceOf(LaunchTransactionNotVisible);
+      expect((await status()).reservations).toMatchObject([
+        { state: 'RESERVED' }
+      ]);
+      await expect(competingReservation()).rejects.toThrow('already reserved');
+    }
+
+    const addresses = recipients.map((recipient) => recipient.wallet);
+    const amounts = recipients.map((recipient) => recipient.amount);
+    const encode = (values: number[]) =>
+      claimAbi.encodeFunctionData('airdrop', [
+        testConfig.creator,
+        claim,
+        addresses,
+        values
+      ]);
+    const transaction = {
       chainId: BigInt(11155111),
       from: operators[winner],
       nonce: 0,
       to: testConfig.proxy,
-      data: claimAbi.encodeFunctionData('airdrop', [
-        testConfig.creator,
-        claim,
-        [recipient],
-        [1]
-      ]),
+      data: encode(amounts),
       value: BigInt(0)
+    };
+    getTransaction.mockResolvedValueOnce({
+      ...transaction,
+      data: encode([amounts[0] + 1, ...amounts.slice(1)])
     });
-    const recorded = await coordinateAirdrop(
-      claim,
-      operators[winner],
-      {
-        operation: Op.RecordAirdrop,
-        lease_id: result.value.lease_id!,
-        hash
-      },
-      {}
+    await expect(send()).rejects.toThrow(
+      'does not match the reserved recipients'
     );
-    expect(recorded.reservations).toMatchObject([{ hash, state: 'SUBMITTED' }]);
-    await expect(
-      coordinateAirdrop(claim, operators[1 - winner], reserve, {})
-    ).rejects.toThrow('already reserved');
+    expect((await status()).reservations).toMatchObject([
+      { state: 'RESERVED' }
+    ]);
+    getTransaction.mockResolvedValue(transaction);
+    expect((await send()).reservations).toMatchObject([
+      { hash, state: 'SUBMITTED' }
+    ]);
+    await expect(competingReservation()).rejects.toThrow('already reserved');
+
+    const mintEvents = new Interface([
+      'event TransferSingle(address indexed operator,address indexed from,address indexed to,uint256 id,uint256 value)'
+    ]);
+    const confirmations = jest.fn().mockResolvedValue(1);
+    getTransactionReceipt.mockResolvedValue({
+      status: 1,
+      blockHash: 'canonical',
+      blockNumber: 1,
+      gasUsed: BigInt(1),
+      gasPrice: BigInt(1),
+      confirmations,
+      logs: recipients.map(({ wallet, amount }) => ({
+        address: testConfig.creator,
+        ...mintEvents.encodeEventLog('TransferSingle', [
+          testConfig.proxy,
+          ZeroAddress,
+          wallet,
+          claim,
+          amount
+        ])
+      }))
+    });
+    expect((await status()).reservations).toMatchObject([
+      { hash, state: 'SUBMITTED' }
+    ]);
+    await expect(competingReservation()).rejects.toThrow('already reserved');
+    confirmations.mockResolvedValue(6);
+    expect((await status()).reservations).toMatchObject([
+      { hash, state: 'CONFIRMED' }
+    ]);
+    await expect(competingReservation()).rejects.toThrow('already completed');
   }
 );
 
