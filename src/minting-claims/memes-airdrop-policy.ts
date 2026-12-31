@@ -1,28 +1,15 @@
-import { getAddress, isAddress, ZeroAddress } from 'ethers';
-import { getEthereumRpcClient } from '@/ethereum-rpc/ethereum-rpc-client';
+import { getAddress, isAddress } from 'ethers';
 import { getMintTimelineDetails } from '@/memes-calendar';
 import { CustomApiCompliantException } from '@/exceptions';
 
 export const EPOCH_1_AIRDROP_POLICY = 'EPOCH_1';
 export const NETWORK_MUSEUM_AIRDROP_POLICY = 'NETWORK_MUSEUM';
 
-export const NETWORK_MUSEUM_ENS = 'thememes.networkmuseum.6529.eth';
+export const NETWORK_MUSEUM_SAFE = getAddress(
+  '0x844fe526aEB99Af8A1C14064b9a3c326d4902607'
+);
 
 export class NetworkMuseumPreparationError extends CustomApiCompliantException {}
-
-export async function resolveNetworkMuseumAllocation() {
-  try {
-    const wallet = await getEthereumRpcClient().resolveName(NETWORK_MUSEUM_ENS);
-    if (wallet && isAddress(wallet) && getAddress(wallet) !== ZeroAddress)
-      return { address: getAddress(wallet), count: 1 };
-  } catch {
-    // A provider failure and a missing record both need a fresh prep attempt.
-  }
-  throw new NetworkMuseumPreparationError(
-    503,
-    `Could not resolve the Network Museum address (${NETWORK_MUSEUM_ENS}). Retry EMMA preparation.`
-  );
-}
 
 export function airdropPolicyForMint(mintNumber: number) {
   return getMintTimelineDetails(mintNumber).epochNumber >= 2
@@ -40,15 +27,29 @@ export function usesNetworkMuseumPolicy(claim: number): boolean {
   );
 }
 
+function isMuseumSafe(address: string): boolean {
+  return isAddress(address) && getAddress(address) === NETWORK_MUSEUM_SAFE;
+}
+
+export function isNetworkMuseumDelivery(
+  recipients: ReadonlyArray<{ address: string; amount: number }>
+): boolean {
+  const [recipient] = recipients;
+  return (
+    recipients.length === 1 &&
+    recipient.amount === 1 &&
+    isMuseumSafe(recipient.address)
+  );
+}
+
 export function singleNetworkMuseumAirdrop(
   rows: ReadonlyArray<{ wallet: string; amount: number }>
 ) {
   const [entry] = rows;
   if (
     rows.length !== 1 ||
-    !isAddress(entry.wallet) ||
-    entry.wallet === ZeroAddress ||
-    Number(entry.amount) !== 1
+    Number(entry.amount) !== 1 ||
+    !isMuseumSafe(entry.wallet)
   ) {
     return undefined;
   }

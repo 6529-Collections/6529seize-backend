@@ -1,3 +1,4 @@
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import * as distributions from '@/api/distributions/api.distributions.db';
 import * as launch from '@/drop-forge/drop-forge.service';
 import {
@@ -97,11 +98,12 @@ it('loads only the requested claim allocation and requires one wallet with one c
     'do not apply'
   );
   expect(fetch).not.toHaveBeenCalled();
-  const row = { wallet, amount: 1 };
+  const row = { wallet: NETWORK_MUSEUM_ALLOCATION.address, amount: 1 };
   for (const rows of [
     [],
     [row, row],
-    [{ wallet, amount: 2 }],
+    [{ wallet, amount: 1 }],
+    [{ ...row, amount: 2 }],
     [{ wallet: '0x' + '00'.repeat(20), amount: 1 }]
   ]) {
     fetch.mockResolvedValueOnce(rows);

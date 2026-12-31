@@ -7,9 +7,8 @@ import { upsertAutomaticAirdropsForPhase } from '@/api/distributions/api.distrib
 import { MEMES_CONTRACT, MINTING_CLAIMS_TABLE } from '@/constants';
 import { afterCommitAwaited } from '@/db/after-commit';
 import {
-  NETWORK_MUSEUM_ENS,
+  NETWORK_MUSEUM_SAFE,
   NetworkMuseumPreparationError,
-  resolveNetworkMuseumAllocation,
   singleNetworkMuseumAirdrop,
   usesNetworkMuseumPolicy
 } from '@/minting-claims/memes-airdrop-policy';
@@ -62,7 +61,7 @@ export async function ensureNetworkMuseumAllocation(
   if (!existing)
     throw new NetworkMuseumPreparationError(400, 'Minting claim not found.');
 
-  const allocation = await resolveNetworkMuseumAllocation();
+  const allocation = { address: NETWORK_MUSEUM_SAFE, count: 1 };
   await recorder.writeWithin(
     {
       kind: 'dist.airdrops',
@@ -71,7 +70,7 @@ export async function ensureNetworkMuseumAllocation(
       intent: {
         route: 'EMMA Network Museum preparation',
         params: { contract, claim_id: String(claim) },
-        body: { ens: NETWORK_MUSEUM_ENS, wallet: allocation.address }
+        body: { wallet: allocation.address, count: allocation.count }
       }
     },
     connection,

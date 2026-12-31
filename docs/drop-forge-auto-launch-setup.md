@@ -335,26 +335,11 @@ AWS role/key provisioning and runtime configuration first, then deploy sequentia
 The full migration also synchronizes launch, signer, preparation, job, settings,
 funding, readiness and `transaction_scan_checkpoints` tables.
 
-For the Network Museum release, update the schema first. Deploy the launch
-worker before the API so it observes manual reservations. Before releasing the
-web UI, verify the API supports manual batch reservations, `RECOVER_AIRDROP`,
-`ABANDON_AIRDROP` and the authenticated recipient lookup
-`GET /drop-forge/launches/{contract}/{claim_id}/network-museum-airdrop`.
-When the wallet returns an airdrop hash before the Ethereum provider can see
-it, the manual endpoint returns HTTP 409 with code
-`AIRDROP_TRANSACTION_NOT_VISIBLE`. Keep the batch reserved and retry
-registration with the same hash.
-Verify the route with an authenticated Launch admin. A missing or invalid
-allocation returns 400, including for an unknown claim ID. A 404 on the
-correct URL means the route is unavailable, as on an older API. Update
-`memesDistributionHandler` and
-`transactionsProcessingLoop` before the claim writer. Release
-`claimsBuilder` last, before Meme 595 is created. The API and distribution
-worker need Ethereum mainnet access to resolve
-`thememes.networkmuseum.6529.eth` during EMMA preparation. If the lookup fails,
-correct the ENS record or restore RPC access, then retry preparation on the
-same claim. Reset Subscriptions clears the Museum allocation before launch,
-so the next preparation resolves the name again.
+For the initial Network Museum rollout, update the schema first. Deploy the launch worker before the API so it observes manual reservations. Before releasing the web UI, verify the API supports manual batch reservations, `RECOVER_AIRDROP`, `ABANDON_AIRDROP` and the authenticated recipient lookup `GET /drop-forge/launches/{contract}/{claim_id}/network-museum-airdrop`. When the wallet returns an airdrop hash before the Ethereum provider can see it, the manual endpoint returns HTTP 409 with code `AIRDROP_TRANSACTION_NOT_VISIBLE`. Keep the batch reserved and retry registration with the same hash.
+
+Verify the route with an authenticated Launch admin. A missing or invalid allocation returns 400, including for an unknown claim ID. A 404 on the correct URL means the route is unavailable, as on an older API. Update `memesDistributionHandler` and `transactionsProcessingLoop` before the claim writer. Release `claimsBuilder` last for that initial rollout.
+
+To switch an existing installation to the fixed Safe, deploy `dropForgeLaunchHandler`, then `memesDistributionHandler`, then `api`. Complete all three before preparing the distribution. Starting with Meme 595, verify that EMMA and Launch show exactly one Network Museum copy for `0x844fe526aEB99Af8A1C14064b9a3c326d4902607`. EMMA uses this address directly. If a saved allocation differs, stop and check the claim and transaction history. Before launch, use **Reset Subscriptions** and prepare again only if no Museum transfer has been reserved or recorded. Recreate any unstarted draft that lists another wallet. Reconcile started work before taking further action.
 
 The shared-calendar foundation is a separately merged prerequisite. Confirm its
 rollout in the target environment using [calendar maintenance](shared-memes-calendar.md).

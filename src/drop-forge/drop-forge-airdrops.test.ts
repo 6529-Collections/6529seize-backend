@@ -123,6 +123,20 @@ beforeEach(() => {
 });
 afterEach(() => jest.restoreAllMocks());
 
+it('rejects a manual Museum batch even if it matches a stale saved address', async () => {
+  const stale = {
+    ...testMuseumSource,
+    rows: testMuseumSource.rows.map((row) => ({ ...row, wallet: other }))
+  };
+  const batch = {
+    action: 'NETWORK_MUSEUM_AIRDROP' as const,
+    recipients: [{ wallet: other, amount: 1 }]
+  };
+  await expect(assertAvailableBatches(595, stale, [batch], [])).rejects.toThrow(
+    'Network Museum recipient is missing or invalid'
+  );
+});
+
 it.each(museumReceiptCases)(
   'checks flagged Team evidence before a manual-only Museum reservation for a $description',
   async ({ receipt: outcome, error }) => {
@@ -296,13 +310,15 @@ it.each([
   'protects %s without locking unrelated wallets or categories',
   async (action, phase) => {
     const claim = action === 'NETWORK_MUSEUM_AIRDROP' ? 595 : 594;
-    const target =
-      action === 'RESEARCH_AIRDROP' ? RESEARCH_AIRDROP_ADDRESS : wallet;
+    let target = wallet;
+    if (action === 'RESEARCH_AIRDROP') target = RESEARCH_AIRDROP_ADDRESS;
+    if (action === 'NETWORK_MUSEUM_AIRDROP')
+      target = NETWORK_MUSEUM_ALLOCATION.address;
     const input = { action, recipients: [{ wallet: target, amount: 1 }] };
     const source = {
       ...testSource,
       rows: [
-        { ...testSource.rows[0], phase },
+        { ...testSource.rows[0], phase, wallet: target },
         { ...testSource.rows[0], phase: 'Phase 1', wallet: other }
       ]
     };
@@ -349,13 +365,13 @@ it('rejects a conflicting Museum allocation on an Epoch 1 claim without blocking
 });
 
 it('credits a mixed transaction by category when the Museum also subscribed', async () => {
-  const data = testLaunchData();
-  data.actions[1].label = 'Phase 0 Subscription Airdrops';
-  data.actions.push({
-    ...data.actions[1],
-    label: 'Airdrop - Network Museum',
-    id: 'museum'
-  });
+  const safe = NETWORK_MUSEUM_ALLOCATION.address;
+  const source = {
+    ...testSource,
+    rows: [{ ...testSource.rows[0], wallet: safe }, testMuseumSource.rows[1]]
+  };
+  const data = buildLaunchPlan(testConfig, 595, testPlan, source, 0);
+  const subscription = { ...batch, recipients: [{ wallet: safe, amount: 1 }] };
   const record: LaunchRecord = {
     data,
     id: 'mixed',
@@ -364,28 +380,30 @@ it('credits a mixed transaction by category when the Museum also subscribed', as
     updated_at: 0,
     error: null
   };
-  const batches = [batch, { ...batch, action: 'NETWORK_MUSEUM_AIRDROP' }];
-  const source = {
-    ...testSource,
-    rows: [
-      ...testSource.rows,
-      { ...testSource.rows[0], phase: 'Airdrop - Network Museum' }
-    ]
-  };
+  const batches = [
+    subscription,
+    { ...subscription, action: 'NETWORK_MUSEUM_AIRDROP' }
+  ];
   ledger = [{ id: 'one', wallet: operator, nonce: 0, batches, hash }];
   const attempts = ledger.map((attempt) => ({ ...attempt }));
   await assertAvailableBatches(595, source, batches, [], data);
   await expect(
-    assertAvailableBatches(595, source, [batch], attempts, data)
+    assertAvailableBatches(595, source, [subscription], attempts, data)
   ).rejects.toThrow('already reserved');
-  expect(() => assertReservedTransfer(batches, calldata)).toThrow(
+  const oneCopy = chain.claimAbi.encodeFunctionData('airdrop', [
+    testConfig.creator,
+    595,
+    [safe],
+    [1]
+  ]);
+  expect(() => assertReservedTransfer(batches, oneCopy)).toThrow(
     'does not match'
   );
   const inspectTransaction = jest.fn().mockResolvedValue({
     calldata: chain.claimAbi.encodeFunctionData('airdrop', [
       testConfig.creator,
-      1,
-      [wallet],
+      595,
+      [safe],
       [2]
     ]),
     receipt
@@ -393,7 +411,7 @@ it('credits a mixed transaction by category when the Museum also subscribed', as
   await reconcileAirdrops(
     attempts,
     testConfig,
-    1,
+    595,
     record,
     inspectTransaction,
     {}
@@ -408,7 +426,7 @@ it('credits a mixed transaction by category when the Museum also subscribed', as
   ).toHaveLength(2);
   expect(evidence.storeEvidence).toHaveBeenCalledWith(
     testConfig,
-    1,
+    595,
     hash,
     undefined,
     {},

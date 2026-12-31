@@ -1,3 +1,4 @@
+import { isNetworkMuseumDelivery } from '@/minting-claims/memes-airdrop-policy';
 import { reconcileAirdrops } from './drop-forge.airdrops';
 import { airdropAttempts } from './drop-forge.airdrops.repository';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
@@ -684,6 +685,24 @@ export class DropForgeWorker {
     return null;
   }
 
+  // A stored plan may predate the fixed Safe. Check the actual batch at both boundaries.
+  private async verifyMuseumDelivery(
+    record: LaunchRecord,
+    action: LaunchAction,
+    ctx: RequestContext
+  ) {
+    if (!isNetworkMuseumDelivery(transactionAirdropRecipients(action)))
+      throw new LaunchSafetyError(
+        'Expected one copy for the Network Museum Safe'
+      );
+    await verifiedMuseumReverts(
+      this.config,
+      this.chain,
+      record.data.claim_id,
+      ctx
+    );
+  }
+
   private async tryAction(
     record: LaunchRecord,
     action: LaunchAction,
@@ -709,12 +728,7 @@ export class DropForgeWorker {
         return null;
       }
       if (action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM)
-        await verifiedMuseumReverts(
-          this.config,
-          this.chain,
-          record.data.claim_id,
-          ctx
-        );
+        await this.verifyMuseumDelivery(record, action, ctx);
       attempt.enter('check_supply');
       const remaining = await this.eligibleAirdropCapacity(record, action, now);
       if (remaining === null || this.deferAction(record, action, now, attempt))
@@ -1531,12 +1545,7 @@ export class DropForgeWorker {
   ): Promise<boolean> {
     try {
       if (action.label === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM)
-        await verifiedMuseumReverts(
-          this.config,
-          this.chain,
-          record.data.claim_id,
-          ctx
-        );
+        await this.verifyMuseumDelivery(record, action, ctx);
       await this.chain.verify(record.data, action, false, artistPaymentCap);
     } catch (error) {
       // Finality and indexing reads can cross the cutoff while we wait.

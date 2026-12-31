@@ -1,3 +1,4 @@
+import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { fetchDistributionOverview } from './api.distributions.db';
 import { GitHubDistributionService } from './github-distribution.service';
 import { MEMES_CONTRACT } from '@/constants';
@@ -208,8 +209,19 @@ describe('GitHub distribution publication receipt', () => {
     expect(transport).not.toHaveBeenCalled();
   });
 
-  it('continues to the normal publish checks when the Museum has one copy', async () => {
+  it('blocks publication of one copy assigned to a different wallet', async () => {
     museumRows = [{ wallet: CONTRACT.toLowerCase(), amount: 1 }];
+    await expect(
+      service.uploadDistributionForCard(MEMES_CONTRACT, 595)
+    ).rejects.toThrow('Expected one Network Museum');
+    expect(issuedRevision).toBe(0);
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it('continues to the normal publish checks when the Museum has one copy', async () => {
+    museumRows = [
+      { wallet: NETWORK_MUSEUM_ALLOCATION.address.toLowerCase(), amount: 1 }
+    ];
     photos = [];
     await expect(
       service.uploadDistributionForCard(MEMES_CONTRACT, 595)
