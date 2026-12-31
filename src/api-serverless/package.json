@@ -63,7 +63,7 @@
     "cron-parser": "file:vendor/serverless-cron-parser",
     "cron-parser-v5": "npm:cron-parser@5.10.7",
     "esbuild": "^0.28.1",
-    "eslint": "^9.27.0",
+    "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.1.5",
     "eslint-plugin-prettier": "^5.4.0",
     "glob": "15.0.9",
