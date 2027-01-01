@@ -94,12 +94,12 @@ const MEMBER_COLUMNS = `
         cm.tdh as tdh,
         cm.basetdh_rate as tdh_rate,
         cm.primary_address as wallet,
-        cm.xtdh as xtdh,
-        cm.xtdh_rate as xtdh_rate,
-        cm.granted_xtdh as xtdh_outgoing,
-        (cm.xtdh - (cm.produced_xtdh - cm.granted_xtdh)) as xtdh_incoming,
-        (cm.tdh + cm.xtdh) as combined_tdh,
-        (cm.basetdh_rate + cm.xtdh_rate) as combined_tdh_rate,
+        0 as xtdh,
+        0 as xtdh_rate,
+        0 as xtdh_outgoing,
+        0 as xtdh_incoming,
+        cm.tdh as combined_tdh,
+        cm.basetdh_rate as combined_tdh_rate,
         cm.cic as cic,
         cm.rep as rep,
         cm.pfp as pfp,
@@ -117,14 +117,13 @@ const SORT_EXPRESSIONS: Record<ApiCommunityMembersSortOption, string> = {
   [ApiCommunityMembersSortOption.TdhRate]: 'cm.basetdh_rate',
   [ApiCommunityMembersSortOption.Rep]: 'cm.rep',
   [ApiCommunityMembersSortOption.Cic]: 'cm.cic',
-  [ApiCommunityMembersSortOption.Xtdh]: 'cm.xtdh',
-  [ApiCommunityMembersSortOption.XtdhRate]: 'cm.xtdh_rate',
-  [ApiCommunityMembersSortOption.XtdhOutgoing]: 'cm.granted_xtdh',
-  [ApiCommunityMembersSortOption.XtdhIncoming]:
-    '(cm.xtdh - (cm.produced_xtdh - cm.granted_xtdh))',
-  [ApiCommunityMembersSortOption.CombinedTdh]: '(cm.tdh + cm.xtdh)',
-  [ApiCommunityMembersSortOption.CombinedTdhRate]:
-    '(cm.basetdh_rate + cm.xtdh_rate)'
+  // Legacy clients expect numeric placeholders. Ties use the consolidation key.
+  [ApiCommunityMembersSortOption.Xtdh]: 'cast(0 as signed)',
+  [ApiCommunityMembersSortOption.XtdhRate]: 'cast(0 as signed)',
+  [ApiCommunityMembersSortOption.XtdhOutgoing]: 'cast(0 as signed)',
+  [ApiCommunityMembersSortOption.XtdhIncoming]: 'cast(0 as signed)',
+  [ApiCommunityMembersSortOption.CombinedTdh]: 'cm.tdh',
+  [ApiCommunityMembersSortOption.CombinedTdhRate]: 'cm.basetdh_rate'
 };
 
 /**

@@ -1747,8 +1747,8 @@ export class WsListenersNotifier {
         rep: identityEntity.rep,
         tdh: identityEntity.tdh,
         tdh_rate: identityEntity.basetdh_rate,
-        xtdh: identityEntity.xtdh,
-        xtdh_rate: identityEntity.xtdh_rate,
+        xtdh: 0,
+        xtdh_rate: 0,
         level: getLevelFromScore(identityEntity.level_raw),
         classification: identityEntity.classification
           ? (enums.resolve(

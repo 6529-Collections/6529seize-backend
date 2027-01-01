@@ -30,7 +30,7 @@ const G = chainWord('0a');
 const A1 = `0x${'a1'.repeat(20)}`;
 const Z = 'profile-z';
 const INCLUDE = groupListId(G, 1, 'include');
-const ELIGIBILITY_KEYS = 'cache_6529_eligible_groups';
+const ELIGIBILITY_KEYS = 'cache_6529_eligible_groups_v3';
 
 /**
  * Redis as the eligibility cache uses it: its own keys, and the lease and

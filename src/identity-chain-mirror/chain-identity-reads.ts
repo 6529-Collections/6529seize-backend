@@ -435,7 +435,6 @@ export class ChainIdentityReads {
         : chainTdh(String(indexRow.tdh));
     if (tdh == null)
       throw identitiesUnavailable('Waiting for the first TDH update.');
-    const xtdh = toNumber(indexRow?.xtdh);
     return {
       consolidation_key: consolidationKeyOf(wallets),
       profile_id: profileId,
@@ -459,11 +458,11 @@ export class ChainIdentityReads {
         ? (enums.resolve(ProfileClassification, doc.classification) ?? null)
         : null,
       sub_classification: doc?.subClassification ?? null,
-      xtdh,
-      xtdh_rate: toNumber(indexRow?.xtdh_rate),
+      xtdh: 0,
+      xtdh_rate: 0,
       basetdh_rate: toNumber(indexRow?.basetdh_rate),
-      produced_xtdh: toNumber(indexRow?.produced_xtdh),
-      granted_xtdh: toNumber(indexRow?.granted_xtdh)
+      produced_xtdh: 0,
+      granted_xtdh: 0
     };
   }
 

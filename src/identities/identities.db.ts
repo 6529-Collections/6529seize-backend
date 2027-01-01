@@ -54,7 +54,6 @@ import {
   waveVotingCreditNftKey
 } from '@/waves/wave-voting-credit-nfts';
 
-import { creditTdhSql } from '@/rates/rating-credit';
 import {
   chainIdResolver,
   ChainIdResolver
@@ -1756,14 +1755,14 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       .then((result) => result?.tdh ?? 0);
   }
 
-  async getTdhAndXTdhCombinedAndFloored(
+  async getTdhCredit(
     profileId: string,
     connection?: ConnectionWrapper<any>
   ): Promise<number> {
     return this.db
       .oneOrNull<{ res: number }>(
         `
-        select floor(${creditTdhSql('i')}) as res from ${IDENTITIES_TABLE} i where i.profile_id = :profileId`,
+        select floor(i.tdh) as res from ${IDENTITIES_TABLE} i where i.profile_id = :profileId`,
         { profileId },
         connection ? { wrappedConnection: connection } : undefined
       )

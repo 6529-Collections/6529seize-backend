@@ -84,9 +84,7 @@ function prepareBulkCaller() {
   jest
     .spyOn(abusivenessCheckService, 'bulkCheckRepPhrases')
     .mockResolvedValue(undefined);
-  jest
-    .spyOn(identitiesDb, 'getTdhAndXTdhCombinedAndFloored')
-    .mockResolvedValue(100);
+  jest.spyOn(identitiesDb, 'getTdhCredit').mockResolvedValue(100);
   jest
     .spyOn(eventScheduler, 'scheduleBulkRepRatingChangedEvents')
     .mockResolvedValue(undefined);

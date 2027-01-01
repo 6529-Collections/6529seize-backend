@@ -255,7 +255,7 @@ describe('UserGroupsService eligibility cache invalidation scoping', () => {
         expect.any(String),
         expect.objectContaining({
           keys: expect.arrayContaining([
-            `cache_6529_eligible_groups:${CREATOR_ID}`
+            `cache_6529_eligible_groups_v3:${CREATOR_ID}`
           ])
         })
       );
@@ -275,7 +275,7 @@ describe('UserGroupsService eligibility cache invalidation scoping', () => {
         expect.any(String),
         expect.objectContaining({
           keys: expect.arrayContaining([
-            `cache_6529_eligible_groups:${CREATOR_ID}`
+            `cache_6529_eligible_groups_v3:${CREATOR_ID}`
           ])
         })
       );

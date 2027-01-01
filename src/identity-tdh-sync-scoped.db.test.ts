@@ -28,7 +28,7 @@ import {
   fixturePrimaryAddress,
   identityMetricsSyncSeeds,
   IdentityRow,
-  OLD_ALGORITHM_SQL,
+  ALL_ROWS_TDH_REFERENCE_SQL,
   readIdentities,
   readWaveSubscriberCounts
 } from '@/tests/fixtures/identity-metrics-sync.fixture';
@@ -69,7 +69,7 @@ async function readProfileWallets() {
 }
 
 /**
- * The pre-change run: the identities sync with the merge, then the old
+ * The all-rows reference runs the identity merge, then the TDH-only
  * all-rows metrics SQL and the all-profiles address sync, in one rolled back
  * transaction.
  */
@@ -82,7 +82,10 @@ async function referenceRun(): Promise<Reference> {
       await identityConsolidationEffects.syncIdentitiesWithTdhConsolidations(
         connection
       );
-      for (const sql of [...OLD_ALGORITHM_SQL, OLD_PROFILE_ADDRESS_SQL]) {
+      for (const sql of [
+        ...ALL_ROWS_TDH_REFERENCE_SQL,
+        OLD_PROFILE_ADDRESS_SQL
+      ]) {
         await sqlExecutor.execute(sql, undefined, {
           wrappedConnection: connection
         });
@@ -111,7 +114,7 @@ async function referenceRun(): Promise<Reference> {
 async function afterAFinishedSync({
   fullWalkHoursAgo = 1
 }: { fullWalkHoursAgo?: number } = {}) {
-  for (const sql of OLD_ALGORITHM_SQL) await sqlExecutor.execute(sql);
+  for (const sql of ALL_ROWS_TDH_REFERENCE_SQL) await sqlExecutor.execute(sql);
   await identityTdhSyncStateDb.ensureRows();
   await sqlExecutor.execute(
     `update ${IDENTITY_TDH_SYNC_STATE_TABLE}
@@ -212,7 +215,7 @@ async function scopeGenerations(): Promise<number[]> {
   return rows.map((row) => Number(row.generation));
 }
 
-/** The old algorithm on the synced state: it must find nothing to change. */
+/** The reference algorithm on the synced state: it must find nothing to change. */
 async function expectFullWalkChangesNothing() {
   const before = await readIdentities();
   const walk = await identityMetricsSync.syncAll();
@@ -234,7 +237,7 @@ describeWithSeed(
     });
 
     it.each([3, 2_000])(
-      'ends where the old all-rows algorithm did, merge included, recomputing only the changed identities (chunks of %d)',
+      'ends where the all-rows reference does, merge included, recomputing only the changed identities (chunks of %d)',
       async (chunkRows) => {
         await afterAFinishedSync();
         await partialTdhWrite(MERGE_KEYS);
@@ -368,7 +371,8 @@ describeWithSeed(
       [
         'no sync has set a ratings watermark yet',
         async () => {
-          for (const sql of OLD_ALGORITHM_SQL) await sqlExecutor.execute(sql);
+          for (const sql of ALL_ROWS_TDH_REFERENCE_SQL)
+            await sqlExecutor.execute(sql);
           await partialTdhWrite(MERGE_KEYS);
           await setLastFullWalk(1);
         }
@@ -493,7 +497,8 @@ describeWithSeed(
 
     it('continues a full walk for a newer partial write, and rechecks what that write changed behind the walk', async () => {
       // A full walk (no watermark yet) stops after two chunks.
-      for (const sql of OLD_ALGORITHM_SQL) await sqlExecutor.execute(sql);
+      for (const sql of ALL_ROWS_TDH_REFERENCE_SQL)
+        await sqlExecutor.execute(sql);
       await partialTdhWrite(MERGE_KEYS);
       await setLastFullWalk(1);
       let committedChunks = 0;

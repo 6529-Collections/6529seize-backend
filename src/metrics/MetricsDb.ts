@@ -245,9 +245,11 @@ export class MetricsDb extends LazyDbAccessCompatibleService {
           from ${METRIC_ROLLUP_HOUR_TABLE}
           where hour_start >= date_sub(date(from_unixtime(:end_time / 1000)), interval ${days} day)
             and hour_start < date(from_unixtime(:end_time / 1000))
+          and metric <> :archived_metric
           group by metric, scope, key1, key2
         `,
         {
+          archived_metric: MetricRollupHourMetric.XTDH_GRANTED,
           end_time: endTimeMillis
         },
         { wrappedConnection: ctx.connection }

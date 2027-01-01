@@ -107,7 +107,7 @@ describe('UserGroupsService group chain ids', () => {
   });
 
   it.each([GroupTdhInclusionStrategy.XTDH, GroupTdhInclusionStrategy.BOTH])(
-    'normalizes only unused %s selectors and preserves export definitions',
+    'normalizes all %s selectors and preserves export definitions',
     async (strategy) => {
       const original = Object.freeze({
         ...group(IMPORTED_GROUP_ID),
@@ -149,7 +149,7 @@ describe('UserGroupsService group chain ids', () => {
       });
       expect(
         response.slice(1).map((row) => row.group.tdh.inclusion_strategy)
-      ).toEqual(Array(5).fill(strategy));
+      ).toEqual(Array(5).fill('TDH'));
       expect(response[4].group.is_beneficiary_of_grant_id).toBe('legacy');
       expect(original.tdh_inclusion_strategy).toBe(strategy);
     }

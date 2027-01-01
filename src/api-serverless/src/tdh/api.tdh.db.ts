@@ -1,4 +1,3 @@
-import { creditTdh } from '@/rates/rating-credit';
 import { constructFilters, constructFiltersOR } from '@/api/api-helpers';
 import { MetricsSort } from '@/api/tdh/api.tdh.metrics-sort';
 import { BadRequestException } from '@/exceptions';
@@ -127,12 +126,12 @@ export const fetchNftTdh = async (
     ${IDENTITIES_TABLE}.rep as rep_score,
     ${IDENTITIES_TABLE}.cic as cic_score,
     ${IDENTITIES_TABLE}.primary_address as primary_wallet,
-    ${IDENTITIES_TABLE}.xtdh as xtdh,
+    0 as xtdh,
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_display as consolidation_display, 
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.balance as total_balance, 
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.tdh as total_tdh,
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.tdh__raw as total_tdh__raw,
-    ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_tdh as total_boosted_tdh`;
+    ${IDENTITIES_TABLE}.tdh as total_boosted_tdh`;
   let joins = ` LEFT JOIN ${TDH_NFT_TABLE} on ${TDH_NFT_TABLE}.consolidation_key = ${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key AND ${TDH_NFT_TABLE}.contract = ${NFT_OWNERS_CONSOLIDATION_TABLE}.contract AND ${TDH_NFT_TABLE}.id = ${NFT_OWNERS_CONSOLIDATION_TABLE}.token_id`;
   joins += ` LEFT JOIN ${IDENTITIES_TABLE} on ${IDENTITIES_TABLE}.consolidation_key = ${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key`;
   joins += ` LEFT JOIN ${CONSOLIDATED_WALLETS_TDH_TABLE} ON ${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key = ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_key`;
@@ -150,7 +149,7 @@ export const fetchNftTdh = async (
   );
   results.data.forEach((d: any) => {
     d.level = calculateLevel({
-      tdh: creditTdh(d.total_boosted_tdh ?? 0, d.xtdh),
+      tdh: d.total_boosted_tdh ?? 0,
       rep: d.rep_score
     });
   });

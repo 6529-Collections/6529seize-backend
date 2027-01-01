@@ -16,24 +16,18 @@ const RETIRED_DROP_GETS = new Map([
   ['/drops/{dropId}/boosts', '/v2/drops/{id}/boosts']
 ]);
 
-// xTDH is retired (December 2026). These four reads, which the web app no
-// longer calls, stay in the spec, deprecated, and answer only 423
-// XTDH_DISABLED. Their response schemas stay in the spec. The other xTDH
-// reads are still served and still checked against their baseline contract.
+// Each retired endpoint must refuse reads, including requests for individual records.
 const DISABLED_XTDH_GETS = new Set([
   '/xtdh/stats',
   '/xtdh/grants/{id}/tokens',
   '/xtdh/tokens/{contract}/{token}/contributors',
-  '/xtdh/grantees'
-]);
-
-const SERVED_XTDH_GETS = [
+  '/xtdh/grantees',
   '/xtdh/stats/{identity}',
   '/xtdh/grants',
   '/xtdh/grants/{id}',
   '/xtdh/collections',
   '/xtdh/tokens'
-];
+]);
 
 const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {
   // Native lifecycle causes are returned only when v2 clients explicitly set
@@ -779,14 +773,6 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
   it('keeps every disabled xTDH read in the accepted snapshot', () => {
     for (const route of Array.from(DISABLED_XTDH_GETS)) {
       expect(baseline.paths[route]?.get).toBeDefined();
-    }
-  });
-
-  it('marks the xTDH reads still served as deprecated', () => {
-    for (const route of SERVED_XTDH_GETS) {
-      const currentGet = current.paths[route].get;
-      expect(currentGet.deprecated).toBe(true);
-      expect(currentGet.responses).toHaveProperty('200');
     }
   });
 

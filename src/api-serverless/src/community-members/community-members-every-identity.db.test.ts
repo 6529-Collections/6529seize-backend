@@ -130,6 +130,30 @@ describeWithSeed(
   'Community members list of every identity',
   [withIdentities(identities)],
   () => {
+    it('ignores retired balances and rates in both member query paths', async () => {
+      const { everyIdentity, throughView } = makeRepositories();
+      for (const repository of [everyIdentity, throughView]) {
+        const rows = await allPages(
+          repository,
+          memberQuery({
+            sort: ApiCommunityMembersSortOption.CombinedTdh,
+            sort_direction: PageSortDirection.DESC
+          })
+        );
+        expect(rows).toHaveLength(IDENTITY_COUNT);
+        for (const row of rows) {
+          expect(row).toMatchObject({
+            combined_tdh: row.tdh,
+            combined_tdh_rate: row.tdh_rate,
+            xtdh: 0,
+            xtdh_rate: 0,
+            xtdh_incoming: 0,
+            xtdh_outgoing: 0
+          });
+        }
+      }
+    });
+
     it.each(sortCases)(
       'pages every member exactly once in %s %s order',
       async (sort, sort_direction) => {

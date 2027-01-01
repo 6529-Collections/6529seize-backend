@@ -41,7 +41,7 @@ function setup(onLock: () => void) {
     }),
     insertIdentity: jest.fn(),
     getIdentityByProfileId: jest.fn().mockResolvedValue(null),
-    getTdhAndXTdhCombinedAndFloored: jest.fn().mockResolvedValue(1_000),
+    getTdhCredit: jest.fn().mockResolvedValue(1_000),
     bulkUpdateReps: jest.fn()
   };
   const eventScheduler = { scheduleBulkRepRatingChangedEvents: jest.fn() };

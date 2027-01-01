@@ -396,11 +396,11 @@ describe('ChainIdentityReads', () => {
       banner2: null,
       classification: ProfileClassification.ORGANIZATION,
       sub_classification: 'Painter',
-      xtdh: 12.5,
-      xtdh_rate: 0.5,
+      xtdh: 0,
+      xtdh_rate: 0,
       basetdh_rate: 2,
-      produced_xtdh: 4,
-      granted_xtdh: 1
+      produced_xtdh: 0,
+      granted_xtdh: 0
     });
   });
 

@@ -1,4 +1,3 @@
-import { creditTdh } from '@/rates/rating-credit';
 import { calculateLevel } from '../../../profiles/profile-level';
 import { RequestContext } from '../../../request.context';
 import { ApiCommunityMemberOverview } from '../generated/models/ApiCommunityMemberOverview';
@@ -47,17 +46,17 @@ export class CommunityMembersService {
           display: member.display,
           detail_view_key: member.detail_view_key,
           level: calculateLevel({
-            tdh: creditTdh(member.tdh, member.xtdh),
+            tdh: member.tdh,
             rep: member.rep
           }),
           tdh: member.tdh,
           tdh_rate: member.tdh_rate,
-          xtdh: member.xtdh,
-          xtdh_rate: member.xtdh_rate,
-          xtdh_outgoing: member.xtdh_outgoing,
-          xtdh_incoming: member.xtdh_incoming,
-          combined_tdh: member.combined_tdh,
-          combined_tdh_rate: member.combined_tdh_rate,
+          xtdh: 0,
+          xtdh_rate: 0,
+          xtdh_outgoing: 0,
+          xtdh_incoming: 0,
+          combined_tdh: member.tdh,
+          combined_tdh_rate: member.tdh_rate,
           rep: member.rep,
           cic: member.cic,
           last_activity: lastActivities[member.consolidation_key] ?? null,

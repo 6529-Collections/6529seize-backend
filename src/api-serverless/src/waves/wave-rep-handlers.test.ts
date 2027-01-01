@@ -15,7 +15,6 @@ import { RateMatter } from '@/entities/IRating';
 import { BadRequestException, NotFoundException } from '@/exceptions';
 import { repService } from '@/api/profiles/rep.service';
 import { calculateLevel } from '@/profiles/profile-level';
-import { creditTdh } from '@/rates/rating-credit';
 import { ratingsDb } from '@/rates/ratings.db';
 import {
   handleGetWaveRepCategories,
@@ -153,7 +152,7 @@ describe('wave REP read handlers', () => {
 
     expect(reps).toHaveBeenCalledWith(['rater-1']);
     const level = calculateLevel({
-      tdh: creditTdh(row.tdh, row.xtdh),
+      tdh: row.tdh,
       rep: 50000
     });
     expect(level).toBeGreaterThan(0);

@@ -73,7 +73,6 @@ import {
   AbusivenessCheckService
 } from '../profiles/abusiveness-check.service';
 import { calculateLevel } from '../profiles/profile-level';
-import { creditTdh } from './rating-credit';
 import { profilesService } from '../profiles/profiles.service';
 import { RequestContext } from '../request.context';
 import { ConnectionWrapper } from '../sql-executor';
@@ -186,8 +185,7 @@ export class RatingsService {
       profile_id,
       matter
     });
-    const totalCredit =
-      await identitiesDb.getTdhAndXTdhCombinedAndFloored(profile_id);
+    const totalCredit = await identitiesDb.getTdhCredit(profile_id);
     return totalCredit - ratesSpent;
   }
 
@@ -370,11 +368,10 @@ export class RatingsService {
           currentRating.total_credit_spent_on_matter;
         const creditSpentOnThisRequest =
           Math.abs(request.rating) - Math.abs(currentRating.rating);
-        const totalCredit =
-          await this.identitiesDb.getTdhAndXTdhCombinedAndFloored(
-            profileId,
-            connection
-          );
+        const totalCredit = await this.identitiesDb.getTdhCredit(
+          profileId,
+          connection
+        );
         if (totalCreditSpentOnMatter + creditSpentOnThisRequest > totalCredit) {
           throw new BadRequestException(
             `Not enough credit left to spend on this matter. Changing this vote would spend ${creditSpentOnThisRequest}, but profile only has ${
@@ -1151,7 +1148,7 @@ export class RatingsService {
       data: page.data.map<ApiRatingWithProfileInfoAndLevel>((result) => ({
         ...result,
         level: calculateLevel({
-          tdh: creditTdh(result.tdh, result.xtdh),
+          tdh: result.tdh,
           rep: profileReps[result.profile_id] ?? 0
         })
       }))
@@ -1413,8 +1410,7 @@ export class RatingsService {
     rater_id: string;
     rater_representative_id: string | null;
   }): Promise<ApiAvailableRatingCredit> {
-    const totalProfileCredits =
-      await identitiesDb.getTdhAndXTdhCombinedAndFloored(rater_id);
+    const totalProfileCredits = await identitiesDb.getTdhCredit(rater_id);
     const [repSpent, cicSpent, waveRepSpent] = await Promise.all([
       this.ratingsDb.getRatesSpentOnMatterByProfile({
         profile_id: rater_id,
@@ -1549,10 +1545,7 @@ export class RatingsService {
           0
         );
         const [totalCredit, historicallySpentCredit] = await Promise.all([
-          this.identitiesDb.getTdhAndXTdhCombinedAndFloored(
-            raterId,
-            connection
-          ),
+          this.identitiesDb.getTdhCredit(raterId, connection),
           this.ratingsDb.getTotalCreditSpent(
             RateMatter.REP,
             raterId,

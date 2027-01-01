@@ -2,7 +2,7 @@
   {
     "name": "grant-all-mode-any-token",
     "dimension": "grants",
-    "description": "ALL-mode grant with ANY_TOKEN matching: owning any token in the grant's partition qualifies (spec §8).",
+    "description": "Archived grants confer no membership regardless of status, token mode or holdings.",
     "identities": [{ "id": "subject" }],
     "subject": "subject",
     "grants": [
@@ -22,14 +22,26 @@
         "id": "g-unowned-partition",
         "is_beneficiary_of_grant_id": "grant-unowned",
         "is_beneficiary_of_grant_match_mode": "ANY_TOKEN"
+      },
+      {
+        "id": "g-allow-independent",
+        "is_beneficiary_of_grant_id": "grant-owned",
+        "profile_group_id": "pg-subject"
+      },
+      {
+        "id": "g-deny-overrides",
+        "is_beneficiary_of_grant_id": "grant-owned",
+        "profile_group_id": "pg-subject",
+        "excluded_profile_group_id": "pg-subject"
       }
     ],
-    "expected": { "eligible_group_ids": ["g-owned-partition"] }
+    "profile_groups": [{ "id": "pg-subject", "members": ["subject"] }],
+    "expected": { "eligible_group_ids": ["g-allow-independent"] }
   },
   {
     "name": "grant-include-mode-any-token",
     "dimension": "grants",
-    "description": "INCLUDE-mode grant with ANY_TOKEN matching: only tokens in the grant's token set count; other tokens in the same partition do not (spec §8).",
+    "description": "Archived grants confer no membership regardless of status, token mode or holdings.",
     "identities": [{ "id": "subject" }],
     "subject": "subject",
     "grants": [
@@ -53,12 +65,12 @@
         "is_beneficiary_of_grant_match_mode": "ANY_TOKEN"
       }
     ],
-    "expected": { "eligible_group_ids": ["g-owns-granted-token"] }
+    "expected": { "eligible_group_ids": [] }
   },
   {
     "name": "grant-include-mode-all-tokens",
     "dimension": "grants",
-    "description": "INCLUDE-mode grant with ALL_TOKENS matching requires owning every distinct token in the grant's token set (spec §8).",
+    "description": "Archived grants confer no membership regardless of status, token mode or holdings.",
     "identities": [{ "id": "subject" }],
     "subject": "subject",
     "grants": [
@@ -87,12 +99,12 @@
         "is_beneficiary_of_grant_match_mode": "ALL_TOKENS"
       }
     ],
-    "expected": { "eligible_group_ids": ["g-owns-all"] }
+    "expected": { "eligible_group_ids": [] }
   },
   {
     "name": "grant-all-mode-all-tokens-matches-nobody",
     "dimension": "grants",
-    "description": "ALL_TOKENS matching over an ALL-mode (whole partition) grant matches nobody on both engines, even a partition token holder (spec §8).",
+    "description": "Archived grants confer no membership regardless of status, token mode or holdings.",
     "identities": [{ "id": "subject" }],
     "subject": "subject",
     "grants": [{ "id": "grant-all-mode", "token_mode": "ALL" }],
@@ -111,7 +123,7 @@
   {
     "name": "grant-status-not-granted",
     "dimension": "grants",
-    "description": "Only GRANTED grants qualify anybody; a PENDING grant matches nobody even for a granted-token owner (spec §8).",
+    "description": "Archived grants confer no membership regardless of status, token mode or holdings.",
     "identities": [{ "id": "subject" }],
     "subject": "subject",
     "grants": [
