@@ -160,6 +160,20 @@ describe('claim upload durable recovery', () => {
     ).toEqual({});
   });
 
+  it('retains checked media across metadata delays and only reuses identical bytes and IDs', async () => {
+    const first = fixture();
+    const bytes = Buffer.from('video');
+    await first.recovery.verifyReuse('animation', tx, bytes);
+    await first.recovery.verifyReuse('image', 'ipfs://example', bytes);
+    expect(verifyClaimFile).toHaveBeenCalledTimes(1);
+    const second = fixture(first.persisted.at(-1));
+    await second.recovery.verifyReuse('animation', tx, bytes);
+    expect(verifyClaimFile).toHaveBeenCalledTimes(1);
+    await second.recovery.verifyReuse('animation', tx, Buffer.from('changed'));
+    await second.recovery.verifyReuse('animation', 'x'.repeat(43), bytes);
+    expect(verifyClaimFile).toHaveBeenCalledTimes(3);
+  });
+
   it('stops before submission if the first durable checkpoint fails', async () => {
     const f = fixture();
     f.persist.mockRejectedValueOnce(new Error('database unavailable'));

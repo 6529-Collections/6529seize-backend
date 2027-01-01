@@ -17,6 +17,7 @@ import {
 import {
   ClaimMediaUploadRecovery,
   ClaimUploadYieldError,
+  ClaimReadbackPendingError,
   claimUploadInputHash,
   restoreClaimUploadState
 } from '@/minting-claims/claims-media-upload-recovery';
@@ -165,7 +166,10 @@ async function handleOwnedUploadFailure(
     recovery !== undefined &&
     recovery.state.progress > recovery.state.attemptStartProgress;
   if (recovery) {
-    await recovery.finishAttempt(!isHandoff || !madeProgress);
+    await recovery.finishAttempt(
+      !(error instanceof ClaimReadbackPendingError) &&
+        (!isHandoff || !madeProgress)
+    );
     try {
       recovery.assertRecoverable();
     } catch (error_) {
@@ -173,6 +177,8 @@ async function handleOwnedUploadFailure(
       return;
     }
   }
+  if (error instanceof ClaimReadbackPendingError)
+    throw new ClaimUploadRetryError(error.message, error.delaySeconds);
   throw new ClaimUploadRetryError(
     error instanceof Error ? error.message : 'Claim upload retry required',
     isHandoff && madeProgress ? 2 : retryDelay(recovery?.state.failures ?? 1)
@@ -221,7 +227,12 @@ export async function processMintingClaimUpload(
       (state) =>
         claimsMediaUploadLeaseDb.update(lease, { media_upload_state: state }),
       controller.signal,
-      (error) => sendUploadFailureAlert(contract, claimId, error)
+      (error) => sendUploadFailureAlert(contract, claimId, error),
+      (size) => {
+        const budget = size > 5_000_000 ? 120000 : 24000;
+        if (getRemainingTimeInMillis() <= budget + HANDOFF_RESERVE_MS)
+          throw new ClaimUploadYieldError('Readback needs a fresh invocation');
+      }
     );
     await recovery.begin();
     const uploadResult = await uploadMintingClaimToArweave(

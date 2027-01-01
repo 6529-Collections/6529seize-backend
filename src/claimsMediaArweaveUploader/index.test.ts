@@ -1,3 +1,4 @@
+import { verifyClaimFile } from '@/minting-claims/claim-publication';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import {
   fetchMintingClaimByClaimId,
@@ -20,7 +21,10 @@ import {
   claimsMediaUploadLeaseDb,
   ClaimMediaUploadLeaseLostError
 } from '@/minting-claims/claims-media-upload-lease.db';
-import { restoreClaimUploadState } from '@/minting-claims/claims-media-upload-recovery';
+import {
+  ClaimUploadYieldError,
+  restoreClaimUploadState
+} from '@/minting-claims/claims-media-upload-recovery';
 import { sqs } from '@/sqs';
 import { doInDbContext } from '@/secrets';
 import type { Context, SQSEvent } from 'aws-lambda';
@@ -320,6 +324,46 @@ describe('claims worker retry and ownership', () => {
     expect(response).toEqual({ batchItemFailures: [] });
     expect(alert).toHaveBeenCalledTimes(1);
     expect(upload).not.toHaveBeenCalled();
+  });
+
+  it('waits through gateway propagation without spending the upload error budget', async () => {
+    let durable: unknown = null;
+    db.loadState.mockImplementation(async () => durable);
+    db.update.mockImplementation(async (_lease, checkpoint) => {
+      if (checkpoint.media_upload_state)
+        durable = structuredClone(checkpoint.media_upload_state);
+    });
+    upload.mockImplementation(async (_contract, _claim, callbacks) => {
+      await callbacks!.verifyReuse!(
+        'image',
+        'a'.repeat(43),
+        Buffer.from('image')
+      );
+      throw new ClaimUploadYieldError('next step');
+    });
+    for (let attempt = 1; attempt <= 12; attempt++) {
+      jest
+        .mocked(verifyClaimFile)
+        .mockRejectedValueOnce(new Error('propagating'));
+      await expect(
+        processMintingClaimUpload(contract, 1, attempt)
+      ).rejects.toMatchObject({
+        delaySeconds: Math.min(300, 10 * 2 ** (attempt - 1))
+      });
+      expect(durable).toMatchObject({
+        failures: 0,
+        attempts: attempt,
+        readMisses: attempt,
+        status: 'uploading'
+      });
+    }
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(
+      arweaveFileUploader.uploadFileWithTransactionId
+    ).not.toHaveBeenCalled();
+    await expect(processMintingClaimUpload(contract, 1, 13)).rejects.toThrow(
+      'next step'
+    );
   });
 
   it('resumes accepted metadata after the final database commit fails', async () => {

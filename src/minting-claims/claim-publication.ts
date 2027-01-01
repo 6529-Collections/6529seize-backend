@@ -10,6 +10,7 @@ export async function verifyClaimFile(
   if (!/^[\w-]{43}$/.test(id) || !expected.length)
     throw new Error('Invalid claim file');
   const large = expected.length > 5_000_000;
+  const attemptTimeoutMs = large ? 60000 : 6000;
   await withArweaveFallback(
     arweaveContentUrl(id),
     async (url, attempt) => {
@@ -18,7 +19,7 @@ export async function verifyClaimFile(
         httpsOnly: true,
         maxBytes: expected.length,
         maxRedirects: 3,
-        requestTimeoutMs: 8000
+        requestTimeoutMs: attemptTimeoutMs
       });
       if (response.status !== 200 || !response.body.equals(expected))
         throw new Error('Claim file unavailable or bytes differ');
@@ -26,7 +27,7 @@ export async function verifyClaimFile(
     {
       signal,
       timeoutMs: large ? 120000 : 24000,
-      attemptTimeoutMs: large ? 60000 : 6000
+      attemptTimeoutMs
     }
   );
 }

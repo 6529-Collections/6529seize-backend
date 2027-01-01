@@ -45,7 +45,10 @@ const recoverySchema = z.object({
   verifiedFor: z
     .object({ contract: z.string(), claimId: z.number().int() })
     .optional(),
-  readFailure: z.boolean().optional(),
+  readMisses: z.number().int().min(0).optional(),
+  checkedMedia: z
+    .object({ image: digest.optional(), animation: digest.optional() })
+    .optional(),
   failure: z.string().max(100).optional(),
   newRequest: z.boolean().optional(),
   files: z.object({
@@ -58,6 +61,17 @@ export type ClaimUploadRecoveryState = z.infer<typeof recoverySchema>;
 export const CLAIM_UPLOAD_MAX_FAILURES = 10;
 export const CLAIM_UPLOAD_MAX_ATTEMPTS = 128;
 const MAX_RECOVERY_AGE_MS = 24 * 60 * 60 * 1000;
+
+export class ClaimReadbackPendingError extends Error {
+  constructor(
+    message: string,
+    readonly delaySeconds: number
+  ) {
+    super(message);
+    this.name = 'ClaimReadbackPendingError';
+    Object.setPrototypeOf(this, ClaimReadbackPendingError.prototype);
+  }
+}
 
 export class ClaimUploadYieldError extends Error {
   constructor(message: string) {
@@ -133,7 +147,8 @@ export class ClaimMediaUploadRecovery {
       state: ClaimUploadRecoveryState
     ) => Promise<void>,
     private readonly signal: AbortSignal,
-    private readonly notify?: (err: Error) => Promise<void>
+    private readonly notify?: (err: Error) => Promise<void>,
+    private readonly beforeRead?: (size: number) => void
   ) {}
 
   async begin(): Promise<void> {
@@ -199,7 +214,7 @@ export class ClaimMediaUploadRecovery {
       undefined,
       { signal: this.signal }
     );
-    await this.verify(kind, result.transaction_id, bytes, artifact.upload);
+    await this.verify(kind, result.transaction_id, bytes);
     if (kind === 'metadata') this.verifiedMetadataId = result.transaction_id;
     return { url: result.url };
   };
@@ -209,15 +224,17 @@ export class ClaimMediaUploadRecovery {
     id: string,
     bytes: Buffer
   ) => {
-    await this.verify(kind, id, bytes);
+    if (/^[\w-]{43}$/.test(id)) await this.verify(kind, id, bytes);
   };
 
-  private async verify(
-    kind: ClaimMediaUploadKind,
-    id: string,
-    bytes: Buffer,
-    upload?: ArweaveUploadState
-  ) {
+  private async verify(kind: ClaimMediaUploadKind, id: string, bytes: Buffer) {
+    this.signal.throwIfAborted();
+    // Keep checking source identity, but a later metadata retry does not need
+    // a second download of the same verified video or image from a gateway.
+    const identity = hash(id + ':' + hash(bytes));
+    if (kind !== 'metadata' && this.state.checkedMedia?.[kind] === identity)
+      return;
+    this.beforeRead?.(bytes.length);
     try {
       await verifyClaimFile(id, bytes, this.signal);
       this.signal.throwIfAborted();
@@ -227,21 +244,29 @@ export class ClaimMediaUploadRecovery {
       // A failed read cannot distinguish a delayed gateway from a missing chunk.
       // Replay once on the next leased attempt. Never create a replacement transaction.
       if (
-        artifact &&
-        upload?.txPosted &&
-        upload.transaction.id === id &&
+        artifact?.upload?.txPosted &&
+        artifact.upload.transaction.id === id &&
         !artifact.repairScheduled
       ) {
-        upload.chunkIndex = 0;
+        artifact.upload.chunkIndex = 0;
         artifact.repairScheduled = true;
       }
-      const error = new Error('Claim ' + kind + ' readback failed for ' + id);
-      if (!this.state.readFailure) {
-        await this.notify?.(error);
-        this.state.readFailure = true;
-      }
+      const misses = (this.state.readMisses ?? 0) + 1;
+      this.state.readMisses = misses;
+      const error = new ClaimReadbackPendingError(
+        'Claim ' + kind + ' readback failed for ' + id,
+        Math.min(300, 10 * 2 ** Math.min(misses - 1, 5))
+      );
       await this.save();
+      if (misses === 1) await this.notify?.(error);
       throw error;
+    }
+    if (kind !== 'metadata') {
+      this.state.checkedMedia = {
+        ...this.state.checkedMedia,
+        [kind]: identity
+      };
+      await this.save();
     }
   }
 
