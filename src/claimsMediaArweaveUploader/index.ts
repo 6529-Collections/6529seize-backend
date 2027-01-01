@@ -17,6 +17,7 @@ import {
 import {
   ClaimMediaUploadRecovery,
   ClaimUploadYieldError,
+  ClaimReadbackPendingError,
   claimUploadInputHash,
   restoreClaimUploadState
 } from '@/minting-claims/claims-media-upload-recovery';
@@ -165,7 +166,10 @@ async function handleOwnedUploadFailure(
     recovery !== undefined &&
     recovery.state.progress > recovery.state.attemptStartProgress;
   if (recovery) {
-    await recovery.finishAttempt(!isHandoff || !madeProgress);
+    await recovery.finishAttempt(
+      !(error instanceof ClaimReadbackPendingError) &&
+        (!isHandoff || !madeProgress)
+    );
     try {
       recovery.assertRecoverable();
     } catch (error_) {
@@ -173,6 +177,8 @@ async function handleOwnedUploadFailure(
       return;
     }
   }
+  if (error instanceof ClaimReadbackPendingError)
+    throw new ClaimUploadRetryError(error.message, error.delaySeconds);
   throw new ClaimUploadRetryError(
     error instanceof Error ? error.message : 'Claim upload retry required',
     isHandoff && madeProgress ? 2 : retryDelay(recovery?.state.failures ?? 1)
@@ -220,37 +226,57 @@ export async function processMintingClaimUpload(
       ),
       (state) =>
         claimsMediaUploadLeaseDb.update(lease, { media_upload_state: state }),
-      controller.signal
+      controller.signal,
+      (error) => sendUploadFailureAlert(contract, claimId, error),
+      (size) => {
+        const budget = size > 5_000_000 ? 120000 : 24000;
+        if (getRemainingTimeInMillis() <= budget + HANDOFF_RESERVE_MS)
+          throw new ClaimReadbackPendingError(
+            'Readback needs a fresh invocation',
+            2
+          );
+      }
     );
     await recovery.begin();
-    const uploadResult = await uploadMintingClaimToArweave(contract, claim, {
-      beforePublish: async () => {
-        controller.signal.throwIfAborted();
-        if (getRemainingTimeInMillis() <= HANDOFF_RESERVE_MS)
-          throw new ClaimUploadYieldError(
-            'Claim upload needs a fresh invocation'
-          );
-        await claimsMediaUploadLeaseDb.assertHeld(lease);
+    const uploadResult = await uploadMintingClaimToArweave(
+      contract,
+      {
+        ...claim,
+        ...(recovery.state.files.image?.upload ? { image_location: null } : {}),
+        ...(recovery.state.files.animation?.upload
+          ? { animation_location: null }
+          : {})
       },
-      publishFile: recovery.publishFile,
-      beforeSourceFetch: async () => {
-        controller.signal.throwIfAborted();
-        // Safe fetch allows up to 120 seconds including its response body.
-        if (getRemainingTimeInMillis() <= 120000 + HANDOFF_RESERVE_MS)
-          throw new ClaimUploadYieldError(
-            'Claim source fetch needs a fresh invocation'
-          );
-        await claimsMediaUploadLeaseDb.assertHeld(lease);
-      },
-      onImageUploaded: (locationUrl) =>
-        claimsMediaUploadLeaseDb.update(lease, {
-          image_location: arweaveTxIdFromUrl(locationUrl)
-        }),
-      onAnimationUploaded: (locationUrl) =>
-        claimsMediaUploadLeaseDb.update(lease, {
-          animation_location: arweaveTxIdFromUrl(locationUrl)
-        })
-    });
+      {
+        verifyReuse: recovery.verifyReuse,
+        beforePublish: async () => {
+          controller.signal.throwIfAborted();
+          if (getRemainingTimeInMillis() <= HANDOFF_RESERVE_MS)
+            throw new ClaimUploadYieldError(
+              'Claim upload needs a fresh invocation'
+            );
+          await claimsMediaUploadLeaseDb.assertHeld(lease);
+        },
+        publishFile: recovery.publishFile,
+        beforeSourceFetch: async () => {
+          controller.signal.throwIfAborted();
+          // Safe fetch allows up to 120 seconds including its response body.
+          if (getRemainingTimeInMillis() <= 120000 + HANDOFF_RESERVE_MS)
+            throw new ClaimUploadYieldError(
+              'Claim source fetch needs a fresh invocation'
+            );
+          await claimsMediaUploadLeaseDb.assertHeld(lease);
+        },
+        onImageUploaded: (locationUrl) =>
+          claimsMediaUploadLeaseDb.update(lease, {
+            image_location: arweaveTxIdFromUrl(locationUrl)
+          }),
+        onAnimationUploaded: (locationUrl) =>
+          claimsMediaUploadLeaseDb.update(lease, {
+            animation_location: arweaveTxIdFromUrl(locationUrl)
+          })
+      }
+    );
     await recovery.drain();
     await claimsMediaUploadLeaseDb.update(lease, {
       image_location: arweaveTxIdFromUrl(uploadResult.imageLocationUrl),
@@ -259,7 +285,11 @@ export async function processMintingClaimUpload(
         : null,
       metadata_location: arweaveTxIdFromUrl(uploadResult.metadataLocationUrl),
       media_uploading: false,
-      media_upload_state: null
+      media_upload_state: recovery.receipt(
+        contract,
+        claimId,
+        arweaveTxIdFromUrl(uploadResult.metadataLocationUrl)
+      )
     });
   } catch (error) {
     await handleOwnedUploadFailure(lease, recovery, error);

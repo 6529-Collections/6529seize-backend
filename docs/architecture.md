@@ -3112,16 +3112,7 @@ the anchors or winner sequence are inconsistent. `claimsBuilder` adds future
 mappings in the same transaction as claim creation after confirming that the
 drop is a winner in the configured Main Stage wave.
 
-`claimsMediaArweaveUploader` claims a token-fenced upload lease on the MySQL
-writer until the invocation's remaining runtime plus a 30-second safety margin.
-It checkpoints public signed transactions, source identities and acknowledged
-chunk prefixes in `minting_claims.media_upload_state`. Media bytes remain at
-their existing source URLs and are hash-checked on resume; metadata bytes are
-frozen in the checkpoint. Controlled retries shorten the current SQS message's
-visibility and return it in `batchItemFailures`, after pending writes settle and
-ownership is released. Failed invocations recover after lease expiry. Upload
-failures have a separate durable budget from ordinary continuations. See
-[Claims Arweave recovery](claims-arweave-recovery.md).
+The `claimsMediaArweaveUploader` worker holds a lease on the MySQL writer until the invocation deadline plus 30 seconds. It saves signed headers and completed chunk counts in `minting_claims.media_upload_state`. Each claim file goes through the chunk endpoint. The worker compares public downloads with the source bytes before publishing the locations and verified metadata receipt together. If retrieval fails, it alerts operators and schedules one replay of the original chunks. [SQS retries](claims-arweave-recovery.md) retain the existing lease, deadline and failure limits. During discovery, `nftsLoop` can read the signed metadata for a matching Ethereum URI even when the gateway is down.
 
 Deploy the additive schema before the uploader using `dbMigrationsLoop` with
 the explicit `db_schema_scope=claims-media-upload` input. The deploy workflow

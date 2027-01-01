@@ -1,4 +1,9 @@
 import { createHash } from 'node:crypto';
+import {
+  ARWEAVE_INPUT_GATEWAYS,
+  isArweaveSandboxHost
+} from '@/arweave/gateways';
+import { verifyClaimFile } from './claim-publication';
 import { z } from 'zod';
 import { arweaveFileUploader, type ArweaveUploadState } from '@/arweave';
 import { BadRequestException } from '@/exceptions';
@@ -28,6 +33,7 @@ const artifactSchema = z.object({
   bytes: z.number().int().min(0).max(250000000),
   contentType: z.string().max(255),
   upload: uploaderStateSchema.optional(),
+  repairScheduled: z.boolean().optional(),
   metadataBytes: z.string().max(1000000).optional()
 });
 const recoverySchema = z.object({
@@ -39,7 +45,20 @@ const recoverySchema = z.object({
   progress: z.number().int().min(0),
   attemptStartProgress: z.number().int().min(0),
   attemptActive: z.boolean(),
-  status: z.enum(['uploading', 'failed']),
+  status: z.enum(['uploading', 'failed', 'verified']),
+  verifiedFor: z
+    .object({ contract: z.string(), claimId: z.number().int() })
+    .optional(),
+  readMisses: z
+    .object({
+      image: z.number().int().nonnegative().optional(),
+      animation: z.number().int().nonnegative().optional(),
+      metadata: z.number().int().nonnegative().optional()
+    })
+    .optional(),
+  checkedMedia: z
+    .object({ image: digest.optional(), animation: digest.optional() })
+    .optional(),
   failure: z.string().max(100).optional(),
   newRequest: z.boolean().optional(),
   files: z.object({
@@ -52,6 +71,17 @@ export type ClaimUploadRecoveryState = z.infer<typeof recoverySchema>;
 export const CLAIM_UPLOAD_MAX_FAILURES = 10;
 export const CLAIM_UPLOAD_MAX_ATTEMPTS = 128;
 const MAX_RECOVERY_AGE_MS = 24 * 60 * 60 * 1000;
+
+export class ClaimReadbackPendingError extends Error {
+  constructor(
+    message: string,
+    readonly delaySeconds: number
+  ) {
+    super(message);
+    this.name = 'ClaimReadbackPendingError';
+    Object.setPrototypeOf(this, ClaimReadbackPendingError.prototype);
+  }
+}
 
 export class ClaimUploadYieldError extends Error {
   constructor(message: string) {
@@ -87,6 +117,10 @@ export function restoreClaimUploadState(
       const state = recoverySchema.parse(
         typeof raw === 'string' ? JSON.parse(raw) : raw
       );
+      if (state.verifiedFor && state.newRequest)
+        return restoreClaimUploadState(null, inputHash);
+      if (state.verifiedFor || state.status === 'verified')
+        throw new Error('Already published');
       if (state.inputHash === inputHash) {
         state.newRequest = false;
         return state;
@@ -115,13 +149,16 @@ export function restoreClaimUploadState(
 
 /** Only small public transaction state is persisted. Source bytes stay at their existing URL. */
 export class ClaimMediaUploadRecovery {
+  private verifiedMetadataId?: string;
   private readonly pending = new Set<Promise<void>>();
   constructor(
     readonly state: ClaimUploadRecoveryState,
     private readonly persist: (
       state: ClaimUploadRecoveryState
     ) => Promise<void>,
-    private readonly signal: AbortSignal
+    private readonly signal: AbortSignal,
+    private readonly notify?: (err: Error) => Promise<void>,
+    private readonly beforeRead?: (size: number) => void
   ) {}
 
   async begin(): Promise<void> {
@@ -167,6 +204,7 @@ export class ClaimMediaUploadRecovery {
       contentType,
       {
         useSourceData: true,
+        requireChunks: true,
         savedState: artifact.upload as ArweaveUploadState | undefined,
         onState: async (upload, { signal }) => {
           signal.throwIfAborted();
@@ -186,8 +224,100 @@ export class ClaimMediaUploadRecovery {
       undefined,
       { signal: this.signal }
     );
+    await this.verify(kind, result.transaction_id, bytes);
+    if (kind === 'metadata') this.verifiedMetadataId = result.transaction_id;
     return { url: result.url };
   };
+
+  readonly verifyReuse = async (
+    kind: ClaimMediaUploadKind,
+    id: string,
+    bytes: Buffer
+  ) => {
+    if (/^[\w-]{43}$/.test(id)) return this.verify(kind, id, bytes);
+    if (URL.canParse(id)) {
+      const { protocol, hostname } = new URL(id);
+      if (protocol === 'ipfs:' && hostname) return;
+      if (
+        protocol === 'https:' &&
+        !ARWEAVE_INPUT_GATEWAYS.some((host) => host === hostname) &&
+        !isArweaveSandboxHost(hostname)
+      )
+        return;
+    }
+    throw new BadRequestException('Invalid reused claim file reference');
+  };
+
+  private async verify(kind: ClaimMediaUploadKind, id: string, bytes: Buffer) {
+    this.signal.throwIfAborted();
+    // Keep checking source identity, but a later metadata retry does not need
+    // a second download of the same verified video or image from a gateway.
+    const identity = hash(id + ':' + hash(bytes));
+    if (kind !== 'metadata' && this.state.checkedMedia?.[kind] === identity)
+      return;
+    this.beforeRead?.(bytes.length);
+    try {
+      await verifyClaimFile(id, bytes, this.signal);
+      this.signal.throwIfAborted();
+    } catch {
+      this.signal.throwIfAborted();
+      const artifact = this.state.files[kind];
+      // A failed read cannot distinguish a delayed gateway from a missing chunk.
+      // Replay once on the next leased attempt. Never create a replacement transaction.
+      if (
+        artifact?.upload?.txPosted &&
+        artifact.upload.transaction.id === id &&
+        !artifact.repairScheduled
+      ) {
+        artifact.upload.chunkIndex = 0;
+        artifact.repairScheduled = true;
+      }
+      const misses = (this.state.readMisses?.[kind] ?? 0) + 1;
+      this.state.readMisses = { ...this.state.readMisses, [kind]: misses };
+      const error = new ClaimReadbackPendingError(
+        'Claim ' + kind + ' readback failed for ' + id,
+        Math.min(300, 10 * 2 ** Math.min(misses - 1, 5))
+      );
+      await this.save();
+      if (misses === 1) {
+        try {
+          await this.notify?.(error);
+        } catch {
+          // Alert delivery is best effort. Preserve the readback retry below.
+        }
+      }
+      throw error;
+    }
+    if (this.state.readMisses) delete this.state.readMisses[kind];
+    if (kind !== 'metadata') {
+      this.state.checkedMedia = {
+        ...this.state.checkedMedia,
+        [kind]: identity
+      };
+      await this.save();
+    }
+  }
+
+  receipt(
+    contract: string,
+    claimId: number,
+    id: string
+  ): ClaimUploadRecoveryState {
+    const metadata = this.state.files.metadata;
+    if (
+      this.verifiedMetadataId !== id ||
+      !metadata?.upload?.txPosted ||
+      metadata.upload.transaction.id !== id
+    )
+      throw new BadRequestException('Missing verified claim metadata receipt');
+    return {
+      ...this.state,
+      attemptActive: false,
+      status: 'verified',
+      verifiedFor: { contract: contract.toLowerCase(), claimId },
+      files: { metadata }
+    };
+  }
 
   private prepareArtifact(
     kind: ClaimMediaUploadKind,

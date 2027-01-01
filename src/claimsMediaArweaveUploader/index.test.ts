@@ -1,3 +1,4 @@
+import { verifyClaimFile } from '@/minting-claims/claim-publication';
 import { mintLogRecorder } from '@/mint-log/mint-log-recorder';
 import {
   fetchMintingClaimByClaimId,
@@ -20,7 +21,10 @@ import {
   claimsMediaUploadLeaseDb,
   ClaimMediaUploadLeaseLostError
 } from '@/minting-claims/claims-media-upload-lease.db';
-import { restoreClaimUploadState } from '@/minting-claims/claims-media-upload-recovery';
+import {
+  ClaimUploadYieldError,
+  restoreClaimUploadState
+} from '@/minting-claims/claims-media-upload-recovery';
 import { sqs } from '@/sqs';
 import { doInDbContext } from '@/secrets';
 import type { Context, SQSEvent } from 'aws-lambda';
@@ -31,6 +35,9 @@ jest.mock('@/api/minting-claims/api.minting-claims.db', () => ({
 jest.mock('@/minting-claims/claims-media-arweave-upload', () => ({
   arweaveTxIdFromUrl: jest.fn((url: string) => url.split('/').pop()),
   uploadMintingClaimToArweave: jest.fn()
+}));
+jest.mock('@/minting-claims/claim-publication', () => ({
+  verifyClaimFile: jest.fn()
 }));
 jest.mock('@/arweave', () => ({
   arweaveFileUploader: { uploadFileWithTransactionId: jest.fn() }
@@ -208,26 +215,20 @@ describe('claims worker retry and ownership', () => {
     expect(alert).not.toHaveBeenCalled();
   });
 
-  it('checkpoints completed media before the final metadata receipt and clears recovery state atomically', async () => {
-    upload.mockImplementation(async (_contract, _claim, callbacks) => {
-      await callbacks!.onImageUploaded!('https://arweave.net/image-tx');
-      await callbacks!.onAnimationUploaded!('https://arweave.net/video-tx');
-      return {
-        ...result,
-        animationLocationUrl: 'https://arweave.net/video-tx'
-      };
-    });
+  it('does not publish a location without a verified metadata receipt', async () => {
     await processMintingClaimUpload(contract, 1, 1);
-    const writes = db.update.mock.calls.map((call) => call[1]);
-    expect(writes[1]).toEqual({ image_location: 'image-tx' });
-    expect(writes[2]).toEqual({ animation_location: 'video-tx' });
-    expect(writes[3]).toEqual({
-      image_location: 'image-tx',
-      animation_location: 'video-tx',
-      metadata_location: 'metadata-tx',
-      media_uploading: false,
-      media_upload_state: null
-    });
+    expect(db.update).not.toHaveBeenCalledWith(
+      lease,
+      expect.objectContaining({ metadata_location: expect.any(String) })
+    );
+    expect(db.update).toHaveBeenLastCalledWith(
+      lease,
+      expect.objectContaining({
+        media_uploading: false,
+        media_upload_state: expect.objectContaining({ status: 'failed' })
+      })
+    );
+    expect(alert).toHaveBeenCalledTimes(1);
   });
 
   it('hands off progress within seconds without charging an upload failure', async () => {
@@ -325,6 +326,46 @@ describe('claims worker retry and ownership', () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
+  it('waits through gateway propagation without spending the upload error budget', async () => {
+    let durable: unknown = null;
+    db.loadState.mockImplementation(async () => durable);
+    db.update.mockImplementation(async (_lease, checkpoint) => {
+      if (checkpoint.media_upload_state)
+        durable = structuredClone(checkpoint.media_upload_state);
+    });
+    upload.mockImplementation(async (_contract, _claim, callbacks) => {
+      await callbacks!.verifyReuse!(
+        'image',
+        'a'.repeat(43),
+        Buffer.from('image')
+      );
+      throw new ClaimUploadYieldError('next step');
+    });
+    for (let attempt = 1; attempt <= 12; attempt++) {
+      jest
+        .mocked(verifyClaimFile)
+        .mockRejectedValueOnce(new Error('propagating'));
+      await expect(
+        processMintingClaimUpload(contract, 1, attempt)
+      ).rejects.toMatchObject({
+        delaySeconds: Math.min(300, 10 * 2 ** (attempt - 1))
+      });
+      expect(durable).toMatchObject({
+        failures: 0,
+        attempts: attempt,
+        readMisses: { image: attempt },
+        status: 'uploading'
+      });
+    }
+    expect(alert).toHaveBeenCalledTimes(1);
+    expect(
+      arweaveFileUploader.uploadFileWithTransactionId
+    ).not.toHaveBeenCalled();
+    await expect(processMintingClaimUpload(contract, 1, 13)).rejects.toThrow(
+      'next step'
+    );
+  });
+
   it('resumes accepted metadata after the final database commit fails', async () => {
     let durable: unknown = null;
     let failFinal = true;
@@ -361,20 +402,32 @@ describe('claims worker retry and ownership', () => {
         };
       });
     upload.mockImplementation(async (_contract, _claim, callbacks) => {
+      await callbacks!.onImageUploaded!('https://arweave.net/image-tx');
+      await callbacks!.onAnimationUploaded!('https://arweave.net/video-tx');
       const metadata = await callbacks!.publishFile!(
         'metadata',
         Buffer.from('{"original":true}'),
         'application/json',
         'claim-metadata'
       );
-      return { ...result, metadataLocationUrl: metadata.url };
+      return {
+        ...result,
+        animationLocationUrl: 'https://arweave.net/video-tx',
+        metadataLocationUrl: metadata.url
+      };
     });
     await expect(processMintingClaimUpload(contract, 1, 1)).rejects.toThrow(
       'final receipt commit failed'
     );
     await processMintingClaimUpload(contract, 1, 2);
     expect(signatures).toBe(1);
-    expect(durable).toBeNull();
+    const writes = db.update.mock.calls.map((call) => call[1]);
+    expect(writes[1]).toEqual({ image_location: 'image-tx' });
+    expect(writes[2]).toEqual({ animation_location: 'video-tx' });
+    expect(durable).toMatchObject({
+      status: 'verified',
+      verifiedFor: { contract: contract.toLowerCase(), claimId: 1 }
+    });
     expect(db.update).toHaveBeenLastCalledWith(
       lease,
       expect.objectContaining({

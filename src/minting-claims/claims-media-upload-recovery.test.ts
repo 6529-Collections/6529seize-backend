@@ -1,3 +1,4 @@
+import { verifyClaimFile } from './claim-publication';
 import { createHash } from 'node:crypto';
 import { arweaveFileUploader, type ArweaveUploadState } from '@/arweave';
 import { BadRequestException } from '@/exceptions';
@@ -8,6 +9,7 @@ import {
   type ClaimUploadRecoveryState
 } from './claims-media-upload-recovery';
 
+jest.mock('./claim-publication', () => ({ verifyClaimFile: jest.fn() }));
 jest.mock('@/arweave', () => ({
   arweaveFileUploader: { uploadFileWithTransactionId: jest.fn() }
 }));
@@ -106,6 +108,98 @@ describe('claim upload durable recovery', () => {
       )
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('alerts once and replays only the signed prefix once before accepting a verified read', async () => {
+    const notify = jest.fn();
+    const signal = new AbortController().signal;
+    let durable = restoreClaimUploadState(null, inputHash);
+    const attempt = async () => {
+      const worker = new ClaimMediaUploadRecovery(
+        restoreClaimUploadState(durable, inputHash),
+        async (state) => {
+          durable = state;
+        },
+        signal,
+        notify
+      );
+      await worker.publishFile(
+        'metadata',
+        Buffer.from('{}'),
+        'application/json',
+        'claim-metadata'
+      );
+      return worker.receipt('contract', 595, tx);
+    };
+    const start: (number | undefined)[] = [];
+    upload.mockImplementation(async (_, __, hooks) => {
+      expect(hooks?.requireChunks).toBe(true);
+      start.push(hooks?.savedState?.chunkIndex);
+      if (hooks?.savedState) expect(hooks.savedState.transaction.id).toBe(tx);
+      await hooks!.onState(uploadState(1), { signal });
+      return { url: 'https://arweave.net/' + tx, transaction_id: tx };
+    });
+    jest
+      .mocked(verifyClaimFile)
+      .mockRejectedValueOnce(new Error('missing'))
+      .mockRejectedValueOnce(new Error('missing'));
+    await expect(attempt()).rejects.toThrow('readback');
+    await expect(attempt()).rejects.toThrow('readback');
+    const receipt = await attempt();
+    expect(start).toEqual([undefined, 0, 1]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(receipt).toMatchObject({
+      status: 'verified',
+      files: { metadata: { metadataBytes: 'e30=' } }
+    });
+    expect(
+      restoreClaimUploadState(
+        { ...receipt, newRequest: true, status: 'uploading' },
+        inputHash
+      ).files
+    ).toEqual({});
+  });
+
+  it('retains checked media across metadata delays and only reuses identical bytes and IDs', async () => {
+    const first = fixture();
+    const bytes = Buffer.from('video');
+    await first.recovery.verifyReuse('animation', tx, bytes);
+    await first.recovery.verifyReuse('image', 'ipfs://example', bytes);
+    expect(verifyClaimFile).toHaveBeenCalledTimes(1);
+    const second = fixture(first.persisted.at(-1));
+    await second.recovery.verifyReuse('animation', tx, bytes);
+    expect(verifyClaimFile).toHaveBeenCalledTimes(1);
+    await second.recovery.verifyReuse('animation', tx, Buffer.from('changed'));
+    await second.recovery.verifyReuse('animation', 'x'.repeat(43), bytes);
+    expect(verifyClaimFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('isolates file delays and keeps the retry after a notification failure', async () => {
+    const { controller, persist } = fixture();
+    const notify = jest
+      .fn()
+      .mockRejectedValue(new Error('notification unavailable'));
+    const worker = new ClaimMediaUploadRecovery(
+      restoreClaimUploadState(null, inputHash),
+      persist,
+      controller.signal,
+      notify
+    );
+    jest.mocked(verifyClaimFile).mockRejectedValue(new Error('pending'));
+    const bytes = Buffer.from('art');
+    for (const kind of ['image', 'animation'] as const) {
+      await expect(worker.verifyReuse(kind, tx, bytes)).rejects.toMatchObject({
+        delaySeconds: 10
+      });
+    }
+    expect(notify).toHaveBeenCalledTimes(2);
+    await expect(
+      worker.verifyReuse('image', 'https://arweave.net/broken', bytes)
+    ).rejects.toThrow('Invalid reused');
+    await expect(worker.verifyReuse('image', 'invalid', bytes)).rejects.toThrow(
+      'Invalid reused'
+    );
+    expect(verifyClaimFile).toHaveBeenCalledTimes(2);
   });
 
   it('stops before submission if the first durable checkpoint fails', async () => {

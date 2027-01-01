@@ -600,6 +600,29 @@ it.each([201, 202, 204, 208])(
   }
 );
 
+it('posts a proof for a single claim chunk even when the header succeeds', async () => {
+  const { uploader, post, sign } = setup();
+  try {
+    post.mockImplementation(async () => new Response(''));
+    const prefix: number[] = [];
+    await uploader.uploadFileWithTransactionId(bytes, 'application/json', {
+      requireChunks: true,
+      onState: async (state) => {
+        prefix.push(state.chunkIndex);
+      }
+    });
+    expect(post.mock.calls.map(([path]) => path)).toEqual(['tx', 'chunk']);
+    expect(JSON.parse(post.mock.calls[0][1]).data).toBeFalsy();
+    expect(JSON.parse(post.mock.calls[1][1]).chunk).toBe(
+      bytes.toString('base64url')
+    );
+    expect(prefix).toEqual([0, 0, 1]);
+    expect(sign).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.restoreAllMocks();
+  }
+});
+
 it('publishes a new small file inline when both chunk endpoints are unavailable', async () => {
   const { uploader, post, sign } = setup();
   try {

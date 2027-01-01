@@ -16,6 +16,7 @@ export type ArweaveUploadHooks = {
   // Compact consumers persist source identity separately and provide the exact
   // verified source bytes on resume. Other consumers retain embedded bytes.
   useSourceData?: boolean;
+  requireChunks?: boolean;
   // Persistence must fence writes against replacement attempts: cancellation
   // releases the caller's wait but cannot undo a write already sent to a DB.
   onState(
@@ -76,7 +77,7 @@ export class ArweaveFileUploader {
       this.logger,
       arweave,
       Math.min(options.timeoutMs ?? 600_000, 600_000),
-      true,
+      !hooks?.requireChunks,
       tags
     ).upload(
       fileBuffer,

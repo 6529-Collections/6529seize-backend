@@ -248,12 +248,19 @@ function computeSha256Hex(buffer: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+type VerifyReuse = (
+  kind: ClaimMediaUploadKind,
+  id: string,
+  bytes: Buffer
+) => Promise<void>;
+
 async function uploadImageToArweaveOrThrow(
   claim: MintingClaimRow,
   imageUrl: string,
   beforePublish?: () => Promise<void>,
   publisher?: ClaimFilePublisher,
-  beforeFetch?: () => Promise<void>
+  beforeFetch?: () => Promise<void>,
+  verifyReuse?: VerifyReuse
 ): Promise<string> {
   await beforeFetch?.();
   const fetched = await fetchUrlToBuffer(imageUrl);
@@ -279,6 +286,11 @@ async function uploadImageToArweaveOrThrow(
       logger.info(
         `Reusing existing image_location for claim_id=${claim.claim_id} based on matching sha256`
       );
+      await verifyReuse?.(
+        'image',
+        arweaveTxIdFromUrl(existingArweaveUrl),
+        fetched.buffer
+      );
       return existingArweaveUrl;
     }
   }
@@ -297,7 +309,8 @@ async function uploadAnimationToArweaveIfPresent(
   claim: MintingClaimRow,
   beforePublish?: () => Promise<void>,
   publisher?: ClaimFilePublisher,
-  beforeFetch?: () => Promise<void>
+  beforeFetch?: () => Promise<void>,
+  verifyReuse?: VerifyReuse
 ): Promise<string | null> {
   const animationUrl = claim.animation_url?.trim() || null;
   if (animationUrl === null || animationUrl === '') return null;
@@ -346,6 +359,11 @@ async function uploadAnimationToArweaveIfPresent(
     if (existingArweaveUrl != null) {
       logger.info(
         `Reusing existing animation_location for claim_id=${claim.claim_id} based on matching sha256`
+      );
+      await verifyReuse?.(
+        'animation',
+        arweaveTxIdFromUrl(existingArweaveUrl),
+        buffer
       );
       return existingArweaveUrl;
     }
@@ -1060,6 +1078,7 @@ export async function uploadMintingClaimToArweave(
   callbacks: {
     beforePublish?: () => Promise<void>;
     publishFile?: ClaimFilePublisher;
+    verifyReuse?: VerifyReuse;
     beforeSourceFetch?: () => Promise<void>;
     onImageUploaded?: (locationUrl: string) => Promise<void>;
     onAnimationUploaded?: (locationUrl: string) => Promise<void>;
@@ -1076,14 +1095,16 @@ export async function uploadMintingClaimToArweave(
     imageUrl,
     callbacks.beforePublish,
     callbacks.publishFile,
-    callbacks.beforeSourceFetch
+    callbacks.beforeSourceFetch,
+    callbacks.verifyReuse
   );
   await callbacks.onImageUploaded?.(imageLocationUrl);
   const animationLocationUrl = await uploadAnimationToArweaveIfPresent(
     claim,
     callbacks.beforePublish,
     callbacks.publishFile,
-    callbacks.beforeSourceFetch
+    callbacks.beforeSourceFetch,
+    callbacks.verifyReuse
   );
   if (animationLocationUrl) {
     await callbacks.onAnimationUploaded?.(animationLocationUrl);
