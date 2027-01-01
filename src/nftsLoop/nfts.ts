@@ -66,8 +66,7 @@ import {
   S3UploaderCollectionType,
   S3UploaderJob
 } from '@/s3Uploader/s3-uploader.jobs';
-import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
-import { recoverArweave } from '@/arweave/recovery';
+import { withArweaveFallback } from '@/arweave-gateway-fallback';
 import { parseDecentralizedMediaRef } from '@/decentralized-media/decentralized-media';
 import { normalizeMetadataUri } from '@/nft-links/lib/uri';
 import axios from 'axios';
@@ -177,14 +176,8 @@ async function fetchMetadata(
     return readMemesDocument(contract, id, uri);
   if (/^web3:/i.test(uri)) throw new Error('Invalid URI for renderer');
   const url = normalizeMetadataUri(uri) ?? uri;
-  const ref = parseDecentralizedMediaRef(url);
-  const nativeJsonUrls =
-    ref?.protocol === 'arweave' && !ref.path
-      ? [`https://ardrive.net/tx/${ref.id}/data.json`]
-      : [];
-  const urls = [url, ...getArweaveFallbackUrls(url), ...nativeJsonUrls];
   try {
-    return await recoverArweave(urls, (u, signal) =>
+    return await withArweaveFallback(url, (u, signal) =>
       axios
         .get(u, { signal, timeout: METADATA_FETCH_TIMEOUT_MS })
         .then((res) => {
