@@ -107,3 +107,23 @@ describe('future calendar overrides', () => {
     }
   );
 });
+
+it.each(['2027-01-01', '2027-03-29', '2027-07-02', '2027-11-01'])(
+  'uses fixed UTC times for 24 hours from %s',
+  (day) => {
+    const schedule = getMintSchedule(getMintNumberForMintDate(new Date(day)));
+    expect(schedule.timeZone).toBe('UTC');
+    expect(
+      schedule.phases.map((p) =>
+        [p.start, p.end].map((t) => t.toISOString().slice(11, 16))
+      )
+    ).toEqual([
+      ['15:40', '16:20'],
+      ['16:30', '16:50'],
+      ['17:00', '17:20'],
+      ['17:30', '15:40']
+    ]);
+    expect(+schedule.mintEnd - +schedule.mintStart).toBe(86400000);
+    expect(+schedule.postMintAt - +schedule.mintEnd).toBe(3600000);
+  }
+);

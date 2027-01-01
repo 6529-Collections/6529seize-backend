@@ -24,11 +24,11 @@ functions:
     events:
       - schedule:
           method: scheduler
-          timezone: Europe/Athens
+          timezone: UTC
           rate:
-            # Five-minute checks include all previous phase and close times.
-            - cron(0/5 17-23 ? * MON,WED,FRI *)
-            - cron(0/5 0-17 ? * TUE,THU,SAT *)
+            # Cover the UTC mint window and final indexer reconciliation.
+            - cron(0/5 15-23 ? * MON,WED,FRI *)
+            - cron(0/5 0-16 ? * TUE,THU,SAT *)
     vpc:
       securityGroupIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):security}
       subnetIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):subnets}

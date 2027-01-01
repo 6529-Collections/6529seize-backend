@@ -254,3 +254,16 @@ it('checks the Museum allocation before Phase 0 on a manual claim without a laun
   expect(content).toContain('Network Museum airdrops are incomplete');
   expect(content).not.toContain('Team airdrops');
 });
+
+it('keeps the four UTC checks aligned with the mint after DST changes', () => {
+  for (const day of ['2027-01-01', '2027-07-02']) {
+    ['15:20', '16:28', '16:58', '17:32'].forEach((time, i) => {
+      expect(
+        resolveReadinessCheckpoint(`readiness:${i}:${day}T${time}:00Z`)
+      ).toMatchObject({ time, separatePublic: true });
+    });
+    expect(
+      resolveReadinessCheckpoint(`readiness:3:${day}T17:22:00Z`)
+    ).toBeNull();
+  }
+});

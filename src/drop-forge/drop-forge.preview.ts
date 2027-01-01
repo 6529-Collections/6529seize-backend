@@ -66,7 +66,7 @@ export async function recordPostMintPreview(
           artistPaymentLimit(settings)
         );
         const status = settings.automation_enabled
-          ? 'Scheduled for **18:00 Europe/Athens**, subject to fresh checks.'
+          ? `Scheduled for **${new Date((closes + 3600) * 1000).toISOString().slice(11, 16)} UTC**, subject to fresh checks.`
           : '**Automatic launch is Off.** No automatic transfer will run until enabled.';
         const explorer =
           record.data.chain_id === 1
