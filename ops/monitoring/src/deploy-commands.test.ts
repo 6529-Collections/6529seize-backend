@@ -39,6 +39,26 @@ const cases = [
     name: 'source topic explicitly configured',
     source: true,
     topic: 'arn:aws:sns:us-east-1:111111111111:alarms'
+  },
+  {
+    name: 'source role boundary configured',
+    source: true,
+    boundary: 'arn:aws:iam::111111111111:policy/LeadDeveloperBoundary'
+  },
+  {
+    name: 'source role boundary of another account',
+    source: true,
+    boundary: 'arn:aws:iam::222222222222:policy/LeadDeveloperBoundary',
+    boundaryRejected: /Wrong source service role boundary/
+  },
+  {
+    // Staging keeps no latency alarms, so its stack has no such role.
+    name: 'source role boundary where the stack has no role for it',
+    source: true,
+    environment: 'staging',
+    boundary: 'arn:aws:iam::111111111111:policy/LeadDeveloperBoundary',
+    boundaryRejected:
+      /The staging source stack has no role that takes a permissions boundary/
   }
 ] as const;
 for (const scenario of cases) {
@@ -58,6 +78,8 @@ for (const scenario of cases) {
     const bucket = source ? 'source-test-artifacts' : 'monitor-test-artifacts';
     const fallback = 'fallback' in scenario ? scenario.fallback : undefined;
     const targetTopic = `arn:aws:sns:us-east-1:${sourceAccount}:alarms`;
+    const environment =
+      'environment' in scenario ? scenario.environment : 'prod';
     const parameters = {
       SourceAccountId: sourceAccount,
       SourceRegion: 'us-east-1',
@@ -69,20 +91,23 @@ for (const scenario of cases) {
       ...original,
       AWS_CLI_PATH: executable,
       AWS_REGION: 'eu-west-1',
-      MONITORING_ENVIRONMENT: 'prod',
+      MONITORING_ENVIRONMENT: environment,
       MONITORING_COMMIT_SHA: sha,
       MONITORING_ACCOUNT_ID: monitorAccount,
       SOURCE_ACCOUNT_ID: sourceAccount,
       MONITORING_ARTIFACT_BUCKET: bucket,
       SOURCE_ARTIFACT_BUCKET: bucket,
       MONITORING_CLOUDFORMATION_ROLE_ARN: `arn:aws:iam::${monitorAccount}:role/deploy`,
-      MONITORING_EVENT_BUS_ARN: `arn:aws:events:eu-west-1:${monitorAccount}:event-bus/seize-monitoring-prod-events`,
+      MONITORING_EVENT_BUS_ARN: `arn:aws:events:eu-west-1:${monitorAccount}:event-bus/seize-monitoring-${environment}-events`,
       MONITORING_PARAMETERS: JSON.stringify(parameters),
       SOURCE_CLOUDFORMATION_ROLE_ARN: ''
     };
     if ('topic' in scenario)
       process.env.SOURCE_ALARM_TOPIC_ARN = scenario.topic;
     else delete process.env.SOURCE_ALARM_TOPIC_ARN;
+    if ('boundary' in scenario)
+      process.env.SOURCE_SERVICE_ROLE_BOUNDARY_ARN = scenario.boundary;
+    else delete process.env.SOURCE_SERVICE_ROLE_BOUNDARY_ARN;
     const coverage = JSON.parse(
       readFileSync(new URL('../coverage-prod.json', import.meta.url), 'utf8')
     );
@@ -142,6 +167,14 @@ for (const scenario of cases) {
         import(`${script}?scenario=${encodeURIComponent(scenario.name)}`);
       if (fallback === 'denied') {
         await assert.rejects(load, /Fallback topic is not allowed/);
+        assert.equal(
+          calls.some((args) => args[0] === 'cloudformation'),
+          false
+        );
+        return;
+      }
+      if ('boundaryRejected' in scenario) {
+        await assert.rejects(load, scenario.boundaryRejected);
         assert.equal(
           calls.some((args) => args[0] === 'cloudformation'),
           false
@@ -224,6 +257,13 @@ for (const scenario of cases) {
           topicArg,
           'topic' in scenario
             ? `ExistingAlarmTopicArn=${scenario.topic}`
+            : undefined
+        );
+        // Undefined keeps the boundary the stack already has.
+        assert.equal(
+          deployArgs.find((arg) => arg.startsWith('ServiceRoleBoundaryArn=')),
+          'boundary' in scenario
+            ? `ServiceRoleBoundaryArn=${scenario.boundary}`
             : undefined
         );
       } else {

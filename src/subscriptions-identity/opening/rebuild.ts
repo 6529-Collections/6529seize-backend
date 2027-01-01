@@ -43,7 +43,17 @@ import {
   verifyJournal
 } from '../timeline/journal-verify';
 import { backendEthereumFacts } from '../timeline/journal-verify-ethereum';
-import { canonicalJson, sha256Hex } from './opening-file';
+import { canonicalJson } from './opening-file';
+import {
+  fetchVerifiedPublishedFile,
+  publicFetcher,
+  type Fetcher
+} from '@/subscriptions-identity/opening/published-file';
+
+export {
+  publicFetcher,
+  type Fetcher
+} from '@/subscriptions-identity/opening/published-file';
 import {
   IDENTITY_DATA_TABLES,
   loadOpeningFiles,
@@ -52,18 +62,6 @@ import {
 } from './opening-load';
 
 const logger = Logger.get('SUBSCRIPTIONS_REBUILD');
-
-/** Fetches a published file's text by URI (a public GET; no credentials). */
-export type Fetcher = (uri: string) => Promise<string>;
-
-export const publicFetcher: Fetcher = async (uri) => {
-  const { default: fetch } = await import('node-fetch');
-  const response = await fetch(uri);
-  if (!response.ok) {
-    throw new Error(`GET ${uri} answered ${response.status}`);
-  }
-  return response.text();
-};
 
 /**
  * What a rebuild reads the journal through: the shared record log's
@@ -349,18 +347,16 @@ export async function fetchNamedOpening(
     history_uri: string;
     history_sha256: string;
   };
-  const openingBytes = await fetch(inputs.opening_uri);
-  const historyBytes = await fetch(inputs.history_uri);
-  if (sha256Hex(openingBytes) !== inputs.opening_sha256) {
-    throw new Error(
-      `${inputs.opening_uri} does not hash to ${inputs.opening_sha256}`
-    );
-  }
-  if (sha256Hex(historyBytes) !== inputs.history_sha256) {
-    throw new Error(
-      `${inputs.history_uri} does not hash to ${inputs.history_sha256}`
-    );
-  }
+  const openingBytes = await fetchVerifiedPublishedFile(
+    inputs.opening_uri,
+    inputs.opening_sha256,
+    fetch
+  );
+  const historyBytes = await fetchVerifiedPublishedFile(
+    inputs.history_uri,
+    inputs.history_sha256,
+    fetch
+  );
   return {
     parsed: parseOpeningFiles(openingBytes, historyBytes),
     openingUri: inputs.opening_uri,

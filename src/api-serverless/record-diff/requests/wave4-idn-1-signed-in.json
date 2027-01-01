@@ -1,0 +1,246 @@
+{
+  "description": "Wave 4 identities and notifications, PR 1, signed-in requests. Run on STAGING only by rec-w4-idn-1.sh: \"auth\": true as the test identity with a profile, \"auth\": \"noprofile\" as a pool wallet with no profile. Content moderation success (blocked profiles, moderator access, own reports) and refusals (moderator-only 403s, 400s), with Cache-Control: private, no-store on both; mention aliases, push notification devices and settings, an unknown attachment (404), the minting claims list and actions as a non-admin; and each profile check (403) for the wallet with no profile. GETs only: nothing is created, changed or marked read. User agent openapi-w4-idn-1.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "moderation: blocked profiles (200, private)",
+      "path": "/api/content-moderation/blocked-profiles",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: moderator access (200, private)",
+      "path": "/api/content-moderation/moderator-access",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: my reports",
+      "path": "/api/content-moderation/reports/mine",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: my reports, limit 5 with cursor",
+      "path": "/api/content-moderation/reports/mine?limit=5&before=2026-12-01T00:00:00.000Z",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: my reports, limit=0 (400)",
+      "path": "/api/content-moderation/reports/mine?limit=0",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: queue, not a moderator (403, private)",
+      "path": "/api/content-moderation/reports",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: queue, view=open (403)",
+      "path": "/api/content-moderation/reports?view=open",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: queue, view=closed (400 before the moderator check)",
+      "path": "/api/content-moderation/reports?view=closed",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: queue, bad case_id (400)",
+      "path": "/api/content-moderation/reports?case_id=abc",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: suspended, not a moderator (403)",
+      "path": "/api/content-moderation/profiles/suspended",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "moderation: suspended, limit=101 (400)",
+      "path": "/api/content-moderation/profiles/suspended?limit=101",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "mention aliases",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "push: devices",
+      "path": "/api/push-notifications/devices",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "push: settings of an unknown device",
+      "path": "/api/push-notifications/settings/openapi-w4-idn-1-device",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "attachments: unknown id (404)",
+      "path": "/api/attachments/00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "minting claims: list, not an admin (403)",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "minting claims: bad contract",
+      "path": "/api/minting-claims/0xabc/claims",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "minting claim actions: types",
+      "path": "/api/minting-claims/actions/0x33fd426905f149f8376e227d0c9d3340aad17af1/types",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "minting claim actions: claim 1",
+      "path": "/api/minting-claims/actions/0x33fd426905f149f8376e227d0c9d3340aad17af1/1",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "minting claim actions: claim abc (400)",
+      "path": "/api/minting-claims/actions/0x33fd426905f149f8376e227d0c9d3340aad17af1/abc",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "minting claim actions: other contract",
+      "path": "/api/minting-claims/actions/0x0000000000000000000000000000000000000001/types",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "route order: /minting-claims/actions/claims",
+      "path": "/api/minting-claims/actions/claims",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": true
+    },
+    {
+      "name": "no profile: moderation: blocked profiles",
+      "path": "/api/content-moderation/blocked-profiles",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "no profile: moderation: moderator access",
+      "path": "/api/content-moderation/moderator-access",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "no profile: moderation: queue",
+      "path": "/api/content-moderation/reports",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "no profile: mention aliases",
+      "path": "/api/mention-aliases",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "no profile: push: devices",
+      "path": "/api/push-notifications/devices",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "no profile: push: settings",
+      "path": "/api/push-notifications/settings/openapi-w4-idn-1-device",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "no profile: attachments",
+      "path": "/api/attachments/00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": "noprofile"
+    },
+    {
+      "name": "no profile: minting claims list",
+      "path": "/api/minting-claims/0x33fd426905f149f8376e227d0c9d3340aad17af1/claims",
+      "headers": {
+        "user-agent": "openapi-w4-idn-1"
+      },
+      "auth": "noprofile"
+    }
+  ]
+}

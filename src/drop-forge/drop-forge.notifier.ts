@@ -1,4 +1,7 @@
-import { LaunchSafetyError } from '@/drop-forge/drop-forge.types';
+import {
+  isPendingLaunchReport,
+  LaunchSafetyError
+} from '@/drop-forge/drop-forge.types';
 import { RequestContext } from '@/request.context';
 import { dropForgeJobsRepository } from '@/drop-forge/drop-forge.jobs.repository';
 import { sendIdentityPushNotifications } from '@/api/push-notifications/push-notifications.service';
@@ -57,7 +60,7 @@ async function reportLaunchCandidate(
       async (record, ctx) => {
         const notifications: number[] = [];
         const events = record.data.events
-          .filter((event) => !event.drop_id)
+          .filter(isPendingLaunchReport)
           .slice(0, 5);
         if (!events.length) return notifications;
         const claimLabels = await claimReportLinks(

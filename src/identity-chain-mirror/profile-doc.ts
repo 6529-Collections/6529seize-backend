@@ -1,5 +1,15 @@
+import type { ChainIdentity } from '@/chain-gateway/chain-gateway.types';
 import { CicStatementGroup } from '@/entities/ICICStatement';
 import { ProfileClassification } from '@/entities/IProfile';
+import {
+  avatarRefusal,
+  checkedBanners,
+  checkedStatements,
+  DocChecks,
+  ImportExemptions,
+  NamedDocStatement,
+  websiteRefusal
+} from './profile-doc-checks';
 /**
  * Profile documents: what a chain identity's profile says, kept off
  * the chain and named by CID. The chain holds only the CID; the gateway's
@@ -255,6 +265,12 @@ function nonEmpty(value: string | undefined): string | null {
   return value !== undefined && value.length > 0 ? value : null;
 }
 
+// The chain editor stores the bare raw SHA-256 CID, in the same canonical
+// form as profile site files. Picture consumers expect an IPFS URL.
+function avatarUrl(value: string | null): string | null {
+  return value !== null && isCmsCid(value) ? `ipfs://${value}` : value;
+}
+
 /**
  * The widths of the 6529.io columns a document's values go to, in
  * characters. A TEXT column holds 65,535 bytes: 16,000 characters fit at
@@ -269,19 +285,35 @@ export const PROFILE_DOC_WIDTHS = {
 } as const;
 
 const CLASSIFICATIONS = new Set<string>(Object.values(ProfileClassification));
+/** A document written after the import: SAFETY and FORMAT checks. */
+const EVERY_CHECK: DocChecks = { imported: false };
 const STATEMENT_GROUPS = new Set<string>(Object.values(CicStatementGroup));
+
+/** Counts kept while mapping a document, for the run's report. */
+export interface ProfileDocTally {
+  /** Bios left out for being longer than their column (16,000 characters). */
+  biosTooLong: number;
+}
 
 /**
  * The 6529.io columns from a document's fields. Statements are
  * `statement.<group>.<type>.<n>` with an optional `....<n>.comment`,
  * in n order within a group and type; `bio` is the first GENERAL/BIO
  * statement (the import writes it so). A value 6529.io can't hold (longer
- * than its column, or a classification or statement group it doesn't know)
- * is left out and named in `problems`; the rest is written.
+ * than its column, or a classification or statement group it doesn't know),
+ * or one the API's checks refuse (`profile-doc-checks.ts`: the avatar,
+ * banners, website and statements; SAFETY for every document, FORMAT for
+ * the statements other than the bio unless `checks.imported`), is left out
+ * and named in `problems`. A bare raw avatar CID becomes an ipfs:// URL.
+ * A bio left out for its length is also counted in `tally`. With
+ * `checks.statements` false, no statement (the bio included) is read or
+ * checked, and none is given back.
  */
 export function toProfileDocFields(
   fields: Record<string, string>,
-  problems: string[] = []
+  problems: string[] = [],
+  checks: DocChecks = EVERY_CHECK,
+  tally?: ProfileDocTally
 ): ProfileDocFields {
   const fit = (
     name: string,
@@ -292,7 +324,7 @@ export function toProfileDocFields(
     problems.push(`${name}: ${value.length} characters, over ${width}`);
     return null;
   };
-  const statements: (ProfileDocStatement & { order: number })[] = [];
+  const statements: (NamedDocStatement & { order: number })[] = [];
   const statement = (
     name: string,
     group: string,
@@ -309,9 +341,20 @@ export function toProfileDocFields(
       fit(`${name} type`, type, PROFILE_DOC_WIDTHS.statementType) === null ||
       fit(name, value, PROFILE_DOC_WIDTHS.text) === null
     ) {
+      // A bio over its column is the one value a person paid for that the
+      // mirror can't hold: counted, beside its problem.
+      if (
+        tally &&
+        group === 'GENERAL' &&
+        type === 'BIO' &&
+        value.length > PROFILE_DOC_WIDTHS.text
+      ) {
+        tally.biosTooLong++;
+      }
       return;
     }
     statements.push({
+      name,
       group,
       type,
       value,
@@ -319,10 +362,11 @@ export function toProfileDocFields(
       order
     });
   };
-  if (fields.bio) {
+  const readStatements = checks.statements !== false;
+  if (readStatements && fields.bio) {
     statement('bio', 'GENERAL', 'BIO', fields.bio, null, -1);
   }
-  for (const [key, value] of Object.entries(fields)) {
+  for (const [key, value] of readStatements ? Object.entries(fields) : []) {
     const match = STATEMENT_KEY.exec(key);
     if (!match || !value) continue;
     statement(
@@ -347,16 +391,41 @@ export function toProfileDocFields(
     );
   }
   const { text } = PROFILE_DOC_WIDTHS;
+  const accepted = (
+    name: string,
+    value: string | null,
+    refusal: (value: string) => string | null
+  ): string | null => {
+    const refused = value === null ? null : refusal(value);
+    if (refused === null) return value;
+    problems.push(`${name}: ${refused}`);
+    return null;
+  };
+  const banners = checkedBanners(
+    {
+      banner1: fit('banner1', nonEmpty(fields.banner1), text),
+      banner2: fit('banner2', nonEmpty(fields.banner2), text)
+    },
+    problems
+  );
   return {
     displayName: fit(
       'displayName',
       nonEmpty(fields.displayName),
       PROFILE_DOC_WIDTHS.displayName
     ),
-    pfp: fit('avatar', nonEmpty(fields.avatar), text),
-    banner1: fit('banner1', nonEmpty(fields.banner1), text),
-    banner2: fit('banner2', nonEmpty(fields.banner2), text),
-    website: fit('website', nonEmpty(fields.website), text),
+    pfp: accepted(
+      'avatar',
+      avatarUrl(fit('avatar', nonEmpty(fields.avatar), text)),
+      avatarRefusal
+    ),
+    banner1: banners.banner1,
+    banner2: banners.banner2,
+    website: accepted(
+      'website',
+      fit('website', nonEmpty(fields.website), text),
+      websiteRefusal
+    ),
     classification:
       classification !== null && CLASSIFICATIONS.has(classification)
         ? classification
@@ -366,7 +435,13 @@ export function toProfileDocFields(
       nonEmpty(fields.subClassification),
       PROFILE_DOC_WIDTHS.subClassification
     ),
-    statements: statements.map(({ order: _order, ...rest }) => rest),
+    statements: readStatements
+      ? checkedStatements(
+          statements.map(({ order: _order, ...rest }) => rest),
+          problems,
+          checks
+        )
+      : [],
     cms: profileDocCms(fields)
   };
 }
@@ -382,3 +457,90 @@ export const EMPTY_PROFILE_DOC_FIELDS: ProfileDocFields = {
   statements: [],
   cms: null
 };
+
+/**
+ * Raw values from an identity's own import document, used to exempt
+ * unchanged values in post-import documents from FORMAT checks (never
+ * from SAFETY checks).
+ *
+ * Known gap: values carried over from an identity that was merged away are
+ * not exempt.
+ */
+export function toImportExemptions(
+  fields: Record<string, string>
+): ImportExemptions {
+  const statements: ProfileDocStatement[] = [];
+  if (fields.bio) {
+    statements.push({
+      group: CicStatementGroup.GENERAL,
+      type: 'BIO',
+      value: fields.bio,
+      comment: null
+    });
+  }
+  for (const [key, value] of Object.entries(fields)) {
+    const match = STATEMENT_KEY.exec(key);
+    if (!match || !value) continue;
+    const [, group, type] = match;
+    if (!STATEMENT_GROUPS.has(group)) continue;
+    statements.push({
+      group,
+      type,
+      value,
+      comment: nonEmpty(fields[`${key}.comment`])
+    });
+  }
+  return {
+    statements
+  };
+}
+
+/**
+ * A height as the gateway writes it: a whole number from 0, or its digits;
+ * null for anything else (null, "", a float, a negative number, text).
+ */
+export function strictInteger(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === 'string' && /^\d{1,15}$/.test(value)) {
+    return Number(value);
+  }
+  return null;
+}
+
+/**
+ * Whether an identity's profile document is the one the identity import
+ * wrote, from the chain alone, so every run and the rebuilder decide alike:
+ * its Profile record is version 1 (the number, or the string "1") and was
+ * written at or below the import's done height. No identity existed before
+ * the import, identity operations are refused while it runs, and
+ * PROFILE_REPLACE counts the version up from 1, so below the done height
+ * only the import writes version 1 records. The import's start height is
+ * not read: a gateway can leave it out, or report a later one after a
+ * restart from a checkpoint, and it bounds nothing more.
+ *
+ * In the block the import completed in, its units run before that block's
+ * transactions, and a person's own version 1 there (an IDENTITY_CREATE with
+ * a document, or a first PROFILE_REPLACE where the import wrote none) is
+ * taken as the import's too, without asking the gateway for the import's
+ * document list (the profile site follower does ask): the SAFETY checks
+ * still apply to it, only the FORMAT checks are skipped. The caller decides
+ * what to do while the done height is unknown (`done` null): this says no.
+ */
+export function isImportedProfileDoc(
+  identity: Pick<ChainIdentity, 'profile'>,
+  done: number | null
+): boolean {
+  const profile = identity.profile as {
+    readonly version?: unknown;
+    readonly updatedHeight?: unknown;
+  } | null;
+  if (!profile || done === null) return false;
+  const height = strictInteger(profile.updatedHeight);
+  return (
+    (profile.version === 1 || profile.version === '1') &&
+    height !== null &&
+    height <= done
+  );
+}

@@ -1,5 +1,13 @@
+import {
+  CHAIN_POLL_METADATA_KEY,
+  CHAIN_POLL_METADATA_KEYS
+} from '@/drops/chain-poll-pointer';
 import { inSequence } from '@/db/in-sequence';
 import { collapsedDropReplyExistsSql } from '@/drops/collapsed-drop-reply.sql';
+import {
+  competitionVoteActivityLogsSql,
+  profileActivityWithVoteHistorySql
+} from '@/competitions/competition-vote-activity-history';
 import {
   publicCompetitionDropSql,
   competitionAnonymityViewerId
@@ -19,6 +27,13 @@ import {
 } from '@/competitions/legacy-typed-drops';
 import { PushNotificationCancellationsDb } from '@/notifications/push-notification-cancellations.db';
 import { waveReadAccessSql } from '@/waves/wave-read-access-sql';
+import { isQueryTimeout } from '@/db/query-timeout';
+import {
+  forgetWaveLogIndex,
+  isMissingHintedIndex,
+  waveLogIndexUsable,
+  waveLogsByTypeSql
+} from '@/drops/wave-log-index';
 import { sqlInListBytes } from '@/db/sql-in-list-chunks';
 import {
   ViewerGroupsCte,
@@ -114,6 +129,25 @@ const mysql = require('mysql');
 export const WAVE_LOG_QUERY_BUDGET_MS = 5000;
 const PAL_TARGET_TYPE_CREATED_AT_INDEX = 'idx_pal_target_type_created_at';
 
+const RECENT_DROP_SEARCH_WINDOW_DAYS = 2;
+const RECENT_DROP_SEARCH_BUDGET_MS = 2200;
+const DROP_SEARCH_WAVE_DATE_INDEX = 'idx_drop_wave_created_at';
+const DROP_SEARCH_PREFIX_MATCH_SQL =
+  'MATCH(p.content) AGAINST (:term IN BOOLEAN MODE) > 0';
+const DROP_SEARCH_PHRASE_MATCH_SQL = String.raw`LOWER(p.content) LIKE LOWER(CONCAT('%', :likeTerm, '%')) ESCAPE '\\'`;
+
+interface DropSearchParams {
+  wave_id?: string;
+  group_ids_user_is_eligible_for?: string[];
+  cursor?: DropSearchCursor;
+  term?: string;
+  author_id?: string;
+  after?: number;
+  before?: number;
+  limit: number;
+  offset: number;
+}
+
 export type CurationDropEntity = DropEntity & {
   readonly drop_priority_order: number | null;
 };
@@ -121,6 +155,7 @@ export type CurationDropEntity = DropEntity & {
 export interface DropReplyPreview {
   readonly id: string;
   readonly serial_no: number;
+  readonly drop_type: DropType;
   readonly content: string | null;
   readonly author_handle: string | null;
   readonly author_pfp: string | null;
@@ -511,6 +546,7 @@ export class DropsDb extends LazyDbAccessCompatibleService {
         select
           d.id,
           d.serial_no,
+          d.drop_type,
           dp.content,
           i.handle as author_handle,
           i.pfp as author_pfp
@@ -857,6 +893,25 @@ export class DropsDb extends LazyDbAccessCompatibleService {
         id
       },
       opts
+    );
+  }
+
+  /** A saved-post receipt may identify only a publicly readable drop. */
+  async findPublicDropReceipt(
+    id: string,
+    connection: ConnectionWrapper<any>
+  ): Promise<Pick<DropEntity, 'id' | 'wave_id' | 'author_id'> | null> {
+    return this.db.oneOrNull<Pick<DropEntity, 'id' | 'wave_id' | 'author_id'>>(
+      `select d.id, d.wave_id, d.author_id
+         from ${DROPS_TABLE} d
+         join ${WAVES_TABLE} w on w.id = d.wave_id
+         left join ${WAVES_TABLE} p on p.id = w.parent_wave_id
+        where d.id = :id
+          and ${waveReadAccessSql('w', false)}
+          and w.is_direct_message = 0
+          and (w.parent_wave_id is null or p.is_direct_message = 0)`,
+      { id },
+      { wrappedConnection: connection }
     );
   }
 
@@ -1604,35 +1659,48 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     },
     ctx: RequestContext
   ): Promise<DropEntity[]> {
+    // The GET facade rewrites only tables after FROM or JOIN, so the drops
+    // table after STRAIGHT_JOIN is chosen here, as the facade would.
+    const projectedDrops = isLegacyCompetitionGetFacadeScope()
+      ? legacyGetView(DROPS_TABLE)
+      : DROPS_TABLE;
     try {
       ctx.timer?.start(`${this.constructor.name}->findCuratedProfileWaveDrops`);
+      // Resolve each profile wave's curation once, then read only that
+      // curation's drops. STRAIGHT_JOIN keeps that order: started from the
+      // drops by wave instead, it reads every drop in every profile wave.
       return await this.db.execute<DropEntity>(
         `
         select d.*
-        from ${PROFILE_WAVES_TABLE} pw
-        join ${legacyGetView(WAVES_TABLE)} w on w.id = pw.wave_id
-        left join ${WAVE_CURATIONS_TABLE} selected_curation
-          on selected_curation.id = pw.profile_curation_id
-          and selected_curation.wave_id = pw.wave_id
-        left join ${WAVE_CURATIONS_TABLE} fallback_curation
-          on fallback_curation.id = (
-            select wcg.id
-            from ${WAVE_CURATIONS_TABLE} wcg
-            where wcg.wave_id = pw.wave_id
-            order by wcg.created_at asc, wcg.id asc
-            limit 1
-          )
-        join ${DROP_CURATIONS_TABLE} dc
-          on dc.wave_id = pw.wave_id
-          and dc.curation_id = coalesce(
-            selected_curation.id,
-            fallback_curation.id
-          )
-        join ${DROPS_TABLE} d
+        from (
+          select
+            pw.wave_id,
+            coalesce(
+              (
+                select selected_curation.id
+                from ${WAVE_CURATIONS_TABLE} selected_curation
+                where selected_curation.id = pw.profile_curation_id
+                  and selected_curation.wave_id = pw.wave_id
+              ),
+              (
+                select fallback_curation.id
+                from ${WAVE_CURATIONS_TABLE} fallback_curation
+                where fallback_curation.wave_id = pw.wave_id
+                order by fallback_curation.created_at asc, fallback_curation.id asc
+                limit 1
+              )
+            ) as curation_id
+          from ${PROFILE_WAVES_TABLE} pw
+          join ${legacyGetView(WAVES_TABLE)} w on w.id = pw.wave_id
+          where ${waveReadAccessSql('w', false)}
+            and coalesce(w.is_direct_message, false) = false
+        ) profile_curation
+        straight_join ${DROP_CURATIONS_TABLE} dc
+          on dc.wave_id = profile_curation.wave_id
+          and dc.curation_id = profile_curation.curation_id
+        straight_join ${projectedDrops} d
           on d.id = dc.drop_id
-          and d.wave_id = pw.wave_id
-        where ${waveReadAccessSql('w', false)}
-          and coalesce(w.is_direct_message, false) = false
+          and d.wave_id = profile_curation.wave_id
         order by d.serial_no desc
         limit :limit offset :offset
       `,
@@ -1716,11 +1784,34 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     if (dropIds.length === 0) {
       return [];
     }
+    // A poll's reserved pointer rows (chain-poll-pointer.ts) are never shown.
+    // Keys compared exactly (the cast), as the mirror reads them: the
+    // column's collation ignores case and accents, and any other spelling is
+    // ordinary metadata.
     return this.db.execute(
-      `select * from ${DROP_METADATA_TABLE} where drop_id in (:dropIds)`,
-      { dropIds },
+      `select * from ${DROP_METADATA_TABLE}
+        where drop_id in (:dropIds)
+          and cast(data_key as binary) not in (:reservedKeys)`,
+      { dropIds, reservedKeys: CHAIN_POLL_METADATA_KEYS },
       connection ? { wrappedConnection: connection } : undefined
     );
+  }
+
+  /**
+   * Whether the drop names a poll made on the 6529 chain
+   * (chain-poll-pointer.ts), by the reserved key exactly (the cast), as the
+   * mirror reads it.
+   */
+  async hasChainPollPointer(dropId: string, ctx: RequestContext) {
+    const row = await this.db.oneOrNull<{ drop_id: string }>(
+      `select drop_id from ${DROP_METADATA_TABLE}
+        where drop_id = :dropId and data_key = :key
+          and cast(data_key as binary) = :key
+        limit 1`,
+      { dropId, key: CHAIN_POLL_METADATA_KEY },
+      { wrappedConnection: ctx.connection }
+    );
+    return row !== null;
   }
 
   async findMetadataByDropId(
@@ -1731,8 +1822,11 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     ctx.timer?.start(timerKey);
     try {
       return await this.db.execute<DropMetadataEntity>(
-        `select * from ${DROP_METADATA_TABLE} where drop_id = :dropId order by id asc`,
-        { dropId },
+        `select * from ${DROP_METADATA_TABLE}
+          where drop_id = :dropId
+            and cast(data_key as binary) not in (:reservedKeys)
+          order by id asc`,
+        { dropId, reservedKeys: CHAIN_POLL_METADATA_KEYS },
         { wrappedConnection: ctx.connection }
       );
     } finally {
@@ -2494,7 +2588,9 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     const dbResult = await this.db.execute<{
       drop_id: string;
       created_at: number;
-      is_deleted: boolean;
+      // `dd.id is not null` is a BIGINT expression in MySQL, so the driver
+      // returns 0 or 1 here, not a boolean.
+      is_deleted: number | boolean;
     }>(
       `
       select
@@ -2513,7 +2609,7 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     const trace: { drop_id: string; is_deleted: boolean }[] = dbResult.map(
       (entity) => ({
         drop_id: entity.drop_id,
-        is_deleted: entity.is_deleted
+        is_deleted: Number(entity.is_deleted) === 1
       })
     );
     trace.push({ drop_id: dropId, is_deleted: false });
@@ -3204,12 +3300,13 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   }
 
   /**
-   * A drop's logs are read through the (target_id, type, created_at) index,
-   * so only that drop's rows are touched; left alone, the optimizer can walk
-   * the whole table's created_at index instead. A whole wave's logs have no
-   * matching index (the wave id is in additional_data_2), so that statement
-   * is capped at WAVE_LOG_QUERY_BUDGET_MS and fails with ER_QUERY_TIMEOUT
-   * rather than holding a connection for minutes.
+   * Shared logs scoped to a drop use the (target_id, type, created_at) index.
+   * Whole-wave queries retain a time budget across both activity sources.
+   *
+   * A whole-wave read that asks for more than vote edits has no index that
+   * gives both the wave and the order: left alone, it reads and sorts every
+   * log of the wave. Once the (wave, type, created_at) index exists, such a
+   * read takes each type's first offset + limit rows from an index instead.
    */
   async findDropLogEntities(
     param: DropLogsQueryParams,
@@ -3217,12 +3314,25 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   ): Promise<ProfileActivityLog[]> {
     ctx.timer?.start(`${this.constructor.name}->findDropLogs`);
     try {
+      const byType = await this.findWaveLogsByType(param, ctx);
+      if (byType) return byType;
+      const includesVotes = param.log_types.includes(
+        ProfileActivityLogType.DROP_VOTE_EDIT
+      );
+      const source = includesVotes
+        ? param.log_types.length === 1
+          ? `(${competitionVoteActivityLogsSql}) activity`
+          : `${profileActivityWithVoteHistorySql} activity`
+        : PROFILES_ACTIVITY_LOGS_TABLE;
+      const dropSource = includesVotes
+        ? source
+        : `${source} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})`;
       return await this.db.execute<ProfileActivityLog>(
         param.drop_id
-          ? `select * from ${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})
+          ? `select * from ${dropSource}
              where target_id = :drop_id and additional_data_2 = :wave_id and type in (:log_types)
              order by created_at ${param.sort_direction} limit :limit offset :offset`
-          : `select /*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */ * from ${PROFILES_ACTIVITY_LOGS_TABLE}
+          : `select /*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */ * from ${source}
              where additional_data_2 = :wave_id and type in (:log_types)
              order by created_at ${param.sort_direction} limit :limit offset :offset`,
         param,
@@ -3233,29 +3343,63 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /**
+   * The per-type read of a whole wave's logs, or undefined when it does not
+   * apply: a drop's logs and vote-only reads already follow an index, and the
+   * wave index may not be built yet. If the index went away under a running
+   * process, the caller's scanned read answers and the index is looked for
+   * again later.
+   */
+  private async findWaveLogsByType(
+    param: DropLogsQueryParams,
+    ctx: RequestContext
+  ): Promise<ProfileActivityLog[] | undefined> {
+    const readsLogTable = param.log_types.some(
+      (type) => type !== ProfileActivityLogType.DROP_VOTE_EDIT
+    );
+    if (param.drop_id || !readsLogTable) return undefined;
+    if (!(await waveLogIndexUsable(this.db))) return undefined;
+    const { sql, params } = waveLogsByTypeSql(param, WAVE_LOG_QUERY_BUDGET_MS);
+    try {
+      return await this.db.execute<ProfileActivityLog>(sql, params, {
+        wrappedConnection: ctx.connection
+      });
+    } catch (error) {
+      if (!isMissingHintedIndex(error)) throw error;
+      forgetWaveLogIndex();
+      return undefined;
+    }
+  }
+
   async findDropVoteEditLogEntities(
     {
       wave_id,
       drop_id,
       offset,
       limit,
-      sort_direction
+      sort_direction,
+      voteActivitySource = 'history'
     }: {
       wave_id: string;
       drop_id: string;
       offset: number;
       limit: number;
       sort_direction: PageSortDirection;
+      voteActivitySource?: 'history' | 'legacy-snapshot';
     },
     ctx: RequestContext
   ): Promise<ProfileActivityLog[]> {
     const timerKey = `${this.constructor.name}->findDropVoteEditLogEntities`;
     ctx.timer?.start(timerKey);
     try {
+      const source =
+        voteActivitySource === 'legacy-snapshot'
+          ? `${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})`
+          : `(${competitionVoteActivityLogsSql}) activity`;
       return await this.db.execute<ProfileActivityLog>(
         `
         select *
-        from ${PROFILES_ACTIVITY_LOGS_TABLE} force index (${PAL_TARGET_TYPE_CREATED_AT_INDEX})
+        from ${source}
         where target_id = :drop_id
           and type = :log_type
           and additional_data_2 = :wave_id
@@ -3563,17 +3707,7 @@ export class DropsDb extends LazyDbAccessCompatibleService {
   }
 
   async searchDropsInWave(
-    param: {
-      wave_id?: string;
-      group_ids_user_is_eligible_for?: string[];
-      cursor?: DropSearchCursor;
-      term?: string;
-      author_id?: string;
-      after?: number;
-      before?: number;
-      limit: number;
-      offset: number;
-    },
+    param: DropSearchParams,
     ctx: RequestContext
   ): Promise<DropEntity[]> {
     try {
@@ -3617,12 +3751,19 @@ export class DropsDb extends LazyDbAccessCompatibleService {
           return [];
         }
         const likeTerm = normalizedTerm.replace(/[\\%_]/g, '\\$&');
-        filters.push(String.raw`EXISTS (
+        const recentPage = await this.tryRecentPublicDropSearch(
+          param,
+          { term: booleanPrefixQuery, likeTerm },
+          ctx
+        );
+        if (recentPage) return recentPage;
+
+        filters.push(`EXISTS (
           SELECT 1
           FROM ${DROPS_PARTS_TABLE} p
           WHERE p.drop_id = d.id
-            AND MATCH(p.content) AGAINST (:term IN BOOLEAN MODE) > 0
-            AND LOWER(p.content) LIKE LOWER(CONCAT('%', :likeTerm, '%')) ESCAPE '\\'
+            AND ${DROP_SEARCH_PREFIX_MATCH_SQL}
+            AND ${DROP_SEARCH_PHRASE_MATCH_SQL}
         )`);
         queryParams.term = booleanPrefixQuery;
         queryParams.likeTerm = likeTerm;
@@ -3657,6 +3798,88 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       );
     } finally {
       ctx.timer?.stop(`${this.constructor.name}->searchDropsInWave`);
+    }
+  }
+
+  private async tryRecentPublicDropSearch(
+    search: DropSearchParams,
+    text: { term: string; likeTerm: string },
+    ctx: RequestContext
+  ): Promise<DropEntity[] | undefined> {
+    if (
+      search.wave_id ||
+      search.group_ids_user_is_eligible_for?.length ||
+      search.author_id ||
+      search.cursor ||
+      search.after !== undefined ||
+      search.before !== undefined ||
+      search.offset !== 0
+    ) {
+      return undefined;
+    }
+
+    const timerKey = `${this.constructor.name}->tryRecentPublicDropSearch`;
+    const projectedDrops = isLegacyCompetitionGetFacadeScope()
+      ? legacyGetView(DROPS_TABLE)
+      : DROPS_TABLE;
+    try {
+      ctx.timer?.start(timerKey);
+      // The covering index includes the InnoDB primary key (serial_no).
+      // A separate skip scan seeks to the date cutoff for each wave prefix.
+      // CASE keeps MATCH as a predicate on the parts read by primary key.
+      const recentPage = await withoutLegacyCompetitionGetFacade(() =>
+        this.db.execute<DropEntity>(
+          `SELECT /*+ MAX_EXECUTION_TIME(${RECENT_DROP_SEARCH_BUDGET_MS}) */ projected.*
+          FROM (
+            SELECT /*+ NO_MERGE(recent_drops) */ DISTINCT d.id, d.created_at
+            FROM (
+              SELECT /*+ SKIP_SCAN(candidate ${DROP_SEARCH_WAVE_DATE_INDEX}) */
+                candidate.serial_no, candidate.wave_id
+              FROM ${DROPS_TABLE} candidate FORCE INDEX (${DROP_SEARCH_WAVE_DATE_INDEX})
+              WHERE candidate.created_at >= :recentSince
+            ) recent_drops
+            STRAIGHT_JOIN (
+              SELECT DISTINCT w.id
+              FROM ${WAVES_TABLE} w
+              WHERE w.is_direct_message = FALSE
+                AND ${waveReadAccessSql('w', false)}
+            ) readable_waves ON readable_waves.id = recent_drops.wave_id
+            STRAIGHT_JOIN ${DROPS_TABLE} d ON d.serial_no = recent_drops.serial_no
+            STRAIGHT_JOIN ${DROPS_PARTS_TABLE} p
+              FORCE INDEX (PRIMARY, idx_drop_part_content_fulltext)
+              ON p.drop_id = d.id
+            WHERE CASE
+              WHEN ${DROP_SEARCH_PHRASE_MATCH_SQL}
+                THEN ${DROP_SEARCH_PREFIX_MATCH_SQL}
+              ELSE FALSE
+            END
+            ORDER BY d.created_at DESC, d.id DESC
+            LIMIT :limit
+          ) page_ids
+          JOIN ${projectedDrops} projected ON projected.id = page_ids.id
+          ORDER BY page_ids.created_at DESC, page_ids.id DESC`,
+          {
+            ...text,
+            limit: search.limit,
+            recentSince: Time.daysAgo(RECENT_DROP_SEARCH_WINDOW_DAYS).toMillis()
+          },
+          { wrappedConnection: ctx.connection }
+        )
+      );
+      // The API includes the lookahead row in the limit. A full recent page
+      // sorts ahead of every match omitted by the cutoff.
+      return recentPage.length === search.limit ? recentPage : undefined;
+    } catch (error) {
+      // The full search can run when a named index changes or the recent read times out.
+      const missingHintedIndex =
+        error !== null &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ER_KEY_DOES_NOT_EXITS';
+      if (!missingHintedIndex && !isQueryTimeout(error)) throw error;
+      return undefined;
+    } finally {
+      ctx.timer?.stop(timerKey);
     }
   }
 
@@ -4002,40 +4225,6 @@ export class DropsDb extends LazyDbAccessCompatibleService {
     );
   }
 
-  async getDropBoosts(
-    {
-      drop_id,
-      order_by,
-      order,
-      limit,
-      offset
-    }: {
-      drop_id: string;
-      order_by: 'boosted_at';
-      order: 'ASC' | 'DESC';
-      limit: number;
-      offset: number;
-    },
-    ctx: RequestContext
-  ): Promise<DropBoostEntity[]> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->getDropBoosts`);
-      return await this.db.execute<DropBoostEntity>(
-        `select * from ${DROP_BOOSTS_TABLE} where drop_id = :drop_id order by ${order_by} ${order} limit :limit offset :offset`,
-        {
-          drop_id,
-          order_by,
-          order,
-          limit,
-          offset
-        },
-        { wrappedConnection: ctx.connection }
-      );
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->getDropBoosts`);
-    }
-  }
-
   async findDropBoostsByDropId(
     dropId: string,
     ctx: RequestContext
@@ -4055,29 +4244,6 @@ export class DropsDb extends LazyDbAccessCompatibleService {
       );
     } finally {
       ctx.timer?.stop(timerKey);
-    }
-  }
-
-  async countDropBoosts(
-    {
-      drop_id
-    }: {
-      drop_id: string;
-    },
-    ctx: RequestContext
-  ): Promise<number> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->countDropBoosts`);
-      const res = await this.db.oneOrNull<{ cnt: number }>(
-        `select count(*) as cnt from ${DROP_BOOSTS_TABLE} where drop_id = :drop_id`,
-        {
-          drop_id
-        },
-        { wrappedConnection: ctx.connection }
-      );
-      return res?.cnt ?? 0;
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->countDropBoosts`);
     }
   }
 

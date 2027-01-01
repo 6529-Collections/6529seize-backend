@@ -162,3 +162,31 @@ describe('WaveRepOverviewApiService proxy read context', () => {
     );
   });
 });
+
+describe('Wave REP category visibility before any completed display', () => {
+  it.each([
+    AuthenticationContext.notAuthenticated(),
+    AuthenticationContext.fromProfileId('outside'),
+    proxyContext([ProfileProxyActionType.CREATE_WAVE])
+  ])(
+    'hides category counts and contributors from excluded readers %#',
+    async (authenticationContext) => {
+      const { service, wavesApiDb, waveRepOverviewDb } = createService();
+      wavesApiDb.findWaveById.mockResolvedValue(
+        makeWave({ visibility_group_id: 'private-group' })
+      );
+      const query = { waveId: 'wave-1', page: 1, page_size: 5 };
+      const ctx = { authenticationContext };
+      await expect(
+        service.getCategories({ ...query, top_contributors_limit: 3 }, ctx)
+      ).rejects.toThrow(NotFoundException);
+      await expect(
+        service.getCategoryContributors({ ...query, category: 'Art' }, ctx)
+      ).rejects.toThrow(NotFoundException);
+      expect(waveRepOverviewDb.getWaveRepCategoriesPage).not.toHaveBeenCalled();
+      expect(
+        waveRepOverviewDb.getWaveRepContributorsPage
+      ).not.toHaveBeenCalled();
+    }
+  );
+});

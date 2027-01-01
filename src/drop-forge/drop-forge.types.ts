@@ -44,8 +44,10 @@ export interface RecoveryLedger {
   block_hash?: string;
 }
 export interface LaunchAction {
-  supply_evidence?: SupplyEvidence;
+  supply_evidence?: SupplyEvidence & { wait_for?: 'INDEXING' | 'FINALITY' };
   supply_retry_count?: number;
+  research_review_block?: number;
+  research_recheck?: { block: number; failures: number; retry_at: number };
   settlement_error?: string;
   settlement_retry_at?: number;
   disabled_revision?: number;
@@ -88,11 +90,15 @@ export interface LaunchAction {
   remaining_recipients?: LaunchAction['recipients'];
   capped_recipients?: LaunchAction['recipients'];
   credited_tokens?: number;
+  delivered_tokens?: number;
   unsigned_tx?: string;
   signed_tx?: string;
   // An older signed action without this field may already have been submitted.
   broadcast_possible?: boolean;
+  // Only an RPC acknowledgement of this signed transaction sets this flag.
+  broadcast_accepted?: true;
   hash?: string;
+  confirmations?: number;
   block_number?: number;
   block_hash?: string;
 }
@@ -123,6 +129,9 @@ export interface RankedSubscription {
 
 export interface LaunchEvent {
   formatted?: boolean;
+  audit_only?: boolean;
+  phase_summary?: number;
+  phase_incomplete_summary?: number;
   attempt_id?: string;
   fee_wei?: string;
   airdrop_counts?: { wallets: number; tokens: number };
@@ -134,10 +143,20 @@ export interface LaunchEvent {
   at: number;
   drop_id?: string;
 }
+export const isPendingLaunchReport = (event: LaunchEvent): boolean =>
+  !event.audit_only && !event.drop_id;
+
 export interface LaunchData {
+  indexing_delay?: { since: number; alerted?: true; minimum_block?: number };
+  preview_retry_at?: number;
   wallet_blocks?: Record<
     string,
-    { reason: WalletBlockReason; attempts: number; retry_at: number | null }
+    {
+      reason: WalletBlockReason;
+      attempts: number;
+      retry_at: number | null;
+      exhaustion_reported?: true;
+    }
   >;
   calendar?: { version: string; time_zone: string };
   post_mint_preview?: {
@@ -152,10 +171,19 @@ export interface LaunchData {
   completion_flags?: string[];
   manual_transactions?: Array<{
     hash: string;
+    museum_transfer?: true;
     state: 'PENDING' | 'CONFIRMED' | 'FAILED';
+    submitted_at?: number;
+    verification_retry_at?: number;
+    mined?: boolean;
+    confirmations?: number;
+    reverted?: boolean;
+    verification_error?: string;
     action?: string;
+    batches?: import('@/api/generated/models/ApiDropForgeAirdropBatch').ApiDropForgeAirdropBatch[];
     method?: string;
     phase?: number;
+    display_phase?: number;
     metadata?: string;
     block_hash?: string;
     block_number?: number;
@@ -206,6 +234,12 @@ export class LaunchSafetyError extends Error {
 
 export class LaunchRevisionConflict extends LaunchSafetyError {}
 
+export class LaunchTransactionNotVisible extends LaunchSafetyError {
+  constructor() {
+    super('Manual transaction is not yet available; retain its hash and retry');
+  }
+}
+
 export class LaunchWalletBlockError extends LaunchSafetyError {
   constructor(readonly reason: WalletBlockReason) {
     super(
@@ -217,6 +251,8 @@ export class LaunchWalletBlockError extends LaunchSafetyError {
 }
 
 export class LaunchRpcUnavailableError extends LaunchSafetyError {}
+
+export class LaunchRpcReadError extends LaunchSafetyError {}
 
 export interface SupplyEvidence {
   status: 'VERIFIED' | 'WAITING';
@@ -233,7 +269,9 @@ export interface SupplyEvidence {
 export class SupplyEvidenceError extends LaunchSafetyError {
   constructor(
     public readonly evidence: SupplyEvidence,
-    reason: string
+    reason: string,
+    readonly issue?: 'INDEXING' | 'FINALITY' | 'INVALID',
+    readonly minimumBlock = 0
   ) {
     super(reason);
     evidence.reason = reason;

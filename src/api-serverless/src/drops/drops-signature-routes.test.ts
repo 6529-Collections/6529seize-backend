@@ -16,7 +16,7 @@ import {
   clearStructuredWalletSignatureReplayCacheForTests,
   getStructuredWalletSignatureAudienceForHost
 } from '@/api/wallet-signatures/structured-wallet-signatures';
-import router from './drops.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 
 jest.mock('passport', () => ({
   authenticate: jest.fn(
@@ -41,7 +41,7 @@ describe('POST /drops EIP-712 integration with mocked persistence', () => {
   beforeAll(async () => {
     const app = express();
     app.use(express.json());
-    app.use('/drops', router);
+    app.use(generatedOpenApiRoutes);
     const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
       const status =
         error instanceof ApiCompliantException ? error.getStatusCode() : 500;
@@ -174,7 +174,8 @@ describe('POST /drops EIP-712 integration with mocked persistence', () => {
       drop: signedRequest(),
       termsOfService: fixture.terms,
       waveName: fixture.wave.name,
-      audience: 'api.6529.io'
+      audience: 'api.6529.io',
+      recordAs: 'drop'
     });
     expect(await response.json()).toEqual(createdDrop);
     expect(response.status).toBe(200);

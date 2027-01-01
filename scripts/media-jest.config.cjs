@@ -6,11 +6,14 @@
 module.exports = {
   rootDir: '..',
   transform: {
+    '[/\\\\]file-type-esm[/\\\\]core\\.js$':
+      '<rootDir>/scripts/jest-file-type-transform.cjs',
     '^.+\\.tsx?$': [
       'ts-jest',
       { tsconfig: '<rootDir>/scripts/tsconfig.media-jest.json' }
     ]
   },
+  transformIgnorePatterns: ['<rootDir>/node_modules/(?!file-type-esm/)'],
   testEnvironment: 'node',
   moduleNameMapper: {
     '^@/api/(.*)$': '<rootDir>/src/api-serverless/src/$1',

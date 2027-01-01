@@ -75,11 +75,12 @@ describe('ProfileDoc.v1', () => {
   const fields: [string, string][] = [
     ['avatar', 'ipfs://pfp'],
     ['banner1', '#112233'],
+    ['banner2', '#445566'],
     ['bio', 'hello'],
     ['classification', 'PSEUDONYM'],
-    ['statement.SOCIAL_MEDIA_ACCOUNT.X.0', 'alice'],
+    ['statement.SOCIAL_MEDIA_ACCOUNT.X.0', 'https://x.com/alice'],
     ['statement.SOCIAL_MEDIA_ACCOUNT.X.0.comment', 'main'],
-    ['statement.SOCIAL_MEDIA_ACCOUNT.X.1', 'alice2'],
+    ['statement.SOCIAL_MEDIA_ACCOUNT.X.1', 'https://x.com/alice2'],
     ['website', 'https://example.org']
   ];
 
@@ -133,7 +134,7 @@ describe('ProfileDoc.v1', () => {
       displayName: 'Alice',
       pfp: 'ipfs://pfp',
       banner1: '#112233',
-      banner2: null,
+      banner2: '#445566',
       website: 'https://example.org',
       classification: 'PSEUDONYM',
       subClassification: null,
@@ -143,13 +144,13 @@ describe('ProfileDoc.v1', () => {
         {
           group: 'SOCIAL_MEDIA_ACCOUNT',
           type: 'X',
-          value: 'alice',
+          value: 'https://x.com/alice',
           comment: 'main'
         },
         {
           group: 'SOCIAL_MEDIA_ACCOUNT',
           type: 'X',
-          value: 'alice2',
+          value: 'https://x.com/alice2',
           comment: null
         }
       ]
@@ -167,7 +168,7 @@ describe('toProfileDocFields: what 6529.io can hold', () => {
         website: 'https://example.com',
         classification: 'C'.repeat(300),
         subClassification: 's'.repeat(256),
-        'statement.CONTACT.EMAIL.0': 'kept',
+        'statement.CONTACT.EMAIL.0': 'kept@example.org',
         'statement.CONTACT.EMAIL.0.comment': 'c'.repeat(16_001),
         'statement.CONTACT.PHONE.0': 'v'.repeat(16_001),
         'statement.UNKNOWN_GROUP.X.0': 'dropped',
@@ -182,7 +183,12 @@ describe('toProfileDocFields: what 6529.io can hold', () => {
       classification: null,
       subClassification: null,
       statements: [
-        { group: 'CONTACT', type: 'EMAIL', value: 'kept', comment: null }
+        {
+          group: 'CONTACT',
+          type: 'EMAIL',
+          value: 'kept@example.org',
+          comment: null
+        }
       ]
     });
     expect(problems).toHaveLength(8);
@@ -199,6 +205,50 @@ describe('toProfileDocFields: what 6529.io can hold', () => {
       toProfileDocFields({ classification: 'WIZARD' }, problems).classification
     ).toBeNull();
     expect(problems).toEqual([expect.stringContaining('WIZARD')]);
+  });
+
+  it('reads no statement with `statements` false, and checks the rest as before', () => {
+    const fields = {
+      displayName: 'Alice',
+      avatar: 'https://example.com/pfp.png',
+      banner1: 'javascript:alert(1)',
+      banner2: '#445566',
+      website: 'ftp://example.org',
+      classification: 'PSEUDONYM',
+      bio: 'x'.repeat(16_001),
+      'statement.UNKNOWN_GROUP.X.0': 'refused if read',
+      'statement.CONTACT.EMAIL.0': 'not an email'
+    };
+    const tally = { biosTooLong: 0 };
+    const problems: string[] = [];
+    expect(
+      toProfileDocFields(
+        fields,
+        problems,
+        { imported: false, statements: false },
+        tally
+      )
+    ).toMatchObject({
+      displayName: 'Alice',
+      pfp: null,
+      banner1: null,
+      banner2: '#445566',
+      website: null,
+      classification: 'PSEUDONYM',
+      statements: []
+    });
+    // The avatar, a banner and the website refused; no statement read, so
+    // none named.
+    expect(problems).toHaveLength(3);
+    expect(problems.join(' ')).toContain('avatar');
+    expect(problems.join(' ')).toContain('banner1');
+    expect(problems.join(' ')).toContain('website');
+    expect(tally.biosTooLong).toBe(0);
+    // Read as before, the same document's statements are named.
+    const before: string[] = [];
+    toProfileDocFields(fields, before, { imported: false }, tally);
+    expect(before.length).toBeGreaterThan(3);
+    expect(tally.biosTooLong).toBe(1);
   });
 });
 

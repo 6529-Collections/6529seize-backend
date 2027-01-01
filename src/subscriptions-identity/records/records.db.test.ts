@@ -447,6 +447,61 @@ describeWithSeed('signed subscription changes', [], () => {
     subscriptionsIdentitySwitch.invalidate();
   });
 
+  it.each(['legacy', 'identity'] as const)(
+    '%s writes reject a request after eligibility drops and preserve the saved quantity',
+    async (path) => {
+      await seedLegacy();
+      await execute(
+        `UPDATE ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} SET sets = 10
+         WHERE consolidation_key = :w AND season = 1`,
+        { w: W }
+      );
+      await execute(
+        `UPDATE ${SUBSCRIPTIONS_BALANCES_TABLE} SET balance = 1 WHERE consolidation_key = :w`,
+        { w: W }
+      );
+      await execute(
+        `UPDATE ${SUBSCRIPTIONS_NFTS_TABLE} SET subscribed_count = 7
+         WHERE consolidation_key = :w AND token_id = :token`,
+        { w: W, token: C2 }
+      );
+      if (path === 'identity') await cutAndLoad(true);
+      await expect(fetchDetailsForConsolidationKey(W)).resolves.toMatchObject({
+        subscription_eligibility_count: 10
+      });
+      const before = [await rowsOf('identity', P), await rowsOf('legacy', W)];
+
+      await execute(
+        `UPDATE ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} SET sets = 5
+         WHERE consolidation_key = :w AND season = 1`,
+        { w: W }
+      );
+      const change = count(C2, 9);
+      const signedRecords =
+        path === 'identity' ? header(record(change)) : undefined;
+      expect(
+        await refusal(writer().write(request(change, signedRecords)))
+      ).toEqual({
+        status: 400,
+        code: 'OVER_ELIGIBILITY',
+        reason: undefined,
+        message: `Eligibility count for Meme #${C2} is 5. You cannot increase the subscription count beyond this limit.`
+      });
+      expect([await rowsOf('identity', P), await rowsOf('legacy', W)]).toEqual(
+        before
+      );
+      await expect(
+        fetchUpcomingMemeSubscriptionStatusForConsolidationKey(W, C2)
+      ).resolves.toMatchObject({
+        eligibility: 5,
+        count: 7,
+        source: 'manual'
+      });
+      expect(await logEntries()).toEqual([]);
+      expect(await heads()).toEqual([]);
+    }
+  );
+
   describe('after the switch (IDENTITY)', () => {
     /** The process's held-back counts, as their EMF lines. */
     const heldBackCounts = (stdout: jest.SpyInstance) =>

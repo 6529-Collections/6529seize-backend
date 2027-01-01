@@ -1,4 +1,14 @@
 import {
+  EditCreditRelease,
+  planEditCreditReleases
+} from './waves-chain-mirror.edit-notices';
+import {
+  editedHeightOf,
+  isEditedEntry,
+  ratingResets
+} from './waves-chain-mirror.edits';
+import {
+  editedVersionRows,
   mapEntries,
   PlanCounter,
   TableChanges
@@ -6,7 +16,8 @@ import {
 import {
   ChainDecisionState,
   MirrorLookups,
-  TargetCompetitionState
+  TargetCompetitionState,
+  TargetScorePoint
 } from './waves-chain-mirror.types';
 import { planVoteWrites, VoteWrites } from './waves-chain-mirror.votes';
 import {
@@ -40,6 +51,11 @@ export type MirrorWrites = VoteWrites & {
   readonly results: ResultWrites;
   /** Vote and score history of the VOTE events this run read. */
   readonly history: HistoryWrite[];
+  /**
+   * The notices of the voters an edit reset: written live only, once each
+   * (absent: none).
+   */
+  readonly creditReleases?: EditCreditRelease[];
 };
 
 export interface DecisionPlan {
@@ -85,9 +101,12 @@ export function planDecision(input: PlanInput): DecisionPlan {
   const entries = mapEntries(chain.entries, target.entries);
   const entryRemovals = planEntryRemovals({ chain, entries, counter });
   const nativeEntries = planNativeEntries({ ...input, entries, counter });
-  // An entry the chain released has no row once removed: nothing waits.
+  // An entry the chain released has no row once removed, and an edited
+  // (replaced) version none of its own: nothing waits.
   const released = new Set(
-    chain.entries.filter(isReleasedEntry).map((e) => e.entryId)
+    chain.entries
+      .filter((e) => isReleasedEntry(e) || isEditedEntry(e))
+      .map((e) => e.entryId)
   );
   counter.wait(
     'entry_without_row',
@@ -110,8 +129,53 @@ export function planDecision(input: PlanInput): DecisionPlan {
     released,
     counter
   };
-  const history = planHistory(area);
-  const weighted = new WeightedRatings(target.scoreHistory, history);
+  // A version's votes before its edit stay in its row's history; from the
+  // edit the row's ratings are its latest version's alone.
+  const chainEntryOf = new Map<HistoryWrite, string>();
+  const historyEntries = new Map([
+    ...Array.from(entries.entries()),
+    ...Array.from(editedVersionRows(chain.entries, entries).entries())
+  ]);
+  const editedHeights = new Map(
+    chain.entries.flatMap((e) => {
+      const height = isEditedEntry(e) ? editedHeightOf(e) : null;
+      return height === null ? [] : [[e.entryId, height] as [string, number]];
+    })
+  );
+  const history = planHistory({
+    ...area,
+    entries: historyEntries,
+    chainEntryOf,
+    editedHeights
+  });
+  // The latest version's votes in its edit's own block sit at the reset's
+  // time, where a stored point is taken as the replaced version's: the
+  // ratings take them from the log every run, and the history (written
+  // once) does not.
+  const editBlock = withStoredVoters(
+    planHistory({
+      ...area,
+      lookups: {
+        ...area.lookups,
+        voteEvents: () => area.lookups.editBlockVotes?.() ?? []
+      },
+      entries: historyEntries,
+      counter: new PlanCounter(),
+      chainEntryOf,
+      editedHeights
+    }),
+    target.scoreHistory,
+    chainEntryOf,
+    counter
+  );
+  const weighted = new WeightedRatings(
+    target.scoreHistory,
+    [...history, ...editBlock],
+    ratingResets(chain, entries),
+    chainEntryOf
+  );
+  // The notices of the edits this plan shows.
+  const creditReleases = planEditCreditReleases({ ...area, nativeEntries });
   const votes = planVoteWrites({ ...area, weighted });
   const results = planResults({ ...area, weighted });
   // Winners leave the board once, with the board's own removals.
@@ -138,9 +202,51 @@ export function planDecision(input: PlanInput): DecisionPlan {
       nativeEntries,
       entryRemovals,
       history,
-      results: { ...results, boardRemove: [] }
+      results: { ...results, boardRemove: [] },
+      creditReleases
     },
     changes: counter.changes,
     waiting: counter.waiting
   };
+}
+
+/**
+ * The edit block's writes, each naming its voter only if 6529.io stored
+ * that voter's point of the block on the row: the voter was mapped when
+ * the event was read, and so for its changes after it. A voter mapped only
+ * later has the entry's total alone stored for all of them (a vote taken
+ * back since, say): its vote of the block would stand with nothing after
+ * it. It counts as any voter unmapped when voting, by its vote on the
+ * chain (planResults). A stored point the read leaves out has a later one
+ * of the voter's read, which holds from the read's start. Each write left
+ * with the total alone counts as edit_block_voter_not_stored.
+ */
+function withStoredVoters(
+  writes: readonly HistoryWrite[],
+  stored: readonly TargetScorePoint[],
+  chainEntryOf: Map<HistoryWrite, string>,
+  counter: PlanCounter
+): HistoryWrite[] {
+  const key = (entryRowId: string, voter: string, at: number) =>
+    `${entryRowId}|${voter}|${at}`;
+  const storedVoters = new Set(
+    stored
+      .filter((p) => p.kind === 'VOTER')
+      .map((p) => key(p.entryId, p.voterProfileId, p.occurredAt))
+  );
+  return writes.map((write) => {
+    if (
+      write.voterProfileId === null ||
+      storedVoters.has(
+        key(write.entryRowId, write.voterProfileId, write.occurredAt)
+      )
+    ) {
+      return write;
+    }
+    counter.wait('edit_block_voter_not_stored');
+    const totalOnly = { ...write, voterProfileId: null };
+    const chainEntry = chainEntryOf.get(write);
+    if (chainEntry !== undefined) chainEntryOf.set(totalOnly, chainEntry);
+    return totalOnly;
+  });
 }

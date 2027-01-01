@@ -174,6 +174,7 @@ it('rejects an old-instance result published after new-code invalidation', async
     eligibleGroupsLeaseKeys(profile).result,
     JSON.stringify({
       eligibleGroupIds: ['old-permission'],
+      levelFormula: 2,
       computedAtMillis: Date.now(),
       waveGroupsVersion: 7
     }),
@@ -220,6 +221,7 @@ it('rechecks a result published just before lease acquisition', async () => {
   const keys = eligibleGroupsLeaseKeys(profile);
   const cached = JSON.stringify({
     eligibleGroupIds: ['peer-result'],
+    levelFormula: 2,
     computedAtMillis: Date.now(),
     waveGroupsVersion: 7
   });
@@ -256,6 +258,7 @@ it('rejects a follower result invalidated between its marker reads', async () =>
     keys.result,
     JSON.stringify({
       eligibleGroupIds: ['stale-permission'],
+      levelFormula: 2,
       computedAtMillis: Date.now(),
       waveGroupsVersion: 7,
       invalidation: ''

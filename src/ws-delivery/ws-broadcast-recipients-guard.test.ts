@@ -203,6 +203,17 @@ describe('broadcast recipient queries leave typing sockets out', () => {
       expect(problems(sql)).toEqual(['no purpose filter']);
     });
 
+    it('still flags a new unfiltered audience query beside exempt statements', () => {
+      const queries = connectionQueries(
+        [
+          'count(`select /* not a broadcast audience */ count(*) as c from ${WS_CONNECTIONS_TABLE} where wave_id in (?)`);',
+          'execute(`update ${WS_CONNECTIONS_TABLE} set wave_id = null where wave_id in (?)`);',
+          'execute(`select connection_id from ${WS_CONNECTIONS_TABLE} where wave_id in (?)`);'
+        ].join('\n')
+      );
+      expect(queries.map(problems)).toEqual([[], [], ['no purpose filter']]);
+    });
+
     it('does not accept a filter that is only mentioned, not interpolated', () => {
       const [sql] = connectionQueries(
         'execute(`select connection_id from ${WS_CONNECTIONS_TABLE} ws -- purposeFilterSql() later\n`)'

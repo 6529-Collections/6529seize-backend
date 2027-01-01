@@ -1,0 +1,184 @@
+{
+  "description": "Wave 4 reads, PR C, signed in as nativeqa0929: the five CIC and REP reads whose answer depends on the caller (authenticated_user_contribution): the CIC overview and contributors, the REP overview and categories, and the REP category contributors. punk6529 and the caller's own profile, both directions, the web app's page shapes, and an error answer for each, which carries X-6529-Display: finalized. GETs only. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: punk6529's top REP category",
+      "path": "/api/profiles/punk6529/rep/categories?page=1&page_size=1&top_contributors_limit=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      },
+      "capture": {
+        "category": "/data/0/category"
+      }
+    },
+    {
+      "name": "cic overview: punk6529",
+      "path": "/api/profiles/punk6529/cic/overview",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "cic overview: punk6529, outgoing",
+      "path": "/api/profiles/punk6529/cic/overview?direction=outgoing",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "cic contributors: punk6529",
+      "path": "/api/profiles/punk6529/cic/contributors?page_size=200",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep overview: punk6529",
+      "path": "/api/profiles/punk6529/rep/overview",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep overview: punk6529, outgoing",
+      "path": "/api/profiles/punk6529/rep/overview?direction=outgoing",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep categories: punk6529, web app shape",
+      "path": "/api/profiles/punk6529/rep/categories?page=1&page_size=10&top_contributors_limit=5",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep categories: punk6529, outgoing",
+      "path": "/api/profiles/punk6529/rep/categories?direction=outgoing&page=1&page_size=10",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "cic overview: own profile",
+      "path": "/api/profiles/nativeqa0929/cic/overview",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "cic overview: own profile, outgoing",
+      "path": "/api/profiles/nativeqa0929/cic/overview?direction=outgoing",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "cic contributors: own profile",
+      "path": "/api/profiles/nativeqa0929/cic/contributors?page_size=200",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep overview: own profile",
+      "path": "/api/profiles/nativeqa0929/rep/overview",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep overview: own profile, outgoing",
+      "path": "/api/profiles/nativeqa0929/rep/overview?direction=outgoing",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep categories: own profile, web app shape",
+      "path": "/api/profiles/nativeqa0929/rep/categories?page=1&page_size=10&top_contributors_limit=5",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep categories: own profile, outgoing",
+      "path": "/api/profiles/nativeqa0929/rep/categories?direction=outgoing&page=1&page_size=10",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep category contributors: punk6529",
+      "path": "/api/profiles/punk6529/rep/categories/{category}/contributors?page=1&page_size=50",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep category contributors: punk6529, outgoing",
+      "path": "/api/profiles/punk6529/rep/categories/{category}/contributors?direction=outgoing&page_size=50",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "cic overview: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/cic/overview",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "cic contributors: page 0 (400)",
+      "path": "/api/profiles/punk6529/cic/contributors?page=0",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep overview: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/rep/overview",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep categories: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/rep/categories?page=1&page_size=10&top_contributors_limit=5",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    },
+    {
+      "name": "rep category contributors: unknown handle (404)",
+      "path": "/api/profiles/no-such-handle-w4c/rep/categories/{category}/contributors",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-c-signed-in"
+      }
+    }
+  ]
+}

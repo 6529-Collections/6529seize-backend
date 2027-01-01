@@ -1,4 +1,5 @@
-import { DISTRIBUTION_NORMALIZED_TABLE } from '@/constants';
+import { usesSubscriptionQueues } from '@/drop-forge/drop-forge.subscription-queue';
+import { DISTRIBUTION_TABLE, DISTRIBUTION_NORMALIZED_TABLE } from '@/constants';
 import { ApiWalletDistributionAllocationPhaseEnum } from '@/api/generated/models/ApiWalletDistributionAllocation';
 import { Logger } from '@/logging';
 import { RequestContext } from '@/request.context';
@@ -214,23 +215,34 @@ export class WalletDistributionAllocationsDb extends LazyDbAccessCompatibleServi
           },
           queryOptions
         ),
-        this.db.execute<PublicSubscriptionRow>(
-          // Finalized subscriptions are populated independently from
-          // DistributionNormalized, so retain case-insensitive predicates.
-          `SELECT subscribed_count
+        usesSubscriptionQueues(contract, cardId)
+          ? this.db.execute<PublicSubscriptionRow>(
+              `SELECT count_airdrop AS subscribed_count FROM ${DISTRIBUTION_TABLE}
+           WHERE contract = :contract AND card_id = :cardId AND wallet = :wallet AND phase = 'Public'`,
+              {
+                contract: normalizedContract,
+                cardId,
+                wallet: normalizedWallet
+              },
+              queryOptions
+            )
+          : this.db.execute<PublicSubscriptionRow>(
+              // Finalized subscriptions are populated independently from
+              // DistributionNormalized, so retain case-insensitive predicates.
+              `SELECT subscribed_count
            FROM ${finalTable}
            WHERE LOWER(contract) = :contract
              AND token_id = :cardId
              AND LOWER(airdrop_address) = :wallet
              AND phase = :publicPhase`,
-          {
-            contract: normalizedContract,
-            cardId,
-            wallet: normalizedWallet,
-            publicPhase: 'Public'
-          },
-          queryOptions
-        )
+              {
+                contract: normalizedContract,
+                cardId,
+                wallet: normalizedWallet,
+                publicPhase: 'Public'
+              },
+              queryOptions
+            )
       ]);
 
       return {
@@ -238,9 +250,7 @@ export class WalletDistributionAllocationsDb extends LazyDbAccessCompatibleServi
         phaseAllocations: aggregatePhaseAllocations(
           parseAllowlist(walletDistributionRow?.allowlist ?? null)
         ),
-        // Finalization caps subscribed_count to the allocated edition
-        // quantity; distribution export uses it as amount and redemption is
-        // bounded by it.
+        // A split payer's Public slice can be smaller than the funded order.
         publicAirdropCount: publicSubscriptions.reduce(
           (total, row) => total + Number(row.subscribed_count ?? 0),
           0

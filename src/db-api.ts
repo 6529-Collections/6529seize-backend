@@ -1,3 +1,4 @@
+import { canonicalTokenId } from '@/api/nft-identifiers';
 import {
   historyReadSource,
   HISTORY_PUBLIC_FIELDS
@@ -11,7 +12,6 @@ import {
   DISTRIBUTION_NORMALIZED_TABLE,
   ENS_TABLE,
   GRADIENT_CONTRACT,
-  LAB_EXTENDED_DATA_TABLE,
   MANIFOLD,
   MEMELAB_CONTRACT,
   MEMES_CONTRACT,
@@ -27,7 +27,6 @@ import {
   REMEMES_UPLOADS,
   ROYALTIES_UPLOADS_TABLE,
   TDH_BLOCKS_TABLE,
-  TDH_CHAIN_DAYS_TABLE,
   TDH_GLOBAL_HISTORY_TABLE,
   TRANSACTIONS_TABLE,
   UPLOADS_TABLE,
@@ -60,6 +59,7 @@ import {
   normalizePageSize
 } from './api-serverless/src/page-request';
 import { ApiNftMedia } from './api-serverless/src/generated/models/ApiNftMedia';
+import type { ApiRecentTdhHistoryItem } from '@/api/generated/models/ApiRecentTdhHistoryItem';
 import { ApiTransaction } from './api-serverless/src/generated/models/ApiTransaction';
 import { ApiTransactionPage } from './api-serverless/src/generated/models/ApiTransactionPage';
 import {
@@ -72,7 +72,7 @@ import { numbers } from './numbers';
 import { redisCompareAndSetJson, redisGet } from './redis';
 import { NFT } from './entities/INFT';
 import { TDHBlock } from './entities/ITDH';
-import type { GlobalTDHHistory, TDHHistory } from './entities/ITDHHistory';
+import type { GlobalTDHHistory } from './entities/ITDHHistory';
 import { Upload } from './entities/IUpload';
 import { Logger } from './logging';
 import { NEXTGEN_TOKENS_TABLE } from './nextgen/nextgen_constants';
@@ -96,6 +96,18 @@ const TRANSACTION_COUNT_CACHE_TTL = Time.days(7);
 const TRANSACTION_COUNT_FULL_REFRESH_INTERVAL = Time.hours(6);
 const MAX_TRANSACTION_PAGE_SIZE = 100;
 const MAX_TRANSACTION_PAGE = 10_000;
+const TRANSACTION_PRIMARY_KEY_COLUMNS = [
+  'transaction',
+  'from_address',
+  'to_address',
+  'contract',
+  'token_id'
+] as const;
+/** Newest block first; the primary key breaks ties, so the order is total. */
+const TRANSACTION_PAGE_ORDER_COLUMNS = [
+  'block',
+  ...TRANSACTION_PRIMARY_KEY_COLUMNS
+] as const;
 
 interface TransactionCountCacheEntry {
   readonly version: number;
@@ -374,30 +386,18 @@ export async function fetchRandomImage() {
   });
 }
 
-/**
- * A TDH block, with its 6529 chain day when the chain wrote it and the old
- * path has not written the block since.
- */
-export type TDHBlockWithChainDay = TDHBlock & {
-  readonly chain_cycle_day: number | null;
-  readonly chain_wallet_root: string | null;
-};
-
 export async function fetchBlocks(
   pageSize: number,
   page: number
-): Promise<PaginatedResponse<TDHBlockWithChainDay>> {
-  return fetchPaginated<TDHBlockWithChainDay>(
+): Promise<PaginatedResponse<TDHBlock>> {
+  return fetchPaginated<TDHBlock>(
     TDH_BLOCKS_TABLE,
     {},
     'block_number desc',
     pageSize,
     page,
     '',
-    `${TDH_BLOCKS_TABLE}.*, c.cycle_day as chain_cycle_day, c.wallet_root as chain_wallet_root`,
-    `left join ${TDH_CHAIN_DAYS_TABLE} c on c.block = ${TDH_BLOCKS_TABLE}.block_number and c.mode = 'CHAIN' and c.status in ('WRITTEN', 'INGESTED') and c.superseded_at is null`,
-    '',
-    { skipJoinsOnCountQuery: true }
+    ''
   );
 }
 
@@ -486,54 +486,6 @@ async function fetchArtistsNamesByTable(field: string) {
     });
 }
 
-export async function fetchLabNFTs(
-  memeIds: string | undefined,
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  sortDir: string
-) {
-  let filters = '';
-  const params: any = {};
-  if (memeIds) {
-    memeIds.split(',').forEach((nft_id, index) => {
-      const paramName = `nft_id${index}`;
-      filters = constructFilters(
-        filters,
-        `JSON_CONTAINS(meme_references, :${paramName},'$')`
-      );
-      params[paramName] = nft_id;
-    });
-  }
-
-  if (nfts) {
-    filters = constructFilters(filters, `${NFTS_MEME_LAB_TABLE}.id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-
-  const fields = `
-    ${NFTS_MEME_LAB_TABLE}.*,
-    IF(d.card_id IS NOT NULL, TRUE, FALSE) AS has_distribution
-  `;
-  const joinClause = `
-    LEFT JOIN distribution d ON d.card_id = ${NFTS_MEME_LAB_TABLE}.id AND d.contract = :meme_lab_contract
-  `;
-  const groupBy = `${NFTS_MEME_LAB_TABLE}.id, ${NFTS_MEME_LAB_TABLE}.contract`;
-  params.meme_lab_contract = MEMELAB_CONTRACT;
-
-  return fetchPaginated(
-    NFTS_MEME_LAB_TABLE,
-    params,
-    `id ${sortDir}`,
-    pageSize,
-    page,
-    filters,
-    fields,
-    joinClause,
-    groupBy
-  );
-}
-
 export async function fetchNFTs(
   pageSize: number,
   page: number,
@@ -552,7 +504,7 @@ export async function fetchNFTs(
     params.nfts = nfts.split(',');
   }
 
-  return fetchPaginated<NFT & { has_distribution: boolean }>(
+  return fetchPaginated<NFT & { has_distribution: number }>(
     NFTS_TABLE,
     params,
     `contract desc, id ${sortDir}`,
@@ -661,25 +613,6 @@ export async function fetchMemesLite(sortDir: string) {
 
   return fetchPaginated(
     NFTS_TABLE,
-    params,
-    `id ${sortDir}`,
-    ALL_ROWS_PAGE_SIZE,
-    1,
-    filters,
-    'id, name, contract, icon, thumbnail, scaled, image, animation',
-    ''
-  );
-}
-
-export async function fetchMemelabLite(sortDir: string) {
-  const filters = constructFilters(
-    '',
-    `${NFTS_MEME_LAB_TABLE}.contract = :memelab_contract`
-  );
-  const params = { memelab_contract: MEMELAB_CONTRACT };
-
-  return fetchPaginated(
-    NFTS_MEME_LAB_TABLE,
     params,
     `id ${sortDir}`,
     ALL_ROWS_PAGE_SIZE,
@@ -886,8 +819,8 @@ export async function fetchLabTransactions(
   page: number,
   wallets: string | undefined,
   nfts: string | undefined,
-  type_filter: string
-) {
+  type_filter: string | null
+): Promise<ApiTransactionPage> {
   const filters = await getTransactionFilters(wallets, nfts, type_filter);
   if (!filters) {
     return returnEmpty();
@@ -900,7 +833,7 @@ export async function fetchLabTransactions(
     `contract = :memeLabContract`
   );
   filters.params.memeLabContract = MEMELAB_CONTRACT;
-  return fetchPaginated(
+  return fetchPaginated<ApiTransaction>(
     TRANSACTIONS_TABLE,
     filters.params,
     'transaction_date desc',
@@ -960,13 +893,7 @@ async function fetchPaginatedTransactions(
   filters: { filters: string; params: Record<string, unknown> },
   countCacheKey: string | null
 ): Promise<ApiTransactionPage> {
-  const fields = `${TRANSACTIONS_TABLE}.*,ens1.display as from_display, ens2.display as to_display`;
-  const joins = `LEFT JOIN ${ENS_TABLE} ens1 ON ${TRANSACTIONS_TABLE}.from_address=ens1.wallet LEFT JOIN ${ENS_TABLE} ens2 ON ${TRANSACTIONS_TABLE}.to_address=ens2.wallet`;
-  const orderBy =
-    'block DESC, transaction DESC, from_address DESC, to_address DESC, contract DESC, token_id DESC';
-  const dataSql = `SELECT ${fields} FROM ${TRANSACTIONS_TABLE} ${joins} ${
-    filters.filters
-  } order by ${orderBy} LIMIT :transactionLimit OFFSET :transactionOffset`;
+  const dataSql = transactionPageSql(filters.filters);
   const dataParams = {
     ...filters.params,
     transactionLimit: pageSize + 1,
@@ -998,6 +925,44 @@ async function fetchPaginatedTransactions(
     next: dataResult.data.length > pageSize ? 'true' : null,
     data: dataResult.data.slice(0, pageSize)
   };
+}
+
+/**
+ * A page of transactions as a deferred join. The inner query pages over the
+ * key columns alone: `idx_transaction_block` holds `block` plus the primary
+ * key that InnoDB appends to it, so MySQL can read that index in order and
+ * skip the offset there, at any depth, instead of scanning and sorting whole
+ * rows. The outer query then reads the full rows and the ENS names for the
+ * page's keys only. The order is unique (block, then the primary key), so it
+ * returns the same rows in the same order as a plain `ORDER BY ... LIMIT`.
+ */
+function transactionPageSql(filters: string): string {
+  const pageKeyColumns = TRANSACTION_PAGE_ORDER_COLUMNS.map(
+    (column) => `${TRANSACTIONS_TABLE}.${column}`
+  ).join(', ');
+  const primaryKeyMatch = TRANSACTION_PRIMARY_KEY_COLUMNS.map(
+    (column) => `${TRANSACTIONS_TABLE}.${column} = page_keys.${column}`
+  ).join(' AND ');
+  return `
+    SELECT ${TRANSACTIONS_TABLE}.*, ens1.display as from_display, ens2.display as to_display
+    FROM (
+      SELECT ${pageKeyColumns}
+      FROM ${TRANSACTIONS_TABLE}
+      ${filters}
+      ORDER BY ${transactionPageOrder(TRANSACTIONS_TABLE)}
+      LIMIT :transactionLimit OFFSET :transactionOffset
+    ) page_keys
+    JOIN ${TRANSACTIONS_TABLE} ON ${primaryKeyMatch}
+    LEFT JOIN ${ENS_TABLE} ens1 ON ${TRANSACTIONS_TABLE}.from_address = ens1.wallet
+    LEFT JOIN ${ENS_TABLE} ens2 ON ${TRANSACTIONS_TABLE}.to_address = ens2.wallet
+    ORDER BY ${transactionPageOrder('page_keys')}
+  `;
+}
+
+function transactionPageOrder(table: string): string {
+  return TRANSACTION_PAGE_ORDER_COLUMNS.map(
+    (column) => `${table}.${column} DESC`
+  ).join(', ');
 }
 
 async function fetchTransactionCount(
@@ -1284,30 +1249,6 @@ function normalizeTransactionPagination(
   return { pageSize: normalizedPageSize, page: normalizedPage };
 }
 
-export async function fetchGradientTdh(pageSize: number, page: number) {
-  const tdhBlock = await fetchLatestTDHBlockNumber();
-
-  let filters = constructFilters('', `block=:block`);
-  filters = constructFilters(filters, `gradients_balance > 0`);
-  const params = {
-    block: tdhBlock
-  };
-
-  const fields = ` ${WALLETS_TDH_TABLE}.*,${ENS_TABLE}.display as wallet_display `;
-  const joins = `LEFT JOIN ${ENS_TABLE} ON ${WALLETS_TDH_TABLE}.wallet=${ENS_TABLE}.wallet`;
-
-  return fetchPaginated(
-    WALLETS_TDH_TABLE,
-    params,
-    `tdh DESC`,
-    pageSize,
-    page,
-    filters,
-    fields,
-    joins
-  );
-}
-
 export function returnEmpty() {
   return {
     count: 0,
@@ -1320,36 +1261,6 @@ export function returnEmpty() {
 export async function fetchEns(address: string) {
   const sql = `SELECT * FROM ${ENS_TABLE} WHERE LOWER(wallet)=LOWER(:address) OR LOWER(display)=LOWER(:address)`;
   return sqlExecutor.execute(sql, { address: address });
-}
-
-export async function fetchLabExtended(
-  pageSize: number,
-  page: number,
-  nfts: string | undefined,
-  collections: string | undefined
-) {
-  let filters = '';
-  const params: any = {};
-
-  if (nfts) {
-    filters = constructFilters(filters, `id in (:nfts)`);
-    params.nfts = nfts.split(',');
-  }
-  if (collections) {
-    filters = constructFilters(
-      filters,
-      `metadata_collection in (:collections)`
-    );
-    params.collections = collections.split(',');
-  }
-  return fetchPaginated(
-    LAB_EXTENDED_DATA_TABLE,
-    params,
-    'id',
-    pageSize,
-    page,
-    filters
-  );
 }
 
 export async function fetchConsolidationsForWallet(
@@ -1408,20 +1319,11 @@ export async function fetchPrimaryWallet(wallets: string[]) {
   }
 }
 
-export async function fetchConsolidations(
-  pageSize: number,
-  page: number,
-  block: string | undefined
-) {
-  let filters = constructFilters('', "wallets like '%, %'");
-  const params: any = {};
-  if (block) {
-    filters = constructFilters(filters, `block <= :block`);
-    params.block = block;
-  }
+export async function fetchConsolidations(pageSize: number, page: number) {
+  const filters = constructFilters('', "wallets like '%, %'");
   const results = await fetchPaginated(
     CONSOLIDATED_WALLETS_TDH_TABLE,
-    params,
+    {},
     'boosted_tdh desc',
     pageSize,
     page,
@@ -1468,8 +1370,7 @@ export async function fetchDelegationsByUseCase(
   useCases: string,
   showExpired: boolean,
   pageSize: number,
-  page: number,
-  block: string
+  page: number
 ) {
   let filters = '';
   const params: any = {};
@@ -1485,10 +1386,6 @@ export async function fetchDelegationsByUseCase(
   if (useCases) {
     filters = constructFilters(filters, `use_case in (:use_cases)`);
     params.use_cases = useCases.split(',');
-  }
-  if (block) {
-    filters = constructFilters(filters, `block <= :block`);
-    params.block = block;
   }
 
   return fetchPaginated(
@@ -1637,9 +1534,17 @@ export async function addRememe(by: string, rememe: any) {
   const openseaData = rememe.contract.openSeaMetadata ?? {};
 
   const tokens: Nft[] = rememe.nfts;
+  // A submission can name one token more than once ("1" and "0x1"); its
+  // row is written once.
+  const written = new Set<string>();
 
   for (const t of tokens) {
-    const token_id = t.tokenId;
+    const rawTokenId = String(t.tokenId);
+    const token_id = canonicalTokenId(rawTokenId) ?? rawTokenId;
+    if (written.has(token_id)) {
+      continue;
+    }
+    written.add(token_id);
     const tokenType = t.tokenType ?? rememe.contract.tokenType ?? '';
     const tokenUri = t.tokenUri ?? t.raw?.tokenUri ?? '';
     const media = t.image ?? {};
@@ -1740,16 +1645,53 @@ export async function fetchTDHGlobalHistory(pageSize: number, page: number) {
   return { ...result, data };
 }
 
+type RecentTdhHistoryRow = Omit<ApiRecentTdhHistoryItem, 'wallets'> & {
+  wallets: string;
+};
+
 export async function fetchRecentTDHHistory(
   consolidationKey: string
-): Promise<TDHHistory[]> {
-  return sqlExecutor.execute(
-    `SELECT * FROM 
-      ${RECENT_TDH_HISTORY_TABLE} 
-      WHERE consolidation_key = :consolidation_key 
-      ORDER BY date DESC`,
+): Promise<ApiRecentTdhHistoryItem[]> {
+  const rows = await sqlExecutor.execute<RecentTdhHistoryRow>(
+    `SELECT
+       DATE_FORMAT(history.date, '%Y-%m-%d') AS date,
+       block,
+       consolidation_key,
+       consolidation_display,
+       CAST(wallets AS CHAR CHARACTER SET utf8mb4) AS wallets,
+       boosted_tdh,
+       tdh,
+       tdh__raw,
+       created_tdh,
+       destroyed_tdh,
+       net_tdh,
+       created_boosted_tdh,
+       destroyed_boosted_tdh,
+       net_boosted_tdh,
+       created_tdh__raw,
+       destroyed_tdh__raw,
+       net_tdh__raw,
+       created_balance,
+       destroyed_balance,
+       net_balance
+     FROM ${RECENT_TDH_HISTORY_TABLE} AS history
+     WHERE consolidation_key = :consolidation_key
+     ORDER BY history.date DESC, history.block DESC`,
     { consolidation_key: consolidationKey }
   );
+
+  return rows.map(({ wallets, ...row }) => {
+    const addresses: unknown = JSON.parse(wallets);
+    if (
+      !Array.isArray(addresses) ||
+      !addresses.every((address: unknown) => typeof address === 'string')
+    ) {
+      throw new TypeError(
+        'Expected TDH history wallets to be an array of strings'
+      );
+    }
+    return { ...row, wallets: addresses };
+  });
 }
 
 export async function fetchRoyaltiesUploads(pageSize: number, page: number) {

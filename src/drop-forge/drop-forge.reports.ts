@@ -49,7 +49,8 @@ function airdropGroup(data: LaunchData, action: LaunchAction): LaunchAction[] {
 function actionLabel(action: LaunchAction): string {
   return (action.label ?? 'Airdrops')
     .replace('Airdrop - Artist', 'Artist airdrops')
-    .replace('Airdrop - Team', 'Team airdrops');
+    .replace('Airdrop - Team', 'Team airdrops')
+    .replace('Airdrop - Network Museum', 'Network Museum airdrop');
 }
 
 function operationName(data: LaunchData, action: LaunchAction): string {
@@ -118,6 +119,13 @@ function reportContent(
 
 function airdropCounts(wallets: number, tokens: number): string {
   return `${wallets} ${wallets === 1 ? 'wallet' : 'wallets'} · ${tokens} ${tokens === 1 ? 'token' : 'tokens'}`;
+}
+
+function manualAirdropCounts({
+  wallets,
+  tokens
+}: NonNullable<LaunchEvent['airdrop_counts']>): string {
+  return `${tokens} ${tokens === 1 ? 'card' : 'cards'} · ${wallets} ${wallets === 1 ? 'wallet' : 'wallets'}`;
 }
 
 const utcDate = new Intl.DateTimeFormat('en-GB', {
@@ -310,10 +318,8 @@ function reportDetails(
       `${requested - action.unfilled_tokens} of ${requested} requested cards delivered`
     );
   }
-  if (event.airdrop_counts) {
-    const { wallets, tokens } = event.airdrop_counts;
-    details.push(airdropCounts(wallets, tokens));
-  }
+  if (event.airdrop_counts)
+    details.push(manualAirdropCounts(event.airdrop_counts));
   if (event.fee_wei !== undefined)
     details.push(`Gas ${formatEther(event.fee_wei)} ETH`);
   return details;
@@ -332,7 +338,12 @@ function walletRetryDetail(
 }
 
 function reportEmoji(content: string): string {
-  if (content.startsWith('Confirmed ')) return '✅';
+  if (
+    content.startsWith('Launch complete.') ||
+    content.startsWith('Confirmed ') ||
+    content.includes('confirmed manually')
+  )
+    return '✅';
   if (content.startsWith('Signed ')) return '✍️';
   if (content.startsWith('Reserved ')) return '⏳';
   if (content.includes('Skipped') || content.includes('disabled')) return '⏭️';

@@ -83,6 +83,30 @@ describe('fetchDistributions', () => {
     );
   });
 
+  it('filters wallets on the bare column so the wallet index can be used', async () => {
+    await fetchDistributions(
+      {
+        search: '',
+        cards: '',
+        contracts: '',
+        wallets: '0xWalletA, 0xWalletB',
+        phases: '',
+        minted: undefined
+      },
+      10,
+      1
+    );
+
+    const filters = fetchPaginatedMock.mock.calls[0][5];
+    expect(filters).toContain(
+      `${DISTRIBUTION_NORMALIZED_TABLE}.wallet in (:wallets)`
+    );
+    expect(filters).not.toContain('LOWER(');
+    expect(fetchPaginatedMock.mock.calls[0][1]).toEqual({
+      wallets: ['0xwalleta', '0xwalletb']
+    });
+  });
+
   it('filters minted distributions', async () => {
     await fetchDistributions(
       {

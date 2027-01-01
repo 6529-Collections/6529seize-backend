@@ -26,7 +26,7 @@ import {
   XTDH_GRANT_TOKENS_TABLE,
   XTDH_GRANTS_TABLE
 } from '@/constants';
-import { CustomApiCompliantException } from '@/exceptions';
+import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import { UserGroupVisibilityRequestEntity } from '@/entities/IUserGroupVisibilityRequest';
 import { RateMatter } from '../entities/IRating';
 import { randomUUID } from 'crypto';
@@ -37,8 +37,20 @@ import { collections } from '../collections';
 import { Time } from '../time';
 import { DbPoolName } from '../db-query.options';
 import { legacyGetView } from '@/competitions/legacy-competition-get-facade';
+import {
+  chainIdOf,
+  legacyUuidOfGroupId
+} from '@/waves-chain-mirror/waves-chain-mirror.ids';
 
 const mysql = require('mysql');
+
+/**
+ * community_groups.chain_legacy_uuid of a group id: the UUID the 6529
+ * chain's import names it by; null for a group made on the chain.
+ */
+export function chainLegacyUuidOf(groupId: string): string | null {
+  return chainIdOf(groupId) ? null : legacyUuidOfGroupId(groupId);
+}
 
 export interface BeneficiaryGrantGroupCriteria {
   readonly groupId: string;
@@ -252,7 +264,8 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
                                             is_private,
                                             is_direct_message,
                                             is_beneficiary_of_grant_id,
-                                            is_beneficiary_of_grant_match_mode)
+                                            is_beneficiary_of_grant_match_mode,
+                                            chain_legacy_uuid)
           values (:id,
                   :name,
                   :cic_min,
@@ -289,9 +302,10 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
                   :is_private,
                   :is_direct_message,
                   :is_beneficiary_of_grant_id,
-                  :is_beneficiary_of_grant_match_mode)
+                  :is_beneficiary_of_grant_match_mode,
+                  :chain_legacy_uuid)
     `,
-      { ...entity },
+      { ...entity, chain_legacy_uuid: chainLegacyUuidOf(entity.id) },
       { wrappedConnection: connection }
     );
   }
@@ -301,9 +315,11 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
     connection: ConnectionWrapper<any>
   ): Promise<{ profile_group_id: string }> {
     const profile_group_id = randomUUID();
-    const distinctAddresses = collections.distinct(
-      addresses.map((w) => w.toLowerCase())
-    );
+    // In address order, so two writers listing the same addresses give them
+    // identities, and lock them, in the same order.
+    const distinctAddresses = collections
+      .distinct(addresses.map((w) => w.toLowerCase()))
+      .sort((a, b) => (a < b ? -1 : Number(a > b)));
     if (addresses.length) {
       const chunkSize = 100;
       for (let i = 0; i < distinctAddresses.length; i += chunkSize) {
@@ -313,23 +329,34 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
             chunkOfAddresses,
             connection
           );
+        // An address with no identity, or whose row has no profile id, gets
+        // one; a group never lists a null profile id.
         const missingIdentities = chunkOfAddresses.filter(
-          (a) => !identities[a]
+          (a) => !identities[a]?.identity.profile_id
         );
-        await identitiesDb.insertIdentitiesOnAddressesOnly(
+        const given = await identitiesDb.insertIdentitiesOnAddressesOnly(
           missingIdentities,
-          connection
+          connection,
+          Time.currentMillis()
         );
-        const profileIds = await identitiesDb
-          .getEverythingRelatedToIdentitiesByAddresses(
+        const current =
+          await identitiesDb.getEverythingRelatedToIdentitiesByAddresses(
             chunkOfAddresses,
             connection
-          )
-          .then((it) =>
-            collections.distinct(
-              Object.values(it).map((it) => it.identity.profile_id!)
-            )
           );
+        const profileIdOf = (a: string) =>
+          given.get(a) ?? current[a]?.identity.profile_id ?? null;
+        // An address held by an identity of several wallets that has no
+        // profile id can't be listed: refused, never left out.
+        const withoutProfile = chunkOfAddresses.filter((a) => !profileIdOf(a));
+        if (withoutProfile.length) {
+          throw new BadRequestException(
+            `These addresses have no profile to list in a group: ${withoutProfile.join(', ')}`
+          );
+        }
+        const profileIds = collections.distinct(
+          chunkOfAddresses.map((a) => profileIdOf(a)!)
+        );
         const alreadyInsertedProfileIds = await this.db
           .execute<{
             profile_id: string;
@@ -343,7 +370,9 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
           (it) => !alreadyInsertedProfileIds.includes(it)
         );
         if (missingProfileIds.length) {
-          await this.insertGroupChanges(missingProfileIds);
+          // On the group's connection: a later chunk refused rolls these
+          // back with the memberships.
+          await this.insertGroupChanges(missingProfileIds, connection);
           let sql = `insert into ${PROFILE_GROUPS_TABLE} (profile_group_id, profile_id)
                  values `;
           for (const profileId of missingProfileIds) {
@@ -1283,14 +1312,18 @@ export class UserGroupsDb extends LazyDbAccessCompatibleService {
       });
   }
 
-  async insertGroupChanges(profileIds: string[]) {
+  async insertGroupChanges(
+    profileIds: string[],
+    connection?: ConnectionWrapper<any>
+  ) {
     if (!profileIds.length) return null;
     const currentMillis = Time.currentMillis();
     const chunkSize = 1000;
+    const opts = connection ? { wrappedConnection: connection } : undefined;
     for (let i = 0; i < profileIds.length; i += chunkSize) {
       const chunk = profileIds.slice(i, i + chunkSize);
       const sql = `INSERT INTO ${PROFILE_GROUP_CHANGES} (profile_id, chg_time) values ${chunk.map((profileId) => `(${mysql.escape(profileId)}, ${currentMillis})`).join(', ')}`;
-      await this.db.execute(sql);
+      await this.db.execute(sql, undefined, opts);
     }
   }
 

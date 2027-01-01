@@ -4,7 +4,8 @@ import * as Entities from '@/entities/entities';
 import {
   DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
   DISTRIBUTION_PHASE_AIRDROP,
-  DISTRIBUTION_PHASE_AIRDROP_ARTIST
+  DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
 } from '@/airdrop-phases';
 import {
   ADDRESS_CONSOLIDATION_KEY,
@@ -12,6 +13,7 @@ import {
   GRADIENT_CONTRACT,
   MEMES_CONTRACT,
   MEMES_MINT_PRICE,
+  MEMES_OPERATIONS,
   NULL_ADDRESS,
   SUBSCRIPTIONS_BALANCES_TABLE,
   SUBSCRIPTIONS_NFTS_FINAL_TABLE,
@@ -43,6 +45,7 @@ const CARD = 600;
 const FIRST = '0x' + '1'.repeat(64);
 const SECOND = '0x' + '2'.repeat(64);
 const THIRD = '0x' + '3'.repeat(64);
+const FOURTH = '0x' + '4'.repeat(64);
 const MEMES_SALE = '0x' + '5'.repeat(64);
 const GRADIENTS_SALE = '0x' + '6'.repeat(64);
 
@@ -371,6 +374,60 @@ describeWithSeed(
       jest.restoreAllMocks();
     });
 
+    it('leaves zero-value opening and Research mints to the extension worker', async () => {
+      await sqlExecutor.execute(
+        'INSERT INTO ' +
+          MEMES_OPERATIONS +
+          " (token,step,digest) VALUES (:token,'initialize',:digest)",
+        { token: CARD, digest: FIRST }
+      );
+      try {
+        await airdrop(FIRST, 101);
+        await expect(redeemSubscriptions()).rejects.toThrow(
+          'ambiguous Memes initialization'
+        );
+        await sqlExecutor.execute(
+          'UPDATE ' + MEMES_OPERATIONS + ' SET tx_hash=:tx WHERE token=:token',
+          { tx: FIRST, token: CARD }
+        );
+        await redeemSubscriptions();
+        await sqlExecutor.execute(
+          'UPDATE ' +
+            MEMES_OPERATIONS +
+            ' SET block_hash=:hash WHERE token=:token',
+          { hash: THIRD, token: CARD }
+        );
+        await airdrop(SECOND, 102);
+        await redeemSubscriptions();
+        const after = await charges();
+        expect(after.perTransaction).toEqual([]);
+        expect(after.balance).toBe(1);
+      } finally {
+        await sqlExecutor.execute(
+          'DELETE FROM ' + MEMES_OPERATIONS + ' WHERE token=:token',
+          { token: CARD }
+        );
+      }
+    });
+
+    it('still charges a legacy mint after an unrelated reverted initialize', async () => {
+      await sqlExecutor.execute(
+        'INSERT INTO ' +
+          MEMES_OPERATIONS +
+          " (token,step,digest,tx_hash) VALUES (:token,'initialize',:digest,:tx)",
+        { token: CARD, digest: THIRD, tx: FIRST }
+      );
+      try {
+        await airdrop(SECOND, 101);
+        await redeemSubscriptions();
+        expect((await charges()).perTransaction).toEqual([[SECOND, 1]]);
+      } finally {
+        await sqlExecutor.execute(
+          'DELETE FROM ' + MEMES_OPERATIONS + ' WHERE token=:token',
+          { token: CARD }
+        );
+      }
+    });
     it('charges an airdrop committed between its two reads once, across two runs', async () => {
       await airdrop(FIRST, 101);
       // The memes loop commits the second airdrop, in a later block, just
@@ -431,19 +488,21 @@ describeWithSeed(
       rows: [{ consolidation_key: WALLET, balance: 1 }]
     },
     {
-      // The wallet is on two airdrop phases of the card: two free tokens.
+      // The wallet is on three airdrop phases of the card, including the Network Museum.
       table: DISTRIBUTION_TABLE,
-      rows: [DISTRIBUTION_PHASE_AIRDROP, DISTRIBUTION_PHASE_AIRDROP_ARTIST].map(
-        (phase) => ({
-          created_at: new Date(),
-          updated_at: new Date(),
-          card_id: CARD,
-          contract: MEMES_CONTRACT,
-          phase,
-          wallet: WALLET,
-          count: 1
-        })
-      )
+      rows: [
+        DISTRIBUTION_PHASE_AIRDROP,
+        DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+        DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+      ].map((phase) => ({
+        created_at: new Date(),
+        updated_at: new Date(),
+        card_id: CARD,
+        contract: MEMES_CONTRACT.toUpperCase(),
+        phase: phase.toUpperCase(),
+        wallet: WALLET.toUpperCase(),
+        count: 1
+      }))
     },
     {
       // It also subscribed to one edition.
@@ -466,16 +525,16 @@ describeWithSeed(
     }
   ],
   () => {
-    it('charges neither distribution airdrop when they come in two transactions', async () => {
+    it('charges only the subscription when a wallet also receives three distribution airdrops', async () => {
       await airdrop(FIRST, 101);
       await airdrop(SECOND, 102);
       await airdrop(THIRD, 103);
+      await airdrop(FOURTH, 104);
       await redeemSubscriptions();
 
-      // Only the third, the subscription airdrop, is charged. Before the fix
-      // the second was charged and took the edition the third needed.
+      // The Museum copy and the other free copies leave the credit for the fourth transfer.
       const after = await charges();
-      expect(after.perTransaction).toEqual([[THIRD, 1]]);
+      expect(after.perTransaction).toEqual([[FOURTH, 1]]);
       expect(after.balance).toBeCloseTo(1 - MEMES_MINT_PRICE, 10);
       expect(await wrongCharges()).toEqual([]);
     });

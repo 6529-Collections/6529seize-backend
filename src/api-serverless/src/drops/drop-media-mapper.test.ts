@@ -44,3 +44,15 @@ it.each([
     });
   }
 );
+
+it('redacts provider credentials from a stored media error', () => {
+  const key = 'PlantedDropMediaKey0123456789abc';
+  expect(
+    mapDropMedia({
+      ...media,
+      media_status: DropMediaUploadStatus.FAILED,
+      media_error: `failed: https://user:${key}@storage.example.test/upload`
+    }).media_error
+  ).toBe('failed: https://[redacted]@storage.example.test/upload');
+  expect(mapDropMedia(media).media_error).toBeNull();
+});

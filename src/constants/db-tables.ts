@@ -91,6 +91,8 @@ export const IDENTITY_CHAIN_FOUNDER_WAITS_TABLE =
   'identity_chain_founder_waits';
 export const TEAM_TABLE = 'team';
 export const DISTRIBUTION_TABLE = 'distribution';
+export const DISTRIBUTION_GITHUB_PUBLICATIONS_TABLE =
+  'distribution_github_publications';
 export const DISTRIBUTION_PHOTO_TABLE = 'distribution_photo';
 export const DISTRIBUTION_NORMALIZED_TABLE = 'distribution_normalized';
 export const MINTING_MERKLE_ROOTS_TABLE = 'minting_merkle_roots';
@@ -209,6 +211,11 @@ export const PROFILE_CMS_PUBLISH_SIGNATURES_TABLE =
   'profile_cms_publish_signatures';
 export const PROFILE_CMS_CHAIN_HEADS_TABLE = 'profile_cms_chain_heads';
 export const PROFILE_CMS_CHAIN_PARKED_TABLE = 'profile_cms_chain_parked';
+export const IDENTITY_CONTENT_PINS_TABLE = 'identity_content_pins';
+export const IDENTITY_CONTENT_WATCH_STATE_TABLE =
+  'identity_content_watch_state';
+export const IDENTITY_CONTENT_UPLOADS_TABLE = 'identity_content_uploads';
+export const IDENTITY_CONTENT_BLOCKS_TABLE = 'identity_content_blocks';
 export const WAVES_TABLE = 'waves';
 export const WAVES_METADATA_TABLE = 'waves_metadatas';
 export const OFFICIAL_WAVES_TABLE = 'official_waves';
@@ -378,6 +385,8 @@ export const PUSH_NOTIFICATION_CANCELLATIONS_TABLE =
   'push_notification_cancellations';
 
 export const COMPETITION_VOTE_HISTORY_TABLE = 'competition_vote_history';
+export const COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE =
+  'competition_vote_activity_migration';
 export const COMPETITION_SCORE_HISTORY_TABLE = 'competition_score_history';
 export const COMPETITION_ENTRY_RUNTIME_TABLE = 'competition_entry_runtime';
 export const COMPETITION_WINNER_VOTES_TABLE = 'competition_winner_votes';
@@ -462,9 +471,34 @@ export const VIEWER_GROUP_SET_MEMBERS_TABLE = 'viewer_group_set_members';
 export const IDENTITY_TDH_SYNC_STATE_TABLE = 'identity_tdh_sync_state';
 /** What each consolidated-TDH write changed, for the scoped metrics sync. */
 export const IDENTITY_TDH_SYNC_SCOPE_TABLE = 'identity_tdh_sync_scope';
-/** TDH days read from the 6529 chain (see src/tdhChain). */
-export const TDH_CHAIN_DAYS_TABLE = 'tdh_chain_days';
 
 export const COMPETITION_SCORE_RESETS_TABLE = 'competition_score_resets';
 export const COMPETITION_SCORE_RESET_STATE_TABLE =
   'competition_score_reset_state';
+
+export const UNVERIFIED_MINT_PRICING_ALERTS_TABLE =
+  'unverified_mint_pricing_alerts';
+
+/**
+ * One row per wallet per 6529 Network roster day, until the job recorded
+ * accounts (validator_account_days); no longer written, read only for the
+ * renewals of the first run after the switch.
+ */
+export const VALIDATOR_WALLET_DAYS_TABLE = 'validator_wallet_days';
+/**
+ * One row per wallet ever on a 6529 Network roster, until the job recorded
+ * accounts (validator_accounts); no longer written, copied into
+ * validator_accounts at the switch.
+ */
+export const VALIDATOR_WALLETS_TABLE = 'validator_wallets';
+/** One row per account per 6529 Network roster day (see src/validators). */
+export const VALIDATOR_ACCOUNT_DAYS_TABLE = 'validator_account_days';
+/** One row per account ever on a 6529 Network roster: first and last day. */
+export const VALIDATOR_ACCOUNTS_TABLE = 'validator_accounts';
+/** One row per 6529 Network roster day the validator roster job recorded. */
+export const VALIDATOR_ROSTER_DAYS_TABLE = 'validator_roster_days';
+export const MEMES_RUNS = 'drop_forge_memes_runs';
+export const MEMES_OPERATIONS = 'drop_forge_memes_operations';
+export const MEMES_HOLDS = 'drop_forge_memes_holds';
+
+export const DROP_FORGE_AIRDROPS_TABLE = 'drop_forge_airdrops';

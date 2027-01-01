@@ -29,6 +29,48 @@ const failed = {
 };
 
 describe('persistent required-page 404 eligibility', () => {
+  it('backs off Foundation missing media across eligible attempts and normalizes www aliases', () => {
+    const link = validateLinkUrl(
+      'https://foundation.app/mint/eth/0x79be6e08fa6f72f7ca8e25a4f752f96ee3ec4fe3/4'
+    );
+    const alias = validateLinkUrl(
+      link.viewUrl.replace('foundation.app', 'www.foundation.app') +
+        '?utm_source=fixture'
+    );
+    expect(nftPageRetryScope(alias)).toBe(nftPageRetryScope(link));
+    let row: Parameters<typeof nextNftPageRetryState>[0] = empty;
+    let attemptedAt = now;
+    for (const minutes of [5, 15, 60, 60]) {
+      const retry = nextNftPageRetryState(
+        row,
+        nftPageRetryScope(link),
+        attemptedAt,
+        1,
+        'FOUNDATION_MEDIA_UNAVAILABLE'
+      );
+      expect(retry.notBefore - attemptedAt).toBe(minutes * 60_000);
+      row = {
+        ...empty,
+        last_tried_to_update: attemptedAt,
+        failed_since: attemptedAt,
+        refresh_retry_state: retry
+      };
+      expect(
+        readNftPageRetryState(
+          row,
+          nftPageRetryScope(link),
+          'FOUNDATION_MEDIA_UNAVAILABLE'
+        )
+      ).toEqual(retry);
+      expect(
+        isNftLinkRefreshDue(row, alias, retry.notBefore - 1, 120_000)
+      ).toBe(false);
+      expect(isNftLinkRefreshDue(row, link, retry.notBefore, 120_000)).toBe(
+        true
+      );
+      attemptedAt = retry.notBefore + 1;
+    }
+  });
   it('keeps production-generated jitter inside the persisted policy bounds', () => {
     let row = failed;
     for (const minutes of [15, 60, 60]) {

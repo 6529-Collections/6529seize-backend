@@ -16,7 +16,7 @@ import { identitiesDb } from '@/identities/identities.db';
 import { DeviceGrantEntity } from '@/entities/IDeviceGrant';
 import { DbPoolName } from '@/db-query.options';
 import { wsListenersNotifier } from '@/api/ws/ws-listeners-notifier';
-import router from './drops.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 
 jest.mock('passport', () => ({
   authenticate: jest.fn(
@@ -100,7 +100,7 @@ describe('POST /drops device signatures', () => {
   beforeAll(async () => {
     const app = express();
     app.use(express.json());
-    app.use('/drops', router);
+    app.use(generatedOpenApiRoutes);
     const errors: ErrorRequestHandler = (error: unknown, _req, res, _next) => {
       if (error instanceof ApiCompliantException) {
         res.status(error.getStatusCode()).json({

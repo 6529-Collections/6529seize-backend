@@ -7,7 +7,7 @@ import { DropsApiService, dropsService } from '../drops/drops.api.service';
 import {
   IncomingIdentitySubscriptionsParams,
   OutgoingIdentitySubscriptionsParams
-} from './identity-subscriptions.routes';
+} from './identity-subscriptions.handlers';
 import { ApiOutgoingIdentitySubscriptionsPage } from '../generated/models/ApiOutgoingIdentitySubscriptionsPage';
 import { ApiIncomingIdentitySubscriptionsPage } from '../generated/models/ApiIncomingIdentitySubscriptionsPage';
 import { ApiIdentityAndSubscriptionActions } from '../generated/models/ApiIdentityAndSubscriptionActions';

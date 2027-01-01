@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import { MarketTradeIntent } from '@/marketplace/provider.types';
 import { TypedDataEncoder, Wallet } from 'ethers';
 import {
@@ -9,7 +10,9 @@ import {
   OpenSeaMarketplaceProvider,
   OPENSEA_REQUEST_TIMEOUT_MS,
   marketFeesForTotal,
-  describeMarketOrder
+  describeIndexedMarketListing,
+  describeMarketOrder,
+  indexedListingCheckInputs
 } from '@/marketplace/provider.opensea';
 import { validateMarketOrder } from '@/marketplace/quote-validation';
 import * as quoteValidation from '@/marketplace/quote-validation';
@@ -540,6 +543,13 @@ describe('OpenSea boundary', () => {
     });
     const prepared = await provider.prepareOrder(baseIntent);
     expect(prepared.order).toEqual(base);
+    const shortened = {
+      ...baseIntent,
+      endTime: String(Number(baseIntent.endTime) - 300)
+    };
+    await expect(provider.prepareOrder(shortened)).rejects.toMatchObject({
+      code: 'ORDER_MISMATCH'
+    });
     const body = JSON.parse(mock.mock.calls[0][1].body);
     expect(body.use_creator_fee).toBe(false);
     const requested = {
@@ -640,6 +650,58 @@ describe('OpenSea boundary', () => {
       provider.discoverOrders(intent.asset, 'LISTING')
     ).rejects.toThrow(/provider/);
   });
+  it.each([
+    [
+      'OFFER',
+      400,
+      'BASIC_ITEM_OFFER_EXPIRATION_TOO_SOON',
+      'OFFER_EXPIRY_TOO_SOON'
+    ],
+    [
+      'LIST',
+      400,
+      'BASIC_ITEM_OFFER_EXPIRATION_TOO_SOON',
+      'PROVIDER_UNAVAILABLE'
+    ],
+    [
+      'OFFER',
+      503,
+      'BASIC_ITEM_OFFER_EXPIRATION_TOO_SOON',
+      'PROVIDER_UNAVAILABLE'
+    ],
+    [
+      'OFFER',
+      400,
+      'BASIC_ITEM_OFFER_MIN_OUTBID_INCREMENT',
+      'PROVIDER_UNAVAILABLE'
+    ]
+  ] as const)(
+    'limits expiry guidance to item offer rejection (%s %i %s)',
+    async (kind, status, code, expected) => {
+      const mock = jest.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            errors: ['private upstream details'],
+            codes: [code]
+          }),
+          { status }
+        )
+      );
+      const provider = new OpenSeaMarketplaceProvider({
+        apiKey: 'test-placeholder',
+        fetch: mock
+      });
+      const result = provider.prepareOrder({
+        ...intent,
+        kind,
+        currency: kind === 'OFFER' ? MARKET_WETH : MARKET_ZERO_ADDRESS
+      });
+      await expect(result).rejects.toMatchObject({ code: expected });
+      await expect(result).rejects.not.toThrow(/private upstream details/);
+      expect(mock).toHaveBeenCalledTimes(1);
+    }
+  );
+
   it('uses explicit quantities, fees and expiry and extracts only canonical typed data', async () => {
     const order = buildMarketOrder(intent, '0', '1').order;
     const mock = jest.fn().mockResolvedValue(
@@ -740,6 +802,59 @@ describe('OpenSea boundary', () => {
     );
     expect(mock).toHaveBeenCalledTimes(1);
   });
+  it('keys indexed listing checks on the signed order, not on the rest of the provider response', () => {
+    const components = buildMarketOrder(intent, '0', '1').order.components;
+    const { orderHash } = validateMarketOrder(intent, components);
+    const raw = {
+      order_hash: orderHash,
+      chain: 'ethereum',
+      protocol_address: MARKET_SEAPORT,
+      protocol_data: { parameters: components, signature: null },
+      status: 'ACTIVE',
+      remaining_quantity: 2
+    };
+    const listing = describeIndexedMarketListing(raw, intent.asset, '2');
+    const inputs = indexedListingCheckInputs(raw);
+    const signedKeys = new Set([
+      'chain',
+      'protocol_address',
+      'order_hash',
+      'protocol_data',
+      '__proto__'
+    ]);
+    const unsignedKey = (taken: Set<string>) =>
+      fc.string().filter((key) => !taken.has(key));
+    fc.assert(
+      fc.property(
+        fc.dictionary(unsignedKey(signedKeys), fc.jsonValue()),
+        fc.dictionary(
+          unsignedKey(new Set(['parameters', 'signature', '__proto__'])),
+          fc.jsonValue()
+        ),
+        (top, protocol) => {
+          const refetched = {
+            ...raw,
+            ...top,
+            protocol_data: { ...raw.protocol_data, ...protocol }
+          };
+          expect(indexedListingCheckInputs(refetched)).toEqual(inputs);
+          expect(
+            describeIndexedMarketListing(refetched, intent.asset, '2')
+          ).toEqual(listing);
+        }
+      )
+    );
+    expect(
+      indexedListingCheckInputs({
+        ...raw,
+        protocol_data: { ...raw.protocol_data, signature: '0x01' }
+      })
+    ).not.toEqual(inputs);
+    expect(indexedListingCheckInputs({ ...raw, chain: 'base' })).not.toEqual(
+      inputs
+    );
+  });
+
   it('calculates each fee with integers and includes optional fees only when reviewed', () => {
     const policy = {
       version: 'v',

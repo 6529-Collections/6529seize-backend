@@ -137,6 +137,7 @@ export function validateMarketTypedData(
         .strict(),
       primaryType: z.literal('OrderComponents'),
       types: z.record(
+        z.string(),
         z.array(z.object({ name: z.string(), type: z.string() }).strict())
       ),
       message: marketOrderComponentsSchema

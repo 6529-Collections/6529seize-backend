@@ -52,6 +52,7 @@ export {
 } from './IDelegation';
 export { DeletedDropEntity } from './IDeletedDrop';
 export { Distribution, DistributionNormalized } from './IDistribution';
+export { DistributionGitHubPublicationEntity } from './IDistributionGitHubPublication';
 export { DistributionPhoto } from './IDistributionPhoto';
 export { MintingMerkleProof } from './IMintingMerkleProof';
 export { MintingMerkleRoot } from './IMintingMerkleRoot';
@@ -346,6 +347,7 @@ export { PushNotificationOutboxEntity } from './IPushNotificationOutbox';
 export { SubscriptionCacheInvalidationEntity } from './ISubscriptionCacheInvalidation';
 
 export * from './IDropForgeLaunch';
+export * from './IDropForgeMemes';
 export * from './IDropForgeEvidence';
 export * from './IDropForgeSettings';
 export * from './IDropForgeReadinessCheck';
@@ -374,6 +376,7 @@ export { MarketDepthPublicationLockEntity } from './IMarketDepthPublicationLock'
 
 export * from './IVotingCreditRelease';
 export * from './ITransactionScanCheckpoint';
+export * from './IUnverifiedMintPricingAlert';
 export { ReleaseNoteRecoveryJobEntity } from './IReleaseNoteRecoveryJob';
 
 export { ArtistArtworkAlertEntity } from './IArtistArtworkAlert';
@@ -384,8 +387,8 @@ export {
 } from './IViewerGroupSet';
 export { IdentityTdhSyncStateEntity } from './IIdentityTdhSyncState';
 export { IdentityTdhSyncScopeEntity } from './IIdentityTdhSyncScope';
-export { TdhChainDayEntity } from './ITdhChainDay';
 
+export { WavePeerGate } from './IWavePeerGate';
 export * from './ICompetitionScoreReset';
 export {
   ChainPendingOperationEntity,
@@ -403,3 +406,12 @@ export {
   IdentityChainRegroupEntity,
   IdentityChainWalletEntity
 } from './IIdentityChainMirror';
+export {
+  ValidatorAccountDayEntity,
+  ValidatorAccountEntity,
+  ValidatorRosterDayEntity,
+  ValidatorWalletDayEntity,
+  ValidatorWalletEntity
+} from './IValidatorWallet';
+
+export * from './IDropForgeAirdrop';

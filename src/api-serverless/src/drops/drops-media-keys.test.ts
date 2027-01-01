@@ -49,7 +49,7 @@ import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { customErrorMiddleware } from '@/api/api-error-middleware';
-import dropsMediaRoutes from './drops-media.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 
 describe('drop-media multipart keys', () => {
   let server: Server;
@@ -60,7 +60,7 @@ describe('drop-media multipart keys', () => {
     process.env.S3_BUCKET = 'media-bucket';
     const app = express();
     app.use(express.json());
-    app.use('/drop-media', dropsMediaRoutes);
+    app.use(generatedOpenApiRoutes);
     app.use(customErrorMiddleware());
     server = await new Promise<Server>((resolve) => {
       const listener = app.listen(0, '127.0.0.1', () => resolve(listener));

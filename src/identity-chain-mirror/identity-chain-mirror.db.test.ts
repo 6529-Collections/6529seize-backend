@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { sqlExecutor } from '@/sql-executor';
+import { DbPoolName } from '@/db-query.options';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
 import { aProfile, withProfiles } from '@/tests/fixtures/profile.fixture';
@@ -18,7 +19,12 @@ import {
 } from '@/constants';
 import { HELP_BOT_CREDIT_CATEGORY } from '@/help-bot/help-bot.config';
 import { IdentityChainMirrorDb, NO_RETRY } from './identity-chain-mirror.db';
-import { consolidationKeyOf, planIdentity } from './identity-plan';
+import { DuplicateProfileRowsError } from './duplicate-profile-rows';
+import {
+  consolidationKeyOf,
+  CurrentIdentityState,
+  planIdentity
+} from './identity-plan';
 import { EMPTY_PROFILE_DOC_FIELDS } from './profile-doc';
 
 const W = (n: number) => `0x${n.toString(16).padStart(40, '0')}`;
@@ -130,41 +136,159 @@ describeWithSeed(
   () => {
     it('keeps the mirror state and the principal mapping', async () => {
       expect(await db.getState()).toBeNull();
-      await db.saveState(
-        {
-          next_height: 101,
-          sync_from_height: null,
-          sync_phase: null,
-          sync_after: null,
-          last_full_sync_at: 5,
-          bindings_next_height: null,
-          chain_id: null,
-          placeholders_at: null,
-          bindings_exact: false,
-          levels_tdh_day: null,
-          level_sweep_day: null,
-          level_sweep_after: null,
-          levels_day_height: null,
-          sync_use_case: null,
-          sync_wallet_after: null,
-          pin_floor: null,
-          off_chain_after: null,
-          events_next_height: null,
-          events_rebuild_height: null,
-          events_rebuild_after: null,
-          events_gone_at: null,
-          events_stuck_runs: 0,
-          retry: NO_RETRY
-        },
-        9
-      );
+      await db.markIdentitiesSynced(3);
+      expect(await db.mirrorChainState()).toBeNull();
+      const saved = {
+        next_height: 101,
+        sync_from_height: null,
+        sync_phase: null,
+        sync_after: null,
+        last_full_sync_at: 5,
+        bindings_next_height: null,
+        chain_id: null,
+        placeholders_at: null,
+        bindings_exact: false,
+        levels_tdh_day: null,
+        level_sweep_day: null,
+        level_sweep_after: null,
+        levels_day_height: null,
+        sync_use_case: null,
+        sync_wallet_after: null,
+        pin_floor: null,
+        off_chain_after: null,
+        events_next_height: null,
+        events_rebuild_height: null,
+        events_rebuild_after: null,
+        events_gone_at: null,
+        events_stuck_runs: 0,
+        retry: NO_RETRY
+      };
+      await db.saveState(saved, 9);
       expect(await db.getState()).toEqual(
         expect.objectContaining({ next_height: 101, last_full_sync_at: 5 })
       );
+      expect(await db.mirrorChainState()).toEqual({
+        chainId: null,
+        placeholdersAt: null,
+        identitiesSyncedAt: null
+      });
+      await db.saveState(
+        { ...saved, chain_id: 'chain', placeholders_at: 7 },
+        10
+      );
+      await db.markIdentitiesSynced(11);
+      // The wallet bindings' save and the rating events follower's leave
+      // the identity sync's time alone.
+      await db.saveState(
+        { ...saved, chain_id: 'chain', placeholders_at: 7 },
+        12
+      );
+      await db.saveRatingEventsCursor(
+        {
+          next: 8,
+          rebuildHeight: null,
+          rebuildAfter: null,
+          goneAt: null,
+          stuckRuns: 0
+        },
+        13
+      );
+      // The chain, the placeholders' listing and the identity sync's time
+      // alone, without the rest.
+      expect(await db.mirrorChainState()).toEqual({
+        chainId: 'chain',
+        placeholdersAt: 7,
+        identitiesSyncedAt: 11
+      });
+      // An identity sync page writes it with its place; a page rolled back
+      // writes neither; a relaunch clears it; a first save can write it.
+      const page = (next: number) => ({
+        ...saved,
+        chain_id: 'chain',
+        placeholders_at: 7,
+        next_height: next
+      });
+      const syncedAt = async () =>
+        (await db.mirrorChainState())?.identitiesSyncedAt;
+      await db.saveState(page(102), 14, undefined, { identitiesSyncedAt: 14 });
+      expect(await syncedAt()).toBe(14);
+      await expect(
+        inTx(async (conn) => {
+          await db.saveState(page(103), 15, conn, { identitiesSyncedAt: 15 });
+          throw new Error('rolled back');
+        })
+      ).rejects.toThrow('rolled back');
+      expect((await db.getState())?.next_height).toBe(102);
+      expect(await syncedAt()).toBe(14);
+      await db.saveState(page(102), 16, undefined, {
+        identitiesSyncedAt: null
+      });
+      expect(await syncedAt()).toBeNull();
+      await sqlExecutor.execute(
+        `delete from ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}`
+      );
+      await db.saveState(page(102), 17, undefined, { identitiesSyncedAt: 17 });
+      expect(await syncedAt()).toBe(17);
       await inTx((conn) => db.insertMapping(P, ALICE, 'LEGACY', 1, conn));
       expect(await db.profileIdOfPrincipal(P)).toBe(ALICE);
+      // Asked of the writer, as the reads ask right after a choice.
+      expect(
+        await db.profileIdOfPrincipal(P, undefined, {
+          forcePool: DbPoolName.WRITE
+        })
+      ).toBe(ALICE);
       expect(await db.principalOfProfile(ALICE)).toBe(P);
+      expect(
+        await db.principalOfProfile(ALICE, undefined, {
+          forcePool: DbPoolName.WRITE
+        })
+      ).toBe(P);
       expect(await db.principalsOfWallets([B])).toEqual([P]);
+    });
+
+    it('sets a NULL last_full_sync_at again only at the end of a full sync', async () => {
+      const state = {
+        next_height: 101,
+        sync_from_height: null,
+        sync_phase: null,
+        sync_after: null,
+        last_full_sync_at: 5 as number | null,
+        bindings_next_height: null,
+        chain_id: null,
+        placeholders_at: null,
+        bindings_exact: false,
+        levels_tdh_day: null,
+        level_sweep_day: null,
+        level_sweep_after: null,
+        levels_day_height: null,
+        sync_use_case: null,
+        sync_wallet_after: null,
+        pin_floor: null,
+        off_chain_after: null,
+        events_next_height: null,
+        events_rebuild_height: null,
+        events_rebuild_after: null,
+        events_gone_at: null,
+        events_stuck_runs: 0,
+        retry: NO_RETRY
+      };
+      const endTime = async () => (await db.getState())?.last_full_sync_at;
+      await db.saveState(state, 9);
+      expect(await endTime()).toBe(5);
+      // A time saved over with NULL becomes NULL (a full sync starts).
+      await db.saveState({ ...state, last_full_sync_at: null }, 10);
+      expect(await endTime()).toBeNull();
+      // A run whose state still holds a time doesn't set a NULL row again.
+      await db.saveState(state, 11);
+      expect(await endTime()).toBeNull();
+      // The save that ends a full sync does.
+      await db.saveState({ ...state, last_full_sync_at: 12 }, 12, undefined, {
+        fullSyncTime: true
+      });
+      expect(await endTime()).toBe(12);
+      // Over a time, any save writes as before.
+      await db.saveState({ ...state, last_full_sync_at: 13 }, 13);
+      expect(await endTime()).toBe(13);
     });
 
     it('keeps a walk cursor as wide as a consolidation key', async () => {
@@ -451,7 +575,7 @@ describeWithSeed(
       });
     });
 
-    it('never updates tdh, basetdh_rate or xTDH in a row that exists', async () => {
+    it('preserves stored metrics when no fresh chain TDH accompanies a level', async () => {
       expect(await db.consolidationKeyWidth()).toBeGreaterThanOrEqual(200);
       await inTx(async (conn) => {
         const state = await db.readIdentityState([A, B], ALICE, null, A, conn);
@@ -706,6 +830,82 @@ describeWithSeed(
       ]);
     });
 
+    it('finds the rating event rows already written, by their key', async () => {
+      const row = (height: number, category = 'Kind') => ({
+        height,
+        block_time_ms: 0,
+        rater_principal: P,
+        rater_profile_id: BOB,
+        target_principal: Q,
+        target_profile_id: ALICE,
+        matter: 'REP' as const,
+        matter_category: category,
+        old_rating: 0,
+        new_rating: 1,
+        total_after: 1,
+        origin: 'OPERATION',
+        by_import: false,
+        writer: 'tx:RATING_SET'
+      });
+      await inTx((conn) =>
+        db.insertRatingEvents([row(1), row(2, 'Fast')], 10, conn)
+      );
+      const asked = [
+        row(1),
+        row(1, 'Fast'),
+        // Principals as the feed may give them: the table keeps them lower.
+        { ...row(2, 'Fast'), rater_principal: P.toUpperCase() },
+        { ...row(2, 'Fast'), matter: 'CIC' as const },
+        row(3)
+      ];
+      expect(
+        Array.from(
+          await inTx((conn) => db.ratingEventsAlreadyWritten(asked, conn))
+        ).sort((a, b) => a - b)
+      ).toEqual([0, 2]);
+      expect(
+        await inTx((conn) => db.ratingEventsAlreadyWritten([], conn))
+      ).toEqual(new Set());
+    });
+
+    it('undoes a step that fails to its savepoint, and the transaction goes on', async () => {
+      const row = (height: number) => ({
+        height,
+        block_time_ms: 0,
+        rater_principal: P,
+        rater_profile_id: BOB,
+        target_principal: Q,
+        target_profile_id: ALICE,
+        matter: 'REP' as const,
+        matter_category: 'Kind',
+        old_rating: 0,
+        new_rating: 1,
+        total_after: 1,
+        origin: 'OPERATION',
+        by_import: false,
+        writer: 'tx:RATING_SET'
+      });
+      const error = new Error('step failed');
+      const results = await inTx(async (conn) => {
+        await db.insertRatingEvents([row(1)], 10, conn);
+        const failed = await db.undoneOnFailure('step', conn, async () => {
+          await db.insertRatingEvents([row(2)], 10, conn);
+          throw error;
+        });
+        const passed = await db.undoneOnFailure('step', conn, async () => {
+          await db.insertRatingEvents([row(3)], 10, conn);
+        });
+        return [failed, passed];
+      });
+      expect(results).toEqual([{ error }, null]);
+      const heights = (
+        await sqlExecutor.execute<any>(
+          `select height from ${IDENTITY_CHAIN_RATING_EVENTS_TABLE} order by height`
+        )
+      ).map((it: any) => Number(it.height));
+      expect(heights).toEqual([1, 3]);
+    });
+
     it('fills profile ids by primary key, a bounded number of ids a call, going on from where it got to', async () => {
       const row = (height: number) => ({
         height,
@@ -920,7 +1120,7 @@ describeWithSeed(
       ).toEqual([{ wallet1: A, wallet2: B }]);
     });
 
-    it("writes only level_raw of mapped profiles' rows, never over a later level", async () => {
+    it('writes TDH and level together on mapped profiles, never over a later level', async () => {
       await inTx((conn) => db.insertMapping(P, ALICE, 'LEGACY', 1, conn));
       // PLACE's row isn't mapped: left alone.
       const before = await sqlExecutor.execute<any>(
@@ -929,8 +1129,8 @@ describeWithSeed(
       const alice = before.find((it: any) => it.profile_id === ALICE);
       await db.writeLevels(
         [
-          { profile_id: ALICE, level_raw: 4321 },
-          { profile_id: PLACE, level_raw: 9 }
+          { profile_id: ALICE, level_raw: 4321, tdh: 1234 },
+          { profile_id: PLACE, level_raw: 9, tdh: 5 }
         ],
         100
       );
@@ -940,16 +1140,27 @@ describeWithSeed(
         );
       expect(await levels()).toEqual(
         before.map((it: any) =>
-          it.profile_id === ALICE ? { ...alice, level_raw: 4321 } : it
+          it.profile_id === ALICE
+            ? { ...alice, level_raw: 4321, tdh: 1234 }
+            : it
         )
       );
       expect(await db.levelHeightOf(P)).toBe(100);
       // An older level isn't written; one as late is.
-      await db.writeLevels([{ profile_id: ALICE, level_raw: 1 }], 99);
+      await db.writeLevels([{ profile_id: ALICE, level_raw: 1, tdh: 0 }], 99);
       expect(
         (await levels()).find((it: any) => it.profile_id === ALICE).level_raw
       ).toBe(4321);
-      await db.writeLevels([{ profile_id: ALICE, level_raw: 5000 }], 100);
+      expect(
+        (await levels()).find((it: any) => it.profile_id === ALICE).tdh
+      ).toBe(1234);
+      await db.writeLevels(
+        [{ profile_id: ALICE, level_raw: 5000, tdh: 0 }],
+        100
+      );
+      expect(
+        (await levels()).find((it: any) => it.profile_id === ALICE).tdh
+      ).toBe(0);
       expect(
         (await levels()).find((it: any) => it.profile_id === ALICE).level_raw
       ).toBe(5000);
@@ -1134,6 +1345,148 @@ describeWithSeed(
       expect(await db.profileIdsOfPrincipals([P.toUpperCase(), Q])).toEqual(
         new Map([[P, ALICE]])
       );
+    });
+  }
+);
+
+const DUPLICATED = '00000000-0000-4000-8000-000000000d11';
+const HOLDER = '00000000-0000-4000-8000-000000000d22';
+const CLAIMER = '00000000-0000-4000-8000-000000000d33';
+
+describeWithSeed(
+  'IdentityChainMirrorDb with two profiles rows for one profile id',
+  [
+    withProfiles([
+      aProfile({
+        external_id: DUPLICATED,
+        handle: 'handle-one',
+        primary_wallet: W(0x11)
+      }),
+      aProfile({
+        external_id: DUPLICATED,
+        handle: `id-${W(0x11)}`,
+        primary_wallet: W(0x11)
+      }),
+      // The holder's stray row holds the holder's own placeholder.
+      aProfile({
+        external_id: HOLDER,
+        handle: 'handle-two',
+        primary_wallet: W(0x22)
+      }),
+      aProfile({
+        external_id: HOLDER,
+        handle: `id-${W(0x22)}`,
+        primary_wallet: W(0x22)
+      }),
+      aProfile({
+        external_id: CLAIMER,
+        handle: 'handle-three',
+        primary_wallet: W(0x33)
+      })
+    ])
+  ],
+  () => {
+    const handlesOf = async (profileId: string) =>
+      (
+        await sqlExecutor.execute<{ normalised_handle: string }>(
+          `select normalised_handle from ${PROFILES_TABLE}
+           where external_id = :profileId order by normalised_handle`,
+          { profileId }
+        )
+      ).map((it) => it.normalised_handle);
+    const view = (profileId: string, handle: string, wallet: string) => ({
+      principalId: P,
+      profileId,
+      handle,
+      wallets: [wallet],
+      primary: wallet,
+      doc: undefined,
+      rep: 0,
+      cic: 0,
+      levelRaw: null
+    });
+
+    it('reads every row of the profile id and throws before any write', async () => {
+      const error = await inTx((conn) =>
+        db.readIdentityState([W(0x11)], DUPLICATED, 'handle-one', W(0x11), conn)
+      ).catch((it: unknown) => it);
+      expect(error).toBeInstanceOf(DuplicateProfileRowsError);
+      expect((error as DuplicateProfileRowsError).profileId).toBe(DUPLICATED);
+      // The parked check reads the same fingerprint.
+      expect(
+        (await db.profileRowsFingerprints([DUPLICATED])).get(DUPLICATED)
+      ).toBe((error as DuplicateProfileRowsError).fingerprint);
+      expect(await handlesOf(DUPLICATED)).toEqual([
+        'handle-one',
+        `id-${W(0x11)}`
+      ]);
+    });
+
+    it("releases a handle from a holder whose stray row holds the holder's placeholder", async () => {
+      await inTx(async (conn) => {
+        const state = await db.readIdentityState(
+          [W(0x33)],
+          CLAIMER,
+          'handle-two',
+          W(0x33),
+          conn
+        );
+        // id-<its primary wallet> is held by the holder's own other row.
+        expect(state.handleHolder).toEqual({
+          external_id: HOLDER,
+          normalised_handle: 'handle-two',
+          releaseHandle: `id-${HOLDER}`
+        });
+        await db.applyIdentityPlan(
+          planIdentity(view(CLAIMER, 'handle-two', W(0x33)), state),
+          1_000_000_050,
+          77,
+          conn,
+          () => AFTER_SWITCH_ON
+        );
+      });
+      expect(await handlesOf(CLAIMER)).toEqual(['handle-two']);
+      // Only the row that held the handle moved; the stray row stays.
+      expect(await handlesOf(HOLDER)).toEqual([
+        `id-${HOLDER}`,
+        `id-${W(0x22)}`
+      ]);
+    });
+
+    it('updates only the row it read', async () => {
+      // As read before the stray row came (now readIdentityState refuses
+      // the profile id): the update must not reach the stray row.
+      const state: CurrentIdentityState = {
+        rows: [],
+        walletsByKey: {},
+        profile: {
+          external_id: DUPLICATED,
+          handle: 'handle-one',
+          normalised_handle: 'handle-one',
+          primary_wallet: W(0x11),
+          pfp_url: null,
+          banner_1: null,
+          banner_2: null,
+          website: null,
+          classification: null,
+          sub_classification: null
+        },
+        handleHolder: null,
+        placeholderTaken: false
+      };
+      await inTx((conn) =>
+        db.applyIdentityPlan(
+          planIdentity(view(DUPLICATED, 'handle-four', W(0x11)), state),
+          1_000_000_050,
+          77,
+          conn,
+          () => AFTER_SWITCH_ON
+        )
+      );
+      expect(await handlesOf(DUPLICATED)).toEqual([
+        'handle-four',
+        `id-${W(0x11)}`
+      ]);
     });
   }
 );

@@ -1,5 +1,6 @@
 import {
   ACTIVITY_EVENTS_TABLE,
+  COMPETITION_VOTE_HISTORY_TABLE,
   DROP_VOTER_STATE_TABLE,
   DROPS_TABLE,
   IDENTITIES_TABLE,
@@ -17,8 +18,129 @@ import {
   withLegacyCompetitionGetFacade
 } from '@/competitions/legacy-competition-get-facade';
 import { DropsDb, LeaderboardSort, WAVE_LOG_QUERY_BUDGET_MS } from './drops.db';
+import { resetWaveLogIndexUsable } from './wave-log-index';
 
 describe('DropsDb', () => {
+  it('requires public child and parent for a committed receipt', async () => {
+    const oneOrNull = jest.fn().mockResolvedValue(null);
+    const db = new DropsDb(() => ({ oneOrNull }) as never);
+    const connection = {} as never;
+    await expect(
+      db.findPublicDropReceipt('id', connection)
+    ).resolves.toBeNull();
+    const [sql, params, options] = oneOrNull.mock.calls[0];
+    expect(sql).toContain('w.visibility_group_id is null');
+    expect(sql).toContain('access_parent.visibility_group_id is null');
+    expect(sql).toContain('access_parent.id = w.parent_wave_id');
+    expect(sql).toContain('p.id = w.parent_wave_id');
+    expect(sql).toContain('w.is_direct_message = 0');
+    expect(sql).toContain('p.is_direct_message = 0');
+    expect(params).toEqual({ id: 'id' });
+    expect(options).toEqual({ wrappedConnection: connection });
+  });
+
+  it('uses the recent search for a full public page and projects its rows in the GET facade', async () => {
+    const recent = [{ id: 'later' }, { id: 'earlier' }];
+    const execute = jest.fn().mockImplementation(async () => {
+      expect(isLegacyCompetitionGetFacadeScope()).toBe(false);
+      return recent;
+    });
+    const repo = new DropsDb(() => ({ execute }) as any);
+    const connection = { connection: {} } as any;
+
+    await expect(
+      withLegacyCompetitionGetFacade(() =>
+        repo.searchDropsInWave(
+          { term: '  6529  ', limit: 2, offset: 0 },
+          { connection }
+        )
+      )
+    ).resolves.toEqual(recent);
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    const [sql, params, options] = execute.mock.calls[0];
+    expect(sql).toContain('MAX_EXECUTION_TIME(2200)');
+    expect(sql).toContain('NO_MERGE(recent_drops)');
+    expect(sql).toContain('SKIP_SCAN(candidate idx_drop_wave_created_at)');
+    expect(sql).toContain('candidate.created_at >= :recentSince');
+    expect(sql).toContain(
+      'FORCE INDEX (PRIMARY, idx_drop_part_content_fulltext)'
+    );
+    expect(sql).toContain('JOIN legacy_get_drops projected');
+    expect(params).toEqual({
+      term: '+6529*',
+      likeTerm: '6529',
+      limit: 2,
+      recentSince: expect.any(Number)
+    });
+    expect(options).toEqual({ wrappedConnection: connection });
+  });
+
+  it.each([
+    { outcome: 'short page', code: null },
+    { outcome: 'timeout', code: 'ER_QUERY_TIMEOUT' },
+    { outcome: 'missing hinted index', code: 'ER_KEY_DOES_NOT_EXITS' }
+  ])(
+    'falls back to the full search after a recent search $outcome',
+    async ({ code }) => {
+      const full = [{ id: 'recent' }, { id: 'older' }];
+      const execute = jest.fn();
+      if (code) {
+        execute.mockRejectedValueOnce({ code });
+      } else {
+        execute.mockResolvedValueOnce([{ id: 'recent' }]);
+      }
+      execute.mockResolvedValueOnce(full);
+      const repo = new DropsDb(() => ({ execute }) as any);
+
+      await expect(
+        repo.searchDropsInWave({ term: '6529', limit: 2, offset: 0 }, {})
+      ).resolves.toEqual(full);
+
+      expect(execute).toHaveBeenCalledTimes(2);
+      const [sql, params] = execute.mock.calls[1];
+      expect(sql).toContain('MAX_EXECUTION_TIME(3000)');
+      expect(sql).not.toContain('recentSince');
+      expect(params).toEqual({
+        term: '+6529*',
+        likeTerm: '6529',
+        limit: 2,
+        offset: 0
+      });
+    }
+  );
+
+  it('propagates other recent search failures', async () => {
+    const error = new Error('test connection failure');
+    const execute = jest.fn().mockRejectedValue(error);
+    const repo = new DropsDb(() => ({ execute }) as any);
+
+    await expect(
+      repo.searchDropsInWave({ term: '6529', limit: 2, offset: 0 }, {})
+    ).rejects.toBe(error);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { group_ids_user_is_eligible_for: ['group-1'] },
+    { author_id: 'author-1' },
+    { cursor: { created_at: 123, id: 'drop-1' } },
+    { after: 0 },
+    { before: 123 },
+    { offset: 10 }
+  ])('uses the full search for a constrained request (%j)', async (filters) => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repo = new DropsDb(() => ({ execute }) as any);
+
+    await repo.searchDropsInWave(
+      { term: '6529', limit: 2, offset: 0, ...filters },
+      {}
+    );
+
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls[0][0]).toContain('MAX_EXECUTION_TIME(3000)');
+  });
+
   it('applies live wave and parent visibility before cross-wave pagination', async () => {
     const execute = jest.fn().mockResolvedValue([]);
     const repo = new DropsDb(() => ({ execute }) as any);
@@ -858,9 +980,16 @@ describe('DropsDb', () => {
       wave_id: 'wave-1',
       offset: 0,
       limit: 20,
-      log_types: ['DROP_CREATED', 'DROP_VOTE_EDIT'],
+      log_types: ['DROP_CREATED'],
       sort_direction: PageSortDirection.DESC
     };
+    const missingIndex = Object.assign(new Error('no such key'), {
+      code: 'ER_KEY_DOES_NOT_EXITS'
+    });
+
+    // Without the wave index unless a test says otherwise.
+    beforeEach(() => resetWaveLogIndexUsable(false));
+    afterAll(() => resetWaveLogIndexUsable());
 
     it("reads a drop's logs through the target index, without a budget", async () => {
       const execute = jest.fn().mockResolvedValue([]);
@@ -886,16 +1015,137 @@ describe('DropsDb', () => {
       expect(sql).not.toContain('force index');
     });
 
-    it("reads a drop's vote edits through the target index", async () => {
+    it("reads a whole wave's logs per type once the wave index is usable", async () => {
+      resetWaveLogIndexUsable(true);
+      const execute = jest.fn().mockResolvedValue([]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await repo.findDropLogEntities(
+        {
+          ...logParams,
+          drop_id: null,
+          offset: 40,
+          log_types: ['DROP_CREATED', 'DROP_VOTE_EDIT']
+        },
+        {}
+      );
+      expect(execute).toHaveBeenCalledTimes(1);
+      const [sql, params] = execute.mock.calls[0];
+      expect(sql).toContain(
+        `/*+ MAX_EXECUTION_TIME(${WAVE_LOG_QUERY_BUDGET_MS}) */`
+      );
+      expect(sql).toContain('force index (idx_pal_wave_type_created_at)');
+      expect(sql).toContain(`from ${COMPETITION_VOTE_HISTORY_TABLE} h`);
+      expect(params).toMatchObject({
+        wave_id: 'wave-1',
+        branch_limit: 60,
+        log_type_0: 'DROP_CREATED'
+      });
+    });
+
+    it('keeps drop reads and vote-only reads off the wave index', async () => {
+      resetWaveLogIndexUsable(true);
+      const execute = jest.fn().mockResolvedValue([]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await repo.findDropLogEntities({ ...logParams, drop_id: 'drop-1' }, {});
+      await repo.findDropLogEntities(
+        { ...logParams, drop_id: null, log_types: ['DROP_VOTE_EDIT'] },
+        {}
+      );
+      expect(execute).toHaveBeenCalledTimes(2);
+      for (const [sql] of execute.mock.calls)
+        expect(sql).not.toContain('idx_pal_wave_type_created_at');
+    });
+
+    it('answers with the scanned read when the wave index went away', async () => {
+      resetWaveLogIndexUsable(true);
+      const execute = jest
+        .fn()
+        .mockRejectedValueOnce(missingIndex)
+        .mockResolvedValue([{ id: 'log-1' }]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await expect(
+        repo.findDropLogEntities({ ...logParams, drop_id: null }, {})
+      ).resolves.toEqual([{ id: 'log-1' }]);
+      // The index is not tried again right away.
+      await repo.findDropLogEntities({ ...logParams, drop_id: null }, {});
+      expect(execute).toHaveBeenCalledTimes(3);
+      expect(execute.mock.calls[0][0]).toContain('force index');
+      expect(execute.mock.calls[1][0]).not.toContain('force index');
+      expect(execute.mock.calls[2][0]).not.toContain('force index');
+    });
+
+    it('passes a timeout of the per-type read on to the caller', async () => {
+      resetWaveLogIndexUsable(true);
+      const timeout = Object.assign(new Error('budget'), {
+        code: 'ER_QUERY_TIMEOUT'
+      });
+      const execute = jest.fn().mockRejectedValue(timeout);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await expect(
+        repo.findDropLogEntities({ ...logParams, drop_id: null }, {})
+      ).rejects.toBe(timeout);
+      expect(execute).toHaveBeenCalledTimes(1);
+    });
+
+    it("reads a legacy snapshot's drop vote edits through the target index", async () => {
       const execute = jest.fn().mockResolvedValue([]);
       const repo = new DropsDb(() => ({ execute }) as any);
       await repo.findDropVoteEditLogEntities(
-        { ...logParams, drop_id: 'drop-1' },
+        {
+          ...logParams,
+          drop_id: 'drop-1',
+          voteActivitySource: 'legacy-snapshot'
+        },
         {}
       );
       const [sql] = execute.mock.calls[0];
       expect(sql).toContain('force index (idx_pal_target_type_created_at)');
       expect(sql).toContain('target_id = :drop_id');
     });
+
+    it('reads live drop vote edits from competition history', async () => {
+      const execute = jest.fn().mockResolvedValue([]);
+      const repo = new DropsDb(() => ({ execute }) as any);
+      await repo.findDropVoteEditLogEntities(
+        { ...logParams, drop_id: 'drop-1' },
+        {}
+      );
+      expect(execute).toHaveBeenCalledTimes(1);
+      const [sql] = execute.mock.calls[0];
+      expect(sql).toContain(COMPETITION_VOTE_HISTORY_TABLE);
+      expect(sql).not.toContain('profile_activity_logs');
+      expect(sql).toContain('target_id = :drop_id');
+    });
+  });
+});
+
+describe('DropsDb metadata reads', () => {
+  it("leave out a poll's reserved pointer rows, by many drops or one", async () => {
+    const execute = jest.fn().mockResolvedValue([]);
+    const repo = new DropsDb(() => ({ execute }) as any);
+
+    await repo.findMetadataByDropIds(['drop-1', 'drop-2']);
+    await repo.findMetadataByDropId('drop-1', {});
+
+    for (const [sql, params] of execute.mock.calls) {
+      // Exactly, not by the column's collation, which ignores case and accents.
+      expect(sql).toContain('cast(data_key as binary) not in (:reservedKeys)');
+      expect(params.reservedKeys).toEqual([
+        'chain_poll',
+        'chain_poll_document'
+      ]);
+    }
+    expect(execute).toHaveBeenCalledTimes(2);
+  });
+
+  it('finds a chain poll pointer by its reserved key exactly', async () => {
+    const oneOrNull = jest.fn().mockResolvedValue(null);
+    const repo = new DropsDb(() => ({ oneOrNull }) as any);
+
+    expect(await repo.hasChainPollPointer('drop-1', {})).toBe(false);
+
+    const [sql, params] = oneOrNull.mock.calls[0];
+    expect(sql).toContain('cast(data_key as binary) = :key');
+    expect(params).toEqual({ dropId: 'drop-1', key: 'chain_poll' });
   });
 });

@@ -1,7 +1,13 @@
 import 'reflect-metadata';
+import { keccak256 } from 'ethers';
+import { MerkleTree } from 'merkletreejs';
+import type { ApiNextgenBurnProof } from '@/api/generated/models/ApiNextgenBurnProof';
+import { fetchNextGenBurnAllowlist } from '@/api/nextgen/nextgen.db-api';
 import { ADDRESS_CONSOLIDATION_KEY } from '@/constants';
 import { NextgenTraitSetsDb } from '@/collecting/nextgen-trait-sets.db';
 import {
+  NEXTGEN_ALLOWLIST_BURN_TABLE,
+  NEXTGEN_ALLOWLIST_COLLECTIONS_TABLE,
   NEXTGEN_TOKENS_TABLE,
   NEXTGEN_TOKEN_TRAITS_TABLE
 } from '@/nextgen/nextgen_constants';
@@ -209,6 +215,61 @@ describeWithSeed(
           ultimate: true
         })
       ).toMatchObject({ count: 0, data: [] });
+    });
+  }
+);
+
+const burnTokenId = 10000000042;
+const burnLeaf = '11'.repeat(32);
+const burnSibling = '22'.repeat(32);
+const burnTree = new MerkleTree([burnLeaf, burnSibling], keccak256, {
+  sortPairs: true
+});
+const burnRoot = burnTree.getHexRoot();
+const burnInfo = '{"tier":2}';
+
+describeWithSeed(
+  'NextGen burn proof',
+  [
+    {
+      table: NEXTGEN_ALLOWLIST_COLLECTIONS_TABLE,
+      rows: [
+        {
+          merkle_root: burnRoot,
+          collection_id: 1,
+          added_by: walletA,
+          merkle_tree: JSON.stringify(burnTree),
+          al_type: 'external_burn',
+          phase: 'Burn fixture',
+          start_time: 1,
+          end_time: 2,
+          mint_price: 0
+        }
+      ]
+    },
+    {
+      table: NEXTGEN_ALLOWLIST_BURN_TABLE,
+      rows: [
+        {
+          merkle_root: burnRoot,
+          collection_id: 1,
+          token_id: String(burnTokenId),
+          keccak: burnLeaf,
+          info: burnInfo
+        }
+      ]
+    }
+  ],
+  () => {
+    it('returns the leaf, raw info text and Merkle siblings for an eligible burn token', async () => {
+      const expected: ApiNextgenBurnProof = {
+        keccak: burnLeaf,
+        info: burnInfo,
+        proof: [`0x${burnSibling}`]
+      };
+      expect(await fetchNextGenBurnAllowlist(burnRoot, burnTokenId)).toEqual(
+        expected
+      );
     });
   }
 );

@@ -1,3 +1,4 @@
+import { DropSavedRefreshException } from '@/api/drops/drop-saved-refresh';
 import { createPrivateKey, sign } from 'node:crypto';
 import { ethers } from 'ethers';
 import { mock } from 'ts-jest-mocker';
@@ -11,10 +12,12 @@ import {
   canonicalizeEventBody,
   computeDeviceEventId,
   DeviceEventKind,
+  dropIdOfEvent,
   ZERO_BODY_HASH
 } from './device-event';
 import { DeviceSigningDb } from './device-signing.db';
 import {
+  DeviceSignatureRequiredException,
   DeviceSignedWritesService,
   InvalidDeviceSignatureException,
   RELAY_EVENT_MAX_AGE_MS,
@@ -416,6 +419,51 @@ describe('DeviceSignedWritesService', () => {
         expect.objectContaining({ refs: '[]', body: canonical }),
         expect.anything()
       );
+    });
+
+    it('records a committed post without changing a later signature', async () => {
+      const id = dropIdOfEvent(VECTOR_EVENT_ID);
+      const receipt = new DropSavedRefreshException(id);
+      const write = jest.fn().mockRejectedValue(receipt);
+      await expect(createVectorDrop(VECTOR_ENVELOPE, write)).rejects.toBe(
+        receipt
+      );
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(db.deleteReservedEvent).not.toHaveBeenCalled();
+      expect(db.attachEventToDrop).toHaveBeenCalledWith(
+        { eventId: VECTOR_EVENT_ID, dropId: id },
+        expect.anything()
+      );
+      expect(db.upsertDropAuthorSignature).not.toHaveBeenCalled();
+      expect(db.deleteDropAuthorSignature).not.toHaveBeenCalled();
+    });
+
+    it('does not restore a signature cleared by an edit before a delayed receipt', async () => {
+      const id = dropIdOfEvent(VECTOR_EVENT_ID);
+      const receipt = new DropSavedRefreshException(id, WAVE_ID);
+      const write = jest.fn().mockImplementation(async () => {
+        await db.deleteDropAuthorSignature(id, { timer: undefined });
+        throw receipt;
+      });
+      await expect(createVectorDrop(VECTOR_ENVELOPE, write)).rejects.toBe(
+        receipt
+      );
+      expect(db.attachEventToDrop).toHaveBeenCalledTimes(1);
+      expect(db.touchGrantLastUsed).toHaveBeenCalledTimes(1);
+      expect(db.deleteReservedEvent).not.toHaveBeenCalled();
+      expect(db.upsertDropAuthorSignature).not.toHaveBeenCalled();
+      expect(db.deleteDropAuthorSignature).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not attach an event to a mismatched committed drop', async () => {
+      const receipt = new DropSavedRefreshException('another-drop');
+      const write = jest.fn().mockRejectedValue(receipt);
+      await expect(createVectorDrop(VECTOR_ENVELOPE, write)).rejects.toBe(
+        receipt
+      );
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(db.deleteReservedEvent).not.toHaveBeenCalled();
+      expect(db.attachEventToDrop).not.toHaveBeenCalled();
     });
 
     it('releases the reservation and rethrows when the write fails', async () => {
@@ -1151,6 +1199,109 @@ describe('DeviceSignedWritesService', () => {
       expect(
         jest.mocked(db.deleteDropAuthorSignature).mock.invocationCallOrder[0]
       ).toBeGreaterThan(write.mock.invocationCallOrder[0]);
+    });
+  });
+
+  describe('signed writes in a wave that moves, as the relays, the bots and the records poster send them', () => {
+    const FLAG = 'FEATURE_WAVES_DEVICE_SIGNATURE_REQUIRED';
+    const SWITCH_ON_AT = 'WAVES_SWITCH_ON_AT';
+    const ON_CHAIN = 'FEATURE_WAVES_ON_CHAIN';
+    const original = Object.fromEntries(
+      [FLAG, SWITCH_ON_AT, ON_CHAIN].map((name) => [name, process.env[name]])
+    );
+    // The scope says the wave moves to the 6529 chain: it doesn't stay.
+    const waveScope = {
+      staysOnSite: jest.fn(async (_waveId: string) => false)
+    };
+    let scoped: DeviceSignedWritesService;
+
+    beforeEach(() => {
+      // Signatures required, switched on a minute before the clock.
+      process.env[FLAG] = 'true';
+      process.env[SWITCH_ON_AT] = String(NOW - 60_000);
+      delete process.env[ON_CHAIN];
+      waveScope.staysOnSite.mockClear();
+      jest
+        .mocked(drops.findWaveByIdOrNull)
+        .mockResolvedValue({ id: WAVE_ID, is_direct_message: false } as never);
+      scoped = new DeviceSignedWritesService(
+        db,
+        identities,
+        drops,
+        () => NOW,
+        waveScope
+      );
+    });
+    afterEach(() => {
+      for (const [name, value] of Object.entries(original)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+
+    const BODIES: Record<DeviceEventKind, unknown> = {
+      [DeviceEventKind.POST]: {
+        wave_id: WAVE_ID,
+        parts: [{ content: 'gm', media: [] }]
+      },
+      [DeviceEventKind.EDIT]: { parts: [] },
+      [DeviceEventKind.TOMBSTONE]: null,
+      [DeviceEventKind.REACT]: { on: true, reaction: ':+1:' }
+    };
+
+    // The write with its envelope, or unsigned with none.
+    function send(kind: DeviceEventKind, envelope: unknown, write: jest.Mock) {
+      if (kind === DeviceEventKind.POST) {
+        return scoped.createDrop(
+          {
+            envelope,
+            waveId: WAVE_ID,
+            replyToDropId: null,
+            body: BODIES[kind]
+          },
+          write,
+          ctx()
+        );
+      }
+      return scoped.mutateDrop(
+        {
+          envelope,
+          kind,
+          dropId: DROP_ID,
+          waveId: WAVE_ID,
+          body: BODIES[kind]
+        },
+        write,
+        ctx()
+      );
+    }
+
+    it.each([
+      ['post', DeviceEventKind.POST],
+      ['edit', DeviceEventKind.EDIT],
+      ['delete', DeviceEventKind.TOMBSTONE],
+      ['reaction', DeviceEventKind.REACT]
+    ] as const)('takes a signed %s and asks no scope', async (_name, kind) => {
+      const { envelope } = signedEnvelope({
+        kind,
+        seq: 30,
+        refs: kind === DeviceEventKind.POST ? [] : [DROP_ID],
+        ...canonicalizeEventBody(BODIES[kind])
+      });
+      const write = jest.fn().mockResolvedValue({ id: DROP_ID });
+
+      await expect(send(kind, envelope, write)).resolves.toEqual({
+        id: DROP_ID
+      });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(waveScope.staysOnSite).not.toHaveBeenCalled();
+
+      // The same write unsigned is refused: the wave moves.
+      await expect(send(kind, undefined, write)).rejects.toBeInstanceOf(
+        DeviceSignatureRequiredException
+      );
+      expect(waveScope.staysOnSite).toHaveBeenCalledWith(WAVE_ID);
+      expect(write).toHaveBeenCalledTimes(1);
     });
   });
 });

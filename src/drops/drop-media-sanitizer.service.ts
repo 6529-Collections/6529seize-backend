@@ -52,11 +52,17 @@ import {
   DropMediaUploadStatus
 } from '@/entities/IDropMediaUpload';
 import { Logger } from '@/logging';
+import { awaitAbandonedClaim } from '@/sqs-delivery-claims';
 import { Time } from '@/time';
 import {
   dropMediaUploadStatusNotifier,
   DropMediaUploadStatusNotifier
 } from '@/drops/drop-media-upload-status-notifier';
+import {
+  DropMediaSanitizerRunTiming,
+  SanitizerOutcome,
+  SanitizerRunObserver
+} from '@/drops/drop-media-sanitizer-timing';
 
 const ALLOWED_FORMAT_MIME_TYPES = {
   jpeg: 'image/jpeg',
@@ -70,6 +76,19 @@ type SharpInstance = ReturnType<typeof Sharp>;
 /** Told why a lossless strip could not be verified before re-encoding. */
 type LosslessFallbackReporter = (format: string, reason: string) => void;
 const SANITIZER_CLAIM_STALE_MS = Time.minutes(20).toMillis();
+/** The dropMediaSanitizer function timeout (see its serverless.yaml). */
+export const DROP_MEDIA_SANITIZER_TIMEOUT_MS = Time.seconds(900).toMillis();
+/**
+ * A claim at least this old was taken by an invocation that the function
+ * timeout has already ended (it started before writing the claim); the margin
+ * covers clock differences between Lambda hosts.
+ */
+export const PRIOR_ATTEMPT_CLAIM_MS =
+  DROP_MEDIA_SANITIZER_TIMEOUT_MS + Time.seconds(10).toMillis();
+/** The queue's redrive maxReceiveCount (see its serverless.yaml). */
+export const DEFAULT_DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = 5;
+const ABANDONED_SANITIZATION_REASON =
+  'Image processing did not finish. Reduce the image dimensions or file size and upload again.';
 /**
  * Lossless rewriting holds the source and its output in memory, sized for
  * this Lambda's 2 GiB (see the metadata-strip default); larger sources keep
@@ -96,81 +115,151 @@ export class DropMediaSanitizerService {
     private readonly notifier: DropMediaUploadStatusNotifier = dropMediaUploadStatusNotifier
   ) {}
 
-  async processUpload({
-    mediaUploadId,
-    approximateReceiveCount,
-    retryFailed = false
-  }: {
+  /** Processes one upload and logs one timing line for it, whatever happens. */
+  async processUpload(params: {
     mediaUploadId: string;
     approximateReceiveCount: number;
     retryFailed?: boolean;
   }): Promise<void> {
-    let upload = await this.dropMediaUploadsDb.findById(mediaUploadId);
-    if (!upload) {
-      throw new PermanentMediaSanitizationError(
-        `Drop media upload ${mediaUploadId} not found`
-      );
+    const timing = new DropMediaSanitizerRunTiming(
+      params.mediaUploadId,
+      params.approximateReceiveCount
+    );
+    try {
+      timing.finish(await this.processUploadTimed(params, timing));
+    } catch (error) {
+      timing.recordError(error);
+      timing.finish('retry');
+      throw error;
+    } finally {
+      this.logger.info(timing.toLogLine());
     }
-    if (upload.status === DropMediaUploadStatus.READY) {
-      await this.deleteIngestObject(upload);
-      return;
-    }
-    if (upload.status === DropMediaUploadStatus.FAILED) {
-      if (!retryFailed) return;
-      const reset = await this.dropMediaUploadsDb.transitionStatus({
-        id: upload.id,
-        fromStatuses: [DropMediaUploadStatus.FAILED],
-        toStatus: DropMediaUploadStatus.PROCESSING,
-        patch: { error_reason: null, completed_at: null }
-      });
-      if (!reset) return;
-      upload = { ...upload, status: DropMediaUploadStatus.PROCESSING };
-    }
-    if (!(await this.claimUploadForSanitizing(upload))) {
-      return;
-    }
+  }
+
+  private async processUploadTimed(
+    {
+      mediaUploadId,
+      approximateReceiveCount,
+      retryFailed = false
+    }: {
+      mediaUploadId: string;
+      approximateReceiveCount: number;
+      retryFailed?: boolean;
+    },
+    timing: DropMediaSanitizerRunTiming
+  ): Promise<SanitizerOutcome> {
+    timing.enter('find');
+    const upload = await this.findUploadToProcess(
+      mediaUploadId,
+      retryFailed,
+      timing
+    );
+    if (!upload) return 'skipped';
+    timing.enter('claim');
+    const claim = await this.claimUploadForSanitizing(
+      upload,
+      approximateReceiveCount
+    );
+    if (claim !== 'claimed') return claim;
 
     try {
-      const hints = await this.sanitizeAndPublish(upload);
-      const markedReady = await this.dropMediaUploadsDb.transitionStatus({
-        id: upload.id,
-        fromStatuses: [DropMediaUploadStatus.SANITIZING],
-        toStatus: DropMediaUploadStatus.READY,
-        patch: {
-          error_reason: null,
-          completed_at: Time.currentMillis(),
-          ...(hints
-            ? {
-                width: hints.width,
-                height: hints.height,
-                thumbhash: hints.thumbhash
-              }
-            : {})
-        }
-      });
-      if (!markedReady) {
-        return;
-      }
-      await this.deleteIngestObject(upload);
-      await this.notifier.notifyStatusTransition(upload.id);
+      return await this.publishAndMarkReady(upload, timing);
     } catch (error) {
+      timing.recordError(error);
+      timing.enter('handle_error');
       await this.handleProcessingError({
         upload,
         error,
         approximateReceiveCount
       });
+      return 'failed';
     }
   }
 
+  /**
+   * The upload this delivery should sanitize, or null when there is nothing
+   * to do: a ready upload only retries its ingest cleanup, and a failed one
+   * runs again only on an explicit retry that wins the reset.
+   */
+  private async findUploadToProcess(
+    mediaUploadId: string,
+    retryFailed: boolean,
+    timing: DropMediaSanitizerRunTiming
+  ): Promise<DropMediaUploadEntity | null> {
+    const upload = await this.dropMediaUploadsDb.findById(mediaUploadId);
+    if (!upload) {
+      throw new PermanentMediaSanitizationError(
+        `Drop media upload ${mediaUploadId} not found`
+      );
+    }
+    timing.note({ declaredType: upload.declared_mime_type });
+    if (upload.status === DropMediaUploadStatus.READY) {
+      timing.enter('ingest_delete');
+      await this.deleteIngestObject(upload);
+      return null;
+    }
+    if (upload.status !== DropMediaUploadStatus.FAILED) return upload;
+    if (!retryFailed) return null;
+    const reset = await this.dropMediaUploadsDb.transitionStatus({
+      id: upload.id,
+      fromStatuses: [DropMediaUploadStatus.FAILED],
+      toStatus: DropMediaUploadStatus.PROCESSING,
+      patch: { error_reason: null, completed_at: null }
+    });
+    return reset
+      ? { ...upload, status: DropMediaUploadStatus.PROCESSING }
+      : null;
+  }
+
+  /**
+   * Ready is committed only after the original and both previews are stored;
+   * the private ingest source is deleted only after that commit, so a failed
+   * attempt can retry from it.
+   */
+  private async publishAndMarkReady(
+    upload: DropMediaUploadEntity,
+    timing: DropMediaSanitizerRunTiming
+  ): Promise<SanitizerOutcome> {
+    const hints = await this.sanitizeAndPublish(upload, timing);
+    timing.enter('mark_ready');
+    const markedReady = await this.dropMediaUploadsDb.transitionStatus({
+      id: upload.id,
+      fromStatuses: [DropMediaUploadStatus.SANITIZING],
+      toStatus: DropMediaUploadStatus.READY,
+      patch: {
+        error_reason: null,
+        completed_at: Time.currentMillis(),
+        ...(hints
+          ? {
+              width: hints.width,
+              height: hints.height,
+              thumbhash: hints.thumbhash
+            }
+          : {})
+      }
+    });
+    if (!markedReady) {
+      return 'skipped';
+    }
+    timing.enter('ingest_delete');
+    await this.deleteIngestObject(upload);
+    timing.enter('notify');
+    await this.notifier.notifyStatusTransition(upload.id);
+    return 'ready';
+  }
+
   private async claimUploadForSanitizing(
-    upload: DropMediaUploadEntity
-  ): Promise<boolean> {
+    upload: DropMediaUploadEntity,
+    approximateReceiveCount: number
+  ): Promise<'claimed' | 'skipped' | 'failed'> {
     if (upload.status === DropMediaUploadStatus.PROCESSING) {
-      return await this.dropMediaUploadsDb.transitionStatus({
+      return (await this.dropMediaUploadsDb.transitionStatus({
         id: upload.id,
         fromStatuses: [DropMediaUploadStatus.PROCESSING],
         toStatus: DropMediaUploadStatus.SANITIZING
-      });
+      }))
+        ? 'claimed'
+        : 'skipped';
     }
 
     if (upload.status !== DropMediaUploadStatus.SANITIZING) {
@@ -179,17 +268,63 @@ export class DropMediaSanitizerService {
       );
     }
 
-    const staleBefore = Time.currentMillis() - SANITIZER_CLAIM_STALE_MS;
+    const claim = await awaitAbandonedClaim({
+      claimedAt: Number(upload.updated_at),
+      abandonAfterMs: PRIOR_ATTEMPT_CLAIM_MS,
+      lastDelivery: approximateReceiveCount >= sanitizerMaxReceiveCount()
+    });
+    if (isFinalSanitizerAttempt(approximateReceiveCount) && claim.abandoned) {
+      return (await this.failAbandonedSanitization(
+        upload,
+        claim.now - PRIOR_ATTEMPT_CLAIM_MS
+      ))
+        ? 'failed'
+        : 'skipped';
+    }
+
+    const staleBefore = claim.now - SANITIZER_CLAIM_STALE_MS;
     if (Number(upload.updated_at) >= staleBefore) {
       throw new Error(`Drop media upload ${upload.id} is already sanitizing`);
     }
 
-    return await this.dropMediaUploadsDb.transitionStatus({
+    return (await this.dropMediaUploadsDb.transitionStatus({
       id: upload.id,
       fromStatuses: [DropMediaUploadStatus.SANITIZING],
       toStatus: DropMediaUploadStatus.SANITIZING,
       updatedBefore: staleBefore
+    }))
+      ? 'claimed'
+      : 'skipped';
+  }
+
+  /**
+   * A worker that ran out of memory or time never records an outcome, so its
+   * claim would outlive every delivery. On the last deliveries a claim from an
+   * earlier one fails the upload without decoding the file again (the very
+   * last delivery waits briefly for a claim that is about to qualify); the
+   * conditional update lets only one delivery do so, and none after a newer
+   * claim or outcome.
+   */
+  private async failAbandonedSanitization(
+    upload: DropMediaUploadEntity,
+    claimedBefore: number
+  ): Promise<boolean> {
+    const failed = await this.dropMediaUploadsDb.transitionStatus({
+      id: upload.id,
+      fromStatuses: [DropMediaUploadStatus.SANITIZING],
+      toStatus: DropMediaUploadStatus.FAILED,
+      updatedBefore: claimedBefore,
+      patch: {
+        error_reason: ABANDONED_SANITIZATION_REASON,
+        completed_at: Time.currentMillis()
+      }
     });
+    if (!failed) return false;
+    await this.notifier.notifyStatusTransition(upload.id);
+    this.logger.error(
+      `Drop media upload ${upload.id} failed: an earlier attempt stopped without finishing`
+    );
+    return true;
   }
 
   /**
@@ -211,7 +346,7 @@ export class DropMediaSanitizerService {
         contentType: 'image/webp'
       };
     }
-    const { image, format, contentType } = await inspectImageFormat(
+    const { image, format, contentType, metadata } = await inspectImageFormat(
       input,
       declaredMimeType
     );
@@ -220,9 +355,9 @@ export class DropMediaSanitizerService {
       return { buffer: lossless.buffer, contentType };
     }
     this.reportLosslessFallback('in-memory image')(format, lossless.reason);
-    const output = formatSharpOutput(image, format);
+    assertDecodedWorkBudget(metadata, isAnimatedFormat(format));
     return {
-      buffer: await output.toBuffer(),
+      buffer: await reencodeImage(image, format, metadata).toBuffer(),
       contentType
     };
   }
@@ -235,9 +370,11 @@ export class DropMediaSanitizerService {
   }
 
   private async sanitizeAndPublish(
-    upload: DropMediaUploadEntity
+    upload: DropMediaUploadEntity,
+    timing: DropMediaSanitizerRunTiming
   ): Promise<MediaLayoutHints | null> {
     this.logger.info(`Validating drop media upload ${upload.id}`);
+    timing.enter('ingest_fetch');
     const rawObject = await this.ingestS3().send(
       new GetObjectCommand({
         Bucket: upload.ingest_bucket,
@@ -255,24 +392,31 @@ export class DropMediaSanitizerService {
       source.destroy();
       throw new Error('Image ingest source length is unavailable');
     }
+    timing.note({ inputBytes: contentLength });
     const stripMetadata = shouldStripImageMetadata(
       upload,
       rawObject.Metadata?.[DROP_MEDIA_SANITIZE_UPLOAD_METADATA_KEY]
     );
     let hints: MediaLayoutHints | null = null;
     await withResizeSourceFile(source, contentLength, async (path) => {
+      timing.enter('prepare');
       const published = await preparePublishedImageFile(
         path,
         upload.declared_mime_type,
         stripMetadata,
-        this.reportLosslessFallback(`drop media upload ${upload.id}`)
+        this.reportLosslessFallback(`drop media upload ${upload.id}`),
+        timing
       );
-      if ((await stat(published.path)).size > DROP_MEDIA_MAX_IMAGE_BYTES)
+      const outputBytes = (await stat(published.path)).size;
+      timing.note({ outputBytes });
+      if (outputBytes > DROP_MEDIA_MAX_IMAGE_BYTES)
         throw new UnprocessableResizeInput('OUTPUT_TOO_LARGE');
+      timing.enter('previews');
       const previews = await prepareUploadImagePreviews(
         published.path,
         published.contentType
       );
+      timing.enter('publish');
       await this.publishImageAndPreviews(
         upload,
         published.path,
@@ -280,7 +424,9 @@ export class DropMediaSanitizerService {
         stripMetadata,
         previews
       );
+      timing.enter('describe');
       hints = await this.describePublishedImage(upload.id, published.path);
+      timing.enter('temp_cleanup');
     });
     return hints;
   }
@@ -352,6 +498,13 @@ export class DropMediaSanitizerService {
     }
   }
 
+  /**
+   * Stores the original and both previews in parallel. Every write settles
+   * before this returns or throws, so none is still reading the temporary
+   * files when their directory is removed, and none lands after a failure was
+   * handled. Any failed write fails the attempt (nothing is ready yet) and a
+   * retry overwrites the same keys.
+   */
   private async publishImageAndPreviews(
     upload: DropMediaUploadEntity,
     body: string,
@@ -368,15 +521,18 @@ export class DropMediaSanitizerService {
           }
         : {})
     };
-    await this.putImageFile(upload.public_key, body, contentType, metadata);
-    for (const preview of previews)
-      await this.putImageFile(
-        previewObjectKey(upload.public_key, preview.option),
-        preview.path,
-        preview.contentType,
-        undefined,
-        'public, max-age=86400'
-      );
+    await settleAllOrThrowFirst([
+      this.putImageFile(upload.public_key, body, contentType, metadata),
+      ...previews.map((preview) =>
+        this.putImageFile(
+          previewObjectKey(upload.public_key, preview.option),
+          preview.path,
+          preview.contentType,
+          undefined,
+          'public, max-age=86400'
+        )
+      )
+    ]);
   }
 
   private async handleProcessingError({
@@ -391,7 +547,13 @@ export class DropMediaSanitizerService {
     const isPermanentInputError =
       error instanceof PermanentMediaSanitizationError ||
       isUnprocessableResizeInput(error);
-    if (isPermanentInputError || approximateReceiveCount >= 3) {
+    // Operational failures are retried until two deliveries remain (the
+    // first three of five); a crashed attempt's claim is failed on those.
+    const lastOperationalAttempt = sanitizerMaxReceiveCount() - 2;
+    if (
+      isPermanentInputError ||
+      approximateReceiveCount >= lastOperationalAttempt
+    ) {
       const errorReason = imageProcessingErrorReason(error);
       await this.dropMediaUploadsDb.transitionStatus({
         id: upload.id,
@@ -430,6 +592,15 @@ export class DropMediaSanitizerService {
   }
 }
 
+/** Waits for every promise, then rethrows the first failure in list order. */
+async function settleAllOrThrowFirst(promises: Promise<void>[]): Promise<void> {
+  const results = await Promise.allSettled(promises);
+  const failure = results.find(
+    (result): result is PromiseRejectedResult => result.status === 'rejected'
+  );
+  if (failure) throw failure.reason;
+}
+
 /**
  * AVIF always converts (and so loses metadata). Otherwise a decision entry
  * keeps the artist's original bytes; chat and older uploads follow the policy
@@ -451,11 +622,15 @@ async function inspectImageFormat(
   declaredMimeType: string
 ) {
   assertImageContainerSignature(await imageHeader(input));
+  // Metadata reads only headers; decoding every frame happens only when the
+  // re-encoding fallback runs, after the budget counts each frame.
+  const normalizedMimeType = declaredMimeType.toLowerCase();
   const image = Sharp(input, {
-    animated: declaredMimeType.toLowerCase() === 'image/gif',
+    animated:
+      normalizedMimeType === 'image/gif' || normalizedMimeType === 'image/webp',
     failOn: 'none',
     limitInputPixels: 1_000_000_000
-  }).rotate();
+  });
   const metadata = await image.metadata().catch((error: unknown) => {
     if (
       error instanceof Error &&
@@ -570,43 +745,91 @@ async function preparePublishedImageFile(
   input: string,
   declaredMimeType: string,
   stripMetadata: boolean,
-  reportFallback: LosslessFallbackReporter
+  reportFallback: LosslessFallbackReporter,
+  observer: SanitizerRunObserver
 ): Promise<{ path: string; contentType: string }> {
   const output = join(dirname(input), 'sanitized');
   if (declaredMimeType.toLowerCase() === 'image/avif') {
-    await withAvifImage(input, async (image) => {
+    await withAvifImage(input, async (image, metadata) => {
+      observer.note({
+        width: metadata.width,
+        height: metadata.height,
+        frames: 1,
+        strip: 'avif_to_webp'
+      });
       await image.rotate().webp({ quality: 95 }).toFile(output);
     });
     return { path: output, contentType: 'image/webp' };
   }
-  // Verify the declared PNG signature before invoking its isolated native parser.
   if (declaredMimeType.toLowerCase() === 'image/png') {
-    const header = await imageHeader(input);
-    if (!header.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
-      throw new PermanentMediaSanitizationError(
-        'Declared PNG does not match the uploaded image. Export a complete PNG and try again.'
-      );
-    if (!stripMetadata) return { path: input, contentType: 'image/png' };
-    if (await stripFileLosslessly(input, output, 'png', reportFallback)) {
-      return { path: output, contentType: 'image/png' };
-    }
-    return { path: await sanitizePngFile(input), contentType: 'image/png' };
+    return await preparePublishedPngFile(
+      input,
+      output,
+      stripMetadata,
+      reportFallback,
+      observer
+    );
   }
   const { image, format, contentType, metadata } = await inspectImageFormat(
     input,
     declaredMimeType
   );
+  observer.note({
+    width: metadata.width,
+    height: metadata.pageHeight ?? metadata.height,
+    frames: metadata.pages ?? 1
+  });
   await assertImageUploadFits(input, metadata, stripMetadata);
-  if (!stripMetadata) return { path: input, contentType };
+  if (!stripMetadata) {
+    observer.note({ strip: 'kept' });
+    return { path: input, contentType };
+  }
   if (await stripFileLosslessly(input, output, format, reportFallback)) {
+    observer.note({ strip: 'lossless' });
     return { path: output, contentType };
   }
   // Original re-encoding cannot use preview shrink or still-frame fallback.
-  assertDecodedWorkBudget(metadata, format === 'gif');
-  await formatSharpOutput(image, format)
+  assertDecodedWorkBudget(metadata, isAnimatedFormat(format));
+  observer.note({ strip: 'reencoded' });
+  await reencodeImage(image, format, metadata)
     .timeout({ seconds: 30 })
     .toFile(output);
   return { path: output, contentType };
+}
+
+const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
+
+/** Verify the declared PNG signature before invoking its isolated native parser. */
+async function preparePublishedPngFile(
+  input: string,
+  output: string,
+  stripMetadata: boolean,
+  reportFallback: LosslessFallbackReporter,
+  observer: SanitizerRunObserver
+): Promise<{ path: string; contentType: string }> {
+  const header = await imageHeader(input);
+  if (!header.subarray(0, 8).equals(PNG_SIGNATURE))
+    throw new PermanentMediaSanitizationError(
+      'Declared PNG does not match the uploaded image. Export a complete PNG and try again.'
+    );
+  observer.note({ ...pngHeaderSize(header), frames: 1 });
+  if (!stripMetadata) {
+    observer.note({ strip: 'kept' });
+    return { path: input, contentType: 'image/png' };
+  }
+  if (await stripFileLosslessly(input, output, 'png', reportFallback)) {
+    observer.note({ strip: 'lossless' });
+    return { path: output, contentType: 'image/png' };
+  }
+  observer.note({ strip: 'png_isolated' });
+  return { path: await sanitizePngFile(input), contentType: 'image/png' };
+}
+
+/** The size in a PNG's leading IHDR chunk, read without decoding. */
+function pngHeaderSize(header: Buffer): { width?: number; height?: number } {
+  if (header.length < 24 || header.toString('ascii', 12, 16) !== 'IHDR')
+    return {};
+  return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 }
 
 /** Reject known budget failures from metadata before stripping or decoding. */
@@ -626,7 +849,7 @@ async function assertImageUploadFits(
       ((await stat(input)).size > LOSSLESS_STRIP_MAX_SOURCE_BYTES ||
         !canVerifyDecodedPixels(metadata))
     ) {
-      assertDecodedWorkBudget(metadata, metadata.format === 'gif');
+      assertDecodedWorkBudget(metadata, isAnimatedFormat(metadata.format));
     }
   } catch (error) {
     if (
@@ -644,7 +867,7 @@ async function assertImageUploadFits(
 /** Decode a bounded still AVIF and publish an oriented, metadata-free WebP. */
 async function withAvifImage<T>(
   input: Buffer | string,
-  useImage: (image: SharpInstance) => Promise<T>
+  useImage: (image: SharpInstance, metadata: Metadata) => Promise<T>
 ): Promise<T> {
   const bytes = Buffer.isBuffer(input)
     ? input.length
@@ -684,7 +907,7 @@ async function withAvifImage<T>(
         'AVIF images must be no more than 16,383 pixels on either side.'
       );
     }
-    return await useImage(image);
+    return await useImage(image, metadata);
   } catch (error) {
     // File I/O is operational; it must not classify a valid image as invalid.
     if (
@@ -738,6 +961,32 @@ function declaredMimeTypeMatchesDetectedFormat(
   return normalized === ALLOWED_FORMAT_MIME_TYPES[format];
 }
 
+/** Formats whose re-encoding keeps every frame, counted in the work budget. */
+function isAnimatedFormat(format: string | undefined): boolean {
+  return format === 'gif' || format === 'webp';
+}
+
+/**
+ * Re-encode without metadata, applying the orientation to a still image. A
+ * multi-frame image is one tall strip to libvips: it cannot turn it by 90
+ * degrees (orientations 5-8), and flipping it vertically (3 and 4) would
+ * reverse the frame order while the delays kept theirs. So an animation with
+ * any orientation keeps its stored frames and carries only the orientation
+ * tag, as the lossless strip does.
+ */
+function reencodeImage(
+  image: SharpInstance,
+  format: AllowedSharpFormat,
+  metadata: Metadata
+): SharpInstance {
+  const orientation = metadata.orientation ?? 1;
+  const oriented =
+    isAnimatedFormat(format) && (metadata.pages ?? 1) > 1 && orientation !== 1
+      ? image.withExif({ IFD0: { Orientation: String(orientation) } })
+      : image.rotate();
+  return formatSharpOutput(oriented, format);
+}
+
 function formatSharpOutput(
   image: SharpInstance,
   format: AllowedSharpFormat
@@ -757,6 +1006,22 @@ function formatSharpOutput(
 export const dropMediaSanitizerService = new DropMediaSanitizerService(
   dropMediaUploadsDb
 );
+
+/** The deployed redrive limit, which serverless.yaml passes to the function. */
+function sanitizerMaxReceiveCount(): number {
+  const configured = Number(process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT);
+  return Number.isSafeInteger(configured) && configured > 0
+    ? configured
+    : DEFAULT_DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+}
+
+/**
+ * The last two deliveries before the dead-letter queue: a worker killed on
+ * the first of them still leaves the last one to record the failure.
+ */
+function isFinalSanitizerAttempt(approximateReceiveCount: number): boolean {
+  return approximateReceiveCount >= sanitizerMaxReceiveCount() - 1;
+}
 
 function imageProcessingErrorReason(error: unknown): string {
   if (error instanceof UnprocessableResizeInput) {

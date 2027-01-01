@@ -29,6 +29,7 @@ const createIdentity = ({
 describe('IdentityFetcher community-member search', () => {
   const searchCommunityMembersWhereHandleLike = jest.fn();
   const searchCommunityMembersWhereEnsLike = jest.fn();
+  const findByProfileIds = jest.fn();
   const identityFetcher = new IdentityFetcher(
     {
       searchCommunityMembersWhereHandleLike,
@@ -37,12 +38,44 @@ describe('IdentityFetcher community-member search', () => {
     {} as never,
     {} as never,
     {} as never,
-    jest.fn()
+    jest.fn(),
+    { findByProfileIds }
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
     searchCommunityMembersWhereEnsLike.mockResolvedValue([]);
+    findByProfileIds.mockResolvedValue(new Map());
+  });
+
+  it('gives each member its chain id from one lookup for the whole page', async () => {
+    const chainId = `0x${'cd'.repeat(32)}`;
+    searchCommunityMembersWhereHandleLike.mockResolvedValue([
+      createIdentity({ handle: 'gelon', levelRaw: 1, profileId: 'on-chain' }),
+      createIdentity({ handle: 'geloff', levelRaw: 1, profileId: 'off-chain' })
+    ]);
+    findByProfileIds.mockResolvedValue(new Map([['on-chain', chainId]]));
+    const ctx = {};
+
+    const results =
+      await identityFetcher.searchCommunityMemberMinimalsOfClosestMatches({
+        param: 'gel',
+        onlyProfileOwners: true,
+        limit: 10,
+        ctx
+      });
+
+    expect(results).toHaveLength(2);
+    expect(
+      results.map(({ profile_id, chain_id }) => ({ profile_id, chain_id }))
+    ).toEqual(
+      expect.arrayContaining([
+        { profile_id: 'on-chain', chain_id: chainId },
+        { profile_id: 'off-chain', chain_id: null }
+      ])
+    );
+    expect(findByProfileIds).toHaveBeenCalledTimes(1);
+    expect(findByProfileIds.mock.calls[0][1]).toBe(ctx);
   });
 
   it('orders real handles by exact, prefix, and substring buckets before ENS and auto-wallet matches', async () => {
@@ -101,6 +134,7 @@ describe('IdentityFetcher community-member search', () => {
     expect(searchCommunityMembersWhereHandleLike).toHaveBeenCalledWith({
       handle: 'gel',
       limit: 30,
+      onlyProfileOwners: true,
       sortByLevel: true
     });
     expect(searchCommunityMembersWhereEnsLike).toHaveBeenCalledWith({
@@ -187,6 +221,7 @@ describe('IdentityFetcher community-member search', () => {
     expect(searchCommunityMembersWhereHandleLike).toHaveBeenCalledWith({
       handle: 'gel',
       limit: 6,
+      onlyProfileOwners: true,
       sortByLevel: true
     });
     expect(searchCommunityMembersWhereEnsLike).toHaveBeenCalledWith({
@@ -194,6 +229,64 @@ describe('IdentityFetcher community-member search', () => {
       limit: 6,
       onlyProfileOwners: true,
       sortByLevel: true
+    });
+  });
+
+  it('gives both scans the filters and runs them side by side', async () => {
+    const order: string[] = [];
+    searchCommunityMembersWhereHandleLike.mockImplementation(async () => {
+      order.push('handle scan started');
+      await Promise.resolve();
+      order.push('handle scan done');
+      return [
+        createIdentity({ handle: 'gel', levelRaw: 1, profileId: 'by-handle' })
+      ];
+    });
+    searchCommunityMembersWhereEnsLike.mockImplementation(async () => {
+      order.push('ens scan started');
+      return [
+        createIdentity({
+          handle: 'other',
+          levelRaw: 900,
+          profileId: 'by-ens',
+          ens: 'gel.eth'
+        })
+      ];
+    });
+    const filters = {
+      groupSql: { sql: 'with user_groups_view as (select 1)', params: {} },
+      classification: null,
+      subclassification: null
+    };
+
+    const results = await identityFetcher.findClosestIdentityMatches({
+      param: 'gel',
+      onlyProfileOwners: false,
+      limit: 10,
+      sort: 'level',
+      filters
+    });
+
+    expect(results.map((it) => it.profile_id)).toEqual(['by-handle', 'by-ens']);
+    expect(results[1].ens).toBe('gel.eth');
+    expect(order).toEqual([
+      'handle scan started',
+      'ens scan started',
+      'handle scan done'
+    ]);
+    expect(searchCommunityMembersWhereHandleLike).toHaveBeenCalledWith({
+      handle: 'gel',
+      limit: 30,
+      sortByLevel: true,
+      onlyProfileOwners: false,
+      filters
+    });
+    expect(searchCommunityMembersWhereEnsLike).toHaveBeenCalledWith({
+      ensCandidate: 'gel',
+      limit: 30,
+      onlyProfileOwners: false,
+      sortByLevel: true,
+      filters
     });
   });
 
@@ -225,6 +318,7 @@ describe('IdentityFetcher community-member search', () => {
     expect(searchCommunityMembersWhereHandleLike).toHaveBeenCalledWith({
       handle: 'gel',
       limit: 30,
+      onlyProfileOwners: true,
       sortByLevel: false
     });
   });

@@ -4,6 +4,7 @@ import * as tables from '@/constants';
 import { AuthenticationContext } from '@/auth-context';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
+import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
 import { aProfile, withProfiles } from '@/tests/fixtures/profile.fixture';
@@ -80,6 +81,18 @@ const entryId = legacyCompetitionEntryId(id, dropId);
 const wallet = Wallet.createRandom();
 const actor = 'recovery-voter';
 const proxy = 'recovery-proxy';
+const retainedVote = {
+  id: 'recovery-original-log',
+  competition_id: id,
+  profile_id: actor,
+  target_id: dropId,
+  additional_data_1: actor,
+  additional_data_2: wave.id,
+  proxy_id: proxy,
+  type: 'DROP_VOTE_EDIT',
+  created_at: new Date(start - day),
+  contents: { oldVote: '29', newVote: 7, reason: 'CREDIT_OVERSPENT' }
+};
 const actorContext = {
   authenticationContext: new AuthenticationContext({
     authenticatedWallet: wallet.address,
@@ -162,19 +175,11 @@ describeWithSeed(
     },
     {
       table: tables.PROFILES_ACTIVITY_LOGS_TABLE,
-      rows: [
-        {
-          id: 'recovery-original-log',
-          profile_id: actor,
-          target_id: dropId,
-          additional_data_1: actor,
-          additional_data_2: wave.id,
-          proxy_id: proxy,
-          type: 'DROP_VOTE_EDIT',
-          created_at: new Date(start - day),
-          contents: { oldVote: '29', newVote: 7, reason: 'CREDIT_OVERSPENT' }
-        }
-      ]
+      rows: [retainedVote]
+    },
+    {
+      table: tables.COMPETITION_VOTE_HISTORY_TABLE,
+      rows: [archivedVoteActivity(retainedVote)]
     }
   ],
   () => {
@@ -308,10 +313,6 @@ describeWithSeed(
       ];
       for (const { table, row } of nativeRows)
         await sqlExecutor.bulkInsert(table, [row], Object.keys(row), {});
-      await sqlExecutor.execute(
-        `UPDATE ${tables.PROFILES_ACTIVITY_LOGS_TABLE} SET competition_id=:id WHERE id='recovery-original-log'`,
-        { id }
-      );
       const eventId = stableUuid(id, 'event:started');
       await sqlExecutor.execute(
         `INSERT INTO ${tables.COMPETITION_OUTBOX_TABLE} (id,competition_id,wave_id,semantic_key,event,created_at,next_attempt_at,attempts,delivered_at) VALUES(:eventId,:id,:waveId,:key,:event,:time,:time,0,:now)`,
@@ -383,7 +384,8 @@ describeWithSeed(
       listCompetitionVoteActivity(wave.id, id, offset, limit, {});
     const history = () =>
       sqlExecutor.execute(
-        `SELECT * FROM ${tables.COMPETITION_VOTE_HISTORY_TABLE} WHERE competition_id=:id ORDER BY sequence`,
+        `SELECT * FROM ${tables.COMPETITION_VOTE_HISTORY_TABLE}
+        WHERE competition_id=:id AND activity_only=0 ORDER BY sequence`,
         { id }
       );
     const acceptedVote = () =>
@@ -677,7 +679,7 @@ describeWithSeed(
       expect((await history()).slice(0, stored.length)).toEqual(stored);
     });
 
-    it('rolls the entire vote transaction back on an Activity identity collision without overwriting the existing log', async () => {
+    it('accepts a vote even when a retained profile log has the same ID', async () => {
       await vote(17);
       // This disposable fixture has one writer. A successful insert establishes
       // the next sequence without resetting counters or cached schema metadata.
@@ -695,29 +697,19 @@ describeWithSeed(
           contents: JSON.stringify({ oldVote: 999, newVote: 998 })
         }
       );
-      const snapshot = async () => {
-        const rows = [];
-        for (const table of [
-          tables.COMPETITION_VOTES_TABLE,
-          tables.COMPETITION_VOTE_HISTORY_TABLE,
-          tables.COMPETITION_ENTRY_RUNTIME_TABLE,
-          tables.COMPETITION_COMMANDS_TABLE,
-          tables.COMPETITION_OUTBOX_TABLE,
-          tables.PROFILES_ACTIVITY_LOGS_TABLE,
-          tables.PROFILE_LATEST_LOG_TABLE
-        ])
-          rows.push(await sqlExecutor.execute(`SELECT * FROM ${table}`));
-        return rows;
-      };
-      const before = await snapshot();
-      const key = randomUUID();
-      await expect(vote(29, key)).rejects.toThrow('Duplicate entry');
-      expect(await snapshot()).toEqual(before);
-      expect(await acceptedVote()).toEqual([{ value: 17, credit_spent: 17 }]);
-      // The failed command receipt also rolled back; the same key can be retried.
-      await vote(29, key);
+      const profileLogs = () =>
+        sqlExecutor.execute(
+          `SELECT * FROM ${tables.PROFILES_ACTIVITY_LOGS_TABLE} ORDER BY id`
+        );
+      const oldLogs = await profileLogs();
+      await vote(29);
       expect(await acceptedVote()).toEqual([{ value: 29, credit_spent: 29 }]);
       expect(await history()).toHaveLength(2);
+      expect((await activity())[0]).toMatchObject({
+        id: `${id}:${nextSequence}`,
+        contents: { oldVote: 17, newVote: 29 }
+      });
+      expect(await profileLogs()).toEqual(oldLogs);
     });
 
     it('refuses an absent primary Activity target and requires a pinned transaction', async () => {
@@ -725,8 +717,6 @@ describeWithSeed(
         competitionId: id,
         entryId: 'missing-entry',
         voterProfileId: actor,
-        previousVote: 7,
-        value: 29,
         occurredAt: clock.value
       };
       await expect(
@@ -738,7 +728,7 @@ describeWithSeed(
             connection
           })
         )
-      ).rejects.toThrow('requires exactly one Activity log');
+      ).rejects.toThrow('Primary vote is missing its activity projection');
       expect(await history()).toEqual([]);
       expect(await acceptedVote()).toEqual([{ value: 7, credit_spent: 7 }]);
     });
@@ -761,7 +751,7 @@ describeWithSeed(
           `SELECT id FROM ${tables.PROFILES_ACTIVITY_LOGS_TABLE} WHERE additional_data_2=:waveId`,
           { waveId: wave.id }
         )
-      ).toHaveLength(3);
+      ).toEqual([{ id: retainedVote.id }]);
       expect(before[0].contents).toEqual({
         oldVote: -29,
         newVote: -3,

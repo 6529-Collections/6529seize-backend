@@ -1,12 +1,15 @@
 # Backend production deployment permissions
 
 These policies belong to
-`arn:aws:iam::987989283142:role/gha-backend-deploy-production`.
+`arn:aws:iam::<prod-account-id>:role/gha-backend-deploy-production`.
 Its trust policy accepts GitHub OIDC only for
 `repo:6529-Collections/6529seize-backend:environment:production`, with audience
 `sts.amazonaws.com`. The GitHub `production` environment permits only the
 `main` branch. IAM roles are global; the application deployment region is
 `us-east-1`.
+
+This README writes the production account ID as `<prod-account-id>`; the
+policy documents in this directory contain the literal value.
 
 Set the environment variable `AWS_DEPLOY_ROLE_ARN` to the role ARN above.
 The generated workflow validates its syntax before checkout/build, checks the
@@ -126,7 +129,7 @@ Production resolves network settings from the checked-in production deployment
 configuration.
 
 After staging validation, an AWS administrator creates these customer-managed
-policies in production account `987989283142`.
+policies in production account `<prod-account-id>`.
 
 | Policy name | Policy document |
 | --- | --- |
@@ -233,3 +236,140 @@ managed-policies-per-role quota is 20). Install it through the administrative
 identity after Access Analyzer validation and positive/negative simulation. The
 existing managed policies, trust policy and runtime role remain unchanged.
 Deploy through the ordinary GitHub workflow afterward.
+
+## Validator roster worker
+
+`validatorRosterLoop` runs one scheduled function in `us-east-1` on
+`lambda-vpc-role`: `validatorRosterLoop` every hour.
+`ValidatorRosterProductionDeployment.json` permits only that function and its
+versions, the `validatorRosterLoop-prod` stack, the
+`validatorrosterloop-pro*-serverlessdeploy*` deployment-bucket prefix, its log
+group with its out-of-memory metric filter, the schedule
+`validatorRosterLoop-prod-hourly` and the out-of-memory alarm
+(`validatorRosterLoop-prod-validatorRosterLoop-OOM`), all in `us-east-1`. The
+schedule name is declared in the worker definition, because CloudFormation
+would otherwise truncate the stack name in the generated rule name. The bucket
+prefix allows CloudFormation's truncated stack component and generated suffix;
+it grants no application-bucket access and no direct invocation.
+
+`ValidatorRosterProductionDeployment.json` has `ACCOUNT_ID` where the account
+id goes. Replace it with the account id before validating and installing. Its
+manifest entry measures the committed file's compact JSON, placeholder
+included; with the id filled in, the document is 4,474 compact characters.
+Install it as a customer-managed policy named
+`ValidatorRosterProductionDeployment` and attach it to this environment's
+deployment role, through the administrative identity after Access Analyzer
+validation and positive/negative simulation, before the worker's first
+production deploy. The existing policies, trust policy and runtime role remain
+unchanged. An administrative identity installed it on 2026-12-11 as version
+v1, attached to this role (`verification.json`, `later_installations`,
+records the checks). Deploy through the ordinary GitHub workflow afterward.
+
+## Wave fan-out worker
+
+`waveFanoutWorker` sends queued websocket frames. It runs one function in
+`us-east-1` on `lambda-vpc-role`, fed by the `wave-fanout` queue.
+`WaveFanoutWorkerProductionDeployment.json` permits only that function and its
+versions, the `waveFanoutWorker-prod` stack, the
+`wavefanoutworker-pro*-serverlessdeploy*` deployment-bucket prefix, its log
+group with its out-of-memory metric filter, its alarms
+(`waveFanoutWorker-prod-*`), the `wave-fanout` and `wave-fanout-dlq` queues,
+and SQS event-source mappings whose function is `waveFanoutWorker`, all in
+`us-east-1`. It has no schedule and grants no application-bucket access and no
+direct invocation. Mapping reads (`GetEventSourceMapping`, `ListTags`) and tag
+writes (`TagResource`, `UntagResource`) use the mapping wildcard, because the
+mapping id exists only after creation. The tag writes are required: Serverless
+tags the mapping when CloudFormation creates it, and a first deploy without
+them fails (seen on staging, 2026-11-07).
+
+`WaveFanoutWorkerProductionDeployment.json` has `ACCOUNT_ID` where the account
+id goes. Replace it with the account id before validating and installing. Its
+manifest entry measures the committed file's compact JSON, placeholder
+included; with the id filled in, the document is 5,284 compact characters.
+An administrative identity installed it on 2026-12-18 as a customer-managed
+policy named `WaveFanoutWorkerProductionDeployment` attached to this
+environment's deployment role, after Access Analyzer validation and
+positive/negative simulation. The role now has 14 of its 20 managed-policy
+attachments (`verification.json`, `later_installations`, records the checks).
+The existing policies, trust policy and runtime role are unchanged. The
+worker's first production deploy followed the same day and created the stack,
+both queues, the queue mapping and the alarms.
+
+`seizeAPI` hands sends to the queue whenever it splits an audience; no
+setting turns that on. The API's runtime role already may send to the queue.
+With the queue unreachable, every hand-off is refused and the request sends
+to everyone itself.
+
+API builds from before that change split only with `WS_ASYNC_FANOUT=true`,
+which was set by hand on production `seizeAPI`. Newer builds ignore it. Keep
+the setting while a rollback to an older build is still possible: without it
+such a build sends every frame inside the request, with no error. Remove it
+once that rollback is off the table.
+
+The service catalog lists `waveFanoutWorker` as a dependency of `api`. That
+entry states the order for a release that changes both; nothing deploys a
+dependency automatically, and `Deploy a service` deploys only the service it
+is dispatched for.
+
+## Claims media recovery alarm
+
+`BackendProductionDeployment10.json` includes the exact
+`claimsMediaArweaveUploader-prod-claimsMediaArweaveUploader-Failures` alarm ARN.
+This permits the production claims worker stack to create, tag, update and remove
+its Lambda Errors alarm. The existing regional condition and alarm-management
+actions are retained; runtime permissions and other resource scopes are unchanged.
+Refresh the customer-managed policy through the administrative identity after
+Access Analyzer validation and allow/deny simulation, then deploy the worker
+through the ordinary GitHub workflow.
+
+## Lambda warm instances
+
+`LambdaWarmInstanceDeployment.json` lets this role deploy a function with
+provisioned concurrency (a warm instance). Serverless then publishes the
+function behind a `provisioned` alias, gives the alias its provisioned
+concurrency, and points the function's event source mapping at the alias.
+The policy is deliberately general, so each function's `serverless.yaml`
+decides whether it stays warm without another IAM change:
+
+- Alias and provisioned-concurrency actions (`CreateAlias`, `UpdateAlias`,
+  `DeleteAlias`, `GetAlias`, `ListAliases`, `PutProvisionedConcurrencyConfig`,
+  `GetProvisionedConcurrencyConfig`, `DeleteProvisionedConcurrencyConfig`) on
+  every function in `us-east-1` and their qualifiers.
+- Event source mapping creation, update and deletion only where the mapping's
+  function ARN is a `provisioned` alias (`function:*:provisioned`) in
+  `us-east-1`. Moving a mapping back to the plain function, when a stage's
+  value returns to 0, still needs that function's existing approved mapping
+  grant.
+
+It grants no invocation, function-code, IAM or other-region access.
+`dropMediaSanitizer` is the first function to use it (production: one warm
+instance, about 22 USD a month).
+
+Its reach is wider than the functions this role deploys. Both statements
+apply to every function in `us-east-1`, so for any of them the role can:
+
+- create, repoint or delete aliases;
+- add or remove provisioned concurrency, which costs money and takes from
+  the account's unreserved concurrency;
+- attach any queue or stream to a `provisioned` alias, or move an existing
+  mapping onto one. The mapping then reads with that function's execution
+  role.
+
+On 2026-12-11 that includes six functions the role does not otherwise
+deploy: `dropForgeLaunchHandler` and `memesDistributionHandler` (deployed by
+the Drop Forge role), `allowlist-api`, `allowlist-token-pool-downloader`,
+`allowlist-worker` and `seize-monitoring-prod-logs`. The repository owner
+accepted this breadth on 2026-12-11, so developers can make any Lambda warm
+through its `serverless.yaml` without an administrator. Narrowing it later
+is a new policy version, installed by an administrator.
+
+The file has `ACCOUNT_ID` where the account id goes; replace it before
+validating or installing. Its manifest entry measures the committed file's
+compact JSON, placeholder included. An administrative identity installed it on
+2026-12-11 as a customer-managed policy named `LambdaWarmInstanceDeployment`
+attached to this role, which now has 12 of its 20 managed-policy attachments
+(`verification.json`, `later_installations`, records the checks). Deploy
+through the ordinary GitHub workflow afterward. The deploy workflow's code
+check compares the unqualified function with the artifact; compare the alias
+with `aws lambda get-function-configuration --function-name <function>
+--qualifier provisioned --query CodeSha256`.

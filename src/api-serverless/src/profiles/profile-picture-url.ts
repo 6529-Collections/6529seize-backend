@@ -48,6 +48,15 @@ export function isMediaHostUrl(value: string): boolean {
   });
 }
 
+/**
+ * Whether a picture URL is on the allowlist at all: an image on the media
+ * host (checked exactly) or an ipfs:// link of any form. A newly set value
+ * must also be in a form `isAllowedNewProfilePictureUrl` takes.
+ */
+export function isAllowlistedProfilePictureUrl(value: string): boolean {
+  return isMediaHostUrl(value) || ANY_IPFS_URL_REGEX.test(value);
+}
+
 export function isBareCidIpfsUrl(value: string): boolean {
   return BARE_CID_IPFS_URL_REGEX.test(value);
 }

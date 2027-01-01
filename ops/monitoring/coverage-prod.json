@@ -172,30 +172,6 @@
       ]
     },
     {
-      "service": "externalCollectionLiveTailingLoop",
-      "region": "us-east-1",
-      "functions": [
-        "externalCollectionLiveTailingLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
-      "service": "externalCollectionSnapshottingLoop",
-      "region": "us-east-1",
-      "functions": [
-        "externalCollectionSnapshottingLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "helpBotReplyLoop",
       "region": "us-east-1",
       "functions": [
@@ -252,18 +228,6 @@
       "region": "us-east-1",
       "functions": [
         "mintAnnouncementsLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
-      "service": "newsletterLoop",
-      "region": "us-east-1",
-      "functions": [
-        "newsletterLoop"
       ],
       "coverage": [
         "structured-error-logs",
@@ -551,18 +515,6 @@
       ]
     },
     {
-      "service": "xTdhGrantsReviewerLoop",
-      "region": "us-east-1",
-      "functions": [
-        "xTdhGrantsReviewerLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "tdhHistoryLoop",
       "region": "us-east-1",
       "functions": [
@@ -685,18 +637,6 @@
       ]
     },
     {
-      "service": "xTdhLoop",
-      "region": "us-east-1",
-      "functions": [
-        "xTdhLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "artworkDocumentationStorage",
       "region": "us-east-1",
       "functions": [],
@@ -745,6 +685,18 @@
       "region": "us-east-1",
       "functions": [
         "webSocketDeliveryLoop"
+      ],
+      "coverage": [
+        "structured-error-logs",
+        "lambda-errors",
+        "lambda-throttles"
+      ]
+    },
+    {
+      "service": "waveFanoutWorker",
+      "region": "us-east-1",
+      "functions": [
+        "waveFanoutWorker"
       ],
       "coverage": [
         "structured-error-logs",

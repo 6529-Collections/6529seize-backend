@@ -131,6 +131,15 @@ explained, `dmWaves` near 8,950. Rows in `(by wave)` overlap the
 drop-based counts. `wavesWithOpenReports` counts DM waves with an open
 moderation report: a signal for the holds check, not a hold.
 
+Also record, privately, the ids of the moderation evaluations that already
+have no item: they are the baseline for §3.4.
+
+```sql
+select e.id from content_moderation_evaluations e
+  left join content_moderation_items i on i.id = e.item_id
+ where i.id is null;
+```
+
 ### 3.3 Check legal holds, then delete rows
 
 1. Get the written answer to the holds request (§2, step 6) from counsel
@@ -168,7 +177,16 @@ writer's CPU and replica lag; pause between runs if needed.
 
 ### 3.4 Verify
 
-`plan` again: `drops` 0 and every purged table 0. Then spot checks:
+`plan` again: `drops` 0 and every purged table 0, and
+`orphanedModerationEvaluations` no higher than in the dry run (an
+evaluation committed to a purged item mid-run would be left without its
+item). If it grew, stop before §3.5: run the baseline query from §3.2
+again and delete, by id and 200 per statement, only the orphans that are
+not in the dry run's baseline set. Do not select them by `started_at`: an
+evaluation can start before the run and commit after the purge read its
+item. Then run `plan` again. Continue to the spot checks and §3.5 only if
+`orphanedModerationEvaluations` is at or below the dry-run baseline; if it
+is still higher, stop and do not run the media deletion. Then spot checks:
 
 ```sql
 select count(*) from drops d join waves w on w.id = d.wave_id
@@ -223,6 +241,46 @@ On Aurora, set `innodb_optimize_fulltext_only` in the cluster parameter
 group if the global variable is not writable. Repeat the rebuild for
 `content_moderation_items`, `content_moderation_reports` and
 `identity_notifications` if their size allows.
+
+### 3.8 The conversation shells (after §3.4 passes)
+
+The purge keeps each DM's shell: the wave, its description drop, its DM
+group and the group's member list, and per-member rows keyed by the wave.
+These go too, so no record of who spoke to whom remains.
+The shell modes also delete the activity log rows that name a DM wave
+(who wrote and who reacted), which the purge did not touch.
+
+```bash
+# LEGACY_DM_HELD_WAVES as in §3.3 (held DM wave ids, or none);
+# LEGACY_DM_ORPHAN_UPLOADS_FILE: optional, one upload id per line.
+$RUN shells-plan ~/legacy-dm/prod-shells-plan.json
+```
+
+Every blocker in the plan must be 0, and `unknownHeldWaves` must be 0.
+`strandedDmWaves` counts DM waves already missing their group; the run
+never touches them and fails only if it adds to them. Rehearse on a
+point-in-time copy first (`LEGACY_DM_SHELLS_MAX_GROUPS` limits a run).
+Then:
+
+```bash
+$RUN shells-execute ~/legacy-dm/prod-shells-media.jsonl \
+  "<environment>:<database>:<cutoff>:shells-execute"
+```
+
+- The media of anything it deletes is appended to `prod-shells-media.jsonl`
+  before the rows go; delete it with `media-execute` afterwards (§3.5).
+- `prod-shells-media.jsonl.journal` records each page's wave and group ids before
+  its groups go. A run that stops is safe to rerun: it sweeps the pages
+  begun and not ended first. It is written without fsync: after a machine
+  crash (not just the process), check the plan before trusting it.
+- About 2 minutes after the run ends (past the 60 s eligibility cache),
+  run `shells-execute` once more: it finds no groups, and removes any
+  viewer-set row a stale cache wrote back for a deleted DM group.
+- Verify with `shells-plan`: DM waves and groups 0, every row count 0.
+  Then delete the journal: it lists DM wave and group ids.
+- Only then take the fresh snapshot and delete the post-purge snapshot
+  (§4.3): a snapshot taken earlier would still hold the shells and the
+  activity log rows.
 
 ## 4. Backups
 

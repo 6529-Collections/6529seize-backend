@@ -237,7 +237,8 @@ In the `src/` folder, each subfolder typically represents one of the following:
 • A standalone Lambda (often suffixed with `Loop` for background processes)
 • Shared/common code (e.g., `helpers/`, `entities/`, `logging.ts`)
 
-Below is a snapshot of what the `src/` folder contains:
+Below is an illustrative snapshot of what the `src/` folder contains. The
+deployable services are listed in `src/config/deploy-services.json`.
 
 ```
 abis/
@@ -247,13 +248,12 @@ aggregatedActivityLoop/
 aggregations/
 api-serverless/
 cic/
-cloudwatchAlarmsToDiscordLoop/
+constants/
 customReplayLoop/
 dbDumpsDaily/
 dbMigrationsLoop/
 delegationsLoop/
 discoverEnsLoop/
-dropMediaResizerLoop/
 drops/
 entities/
 ethPriceLoop/
@@ -286,7 +286,6 @@ royaltiesLoop/
 s3Uploader/
 subscriptionsDaily/
 subscriptionsTopUpLoop/
-tdhConsolidationsLoop/
 tdhHistoryLoop/
 tdhLoop/
 teamLoop/
@@ -302,21 +301,15 @@ arweave.ts
 auth-context.ts
 backend.ts
 bedrock.ts
-constants.ts
 db-api.ts
 db-query.options.ts
 db.ts
 delegations.ts
-discord.ts
 ens.ts
 env.ts
-etherscan.ts
 exceptions.ts
-helpers.ts
 identity.ts
 logging.ts
-meme_lab.ts
-merkle_proof.ts
 nft_history.ts
 notifier-discord.ts
 notifier.ts
@@ -398,7 +391,7 @@ plugins:
 
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   memorySize: 1028
   timeout: 900
 

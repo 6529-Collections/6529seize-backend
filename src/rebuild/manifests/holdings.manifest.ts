@@ -92,19 +92,14 @@ const PROBES: Probe[] = [
     ignore: writtenAt('$.data[*].created_at')
   },
   {
-    id: 'holdings.nfts-memelab',
-    path: '/api/nfts_memelab?page_size=20',
-    ignore: writtenAt('$.data[*].created_at')
-  },
-  {
     id: 'holdings.memes-extended-data',
     path: '/api/memes_extended_data?page_size=20',
     ignore: writtenAt('$.data[*].created_at')
   },
   {
-    id: 'holdings.lab-extended-data',
-    path: '/api/lab_extended_data',
-    ignore: writtenAt('$.data[*].created_at')
+    id: 'holdings.meme-labs',
+    path: '/api/meme-labs?include_stats=true&include_metadata=true&include_market_data=true',
+    ignore: writtenAt('$.data[*].created_at', '$.data[*].stats.computed_at')
   },
   {
     id: 'holdings.memes-seasons',

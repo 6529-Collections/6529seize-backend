@@ -1,0 +1,69 @@
+{
+  "description": "Wave 3 S2+S3: GET /groups/{id}/identity_groups/{identity_group_id} (the addresses in a group's identity list) and GET /waves/{id}/curations (a wave's curations). The group is the newest public one created before 1 Dec 2026, so the page stays put. Curations are read for the memes, curation and quorum waves (from /api/settings; production has a curation in quorum, staging two in curation), with unknown ids. 100% and 91% of production calls are signed in; signed-in requests run only against a local API.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: settings",
+      "path": "/api/settings",
+      "capture": {
+        "memes": "/memes_wave_id",
+        "curation": "/curation_wave_id",
+        "quorum": "/quorum_wave_id"
+      }
+    },
+    {
+      "name": "seed: a group created before 1 Dec 2026",
+      "path": "/api/groups?created_at_less_than=1796083200000",
+      "capture": {
+        "group": "/0/id",
+        "included": "/0/group/identity_group_id"
+      }
+    },
+    {
+      "name": "identities of a group's included list",
+      "path": "/api/groups/{group}/identity_groups/{included}"
+    },
+    {
+      "name": "identities, a list that is not the group's",
+      "path": "/api/groups/{group}/identity_groups/no-such-list-s2"
+    },
+    {
+      "name": "identities, unknown group",
+      "path": "/api/groups/no-such-group-s2/identity_groups/{included}"
+    },
+    {
+      "name": "identities, a query key the route does not read",
+      "path": "/api/groups/{group}/identity_groups/{included}?page=2"
+    },
+    {
+      "name": "curations of the memes wave",
+      "path": "/api/waves/{memes}/curations"
+    },
+    {
+      "name": "curations of the curation wave",
+      "path": "/api/waves/{curation}/curations"
+    },
+    {
+      "name": "curations of the quorum wave",
+      "path": "/api/waves/{quorum}/curations"
+    },
+    {
+      "name": "curations, unknown wave",
+      "path": "/api/waves/no-such-wave-s3/curations"
+    },
+    {
+      "name": "curations, a query key the route does not read",
+      "path": "/api/waves/{curation}/curations?page=2"
+    },
+    {
+      "name": "identities of a group's included list, signed in",
+      "path": "/api/groups/{group}/identity_groups/{included}",
+      "auth": true
+    },
+    {
+      "name": "curations of the curation wave, signed in",
+      "path": "/api/waves/{curation}/curations",
+      "auth": true
+    }
+  ]
+}

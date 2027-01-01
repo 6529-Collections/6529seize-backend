@@ -1,0 +1,62 @@
+{
+  "description": "Wave 4 quiet batch Q4, signed in as nativeqa0929: GET /api/waves/{id}/logs on the public identity and RANK waves, one drop, paging, the private \"Native Phase 3 private child\" wave the caller can see, an unknown wave and an unknown log type. GETs only. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "identity wave: default page",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4-signed-in"
+      }
+    },
+    {
+      "name": "identity wave: one drop",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?drop_id=b33aecaf-c2f4-4233-a4e4-fcd46f669ec6",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4-signed-in"
+      }
+    },
+    {
+      "name": "identity wave: second page of 5, oldest first",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?limit=5&offset=5&sort_direction=ASC",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4-signed-in"
+      }
+    },
+    {
+      "name": "rank wave: 100 entries",
+      "path": "/api/waves/0cf342e4-471c-47f4-8574-c13f4c7f5109/logs?limit=100",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4-signed-in"
+      }
+    },
+    {
+      "name": "private wave the caller can see",
+      "path": "/api/waves/ad98ba4b-52a0-448c-b322-6ab7d92efb4c/logs",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4-signed-in"
+      }
+    },
+    {
+      "name": "unknown wave id",
+      "path": "/api/waves/00000000-0000-0000-0000-000000000000/logs",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4-signed-in"
+      }
+    },
+    {
+      "name": "unknown log type",
+      "path": "/api/waves/168e01ad-21ef-4e3a-aeaa-0ccda1f2fa89/logs?log_types=NOPE",
+      "auth": true,
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q4-signed-in"
+      }
+    }
+  ]
+}

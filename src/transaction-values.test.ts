@@ -1,13 +1,21 @@
 import { Transaction } from '@/entities/ITransaction';
 import { getClosestEthUsdPrice } from '@/ethPriceLoop/db.eth_price';
 import { getRpcProvider } from '@/rpc-provider';
-import { MEMES_CONTRACT, MEMES_DEPLOYER } from '@/constants';
+import {
+  MANIFOLD_LAZY_CLAIM_CONTRACT,
+  MEMES_CONTRACT,
+  MEMES_DEPLOYER
+} from '@/constants';
 import {
   ReceiptLike,
+  TraceUnavailableError,
   findDiscoveredTransactionValues,
   findTransactionValues,
-  reconcileTransactionTokenCounts
+  reconcileTransactionTokenCounts,
+  traceErrorCategory
 } from '@/transaction_values';
+import { Logger } from '@/logging';
+import { sendPriorityAlertIfConfigured } from '@/priority-alerts.context';
 import { ethers } from 'ethers';
 import fc from 'fast-check';
 
@@ -17,6 +25,10 @@ jest.mock('@/ethPriceLoop/db.eth_price', () => ({
 
 jest.mock('@/rpc-provider', () => ({
   getRpcProvider: jest.fn()
+}));
+
+jest.mock('@/priority-alerts.context', () => ({
+  sendPriorityAlertIfConfigured: jest.fn()
 }));
 
 jest.mock('@/ethereum-rpc/trace-provider', () => ({
@@ -119,6 +131,23 @@ function mockTransactionValueRpc(
 }
 
 describe('reconcileTransactionTokenCounts', () => {
+  it.each([
+    { ids: [473, 474], amounts: [4] },
+    { ids: [473], amounts: [4, 5] }
+  ])(
+    'leaves quantities unchanged for malformed batches %j',
+    ({ ids, amounts }) => {
+      const row = makeTransaction(473, 8);
+      const receipt: ReceiptLike = {
+        logs: [makeLog('TransferBatch', [FROM, FROM, TO, ids, amounts])]
+      };
+      expect(() => reconcileTransactionTokenCounts([row], receipt)).toThrow(
+        'No matching NFT transfer log'
+      );
+      expect(row.token_count).toBe(8);
+    }
+  );
+
   it('corrects duplicate provider candidates from the receipt', () => {
     const row = makeTransaction(473, 2);
     const receipt: ReceiptLike = {
@@ -420,7 +449,8 @@ describe('reconcileTransactionTokenCounts', () => {
     expect(result.value).toBe(0.06579);
     expect(result.primary_proceeds).toBe(0.06529);
     expect(result.value_usd).toBe(0.06579);
-    expect(send).toHaveBeenCalledWith('trace_block', ['0x01']);
+    expect(send).toHaveBeenCalledWith('trace_transaction', [HASH]);
+    expect(send).not.toHaveBeenCalledWith('trace_block', expect.anything());
   });
 
   it('uses primary proceeds as the final mint value fallback', async () => {
@@ -607,7 +637,7 @@ describe('reconcileTransactionTokenCounts', () => {
         )
       ]
     };
-    mockTransactionValueRpc(receipt, [
+    const { send } = mockTransactionValueRpc(receipt, [
       {
         transactionHash: HASH,
         traceAddress: [0],
@@ -637,15 +667,18 @@ describe('reconcileTransactionTokenCounts', () => {
       }
     ]);
 
-    const [firstResult, secondResult] = await findDiscoveredTransactionValues([
-      firstRow,
-      secondRow
-    ]);
+    const [firstResult, secondResult] = await findDiscoveredTransactionValues(
+      [firstRow, secondRow],
+      jest.fn()
+    );
 
     expect(firstResult.value).toBe(0.1);
     expect(firstResult.primary_proceeds).toBe(0.09);
     expect(secondResult.value).toBe(0.2);
     expect(secondResult.primary_proceeds).toBe(0.18);
+    // The transaction's two rows share one request for its traces.
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('trace_transaction', [HASH]);
   });
 
   it('does not double-count nested gross mint payments', async () => {
@@ -749,6 +782,7 @@ describe('reconcileTransactionTokenCounts', () => {
 
 describe('ordinary RPC and trace isolation', () => {
   beforeEach(() => jest.clearAllMocks());
+  afterEach(() => jest.restoreAllMocks());
 
   function mintContext() {
     const row = makeTransaction(537, 1, MEMES_CONTRACT);
@@ -785,6 +819,12 @@ describe('ordinary RPC and trace isolation', () => {
     return { row, ...ordinary, ordinarySend, primarySend, fallbackSend };
   }
 
+  const alerts = () =>
+    jest.mocked(sendPriorityAlertIfConfigured).mock.calls as [
+      string,
+      TraceUnavailableError
+    ][];
+
   it('keeps transactions and receipts on the configured RPC when 6529 tracing is selected', async () => {
     const context = mintContext();
     await findTransactionValues([context.row], Network.ETH_MAINNET, true);
@@ -792,25 +832,46 @@ describe('ordinary RPC and trace isolation', () => {
     expect(context.getTransaction).toHaveBeenCalledWith(HASH);
     expect(context.getTransactionReceipt).toHaveBeenCalledWith(HASH);
     expect(context.ordinarySend).not.toHaveBeenCalled();
-    expect(context.primarySend).toHaveBeenCalledWith('trace_block', ['0x01']);
+    expect(context.primarySend).toHaveBeenCalledWith('trace_transaction', [
+      HASH
+    ]);
     expect(getAlchemyTraceProvider).not.toHaveBeenCalled();
   });
 
-  it('falls back only for traces and preserves ordinary reads when both trace services fail', async () => {
+  it('commits a zero-value mint at 0 and alerts for a backfill when both trace services fail', async () => {
     const context = mintContext();
-    context.primarySend.mockRejectedValue(new Error('trace unavailable'));
-    context.fallbackSend.mockRejectedValue(new Error('fallback unavailable'));
-    await expect(
-      findTransactionValues([context.row], Network.ETH_MAINNET, true)
-    ).resolves.toHaveLength(1);
-    expect(context.primarySend).toHaveBeenCalledWith('trace_block', ['0x01']);
-    expect(context.fallbackSend).toHaveBeenCalledWith('trace_block', ['0x01']);
+    context.primarySend.mockRejectedValue(
+      Object.assign(new Error('trace unavailable'), { code: 'TIMEOUT' })
+    );
+    context.fallbackSend.mockRejectedValue(
+      Object.assign(new Error('fallback unavailable'), { code: 'SERVER_ERROR' })
+    );
+    const [result] = await findTransactionValues(
+      [context.row],
+      Network.ETH_MAINNET,
+      true
+    );
+    expect(result).toMatchObject({ value: 0, primary_proceeds: 0 });
+    expect(context.primarySend).toHaveBeenCalledWith('trace_transaction', [
+      HASH
+    ]);
+    expect(context.fallbackSend).toHaveBeenCalledWith('trace_transaction', [
+      HASH
+    ]);
     expect(context.getTransactionReceipt).toHaveBeenCalledTimes(1);
     expect(context.ordinarySend).not.toHaveBeenCalled();
+    const [[title, error]] = alerts();
+    expect(title).toContain('committed block 1 without traces');
+    expect(error).toMatchObject({
+      name: 'TraceUnavailableError',
+      block: 1,
+      categories: ['TIMEOUT', 'SERVER_ERROR']
+    });
   });
 
-  it('preserves ordinary mint reads with empty trace attribution when the Alchemy key is missing', async () => {
+  it('commits a zero-value mint at 0 when the Alchemy key is missing, keeping ordinary reads', async () => {
     const context = mintContext();
+    context.row.block = 2;
     const { getAlchemyTraceProvider: realTraceProvider } = jest.requireActual<
       typeof import('@/ethereum-rpc/trace-provider')
     >('@/ethereum-rpc/trace-provider');
@@ -821,13 +882,16 @@ describe('ordinary RPC and trace isolation', () => {
     delete process.env.ALCHEMY_API_KEY;
 
     try {
-      const result = await findTransactionValues([context.row]);
-      expect(result).toHaveLength(1);
-      expect(result[0]).toMatchObject({
+      const [result] = await findTransactionValues([context.row]);
+      expect(result).toMatchObject({
         transaction: HASH,
         value: 0,
         primary_proceeds: 0,
         royalties: 0
+      });
+      expect(alerts()[0][1]).toMatchObject({
+        block: 2,
+        categories: ['PROVIDER_SETUP']
       });
       expect(getAlchemyTraceProvider).toHaveBeenCalledWith(Network.ETH_MAINNET);
       expect(get6529TraceProvider).not.toHaveBeenCalled();
@@ -847,5 +911,568 @@ describe('ordinary RPC and trace isolation', () => {
     await findTransactionValues([context.row]);
     expect(get6529TraceProvider).not.toHaveBeenCalled();
     expect(getAlchemyTraceProvider).not.toHaveBeenCalled();
+  });
+
+  it('keeps a paid mint at its own value when traces are unavailable, without an alert', async () => {
+    const context = mintContext();
+    context.row.block = 3;
+    context.getTransaction.mockResolvedValue({
+      hash: HASH,
+      value: ethers.parseEther('0.06529'),
+      gasPrice: BigInt(0)
+    });
+    context.fallbackSend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+
+    const [result] = await findTransactionValues([context.row]);
+
+    expect(result.value).toBe(0.06529);
+    expect(result.primary_proceeds).toBe(0.06529);
+    expect(sendPriorityAlertIfConfigured).not.toHaveBeenCalled();
+  });
+
+  it('records each missing value, alerts once per block, and never shows the provider URL', async () => {
+    const context = mintContext();
+    context.row.block = 7;
+    context.fallbackSend.mockRejectedValue(
+      Object.assign(
+        new Error(
+          'server response 503 (request={ url: "https://eth-mainnet.example.invalid/v2/secret-key" })'
+        ),
+        { code: 'SERVER_ERROR' }
+      )
+    );
+    const error = jest.spyOn(Logger.prototype, 'error');
+
+    // Two batches meet the same block (NextGen asks one transfer at a time).
+    for (let run = 0; run < 2; run++) {
+      const [result] = await findTransactionValues([{ ...context.row }]);
+      expect(result.value).toBe(0);
+    }
+
+    expect(alerts()).toHaveLength(1);
+    const [[title, alerted]] = alerts();
+    expect(title).toContain('committed block 7 without traces');
+    expect(alerted.message).toBe(
+      'Internal transfer traces unavailable for block 7 [SERVER_ERROR]'
+    );
+    const records = error.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.startsWith('[TRACE VALUE MISSING]'));
+    expect(records).toHaveLength(2);
+    expect(records[0]).toContain('[BLOCK=7]');
+    expect(records[0]).toContain(`[TRANSACTION=${HASH}]`);
+    expect(records[0]).toContain(`[CONTRACT=${MEMES_CONTRACT}]`);
+    expect(
+      JSON.stringify({ title, message: alerted.message, records })
+    ).not.toMatch(/secret-key|https?:/);
+  });
+
+  it('asks each trace provider once per transaction in an invocation, also when they fail', async () => {
+    const context = mintContext();
+    context.row.block = 11;
+    const later = `0x${'b'.repeat(64)}`;
+    // The later rows reach the trace lookup after the first one failed.
+    context.getTransaction.mockImplementation(async (hash: string) => {
+      if (hash === later) await new Promise((r) => setTimeout(r, 20));
+      return {
+        hash,
+        value: ethers.parseEther('0.13058'),
+        gasPrice: BigInt(0)
+      };
+    });
+    context.primarySend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+    context.fallbackSend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+    // Two rows of the first transaction, one of another in the same block.
+    const sameTransaction = { ...context.row };
+    const second = { ...context.row, transaction: later };
+
+    const results = await findTransactionValues(
+      [context.row, sameTransaction, second],
+      Network.ETH_MAINNET,
+      true
+    );
+
+    expect(results).toHaveLength(3);
+    expect(context.primarySend.mock.calls).toEqual([
+      ['trace_transaction', [HASH]],
+      ['trace_transaction', [later]]
+    ]);
+    expect(context.fallbackSend.mock.calls).toEqual([
+      ['trace_transaction', [HASH]],
+      ['trace_transaction', [later]]
+    ]);
+  });
+
+  function erc4337MintTraces(hash: string, paid: string, proceeds: string) {
+    return [
+      {
+        transactionHash: hash,
+        traceAddress: [0],
+        action: { from: TO, to: CLAIM_CONTRACT, value: ethers.parseEther(paid) }
+      },
+      {
+        transactionHash: hash,
+        traceAddress: [0, 0],
+        action: {
+          from: CLAIM_CONTRACT,
+          to: MEMES_DEPLOYER,
+          value: ethers.parseEther(proceeds)
+        }
+      }
+    ];
+  }
+
+  it("prices each mint from its own transaction's traces, never the block's", async () => {
+    const context = mintContext();
+    const later = `0x${'b'.repeat(64)}`;
+    context.getTransaction.mockImplementation(async (hash: string) => ({
+      hash,
+      value: BigInt(0),
+      gasPrice: BigInt(0)
+    }));
+    const tracesByHash: Record<string, unknown[]> = {
+      [HASH]: erc4337MintTraces(HASH, '0.06579', '0.06529'),
+      [later]: erc4337MintTraces(later, '0.1', '0.09')
+    };
+    context.fallbackSend.mockImplementation(
+      async (method: string, [hash]: [string]) =>
+        method === 'trace_transaction' ? tracesByHash[hash] : null
+    );
+    const second = { ...context.row, transaction: later };
+
+    const results = await findTransactionValues([context.row, second]);
+
+    expect(
+      results.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0.06579, 0.06529],
+      [0.1, 0.09]
+    ]);
+    expect(context.fallbackSend.mock.calls).toEqual([
+      ['trace_transaction', [HASH]],
+      ['trace_transaction', [later]]
+    ]);
+  });
+
+  it('asks for traces once per distinct mint transaction, whatever the blocks', async () => {
+    const context = mintContext();
+    context.getTransaction.mockImplementation(async (hash: string) => ({
+      hash,
+      value: BigInt(0),
+      gasPrice: BigInt(0)
+    }));
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(
+          fc.record({
+            hash: fc.constantFrom(
+              HASH,
+              `0x${'b'.repeat(64)}`,
+              `0x${'c'.repeat(64)}`
+            ),
+            block: fc.integer({ min: 1, max: 3 })
+          }),
+          { minLength: 1, maxLength: 8 }
+        ),
+        async (picks) => {
+          context.fallbackSend.mockReset().mockResolvedValue([]);
+          // A transaction sits in one block.
+          const blockOf = new Map<string, number>();
+          const rows = picks.map(({ hash, block }) => {
+            if (!blockOf.has(hash)) blockOf.set(hash, block);
+            return {
+              ...context.row,
+              transaction: hash,
+              block: blockOf.get(hash)!
+            };
+          });
+
+          await findTransactionValues(rows);
+
+          const asked = context.fallbackSend.mock.calls;
+          expect(
+            asked.every(([method]) => method === 'trace_transaction')
+          ).toBe(true);
+          expect(
+            asked.map(([, [hash]]) => hash).sort((a, b) => a.localeCompare(b))
+          ).toEqual(
+            Array.from(blockOf.keys()).sort((a, b) => a.localeCompare(b))
+          );
+        }
+      ),
+      { numRuns: 50 }
+    );
+  });
+
+  it("keeps pricing a mint when another mint's traces in its block fail", async () => {
+    const context = mintContext();
+    const later = `0x${'b'.repeat(64)}`;
+    context.row.block = 13;
+    context.getTransaction.mockImplementation(async (hash: string) => ({
+      hash,
+      value: BigInt(0),
+      gasPrice: BigInt(0)
+    }));
+    // The first transaction's own trace fails at the provider; the provider
+    // itself is reachable, so the second one is still asked and priced.
+    context.fallbackSend.mockImplementation(
+      async (method: string, [hash]: [string]) => {
+        if (hash === HASH) {
+          throw Object.assign(new Error('trace failed'), {
+            error: { code: -32000 }
+          });
+        }
+        return erc4337MintTraces(later, '0.1', '0.09');
+      }
+    );
+    const error = jest.spyOn(Logger.prototype, 'error');
+    const second = { ...context.row, transaction: later };
+
+    const results = await findTransactionValues([context.row, second]);
+
+    expect(
+      results.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0, 0],
+      [0.1, 0.09]
+    ]);
+    expect(context.fallbackSend.mock.calls).toEqual([
+      ['trace_transaction', [HASH]],
+      ['trace_transaction', [later]]
+    ]);
+    const records = error.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.startsWith('[TRACE VALUE MISSING]'));
+    expect(records).toHaveLength(1);
+    expect(records[0]).toContain(`[TRANSACTION=${HASH}]`);
+    expect(records[0]).toContain('[CATEGORIES=RPC_-32000]');
+  });
+
+  it('prices every mint from the fallback while the trace provider times out', async () => {
+    const context = mintContext();
+    const later = `0x${'b'.repeat(64)}`;
+    context.getTransaction.mockImplementation(async (hash: string) => ({
+      hash,
+      value: BigInt(0),
+      gasPrice: BigInt(0)
+    }));
+    context.primarySend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+    context.fallbackSend.mockImplementation(
+      async (method: string, [hash]: [string]) =>
+        hash === HASH
+          ? erc4337MintTraces(HASH, '0.06579', '0.06529')
+          : erc4337MintTraces(later, '0.1', '0.09')
+    );
+    const second = { ...context.row, transaction: later, block: 12 };
+
+    const results = await findTransactionValues(
+      [context.row, second],
+      Network.ETH_MAINNET,
+      true
+    );
+
+    expect(
+      results.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0.06579, 0.06529],
+      [0.1, 0.09]
+    ]);
+    expect(context.primarySend).toHaveBeenCalledTimes(2);
+    expect(context.fallbackSend).toHaveBeenCalledTimes(2);
+    expect(sendPriorityAlertIfConfigured).not.toHaveBeenCalled();
+  });
+
+  it("keeps pricing later mints after one mint's only trace provider times out", async () => {
+    const context = mintContext();
+    const later = `0x${'b'.repeat(64)}`;
+    context.getTransaction.mockImplementation(async (hash: string) => {
+      // The later mint reaches the trace lookup after the first one's timeout.
+      if (hash === later) await new Promise((r) => setTimeout(r, 20));
+      return { hash, value: BigInt(0), gasPrice: BigInt(0) };
+    });
+    // Alchemy is the only trace provider without 6529 tracing.
+    context.fallbackSend.mockImplementation(
+      async (method: string, [hash]: [string]) => {
+        if (hash === HASH) {
+          throw Object.assign(new Error('slow'), { code: 'TIMEOUT' });
+        }
+        return erc4337MintTraces(later, '0.1', '0.09');
+      }
+    );
+    const onUnverified = jest.fn();
+    const second = { ...context.row, transaction: later, block: 12 };
+
+    const results = await findDiscoveredTransactionValues(
+      [context.row, second],
+      onUnverified
+    );
+
+    expect(
+      results.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0, 0],
+      [0.1, 0.09]
+    ]);
+    expect(context.fallbackSend.mock.calls).toEqual([
+      ['trace_transaction', [HASH]],
+      ['trace_transaction', [later]]
+    ]);
+    expect(onUnverified).toHaveBeenCalledTimes(1);
+    expect(onUnverified).toHaveBeenCalledWith(context.row, ['TIMEOUT']);
+  });
+
+  it('remembers only the newest 100 blocks it alerted', async () => {
+    const context = mintContext();
+    context.fallbackSend.mockRejectedValue(
+      Object.assign(new Error('down'), { code: 'TIMEOUT' })
+    );
+    const commit = (block: number) =>
+      findTransactionValues([{ ...context.row, block }]);
+
+    for (let block = 1000; block <= 1100; block++) await commit(block);
+    expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(101);
+
+    // 1000 was dropped as the oldest; 1100 is still remembered.
+    await commit(1100);
+    expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(101);
+    await commit(1000);
+    expect(sendPriorityAlertIfConfigured).toHaveBeenCalledTimes(102);
+  });
+
+  const manifoldAbi = new ethers.Interface([
+    'function airdrop(address,uint256,address[],uint256[])',
+    'function initializeClaim(address,uint256,(uint32,uint32,uint48,uint48,uint8,bytes32,string,uint256,address,address,address))',
+    'event ClaimInitialized(address indexed creator,uint256 indexed instanceId,address initializer)'
+  ]);
+
+  function useManifoldAirdrop(context: ReturnType<typeof mintContext>) {
+    const data = manifoldAbi.encodeFunctionData('airdrop', [
+      MEMES_CONTRACT,
+      582,
+      [TO],
+      [1]
+    ]);
+    expect(data.slice(0, 10)).toBe('0xbd04e411');
+    const logs = [
+      makeLog(
+        'TransferSingle',
+        [MANIFOLD_LAZY_CLAIM_CONTRACT, ZERO_ADDRESS, TO, 537, 1],
+        MEMES_CONTRACT
+      )
+    ];
+    context.getTransaction.mockResolvedValue({
+      hash: HASH,
+      to: MANIFOLD_LAZY_CLAIM_CONTRACT,
+      from: FROM,
+      data,
+      value: BigInt(0)
+    });
+    context.getTransactionReceipt.mockResolvedValue({
+      status: 1,
+      gasUsed: BigInt(0),
+      logs
+    });
+    return { data, logs };
+  }
+
+  it('only reports ambiguous mints when the same block includes a verified free airdrop', async () => {
+    const context = mintContext();
+    const { data } = useManifoldAirdrop(context);
+    const ambiguous = { ...context.row, transaction: '0x' + 'b'.repeat(64) };
+    context.getTransaction
+      .mockResolvedValueOnce({
+        hash: HASH,
+        to: MANIFOLD_LAZY_CLAIM_CONTRACT,
+        from: FROM,
+        value: BigInt(0),
+        data
+      })
+      .mockResolvedValueOnce({
+        hash: ambiguous.transaction,
+        to: CLAIM_CONTRACT,
+        from: FROM,
+        value: BigInt(0),
+        data: '0x'
+      });
+    context.fallbackSend.mockRejectedValue({ code: 'TIMEOUT' });
+    const onUnverified = jest.fn();
+    const error = jest.spyOn(Logger.prototype, 'error');
+    const rows = await findDiscoveredTransactionValues(
+      [context.row, ambiguous],
+      onUnverified
+    );
+    expect(
+      rows.map(({ value, primary_proceeds }) => [value, primary_proceeds])
+    ).toEqual([
+      [0, 0],
+      [0, 0]
+    ]);
+    expect(context.fallbackSend).toHaveBeenCalledTimes(1);
+    expect(onUnverified).toHaveBeenCalledTimes(1);
+    expect(onUnverified).toHaveBeenCalledWith(ambiguous, ['TIMEOUT']);
+    expect(error).not.toHaveBeenCalled();
+    expect(sendPriorityAlertIfConfigured).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'wrong destination',
+    'different recipient',
+    'different quantity',
+    'wrong operator',
+    'wrong network'
+  ] as const)('retains tracing for a call with %s', async (mismatch) => {
+    const context = mintContext();
+    const { data } = useManifoldAirdrop(context);
+    const to =
+      mismatch === 'wrong destination'
+        ? CLAIM_CONTRACT
+        : MANIFOLD_LAZY_CLAIM_CONTRACT;
+    const operator =
+      mismatch === 'wrong operator'
+        ? CLAIM_CONTRACT
+        : MANIFOLD_LAZY_CLAIM_CONTRACT;
+    const recipient = mismatch === 'different recipient' ? FROM : TO;
+    const quantity = mismatch === 'different quantity' ? 2 : 1;
+    context.getTransaction.mockResolvedValue({
+      hash: HASH,
+      to,
+      from: FROM,
+      data,
+      value: BigInt(0)
+    });
+    context.getTransactionReceipt.mockResolvedValue({
+      status: 1,
+      gasUsed: BigInt(0),
+      logs: [
+        makeLog(
+          'TransferSingle',
+          [operator, ZERO_ADDRESS, recipient, 537, quantity],
+          MEMES_CONTRACT
+        )
+      ]
+    });
+    const network =
+      mismatch === 'wrong network' ? Network.ETH_SEPOLIA : Network.ETH_MAINNET;
+    await findTransactionValues([context.row], network);
+    expect(context.fallbackSend).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a zero-quantity claim initialization without asking for traces', async () => {
+    const context = mintContext();
+    const data = manifoldAbi.encodeFunctionData('initializeClaim', [
+      MEMES_CONTRACT,
+      582,
+      [
+        1,
+        0,
+        0,
+        0,
+        1,
+        ethers.ZeroHash,
+        'uri',
+        100,
+        FROM,
+        ZERO_ADDRESS,
+        ZERO_ADDRESS
+      ]
+    ]);
+    expect(data.slice(0, 10)).toBe('0x809e7c37');
+    context.getTransaction.mockResolvedValue({
+      hash: HASH,
+      to: MANIFOLD_LAZY_CLAIM_CONTRACT,
+      from: TO,
+      data,
+      value: BigInt(0)
+    });
+    context.getTransactionReceipt.mockResolvedValue({
+      status: 1,
+      gasUsed: BigInt(0),
+      logs: [
+        makeLog(
+          'TransferSingle',
+          [MANIFOLD_LAZY_CLAIM_CONTRACT, ZERO_ADDRESS, TO, 537, 0],
+          MEMES_CONTRACT
+        ),
+        {
+          address: MANIFOLD_LAZY_CLAIM_CONTRACT,
+          ...manifoldAbi.encodeEventLog(
+            manifoldAbi.getEvent('ClaimInitialized')!,
+            [MEMES_CONTRACT, 582, TO]
+          )
+        }
+      ]
+    });
+    context.row.token_count = 0;
+    const onUnverified = jest.fn();
+    const [result] = await findDiscoveredTransactionValues(
+      [context.row],
+      onUnverified
+    );
+    expect(result).toMatchObject({
+      token_count: 0,
+      value: 0,
+      primary_proceeds: 0
+    });
+    expect(context.fallbackSend).not.toHaveBeenCalled();
+    expect(onUnverified).not.toHaveBeenCalled();
+  });
+
+  it('takes a trace response that is not a list for no traces', async () => {
+    const context = mintContext();
+    context.row.block = 9;
+    context.fallbackSend.mockResolvedValue(null);
+
+    const [result] = await findTransactionValues([context.row]);
+
+    expect(result.value).toBe(0);
+    expect(alerts()[0][1]).toMatchObject({
+      block: 9,
+      categories: ['BAD_RESPONSE']
+    });
+  });
+});
+
+describe('traceErrorCategory', () => {
+  it('names ethers and socket codes and JSON-RPC numbers, and nothing else', () => {
+    expect(traceErrorCategory({ code: 'TIMEOUT', message: 'x' })).toBe(
+      'TIMEOUT'
+    );
+    expect(traceErrorCategory({ code: 'ECONNRESET' })).toBe('ECONNRESET');
+    expect(traceErrorCategory({ error: { code: -32005 } })).toBe('RPC_-32005');
+    expect(traceErrorCategory({ info: { error: { code: 429 } } })).toBe(
+      'RPC_429'
+    );
+    expect(traceErrorCategory({ code: 'https://example.invalid/key' })).toBe(
+      'UNKNOWN'
+    );
+    expect(traceErrorCategory(new Error('https://example.invalid/key'))).toBe(
+      'UNKNOWN'
+    );
+    expect(traceErrorCategory(undefined)).toBe('UNKNOWN');
+  });
+
+  it('never returns more than a short code', () => {
+    const rpcError = fc.record({
+      code: fc.oneof(fc.integer(), fc.string()),
+      message: fc.string()
+    });
+    const nested = fc.oneof(
+      rpcError,
+      fc.record({ error: rpcError }),
+      fc.record({ info: fc.record({ error: rpcError }) })
+    );
+    fc.assert(
+      fc.property(fc.oneof(fc.anything(), nested), (error) => {
+        expect(traceErrorCategory(error)).toMatch(/^(?:[A-Z_]+|RPC_-?\d+)$/);
+      })
+    );
   });
 });

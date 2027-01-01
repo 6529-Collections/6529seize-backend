@@ -77,7 +77,8 @@ export function mapWaveToApiWaveMin({
   pinned,
   identityWave,
   authenticatedProfileId,
-  staysOnSite
+  staysOnSite,
+  chainId
 }: {
   wave: WaveMinSource;
   displayByWaveId: Record<string, WaveDisplayOverride>;
@@ -89,12 +90,15 @@ export function mapWaveToApiWaveMin({
   authenticatedProfileId: string | null | undefined;
   /** Whether the wave stays on 6529.io (wavesScopeService.staysForDisplay). */
   staysOnSite: boolean;
+  /** The wave's chain id (chainIdResolver.toChainIds), null when none. */
+  chainId: string | null;
 }): ApiWaveMin {
   const authenticatedUserCanView =
     wave.visibility_group_id === null ||
     groupIdsUserIsEligibleFor.includes(wave.visibility_group_id);
   return {
     id: wave.id,
+    chain_id: chainId,
     stays_on_site: staysOnSite,
     is_direct_message: wave.is_direct_message === true,
     name: displayByWaveId[wave.id]?.name ?? wave.name,

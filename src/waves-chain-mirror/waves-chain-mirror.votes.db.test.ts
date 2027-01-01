@@ -13,6 +13,8 @@ import {
   DROP_REAL_VOTE_IN_TIME_TABLE,
   DROP_RANK_TABLE,
   DROP_VOTER_STATE_TABLE,
+  PROFILE_LATEST_LOG_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE,
   WAVE_LEADERBOARD_ENTRIES_TABLE,
   WAVES_CHAIN_MIRROR_STATE_TABLE
 } from '@/constants';
@@ -79,7 +81,12 @@ const TABLES = [
 ];
 
 describe('WavesChainMirror: votes and boards in the database', () => {
-  beforeEach(() => clearMirrorTables(sqlExecutor));
+  beforeEach(async () => {
+    await clearMirrorTables(sqlExecutor);
+    await sqlExecutor.execute(
+      `delete from ${PROFILE_LATEST_LOG_TABLE} where profile_id = 'p1'`
+    );
+  });
 
   const db = new WavesChainMirrorDb(() => sqlExecutor);
   const index = new WavesChainIndexDb(() => sqlExecutor);
@@ -428,6 +435,70 @@ describe('WavesChainMirror: votes and boards in the database', () => {
       )
     ).toEqual(first);
   });
+
+  it('mirrors non-primary votes without writing a wave-scoped activity row', async () => {
+    await sqlExecutor.execute(
+      `update ${COMPETITIONS_TABLE} set legacy_wave_id = null where id = :competitionId`,
+      { competitionId }
+    );
+    await applyMappedVote();
+    expect(
+      await sqlExecutor.execute(
+        `select value, activity_wave_id from ${COMPETITION_VOTE_HISTORY_TABLE}`
+      )
+    ).toEqual([{ value: 15, activity_wave_id: null }]);
+    expect(
+      await sqlExecutor.execute(
+        `select id from ${PROFILES_ACTIVITY_LOGS_TABLE}`
+      )
+    ).toEqual([]);
+  });
+
+  it('writes primary vote activity into history and advances profile recency', async () => {
+    await applyMappedVote();
+    expect(
+      await sqlExecutor.execute(
+        `select value, activity_wave_id from ${COMPETITION_VOTE_HISTORY_TABLE}`
+      )
+    ).toEqual([{ value: 15, activity_wave_id: WAVE }]);
+    expect(
+      await sqlExecutor.execute(
+        `select id from ${PROFILES_ACTIVITY_LOGS_TABLE}`
+      )
+    ).toEqual([]);
+    expect(
+      await sqlExecutor.execute(
+        `select profile_id from ${PROFILE_LATEST_LOG_TABLE} where profile_id = 'p1'`
+      )
+    ).toEqual([{ profile_id: 'p1' }]);
+  });
+
+  function applyMappedVote() {
+    return sqlExecutor.executeNativeQueriesInTransaction((connection) =>
+      applyHistoryWrites(
+        sqlExecutor,
+        'net-vote-activity',
+        { id: competitionId, waveId: WAVE },
+        [
+          {
+            height: 50,
+            seq: 0,
+            entryRowId: rows[DROP1],
+            dropId: DROP1,
+            submitterId: AUTHOR,
+            voterProfileId: 'p1',
+            value: 15,
+            previous: 10,
+            aggregate: 15,
+            occurredAt: T + 500,
+            reason: null
+          }
+        ],
+        NOW,
+        connection
+      )
+    );
+  }
 
   it("writes a relaunched chain's unmapped-voter point over an old chain's at the same place", async () => {
     const competitionId = '00000000-0000-4000-8000-0000000000c9';

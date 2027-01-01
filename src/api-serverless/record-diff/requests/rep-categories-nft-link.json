@@ -1,0 +1,52 @@
+{
+  "description": "GET /api/rep/categories (search, availability, top) and GET /api/nft-link: the answers and the error cases a client can hit. nft-link uses only links that fail validation, because a valid marketplace link stores a pending row and starts a fetch; availability uses common category names, because an unknown name is sent to the external phrase check.",
+  "ignore": [],
+  "requests": [
+    { "name": "top", "path": "/api/rep/categories/top" },
+    { "name": "top trailing slash", "path": "/api/rep/categories/top/" },
+    { "name": "search", "path": "/api/rep/categories?param=art" },
+    {
+      "name": "search trailing slash",
+      "path": "/api/rep/categories/?param=art"
+    },
+    {
+      "name": "search padded",
+      "path": "/api/rep/categories?param=%20%20mem%20"
+    },
+    { "name": "search no match", "path": "/api/rep/categories?param=zzqqxxyy" },
+    { "name": "search too short", "path": "/api/rep/categories?param=ab" },
+    { "name": "search empty", "path": "/api/rep/categories?param=" },
+    { "name": "search missing", "path": "/api/rep/categories" },
+    {
+      "name": "search too long",
+      "path": "/api/rep/categories?param=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "availability allowed",
+      "path": "/api/rep/categories/availability?param=Art"
+    },
+    {
+      "name": "availability padded",
+      "path": "/api/rep/categories/availability?param=%20Art%20"
+    },
+    {
+      "name": "availability too short",
+      "path": "/api/rep/categories/availability?param=ab"
+    },
+    {
+      "name": "availability missing",
+      "path": "/api/rep/categories/availability"
+    },
+    { "name": "nft-link missing url", "path": "/api/nft-link" },
+    { "name": "nft-link empty url", "path": "/api/nft-link?url=" },
+    { "name": "nft-link not a url", "path": "/api/nft-link?url=not-a-link" },
+    {
+      "name": "nft-link unsupported site",
+      "path": "/api/nft-link?url=https%3A%2F%2Fexample.com%2Fitem%2F1"
+    },
+    {
+      "name": "nft-link trailing slash",
+      "path": "/api/nft-link/?url=not-a-link"
+    }
+  ]
+}

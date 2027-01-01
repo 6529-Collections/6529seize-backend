@@ -1,4 +1,5 @@
 import { dropMediaLayoutHints } from '@/api/drops/drop-media-layout-hints';
+import { redactStoredText } from '@/provider-secret-redaction';
 import {
   ActivityEventAction,
   ActivityEventTargetType
@@ -63,6 +64,12 @@ import {
   canDeleteRepliesInWave,
   canReplyInWaveChat
 } from '@/waves/wave-chat-replies.helpers';
+import {
+  wavesScopeService,
+  WavesScopeService
+} from '@/waves-scope/waves-scope.service';
+import { ChainIdResolver } from '@/chain-ids/chain-id.resolver';
+import { chainIdOutputs } from '@/chain-ids/chain-id-output';
 
 export interface ApiWaveOverviewMapperOptions {
   readonly groupIdsUserIsEligibleFor?: string[];
@@ -77,6 +84,7 @@ export function createUnknownWaveCreatorProfile({
 }): ApiProfileMin {
   return {
     id: profileId ?? `unknown-wave-creator-${waveId}`,
+    chain_id: null,
     handle: 'Unknown profile',
     banner1_color: null,
     banner2_color: null,
@@ -108,7 +116,9 @@ export class ApiWaveOverviewMapper {
     private readonly identitySubscriptionsDb: IdentitySubscriptionsDb,
     private readonly userGroupsService: UserGroupsService,
     private readonly directMessageWaveDisplayService: DirectMessageWaveDisplayService,
-    private readonly identityFetcher: IdentityFetcher
+    private readonly identityFetcher: IdentityFetcher,
+    private readonly wavesScope: Pick<WavesScopeService, 'staysForDisplay'>,
+    private readonly chainIds: Pick<ChainIdResolver, 'toChainIds'>
   ) {}
 
   public async mapWaves(
@@ -166,7 +176,9 @@ export class ApiWaveOverviewMapper {
         chatDropCooldownsByWaveId,
         waveIdsWithVisibleSubwaves,
         followedSubwaveContextsByParentWaveId,
-        waveIdsWithCompetitions
+        waveIdsWithCompetitions,
+        staysOnSiteByWaveId,
+        chainIdsByWaveId
       ] = await Promise.all([
         this.wavesApiDb.findWavesMetricsByWaveIds(waveIds, ctx),
         this.findStaticOverviewContextsByWaveId(relatedEntities, ctx),
@@ -246,7 +258,11 @@ export class ApiWaveOverviewMapper {
           : Promise.resolve(
               {} as Record<string, FollowedSubwaveOverviewContext>
             ),
-        this.wavesApiDb.findWaveIdsWithCompetitions(waveIds, ctx)
+        this.wavesApiDb.findWaveIdsWithCompetitions(waveIds, ctx),
+        // One lookup for every wave in the response, parents included: the
+        // same source as ApiWave's and ApiWaveMin's stays_on_site.
+        this.wavesScope.staysForDisplay(waveIds, ctx),
+        this.chainIds.toChainIds('wave', waveIds, ctx)
       ]);
       const {
         descriptionDropPartOnesByDropId,
@@ -280,6 +296,8 @@ export class ApiWaveOverviewMapper {
               chatDropCooldownsByWaveId[wave.id]?.next_drop_timestamp,
             hasSubwaves: waveIdsWithVisibleSubwaves.has(wave.id),
             hasCompetitions: waveIdsWithCompetitions.has(wave.id),
+            staysOnSite: staysOnSiteByWaveId.get(wave.id) ?? false,
+            chainId: chainIdsByWaveId.get(wave.id) ?? null,
             profilesById
           });
           return acc;
@@ -432,6 +450,8 @@ export class ApiWaveOverviewMapper {
     nextDropTimestamp,
     hasSubwaves,
     hasCompetitions,
+    staysOnSite,
+    chainId,
     profilesById
   }: {
     wave: WaveEntity;
@@ -450,11 +470,16 @@ export class ApiWaveOverviewMapper {
     nextDropTimestamp?: number;
     hasSubwaves: boolean;
     hasCompetitions: boolean;
+    /** Whether the wave stays on 6529.io (wavesScopeService.staysForDisplay). */
+    staysOnSite: boolean;
+    /** The wave's chain id, null while it is not on the chain. */
+    chainId: string | null;
     profilesById: Record<string, ApiProfileMin>;
   }): ApiWaveOverview {
     const pfp = resolveWavePictureOverride(wave.picture, display);
     const overview: ApiWaveOverview = {
       id: wave.id,
+      chain_id: chainId,
       name: display?.name ?? wave.name,
       creator: this.getProfileMinOrUnknown(wave, profilesById),
       last_drop_time: metrics?.latest_drop_timestamp ?? 0,
@@ -473,6 +498,7 @@ export class ApiWaveOverviewMapper {
       }),
       total_drops_count: metrics?.drops_count ?? 0,
       is_private: wave.visibility_group_id !== null,
+      stays_on_site: staysOnSite,
       wave_rep: mapWaveRepSummary(metrics),
       wave_score: mapWaveScore(metrics)
     };
@@ -541,7 +567,7 @@ export class ApiWaveOverviewMapper {
       mime_type: item.mime_type,
       media_upload_id: item.media_upload_id,
       media_status: mapDropMediaUploadStatus(item.media_status),
-      media_error: item.media_error ?? null,
+      media_error: redactStoredText(item.media_error),
       ...dropMediaLayoutHints(item)
     }));
   }
@@ -669,5 +695,7 @@ export const apiWaveOverviewMapper = new ApiWaveOverviewMapper(
   identitySubscriptionsDb,
   userGroupsService,
   directMessageWaveDisplayService,
-  identityFetcher
+  identityFetcher,
+  wavesScopeService,
+  chainIdOutputs
 );

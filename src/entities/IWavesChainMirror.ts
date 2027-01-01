@@ -49,7 +49,11 @@ export class WavesChainMirrorStateEntity {
   @Column({ type: 'bigint', nullable: true, default: null })
   readonly last_full_at!: number | null;
 
-  // Decisions that failed (JSON array of chain ids): tried again first.
+  // Decisions tried again first next run (JSON array of chain ids): those
+  // that failed, and those whose votes wait for their block's time. The
+  // array may end with one object, {"voteTimeWaits": {chain id: {retries,
+  // waiting, stuckAt?}}}, the decisions waiting for vote times; a reader
+  // that keeps only the array's strings ignores it.
   @Column({ type: 'text', nullable: true, default: null })
   readonly retry_ids!: string | null;
 
@@ -62,6 +66,22 @@ export class WavesChainMirrorStateEntity {
 
   @Column({ type: 'text', nullable: true, default: null })
   readonly last_error!: string | null;
+
+  // The groups_held row: groups waiting for the identity mirror to stand at
+  // their height. When the hold began (ms), the oldest held group's height
+  // and how many are held at the last run, and whether the hold was
+  // reported (its WARN written). No row: none held.
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly held_since!: number | null;
+
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly held_height!: number | null;
+
+  @Column({ type: 'int', nullable: true, default: null })
+  readonly held_count!: number | null;
+
+  @Column({ type: 'boolean', nullable: false, default: false })
+  readonly held_reported!: boolean;
 
   @Column({ type: 'bigint', nullable: false })
   readonly updated_at!: number;

@@ -25,6 +25,7 @@ import {
   BotDeviceSigner,
   CommittedDropSignatures,
   parseBotDeviceKeys,
+  SeedKeySource,
   signedBodyOfDropModel
 } from './bot-device-signer';
 import {
@@ -108,14 +109,14 @@ describe('BotDeviceSigner', () => {
   const write = (id = 'new-drop') => jest.fn().mockResolvedValue({ id });
 
   describe('the signed event', () => {
-    it('signs with the shared vectors: event id, body hash and Ed25519 signature', () => {
+    it('signs with the shared vectors: event id, body hash and Ed25519 signature', async () => {
       expect(computeDeviceEventId(DN1_EVENT)).toBe(DN1_EVENT_ID);
       const key = new BotDeviceKey(
         BOT,
         {} as never,
         ed25519PrivateKeyFromSeed(TEST_BOT_DEVICE_SEED)
       );
-      expect(key.sign(DN1_EVENT_ID)).toBe(DN1_SIGNATURE);
+      await expect(key.sign(DN1_EVENT_ID)).resolves.toBe(DN1_SIGNATURE);
     });
 
     it('passes the checks a client-signed POST passes and is stored as one', async () => {
@@ -332,7 +333,10 @@ describe('BotDeviceSigner', () => {
     it('warns once when no bot has a key', async () => {
       const signer = new BotDeviceSigner(
         () => Promise.reject(new Error('not loaded')),
-        () => undefined,
+        new SeedKeySource(
+          () => undefined,
+          () => TEST_NOW
+        ),
         () => TEST_NOW
       );
       const created = write();
@@ -349,7 +353,9 @@ describe('BotDeviceSigner', () => {
         null
       );
       const warnings = logSpies[1].mock.calls.flat().join('\n');
-      expect(warnings.match(/BOT DROPS UNSIGNED/g)).toHaveLength(1);
+      // Not configured: routine, logged once, never the alarm line.
+      expect(warnings.match(/BOT SIGNER OFF/g)).toHaveLength(1);
+      expect(warnings).not.toContain('[BOT DROPS UNSIGNED]');
     });
 
     it('warns once for a bot left out of the keys', async () => {
@@ -409,6 +415,43 @@ describe('BotDeviceSigner', () => {
       expect(store.events).toHaveLength(1);
       expect(logSpies[1].mock.calls.flat().join('\n')).toContain(
         'the device grant expired'
+      );
+    });
+
+    it('stops signing 10 minutes before the grant expires, and before it starts', async () => {
+      let now = TEST_NOW;
+      const { signer, store } = await signingBot({
+        profileId: BOT,
+        now: () => now
+      });
+      const entry = await testBotDeviceKeyEntry();
+      const { issuedAt, expiresAt } = JSON.parse(entry.grant_message);
+      const post = (id: string) =>
+        signer.createDrop(
+          BOT,
+          { waveId: WAVE_ID, replyToDropId: null, body: { id } },
+          write(id),
+          {}
+        );
+      now = expiresAt * 1000 - 11 * 60 * 1000;
+      await post('in-time');
+      now = expiresAt * 1000 - 10 * 60 * 1000;
+      await post('in-margin');
+      expect(store.events.map((it) => it.drop_id)).toEqual(['in-time']);
+
+      const early = await signingBot({
+        profileId: BOT,
+        now: () => issuedAt * 1000 - 1
+      });
+      await early.signer.createDrop(
+        BOT,
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        write('early'),
+        {}
+      );
+      expect(early.store.events).toHaveLength(0);
+      expect(logSpies[1].mock.calls.flat().join('\n')).toContain(
+        'the device grant starts at'
       );
     });
 
@@ -499,7 +542,10 @@ describe('BotDeviceSigner', () => {
       const body = { n: BigInt(1) };
       const unconfigured = new BotDeviceSigner(
         () => Promise.reject(new Error('not loaded')),
-        () => undefined,
+        new SeedKeySource(
+          () => undefined,
+          () => TEST_NOW
+        ),
         () => TEST_NOW
       );
       const created = write();
@@ -518,6 +564,21 @@ describe('BotDeviceSigner', () => {
       );
       expect(created).toHaveBeenCalledTimes(2);
       expect(store.events).toHaveLength(0);
+    });
+
+    // 6529-infra's Bots-SignerLogAlarms filter on [BOT DROP WRITTEN UNSIGNED]
+    // excludes lines containing "inside a caller": keep this wording exact.
+    it('says "a bot write ran inside a caller\'s transaction" verbatim (an alarm filter excludes "inside a caller")', async () => {
+      const { signer } = await signingBot({ profileId: BOT });
+      await signer.createDrop(
+        BOT,
+        { waveId: WAVE_ID, replyToDropId: null, body: {} },
+        write(),
+        { connection: {} as never }
+      );
+      expect(logSpies[1].mock.calls.flat()).toContain(
+        "[BOT DROP WRITTEN UNSIGNED] a bot write ran inside a caller's transaction; sign it after the commit with CommittedDropSignatures"
+      );
     });
 
     it('never signs inside a caller transaction', async () => {
@@ -728,7 +789,10 @@ describe('BotDeviceSigner', () => {
       const raw = JSON.stringify({ [BOT]: { ...TEST_ENTRY, device_seed: '' } });
       const signer = new BotDeviceSigner(
         () => Promise.reject(new Error('not loaded')),
-        () => raw,
+        new SeedKeySource(
+          () => raw,
+          () => TEST_NOW
+        ),
         () => TEST_NOW
       );
       for (let i = 0; i < 2; i++) {

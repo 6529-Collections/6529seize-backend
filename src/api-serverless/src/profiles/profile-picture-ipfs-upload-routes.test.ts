@@ -29,7 +29,6 @@ jest.mock('@/api/api-helpers', () => ({
 }));
 
 import router from './profiles.routes';
-import { identitiesService } from '../identities/identities.service';
 
 const uploadFile = jest.mocked(ipfsFileUploader.uploadFile);
 // A complete 1x1 RGBA PNG: profile pictures are parsed to strip metadata.
@@ -46,8 +45,7 @@ async function upload({
   type = 'image/png',
   field = 'pfp',
   authenticated = true,
-  endpoint = '/profiles/pfp/ipfs',
-  fields = {}
+  endpoint = '/profiles/pfp/ipfs'
 }: {
   bytes?: Buffer;
   fileName?: string;
@@ -55,7 +53,6 @@ async function upload({
   field?: string;
   authenticated?: boolean;
   endpoint?: string;
-  fields?: Record<string, string>;
 }): Promise<{ status: number; body: any }> {
   const app = express();
   app.use('/profiles', router);
@@ -78,9 +75,6 @@ async function upload({
       throw new Error('Missing test address');
     }
     const form = new FormData();
-    for (const [name, value] of Object.entries(fields)) {
-      form.append(name, value);
-    }
     if (bytes) {
       form.append(field, new Blob([bytes], { type }), fileName);
     }
@@ -92,8 +86,12 @@ async function upload({
         body: form
       }
     );
-    const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : null };
+    const body = response.headers
+      .get('content-type')
+      ?.includes('application/json')
+      ? await response.json()
+      : null;
+    return { status: response.status, body };
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((error) => (error ? reject(error) : resolve()))
@@ -174,51 +172,9 @@ describe('POST /profiles/pfp/ipfs', () => {
 });
 
 describe('POST /profiles/:identity/pfp', () => {
-  let updateProfilePfp: jest.SpyInstance;
+  it('returns 404 for the retired route', async () => {
+    const response = await upload({ endpoint: '/profiles/someone/pfp' });
 
-  beforeEach(() => {
-    updateProfilePfp = jest
-      .spyOn(identitiesService, 'updateProfilePfp')
-      .mockResolvedValue({ pfp_url: 'https://example.invalid/stored' });
-  });
-
-  afterEach(() => {
-    updateProfilePfp.mockRestore();
-  });
-
-  it('still sets a meme picture without a file', async () => {
-    const response = await upload({
-      endpoint: '/profiles/someone/pfp',
-      fields: { meme: '7' }
-    });
-
-    expect(response.status).toBe(201);
-    expect(updateProfilePfp).toHaveBeenCalledWith({
-      authenticatedWallet: '0x1111111111111111111111111111111111111111',
-      identity: 'someone',
-      memeOrFile: { file: undefined, meme: 7 }
-    });
-  });
-
-  it('passes a file within the limit on to the service', async () => {
-    const response = await upload({
-      endpoint: '/profiles/someone/pfp',
-      bytes: PNG
-    });
-
-    expect(response.status).toBe(201);
-    expect(updateProfilePfp.mock.calls[0][0].memeOrFile.file.buffer).toEqual(
-      PNG
-    );
-  });
-
-  it('rejects a file over 2 MiB with 413 before the service sees it', async () => {
-    const response = await upload({
-      endpoint: '/profiles/someone/pfp',
-      bytes: Buffer.concat([PNG, Buffer.alloc(PROFILE_PICTURE_MAX_BYTES)])
-    });
-
-    expect(response.status).toBe(413);
-    expect(updateProfilePfp).not.toHaveBeenCalled();
+    expect(response.status).toBe(404);
   });
 });

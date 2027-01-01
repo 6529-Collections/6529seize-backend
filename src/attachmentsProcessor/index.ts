@@ -16,6 +16,13 @@ function parseRecordBody(body: string): { attachment_id: string } {
   return { attachment_id: attachmentId };
 }
 
+function getApproximateReceiveCount(record: {
+  attributes?: { ApproximateReceiveCount?: string };
+}): number {
+  const count = Number(record.attributes?.ApproximateReceiveCount ?? '1');
+  return Number.isInteger(count) && count > 0 ? count : 1;
+}
+
 const sqsHandler: SQSHandler = async (event): Promise<SQSBatchResponse> => {
   const batchItemFailures: SQSBatchResponse['batchItemFailures'] = [];
   await doInDbContext(
@@ -24,7 +31,8 @@ const sqsHandler: SQSHandler = async (event): Promise<SQSBatchResponse> => {
         try {
           const message = parseRecordBody(record.body);
           await attachmentsProcessingService.processAttachment(
-            message.attachment_id
+            message.attachment_id,
+            getApproximateReceiveCount(record)
           );
         } catch (error) {
           logger.error(

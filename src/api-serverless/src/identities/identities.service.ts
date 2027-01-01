@@ -6,7 +6,11 @@ import {
   ActivityEventAction,
   ActivityEventTargetType
 } from '@/entities/IActivityEvent';
-import { identitiesDb, IdentitiesDb } from '@/identities/identities.db';
+import {
+  identitiesDb,
+  IdentitiesDb,
+  IdentityTextSearchFilters
+} from '@/identities/identities.db';
 import { ApiIdentitySubscriptionTargetAction } from '@/api/generated/models/ApiIdentitySubscriptionTargetAction';
 import {
   BadRequestException,
@@ -23,8 +27,6 @@ import {
   ProfileActivityLogType
 } from '@/entities/IProfileActivityLog';
 import { profileActivityLogsDb } from '@/profileActivityLogs/profile-activity-logs.db';
-import { ConnectionWrapper } from '@/sql-executor';
-import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { randomUUID } from 'crypto';
 import {
   getDelegationPrimaryAddressForConsolidation,
@@ -49,24 +51,21 @@ import { Profile, ProfileClassification } from '@/entities/IProfile';
 import { ids } from '@/ids';
 import { profilesDb } from '@/profiles/profiles.db';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
-import { getUserMediaOrigin, NULL_ADDRESS } from '@/constants';
+import { NULL_ADDRESS, WALLET_REGEX } from '@/constants';
 import { findEnsForAddress } from '@/ens-lookup';
-import { IMMUTABLE_MEDIA_CACHE_CONTROL } from '@/media/media-cache-control';
+import {
+  identityChainIdOf,
+  identityChainIds,
+  IdentityChainIds
+} from '@/identities/identity-chain-ids';
 import {
   ContentModerationDb,
   contentModerationDb
 } from '@/content-moderation/content-moderation.db';
 import {
-  PreparedProfilePicture,
-  prepareProfilePicture
-} from '@/api/profiles/profile-picture-ipfs-upload';
-
-let pfpS3Client: S3Client | undefined;
-
-function getPfpS3Client(): S3Client {
-  pfpS3Client ??= new S3Client({ region: 'eu-west-1' });
-  return pfpS3Client;
-}
+  validatorBadges,
+  validatorSinceOf
+} from '@/validators/validator-badges';
 
 export class IdentitiesService {
   constructor(
@@ -74,7 +73,11 @@ export class IdentitiesService {
     private readonly identitySubscriptionsDb: IdentitySubscriptionsDb,
     private readonly userNotifier: UserNotifier,
     private readonly identityFetcher: IdentityFetcher,
-    private readonly contentModerationDb: ContentModerationDb
+    private readonly contentModerationDb: ContentModerationDb,
+    private readonly identityChainIds: Pick<
+      IdentityChainIds,
+      'findByProfileIds'
+    >
   ) {}
 
   async addIdentitySubscriptionActions({
@@ -216,122 +219,6 @@ export class IdentitiesService {
     );
   }
 
-  public async updateProfilePfp({
-    authenticatedWallet,
-    identity,
-    memeOrFile
-  }: {
-    authenticatedWallet: string;
-    identity: string;
-    memeOrFile: { file?: Express.Multer.File; meme?: number };
-  }): Promise<{ pfp_url: string }> {
-    assertIdentityNotFrozen();
-    const { meme, file } = memeOrFile;
-    if (!meme && !file) {
-      throw new BadRequestException('No PFP provided');
-    }
-    return await this.identitiesDb.executeNativeQueriesInTransaction(
-      async (connection) => {
-        assertIdentityNotFrozenAtCommit(connection);
-        const profile = await this.identityFetcher
-          .getIdentityAndConsolidationsByIdentityKey(
-            { identityKey: identity },
-            { connection }
-          )
-          .then((it) => {
-            if (it?.handle) {
-              const wallets = it.wallets!;
-              if (wallets.some((it) => it.wallet === authenticatedWallet)) {
-                return it;
-              }
-              throw new BadRequestException(`Not authorised to update profile`);
-            }
-            throw new BadRequestException(`Profile for ${identity} not found`);
-          });
-        const thumbnailUri = await this.getOrCreatePfpFileUri(
-          { meme, file },
-          connection
-        );
-
-        await this.identitiesDb.updateProfilePfpUri(
-          thumbnailUri,
-          profile.id!,
-          connection
-        );
-        if ((thumbnailUri ?? null) !== profile.pfp) {
-          await profileActivityLogsDb.insert(
-            {
-              profile_id: profile.id!,
-              target_id: null,
-              type: ProfileActivityLogType.PFP_EDIT,
-              contents: JSON.stringify({
-                authenticated_wallet: authenticatedWallet,
-                old_value: profile.pfp,
-                new_value: thumbnailUri
-              }),
-              proxy_id: null,
-              additional_data_1: null,
-              additional_data_2: null
-            },
-            connection
-          );
-        }
-        return { pfp_url: thumbnailUri };
-      }
-    );
-  }
-
-  private async getOrCreatePfpFileUri(
-    {
-      meme,
-      file
-    }: {
-      file?: Express.Multer.File;
-      meme?: number;
-    },
-    connection: ConnectionWrapper<any>
-  ): Promise<string> {
-    if (meme) {
-      return await this.identitiesDb
-        .getMemeThumbnailUriById(meme, connection)
-        .then((uri) => {
-          if (uri) {
-            return uri;
-          }
-          throw new BadRequestException(`Meme ${meme} not found`);
-        });
-    } else if (file) {
-      // The file name and declared type are ignored: the format comes from
-      // the bytes, and the stored copy has identifying metadata removed.
-      return await this.uploadPfpToS3(prepareProfilePicture(file));
-    } else {
-      throw new BadRequestException('No PFP provided');
-    }
-  }
-
-  private async uploadPfpToS3(picture: PreparedProfilePicture) {
-    const s3 = getPfpS3Client();
-
-    const myBucket = process.env.AWS_6529_IMAGES_BUCKET_NAME!;
-
-    const key = `pfp/${process.env.NODE_ENV}/${randomUUID()}.${picture.extension}`;
-
-    const uploadedScaledImage = await s3.send(
-      new PutObjectCommand({
-        Bucket: myBucket,
-        Key: key,
-        Body: picture.bytes,
-        ContentType: picture.contentType,
-        // Each upload gets a fresh random key, so the bytes never change.
-        CacheControl: IMMUTABLE_MEDIA_CACHE_CONTROL
-      })
-    );
-    if (uploadedScaledImage.$metadata.httpStatusCode == 200) {
-      return `${getUserMediaOrigin()}/${key}?d=${Date.now()}`;
-    }
-    throw new Error('Failed to upload image');
-  }
-
   public async updatePrimaryAddresses(addresses: Set<string>) {
     for (const address of Array.from(addresses)) {
       const identity =
@@ -406,6 +293,8 @@ export class IdentitiesService {
     param: {
       limit: number;
       handle: string | null;
+      search: string | null;
+      only_profile_owners: boolean;
       wave_id: string | null;
       group_id: string | null;
       classification: ProfileClassification | null;
@@ -413,37 +302,16 @@ export class IdentitiesService {
     },
     ctx: RequestContext
   ): Promise<ApiIdentity[]> {
-    let context_group_id: string | null = null;
-    if (param.wave_id || param.group_id) {
-      const authenticationContext = ctx.authenticationContext;
-      const eligibleGroups = authenticationContext?.hasRightsTo(
-        ProfileProxyActionType.READ_WAVE
-      )
-        ? await userGroupsService.getGroupsUserIsEligibleFor(
-            authenticationContext?.authenticatedProfileId ?? null,
-            ctx.timer
-          )
-        : [];
-      if (param.wave_id) {
-        const givenWave = await wavesApiDb
-          .findWavesByIds([param.wave_id], eligibleGroups, ctx.connection)
-          .then((it) => it.at(0) ?? null);
-        if (!givenWave) {
-          throw new NotFoundException(`Wave ${param.wave_id} not found`);
-        }
-        context_group_id = givenWave.visibility_group_id;
-      } else if (param.group_id) {
-        if (eligibleGroups.includes(param.group_id)) {
-          context_group_id = param.group_id;
-        } else {
-          throw new ForbiddenException(
-            `You are not eligible to access this group`
-          );
-        }
-      }
+    const contextGroupId = await this.resolveSearchGroupId(param, ctx);
+    if (param.search !== null) {
+      return this.searchIdentitiesByText(
+        { ...param, search: param.search },
+        contextGroupId,
+        ctx
+      );
     }
     const base = await userGroupsService.getSqlAndParamsByGroupId(
-      context_group_id,
+      contextGroupId,
       ctx
     );
     const identityEntities = await identitiesDb.searchIdentitiesWithDisplays(
@@ -451,6 +319,141 @@ export class IdentitiesService {
       base,
       ctx
     );
+    return this.toApiIdentities(identityEntities, ctx);
+  }
+
+  /**
+   * The group a search is narrowed to: the wave's visibility group, else the
+   * group given, else none. Throws when the caller may not read the wave or
+   * does not belong to the group.
+   */
+  private async resolveSearchGroupId(
+    param: { wave_id: string | null; group_id: string | null },
+    ctx: RequestContext
+  ): Promise<string | null> {
+    if (!param.wave_id && !param.group_id) {
+      return null;
+    }
+    const authenticationContext = ctx.authenticationContext;
+    const eligibleGroups = authenticationContext?.hasRightsTo(
+      ProfileProxyActionType.READ_WAVE
+    )
+      ? await userGroupsService.getGroupsUserIsEligibleFor(
+          authenticationContext?.authenticatedProfileId ?? null,
+          ctx.timer
+        )
+      : [];
+    if (param.wave_id) {
+      const givenWave = await wavesApiDb
+        .findWavesByIds([param.wave_id], eligibleGroups, ctx.connection)
+        .then((it) => it.at(0) ?? null);
+      if (!givenWave) {
+        throw new NotFoundException(`Wave ${param.wave_id} not found`);
+      }
+      return givenWave.visibility_group_id;
+    }
+    if (param.group_id && eligibleGroups.includes(param.group_id)) {
+      return param.group_id;
+    }
+    throw new ForbiddenException(`You are not eligible to access this group`);
+  }
+
+  /**
+   * GET /identities' `search`: a full wallet address finds the identity that
+   * owns it, other text the closest matches by handle and ENS name. Unlike
+   * the list, it reaches wallets that have no profile, unless a group or
+   * `only_profile_owners` rules them out.
+   */
+  private async searchIdentitiesByText(
+    param: {
+      search: string;
+      limit: number;
+      only_profile_owners: boolean;
+      classification: ProfileClassification | null;
+      subclassification: string | null;
+    },
+    groupId: string | null,
+    ctx: RequestContext
+  ): Promise<ApiIdentity[]> {
+    const groupSql =
+      groupId === null
+        ? null
+        : await userGroupsService.getSqlAndParamsByGroupId(groupId, ctx);
+    if (groupId !== null && groupSql === null) {
+      // The group's rules name an identity that does not resolve, so the
+      // group has no members.
+      return [];
+    }
+    const filters: IdentityTextSearchFilters = {
+      groupSql,
+      classification: param.classification,
+      subclassification: param.subclassification
+    };
+    const search = param.search.toLowerCase();
+    if (WALLET_REGEX.exec(search)) {
+      return this.searchIdentityByWallet(
+        search,
+        param.only_profile_owners,
+        filters,
+        ctx
+      );
+    }
+    const matches = await this.identityFetcher.findClosestIdentityMatches({
+      param: search,
+      onlyProfileOwners: param.only_profile_owners,
+      limit: param.limit,
+      sort: 'level',
+      filters
+    });
+    const displays = await this.identitiesDb.findConsolidationDisplays(
+      matches.map((it) => it.consolidation_key),
+      ctx
+    );
+    return this.toApiIdentities(
+      matches.map((it) => ({
+        ...it,
+        display: displays[it.consolidation_key] ?? it.ens ?? null
+      })),
+      ctx
+    );
+  }
+
+  private async searchIdentityByWallet(
+    wallet: string,
+    onlyProfileOwners: boolean,
+    filters: IdentityTextSearchFilters,
+    ctx: RequestContext
+  ): Promise<ApiIdentity[]> {
+    const identity =
+      await this.identityFetcher.getIdentityAndConsolidationsByIdentityKey(
+        { identityKey: wallet },
+        ctx
+      );
+    if (!identity || (onlyProfileOwners && !identity.id)) {
+      return [];
+    }
+    const filtered =
+      filters.groupSql !== null ||
+      filters.classification !== null ||
+      filters.subclassification !== null;
+    if (filtered) {
+      const passing =
+        await this.identitiesDb.findConsolidationKeysPassingTextSearchFilters(
+          [identity.consolidation_key],
+          filters,
+          ctx
+        );
+      if (!passing.has(identity.consolidation_key)) {
+        return [];
+      }
+    }
+    return [identity];
+  }
+
+  private async toApiIdentities(
+    identityEntities: (IdentityEntity & { display: string | null })[],
+    ctx: RequestContext
+  ): Promise<ApiIdentity[]> {
     const identityIds = identityEntities
       .map((it) => it.profile_id)
       .filter((it) => !!it) as string[];
@@ -459,13 +462,17 @@ export class IdentitiesService {
       mainStageWins,
       artistOfPrevoteCards,
       waveCreatorIds,
-      profileWaveIds
+      profileWaveIds,
+      chainIds,
+      validatorSince
     ] = await Promise.all([
       this.identitiesDb.getActiveMainStageDropIds(identityIds, ctx),
       this.identitiesDb.getMainStageWinnerDropIds(identityIds, ctx),
       this.identitiesDb.getArtistOfPrevoteCards(identityIds, ctx),
       this.identitiesDb.getWaveCreatorProfileIds(identityIds, ctx.connection),
-      profileWavesDb.findProfileWaveIdsByProfileIds(identityIds, ctx)
+      profileWavesDb.findProfileWaveIdsByProfileIds(identityIds, ctx),
+      this.identityChainIds.findByProfileIds(identityIds, ctx),
+      validatorBadges.getValidatorSinceByProfileIds(identityIds)
     ]);
     return identityEntities.map<ApiIdentity>((it) => {
       const classification = it.classification
@@ -476,6 +483,7 @@ export class IdentitiesService {
         : ApiProfileClassification.Pseudonym;
       return {
         id: it.profile_id,
+        chain_id: identityChainIdOf(chainIds, it.profile_id),
         handle: it.handle,
         normalised_handle: it.normalised_handle,
         pfp: it.pfp,
@@ -509,7 +517,8 @@ export class IdentitiesService {
           : [],
         is_wave_creator: it.profile_id
           ? waveCreatorIds.has(it.profile_id)
-          : false
+          : false,
+        ...validatorSinceOf(validatorSince, it.profile_id)
       };
     });
   }
@@ -659,5 +668,6 @@ export const identitiesService = new IdentitiesService(
   identitySubscriptionsDb,
   userNotifier,
   identityFetcher,
-  contentModerationDb
+  contentModerationDb,
+  identityChainIds
 );

@@ -24,6 +24,7 @@ export const WAVES_FEED_FAMILIES = [
   '0x060d', // DecisionPolicy
   '0x0613', // PollCount (a wave's openPolls)
   '0x0614', // PauseAt
+  '0x0617', // EntryEditedTo (rule version 16: an edited entry's next one)
   '0x0701' // Rating (wave REP: target kind 2)
 ] as const;
 
@@ -59,6 +60,19 @@ export interface FeedEffects {
   readonly voteEntries: Set<string>;
   /** Decisions whose leaderboard moved (votes, entries). */
   readonly leaderboards: Set<string>;
+  /**
+   * EntryEditedTo records: an edited entry's id to the entry that replaced
+   * it (its `next`) and the edit's block. Both entries are read again, and
+   * the edited one's row keeps them. They read nothing, so every part of a
+   * block has them.
+   */
+  readonly edits: Map<string, EditLink>;
+}
+
+/** An edit as the change feed gives it: the next entry and its block. */
+export interface EditLink {
+  readonly next: string;
+  readonly height: number;
 }
 
 export function emptyFeedEffects(): FeedEffects {
@@ -73,7 +87,8 @@ export function emptyFeedEffects(): FeedEffects {
     results: new Map(),
     votes: new Map(),
     voteEntries: new Set(),
-    leaderboards: new Set()
+    leaderboards: new Set(),
+    edits: new Map()
   };
 }
 
@@ -91,7 +106,8 @@ function add(set: Set<string>, value: unknown) {
 /**
  * Effects split into parts of about `size` reads each, in a fixed order
  * (so a block's parts are the same on every run); its votes, which read
- * nothing, go with the first part.
+ * nothing, go with the first part, and its edits, which read nothing
+ * either, with every part (an edited entry may be read in any of them).
  */
 export function splitFeedEffects(
   effects: FeedEffects,
@@ -127,6 +143,11 @@ export function splitFeedEffects(
   }
   for (const [key, vote] of Array.from(effects.votes.entries())) {
     parts[0].votes.set(key, vote);
+  }
+  for (const part of parts) {
+    for (const [entryId, link] of Array.from(effects.edits.entries())) {
+      part.edits.set(entryId, link);
+    }
   }
   return parts;
 }
@@ -167,6 +188,20 @@ export function feedEffects(
         case '0x0604':
           add(into.entries, key.entryId);
           break;
+        case '0x0617': {
+          // EntryEditedTo[e] = e', written once in the edit's block beside
+          // e's change and e', in any order: the link and the block are
+          // kept whatever comes first, and both entries are read again.
+          const entryId = id(key.entryId);
+          const next = id(value?.next);
+          if (!entryId) break;
+          into.entries.add(entryId);
+          if (next) {
+            into.entries.add(next);
+            into.edits.set(entryId, { next, height: block.height });
+          }
+          break;
+        }
         case '0x0607': {
           const decisionId = id(key.decisionId);
           const entryId = id(key.entryId);

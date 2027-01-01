@@ -1,6 +1,7 @@
-import { RequestInfo, RequestInit } from 'node-fetch';
-import { Readable } from 'stream';
-import { withArweaveFallback } from '@/arweave-gateway-fallback';
+import {
+  fetchConsolidatedTdhCsv,
+  fetchConsolidatedTdhUrl
+} from '@/tdhHistoryLoop/tdh-history-csv';
 import {
   HISTORIC_CONSOLIDATED_WALLETS_TDH_TABLE,
   TDH_BLOCKS_TABLE
@@ -22,23 +23,13 @@ import { sqlExecutor } from '@/sql-executor';
 import { parseTdhDataFromDB } from '@/sql_helpers';
 import { Time } from '@/time';
 import { calculateConsolidationChangePlan } from './tdh-history-consolidation-changes';
-import { appFeatures } from '@/app-features';
-import { refreshTdhChainSettings } from '@/tdhChain/tdh-chain-flags';
-
-const csvParser = require('csv-parser');
 
 const logger = Logger.get('TDH_HISTORY_LOOP');
 const ALERT_TITLE = 'TDH History Loop';
 
-const fetch = (url: RequestInfo, init?: RequestInit) =>
-  import('node-fetch').then(({ default: fetch }) => fetch(url, init));
-
 export const handler = sentryContext.wrapLambdaHandler(async () => {
   await doInDbContext(
     priorityAlertsContext.wrapAsyncFunction(ALERT_TITLE, async () => {
-      await refreshTdhChainSettings();
-      // In every mode: with TDH from the 6529 chain this is the history of
-      // the site's own day, and the chain day's write runs it again.
       const iterations = Number.parseInt(
         process.env.TDH_HISTORY_ITERATIONS ?? '1'
       );
@@ -57,25 +48,6 @@ export const handler = sentryContext.wrapLambdaHandler(async () => {
     }
   );
 });
-
-/**
- * History for one day: each consolidation's change against the day before,
- * and the network totals. Reads the day's and the previous day's rows from
- * historic_tdh_consolidation. With `fallback` off (the chain-day write), a
- * day missing there is an error; it is never read from 6529.io's own API.
- */
-export async function runTdhHistoryForDate(
-  date: Date,
-  { fallback }: { fallback: boolean }
-): Promise<void> {
-  const historyResult = await tdhHistory(date, fallback);
-  await calculateGlobalTDHHistory(
-    date,
-    historyResult.block,
-    historyResult.history,
-    historyResult.tdh
-  );
-}
 
 async function tdhHistoryLoop(iterations: number) {
   for (let i = iterations - 1; i >= 0; i--) {
@@ -100,24 +72,9 @@ async function tdhHistoryLoop(iterations: number) {
   }
 }
 
-/**
- * Whether history can be computed for `date`: the TDH blocks of that day and
- * of the day before are both in tdh_blocks. The first day the chain path
- * writes, or the day after a gap, has no day before it.
- */
-export async function hasTdhHistoryInputs(date: Date): Promise<boolean> {
-  const day = Time.fromDate(date);
-  const counts = await Promise.all(
-    [day, day.minusDays(1)].map(
-      async (start) => (await selectTdhBlocks(start)).length
-    )
-  );
-  return counts.every((n) => n === 1);
-}
-
-function selectTdhBlocks(start: Time): Promise<TDHBlock[]> {
+async function fetchTDHBlock(start: Time): Promise<TDHBlock> {
   const end = start.minusDays(1);
-  return sqlExecutor.execute<TDHBlock>(
+  const blocks = await sqlExecutor.execute<TDHBlock>(
     `SELECT * FROM 
     ${TDH_BLOCKS_TABLE} 
     WHERE timestamp < :start 
@@ -128,10 +85,6 @@ function selectTdhBlocks(start: Time): Promise<TDHBlock[]> {
       end: end.toIsoDateString()
     }
   );
-}
-
-async function fetchTDHBlock(start: Time): Promise<TDHBlock> {
-  const blocks = await selectTdhBlocks(start);
   if (blocks.length !== 1) {
     throw new Error(
       `Expected 1 TDH block found ${blocks.length} for date ${start.toIsoDateString()}`
@@ -140,10 +93,7 @@ async function fetchTDHBlock(start: Time): Promise<TDHBlock> {
   return blocks[0];
 }
 
-async function fetchConsolidatedTDH(
-  block: number,
-  fallback = true
-): Promise<ConsolidatedTDH[]> {
+async function fetchConsolidatedTDH(block: number): Promise<ConsolidatedTDH[]> {
   // Primary: Try to get data from historic_tdh_consolidation table
   const results = await sqlExecutor.execute<ConsolidatedTDH>(
     `SELECT * FROM ${HISTORIC_CONSOLIDATED_WALLETS_TDH_TABLE} WHERE block = :block`,
@@ -153,9 +103,6 @@ async function fetchConsolidatedTDH(
   if (results.length > 0) {
     return results.map(parseTdhDataFromDB);
   }
-  if (!fallback) {
-    throw new Error(`No historic_tdh_consolidation rows for block ${block}`);
-  }
 
   // Fallback: If no results in DB, try to fetch from arweave uploads
   logger.info(
@@ -163,106 +110,12 @@ async function fetchConsolidatedTDH(
   );
 
   try {
-    // Call the consolidated_uploads API endpoint
-    const apiUrl = `https://api.6529.io/api/consolidated_uploads?block=${block}&page_size=1`;
-    const apiResponse = await fetch(apiUrl);
-
-    if (!apiResponse.ok) {
-      throw new Error(
-        `Failed to fetch consolidated uploads: ${apiResponse.status} ${apiResponse.statusText}`
-      );
-    }
-
-    const apiData = await apiResponse.json();
-
-    // Validate that results[0] block matches the requested block
-    if (!apiData.data || apiData.data.length === 0) {
-      throw new Error(
-        `No consolidated uploads found for block ${block} in API response`
-      );
-    }
-
-    const uploadEntry = apiData.data[0];
-    if (uploadEntry.block !== block) {
-      throw new Error(
-        `Block mismatch: requested ${block}, but API returned block ${uploadEntry.block}`
-      );
-    }
-
-    if (!uploadEntry.url) {
-      throw new Error(
-        `No URL found in consolidated uploads response for block ${block}`
-      );
-    }
-
+    const url = await fetchConsolidatedTdhUrl(block);
     logger.info(
-      `[BLOCK ${block}] [FOUND ARWEAVE URL] [${uploadEntry.url}] [FETCHING CSV DATA]`
+      `[BLOCK ${block}] [FOUND ARWEAVE URL] [${url}] [FETCHING CSV DATA]`
     );
 
-    const csvResponse = await withArweaveFallback(uploadEntry.url, (u) =>
-      fetch(u)
-    );
-    if (!csvResponse.ok) {
-      throw new Error(
-        `Failed to fetch CSV from arweave: ${csvResponse.status} ${csvResponse.statusText}`
-      );
-    }
-
-    // Parse CSV data
-    const csvText = await csvResponse.text();
-    const csvData = await parseCsvFromText(csvText);
-
-    // Convert CSV rows to ConsolidatedTDH format
-    const consolidatedTdh: ConsolidatedTDH[] = csvData.map((row: any) => {
-      // Map CSV fields to ConsolidatedTDH structure
-      const tdh: any = {
-        block: Number.parseInt(row.block) || block,
-        date: new Date(
-          row.date
-            ? `${row.date.substring(0, 4)}-${row.date.substring(4, 6)}-${row.date.substring(6, 8)}`
-            : new Date()
-        ),
-        consolidation_key: row.consolidation_key || '',
-        consolidation_display: row.consolidation_display || '',
-        wallets: row.wallets || '[]',
-        balance: Number.parseInt(row.total_balance) || 0,
-        unique_memes: Number.parseInt(row.unique_memes) || 0,
-        memes_cards_sets: Number.parseInt(row.memes_cards_sets) || 0,
-        tdh: Number.parseInt(row.tdh) || 0,
-        boost: Number.parseFloat(row.boost) || 0,
-        boosted_tdh: Number.parseInt(row.boosted_tdh) || 0,
-        tdh__raw: Number.parseInt(row.tdh__raw) || 0,
-        tdh_rank: Number.parseInt(row.tdh_rank) || 0,
-        tdh_rank_memes: Number.parseInt(row.tdh_rank_memes) || 0,
-        tdh_rank_gradients: Number.parseInt(row.tdh_rank_gradients) || 0,
-        tdh_rank_nextgen: 0, // Not in CSV, default to 0
-        genesis: Number.parseInt(row.genesis) || 0,
-        nakamoto: Number.parseInt(row.nakamoto) || 0,
-        boosted_memes_tdh: Number.parseInt(row.boosted_memes_tdh) || 0,
-        memes_tdh: Number.parseInt(row.memes_tdh) || 0,
-        memes_tdh__raw: Number.parseInt(row.memes_tdh__raw) || 0,
-        memes_balance: Number.parseInt(row.memes_balance) || 0,
-        memes: row.memes || '[]',
-        memes_ranks: '[]', // Not in CSV, default to empty array
-        gradients_balance: Number.parseInt(row.gradients_balance) || 0,
-        boosted_gradients_tdh: Number.parseInt(row.boosted_gradients_tdh) || 0,
-        gradients_tdh: Number.parseInt(row.gradients_tdh) || 0,
-        gradients_tdh__raw: Number.parseInt(row.gradients_tdh__raw) || 0,
-        gradients: row.gradients || '[]',
-        gradients_ranks: '[]', // Not in CSV, default to empty array
-        nextgen_balance: Number.parseInt(row.nextgen_balance) || 0,
-        boosted_nextgen_tdh: Number.parseInt(row.boosted_nextgen_tdh) || 0,
-        nextgen_tdh: Number.parseInt(row.nextgen_tdh) || 0,
-        nextgen_tdh__raw: Number.parseInt(row.nextgen_tdh__raw) || 0,
-        nextgen: row.nextgen || '[]',
-        nextgen_ranks: '[]', // Not in CSV, default to empty array
-        boost_breakdown: row.boost_breakdown || '{}'
-      };
-      return tdh;
-    });
-
-    // Apply parseTdhDataFromDB to parse JSON fields
-    return consolidatedTdh.map(parseTdhDataFromDB);
+    return await fetchConsolidatedTdhCsv(url, block);
   } catch (error: any) {
     logger.error(
       `[BLOCK ${block}] [FALLBACK FAILED] [${error.message}] [THROWING ERROR]`
@@ -273,20 +126,7 @@ async function fetchConsolidatedTDH(
   }
 }
 
-async function parseCsvFromText(csvText: string): Promise<any[]> {
-  return new Promise((resolve, reject) => {
-    const results: any[] = [];
-    const stream = Readable.from([csvText]);
-
-    stream
-      .pipe(csvParser())
-      .on('data', (data: any) => results.push(data))
-      .on('end', () => resolve(results))
-      .on('error', reject);
-  });
-}
-
-async function tdhHistory(date: Date, fallback = true) {
+async function tdhHistory(date: Date) {
   const todayTime = Time.fromDate(date);
   const yesterdayTime = todayTime.minusDays(1);
   const todayBlock = await fetchTDHBlock(todayTime);
@@ -301,12 +141,10 @@ async function tdhHistory(date: Date, fallback = true) {
   );
 
   const todayData: ConsolidatedTDH[] = await fetchConsolidatedTDH(
-    todayBlock.block_number,
-    fallback
+    todayBlock.block_number
   );
   const yesterdayData: ConsolidatedTDH[] = await fetchConsolidatedTDH(
-    yesterdayBlock.block_number,
-    fallback
+    yesterdayBlock.block_number
   );
 
   const tdhHistory: TDHHistory[] = [];

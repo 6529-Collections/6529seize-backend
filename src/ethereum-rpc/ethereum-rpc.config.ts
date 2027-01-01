@@ -4,6 +4,13 @@ const RPC_ENV_BY_CHAIN = {
   11155111: 'ETHEREUM_SEPOLIA_RPC_URL'
 } as const;
 
+/** Every environment key that can hold an Ethereum RPC URL. */
+export const ETHEREUM_RPC_ENV_NAMES: readonly string[] = [
+  RPC_ENV_BY_CHAIN[1],
+  RPC_ENV_BY_CHAIN[5],
+  RPC_ENV_BY_CHAIN[11155111]
+];
+
 /** Reject unsupported chains instead of silently routing them to mainnet. */
 export function getEthereumRpcEnvName(chainId: number): string {
   if (chainId !== 1 && chainId !== 5 && chainId !== 11155111) {

@@ -4,6 +4,7 @@ import {
   CustomApiCompliantException
 } from '@/exceptions';
 import { CMS_AGENT_MAX_BYTES } from '@/profile-cms/profile-cms-agent-candidate';
+import { bodyParserClientStatus } from '@/api/api-error-middleware';
 
 export function isCmsAgentRequest(path: string): boolean {
   return /^\/api\/profile-cms\/(?:agent-session(?:\/|$)|agent-(?:grants|proposals)(?:\/|$)|packages\/[^/]+\/agent-(?:grants|proposals)(?:\/|$))/i.test(
@@ -59,6 +60,15 @@ export function sanitizeCmsAgentError(error: unknown): ApiCompliantException {
       413,
       'CMS agent request is too large',
       'cms_agent_request_too_large'
+    );
+  }
+  // Other bodies the parser rejected: unsupported charset or encoding, corrupt gzip.
+  const rejectedStatus = bodyParserClientStatus(error);
+  if (rejectedStatus !== null) {
+    return new CustomApiCompliantException(
+      rejectedStatus,
+      'Invalid CMS agent JSON',
+      'cms_agent_invalid_json'
     );
   }
   return new CustomApiCompliantException(

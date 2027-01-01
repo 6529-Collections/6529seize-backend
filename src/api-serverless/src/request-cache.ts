@@ -20,6 +20,7 @@ export interface CachedResponsePayload {
 
 export interface RequestCacheOptions {
   ttl?: Time;
+  /** The cache key; null skips the cache (no read, no store) for the request. */
   key?: (req: Request) => string | null;
   methods?: string[];
   shouldCacheResponse?: (req: Request, res: Response) => boolean;
@@ -48,7 +49,9 @@ export function cacheRequest(
       return next();
     }
 
-    const baseKey = options?.key?.(req) ?? cacheKey(req);
+    // A custom key that returns null opts the request out of the cache; it
+    // never falls back to the raw URL key.
+    const baseKey = options?.key ? options.key(req) : cacheKey(req);
     if (!baseKey) {
       return next();
     }

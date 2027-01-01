@@ -1,0 +1,4 @@
+interface:
+  display_name: 'API Endpoint Monitoring'
+  short_description: 'Answer API latency, traffic, caller and alarm questions.'
+  default_prompt: 'Use $api-endpoint-monitoring to answer a question about 6529 API latency, traffic, callers, alarms or a deploy from the request records and the 6529/Api Latency metric, read-only, naming the environment, window and source of every number.'

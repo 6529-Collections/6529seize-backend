@@ -16,7 +16,10 @@ import {
   marketOperationsDb
 } from '@/marketplace/market-operations.db';
 import { MarketValidationError } from '@/marketplace/provider.types';
-import { OpenSeaMarketplaceProvider } from '@/marketplace/provider.opensea';
+import {
+  marketCollectionSlugs,
+  OpenSeaMarketplaceProvider
+} from '@/marketplace/provider.opensea';
 import {
   marketOperationRevision,
   operationSendAttempt,
@@ -72,7 +75,8 @@ async function prepare(
     new MarketBatchPreparation(
       new OpenSeaMarketplaceProvider({
         apiKey: process.env.OPENSEA_API_KEY ?? '',
-        signal
+        signal,
+        collectionSlugs: marketCollectionSlugs
       }),
       marketChain()
     ).prepare(request, wallets, signal, reviewed)

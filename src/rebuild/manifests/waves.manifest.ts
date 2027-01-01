@@ -96,6 +96,10 @@ export const wavesManifest: AreaManifest = {
     viewer_group_sets: { class: 'INDEX' },
     deleted_drops: { class: 'INDEX' },
     device_grants: { class: 'INDEX' },
+    wave_peer_gate: {
+      class: 'EPHEMERAL',
+      why: 'Live peer sessions, one-use tickets and consent revocation locks.'
+    },
     device_signed_events: { class: 'INDEX' },
     drop_author_signatures: { class: 'INDEX' },
     drop_client_ids: { class: 'INDEX' },
@@ -173,6 +177,10 @@ export const wavesManifest: AreaManifest = {
     competition_score_reset_state: { class: 'INDEX' },
     competition_score_resets: { class: 'INDEX' },
     competition_signature_nonces: { class: 'INDEX' },
+    competition_vote_activity_migration: {
+      class: 'EPHEMERAL',
+      why: 'Operator cutover flags and the resumable vote activity backfill cursor.'
+    },
     competition_vote_history: { class: 'INDEX' },
     competition_votes: { class: 'INDEX' },
     competition_winner_votes: { class: 'INDEX' },

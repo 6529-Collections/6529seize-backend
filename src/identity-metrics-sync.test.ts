@@ -131,7 +131,7 @@ describe('IdentityMetricsSync chunks', () => {
     }
   });
 
-  it('from switch-on writes tdh and basetdh_rate only, without the ratings', async () => {
+  it('never replaces chain TDH with a local value after switch-on', async () => {
     const original = process.env.FEATURE_IDENTITY_ON_CHAIN;
     process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
     try {
@@ -139,8 +139,10 @@ describe('IdentityMetricsSync chunks', () => {
       await new IdentityMetricsSync(() => db).syncAll({ chunkRows: 10 });
       expect(db.statements.some((it) => /from ratings/i.test(it))).toBe(false);
       const update = db.statements.find(isUpdate)!;
-      expect(update).toContain('set i.tdh = coalesce(c.boosted_tdh, 0)');
-      expect(update).not.toMatch(/i\.rep =|i\.cic =|level_raw =|xtdh/);
+      expect(update).toContain(
+        'set i.basetdh_rate = coalesce(c.boosted_tdh_rate, 0)'
+      );
+      expect(update).not.toMatch(/i\.tdh =|i\.rep =|i\.cic =|level_raw =|xtdh/);
     } finally {
       if (original === undefined) delete process.env.FEATURE_IDENTITY_ON_CHAIN;
       else process.env.FEATURE_IDENTITY_ON_CHAIN = original;

@@ -39,30 +39,6 @@ export class AppFeatures {
     return this.isFeatureEnabled('EXPERIMENTAL_BULK_REP');
   }
 
-  public isXTdhEnabled(): boolean {
-    return this.isFeatureEnabled('XTDH');
-  }
-
-  /**
-   * The chain-day loop reads each TDH day from the 6529 chain, compares it
-   * with the site's own computation and the live tables, and records the
-   * result in tdh_chain_days. It writes no TDH table. Rollback: off.
-   */
-  public isTdhChainShadowEnabled(): boolean {
-    return this.isFeatureEnabled('TDH_CHAIN_SHADOW');
-  }
-
-  /**
-   * The TDH tables are written from the 6529 chain's days by the chain-day
-   * poller, over the day tdhLoop's 00:01 run still computes as the fallback;
-   * the delegations loop's within-day TDH rerun stops. Rollback: off, and
-   * nothing replaces the site's own days; invoke tdhLoop once to recompute
-   * today's day at once (its config sets TDH_RESET, so it does).
-   */
-  public isTdhFromChainEnabled(): boolean {
-    return this.isFeatureEnabled('TDH_FROM_CHAIN');
-  }
-
   /**
    * Waves, groups and decisions move to the 6529 chain: wave, group and
    * decision writes, entries, votes, wave REP and polls are refused here
@@ -105,6 +81,38 @@ export class AppFeatures {
    */
   public isIdentityChainMirrorEnabled(): boolean {
     return this.isFeatureEnabled('IDENTITY_CHAIN_MIRROR');
+  }
+
+  /**
+   * The delegations loop keeps the profile documents the chain names pinned
+   * on 6529's IPFS node (src/identity-content).
+   */
+  public isIdentityContentPinningEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_PINNING');
+  }
+
+  /**
+   * The API's identity content routes: the intake and the block list. Off,
+   * they answer 503 and touch no table.
+   */
+  public isIdentityContentApiEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_API');
+  }
+
+  public isIdentityContentDenylistEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_DENYLIST');
+  }
+
+  public isIdentityContentUploadsEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_CONTENT_UPLOADS');
+  }
+
+  /**
+   * Identity lookups by wallet, handle and profile id, login and handle
+   * availability read the 6529 chain (src/identity-chain-mirror).
+   */
+  public isIdentityReadsFromChainEnabled(): boolean {
+    return this.isFeatureEnabled('IDENTITY_READS_FROM_CHAIN');
   }
 
   /**

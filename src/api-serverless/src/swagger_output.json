@@ -361,37 +361,6 @@
         }
       }
     },
-    "/api/tdh/gradients/": {
-      "get": {
-        "description": "",
-        "parameters": [
-          {
-            "name": "BASE_PATH",
-            "in": "path",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "name": "page_size",
-            "in": "query",
-            "type": "string"
-          },
-          {
-            "name": "page",
-            "in": "query",
-            "type": "string"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK"
-          },
-          "401": {
-            "description": "UNAUTHORIZED"
-          }
-        }
-      }
-    },
     "/api/ens/{address}/": {
       "get": {
         "description": "",

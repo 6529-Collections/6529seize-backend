@@ -111,7 +111,7 @@ original GIF, and a requested height. It verifies frame count, delay, loop and
 output-pixel bounds (or byte identity for a passthrough original), reports
 duration/peak RSS, and cleans its own temporary
 files. It never downloads media or calls production. Bundle with the matching
-pinned Sharp dependencies and run in the Lambda Node 22 image pinned by
+pinned Sharp dependencies and run in the Lambda Node 24 image pinned by
 `media-compatibility.yml`. Keep inputs outside Git.
 
 A constrained Linux x64 Lambda-image check at 1028 MiB / 0.58 CPU measured the

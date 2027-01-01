@@ -15,21 +15,30 @@ import {
   AttachmentsStatusNotifier
 } from '@/attachments/attachments-status-notifier';
 import { Logger } from '@/logging';
+import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
 import { TextDecoder } from 'node:util';
-import { fromBuffer as fileTypeFromBuffer } from 'file-type';
+import { fileTypeFromBuffer } from 'file-type-esm/core';
 import {
   MAX_PDF_BYTES,
-  PdfContentViolationError,
-  validatePdfContent
+  PdfContentViolationError
 } from '@/attachments/pdf-content-validator';
+import { validatePdfInWorker } from '@/attachments/pdf-validation-runner';
 import {
   getFileExtension,
   slugifyBaseName
 } from '@/api/media/sanitize-file-name';
 import { Time } from '@/time';
 import { MAX_CSV_BYTES } from '@/attachments/attachment-limits';
+import {
+  ABANDONED_PROCESSING_CLAIM_MS,
+  ABANDONED_PROCESSING_FAILURE,
+  abandonedProcessingClaimBefore,
+  attachmentsProcessingMaxReceiveCount,
+  LAST_ABANDONED_CLAIM_RETAKE_DELIVERY
+} from '@/attachments/attachments-processing-claim';
+import { awaitAbandonedClaim } from '@/sqs-delivery-claims';
 
 const csvParser = require('csv-parser');
 
@@ -44,6 +53,24 @@ function formatByteLimit(byteLimit: number): string {
   return byteLimit.toLocaleString();
 }
 
+// file-type matches the five bytes DRACO alone. A CSV column can have
+// that name. A Draco header must contain a binary geometry type (0 or 1).
+// Admit only a literal first column followed by a comma and strict text.
+// The usual CSV parser and all row, cell and output checks still apply.
+function hasDracoCsvColumn(bytes: Buffer): boolean {
+  if (!bytes.subarray(0, 6).equals(Buffer.from('DRACO,')) || !isUtf8(bytes)) {
+    return false;
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i];
+    if (byte === 9 || byte === 10 || byte === 13) continue;
+    if (byte < 32 || byte === 127) return false;
+    // The C1 control characters in UTF-8.
+    if (byte === 0xc2 && bytes[i + 1] <= 0x9f) return false;
+  }
+  return true;
+}
+
 class ContentViolationError extends Error {}
 
 export class AttachmentsProcessingService {
@@ -55,7 +82,14 @@ export class AttachmentsProcessingService {
     private readonly statusNotifier: AttachmentsStatusNotifier
   ) {}
 
-  public async processAttachment(attachmentId: string): Promise<void> {
+  /**
+   * `approximateReceiveCount` is the SQS delivery number: the last delivery
+   * records a failure instead of leaving the attachment to be retried.
+   */
+  public async processAttachment(
+    attachmentId: string,
+    approximateReceiveCount = 1
+  ): Promise<void> {
     const attachment =
       await this.attachmentsDb.findAttachmentById(attachmentId);
     if (!attachment) {
@@ -64,30 +98,10 @@ export class AttachmentsProcessingService {
     if (!attachment.original_bucket || !attachment.original_key) {
       throw new Error(`Attachment ${attachmentId} is missing original storage`);
     }
-    if (attachment.status !== AttachmentStatus.VERIFYING) {
-      this.logger.info(
-        `Skipping attachment ${attachmentId} processing because status is ${attachment.status}`
-      );
+    if (!(await this.claimForProcessing(attachment, approximateReceiveCount)))
       return;
-    }
-    const processingAt = Time.currentMillis();
-    const transitioned = await this.attachmentsDb.transitionAttachmentStatus({
-      id: attachmentId,
-      fromStatus: AttachmentStatus.VERIFYING,
-      toStatus: AttachmentStatus.PROCESSING,
-      updatedAt: processingAt
-    });
-    if (!transitioned) {
-      this.logger.info(
-        `Skipping attachment ${attachmentId} processing because another worker claimed it`
-      );
-      return;
-    }
-    await this.statusNotifier.notifyStatusTransition({
-      ...attachment,
-      status: AttachmentStatus.PROCESSING,
-      updated_at: processingAt
-    });
+    const lastDelivery =
+      approximateReceiveCount >= attachmentsProcessingMaxReceiveCount();
 
     try {
       const fileBuffer = await this.downloadFromS3(attachment);
@@ -157,24 +171,144 @@ export class AttachmentsProcessingService {
       this.logger.error(
         `Attachment processing failed ${attachmentId}: ${reason}`
       );
-      const status = this.isContentViolationError(error)
-        ? AttachmentStatus.BLOCKED
-        : AttachmentStatus.VERIFYING;
-      const blockedPatch = {
-        status,
+      const status = this.failureStatus(error, lastDelivery);
+      const failedAt = Time.currentMillis();
+      const failurePatch = {
         error_reason: reason,
-        updated_at: Time.currentMillis()
+        ...(status === AttachmentStatus.FAILED
+          ? { verdict: 'PROCESSING_FAILED' }
+          : {})
       };
-      await this.attachmentsDb.updateAttachment({
+      // Only from this claim: a READY write that committed before its call
+      // failed (or a failed notification after it) must stay READY.
+      const recorded = await this.attachmentsDb.transitionAttachmentStatus({
         id: attachment.id,
-        patch: blockedPatch
+        fromStatus: AttachmentStatus.PROCESSING,
+        toStatus: status,
+        updatedAt: failedAt,
+        patch: failurePatch
       });
-      await this.statusNotifier.notifyStatusTransition({
-        ...attachment,
-        ...blockedPatch
-      });
+      if (recorded) {
+        await this.statusNotifier.notifyStatusTransition({
+          ...attachment,
+          ...failurePatch,
+          status,
+          updated_at: failedAt
+        });
+      }
       throw error;
     }
+  }
+
+  /**
+   * Claim a verifying attachment, or take back one whose PROCESSING claim
+   * belongs to an invocation that ran out of memory or time (it can record no
+   * outcome itself). Conditional updates let only one delivery win. A recent
+   * claim may still be running, so the delivery is retried later rather than
+   * dropped; the very last delivery, which SQS will not retry, waits briefly
+   * for a claim that is about to qualify. An abandoned claim is taken back
+   * only up to the second delivery; later (and on the last two deliveries)
+   * it fails the attachment instead of being processed again.
+   */
+  private async claimForProcessing(
+    attachment: AttachmentEntity,
+    approximateReceiveCount: number
+  ): Promise<boolean> {
+    const now = Time.currentMillis();
+    if (attachment.status === AttachmentStatus.VERIFYING) {
+      const claimed = await this.attachmentsDb.transitionAttachmentStatus({
+        id: attachment.id,
+        fromStatus: AttachmentStatus.VERIFYING,
+        toStatus: AttachmentStatus.PROCESSING,
+        updatedAt: now
+      });
+      if (!claimed) {
+        this.logger.info(
+          `Skipping attachment ${attachment.id} processing because another worker claimed it`
+        );
+        return false;
+      }
+      await this.statusNotifier.notifyStatusTransition({
+        ...attachment,
+        status: AttachmentStatus.PROCESSING,
+        updated_at: now
+      });
+      return true;
+    }
+    if (attachment.status !== AttachmentStatus.PROCESSING) {
+      this.logger.info(
+        `Skipping attachment ${attachment.id} processing because status is ${attachment.status}`
+      );
+      return false;
+    }
+    const maxReceiveCount = attachmentsProcessingMaxReceiveCount();
+    const claim = await awaitAbandonedClaim({
+      claimedAt: Number(attachment.updated_at),
+      abandonAfterMs: ABANDONED_PROCESSING_CLAIM_MS,
+      lastDelivery: approximateReceiveCount >= maxReceiveCount
+    });
+    if (!claim.abandoned) {
+      throw new Error(`Attachment ${attachment.id} is already processing`);
+    }
+    const abandonedBefore = abandonedProcessingClaimBefore(claim.now);
+    if (
+      approximateReceiveCount > LAST_ABANDONED_CLAIM_RETAKE_DELIVERY ||
+      approximateReceiveCount >= maxReceiveCount - 1
+    ) {
+      await this.failAbandonedProcessing(
+        attachment,
+        abandonedBefore,
+        claim.now
+      );
+      return false;
+    }
+    const retaken = await this.attachmentsDb.transitionAttachmentStatus({
+      id: attachment.id,
+      fromStatus: AttachmentStatus.PROCESSING,
+      toStatus: AttachmentStatus.PROCESSING,
+      updatedAt: claim.now,
+      updatedBefore: abandonedBefore
+    });
+    if (retaken) {
+      this.logger.warn(
+        `Retrying attachment ${attachment.id}: an earlier attempt stopped without finishing`
+      );
+    }
+    return retaken;
+  }
+
+  private async failAbandonedProcessing(
+    attachment: AttachmentEntity,
+    abandonedBefore: number,
+    now: number
+  ): Promise<void> {
+    const patch = { ...ABANDONED_PROCESSING_FAILURE };
+    const failed = await this.attachmentsDb.transitionAttachmentStatus({
+      id: attachment.id,
+      fromStatus: AttachmentStatus.PROCESSING,
+      toStatus: AttachmentStatus.FAILED,
+      updatedAt: now,
+      updatedBefore: abandonedBefore,
+      patch
+    });
+    if (!failed) return;
+    this.logger.error(
+      `Attachment ${attachment.id} failed: an earlier attempt stopped without finishing`
+    );
+    await this.statusNotifier.notifyStatusTransition({
+      ...attachment,
+      ...patch,
+      status: AttachmentStatus.FAILED,
+      updated_at: now
+    });
+  }
+
+  private failureStatus(
+    error: unknown,
+    lastDelivery: boolean
+  ): AttachmentStatus {
+    if (this.isContentViolationError(error)) return AttachmentStatus.BLOCKED;
+    return lastDelivery ? AttachmentStatus.FAILED : AttachmentStatus.VERIFYING;
   }
 
   private async downloadFromS3(attachment: AttachmentEntity): Promise<Buffer> {
@@ -227,6 +361,12 @@ export class AttachmentsProcessingService {
     }
 
     const detected = await fileTypeFromBuffer(fileBuffer);
+    if (
+      detected?.mime === 'application/vnd.google.draco' &&
+      hasDracoCsvColumn(fileBuffer)
+    ) {
+      return 'text/csv';
+    }
     if (detected?.mime) {
       throw new ContentViolationError(
         `CSV attachment appears to be binary (${detected.mime})`
@@ -236,7 +376,7 @@ export class AttachmentsProcessingService {
   }
 
   private async validatePdf(fileBuffer: Buffer): Promise<Buffer> {
-    return (await validatePdfContent(fileBuffer)).displayBytes;
+    return (await validatePdfInWorker(fileBuffer)).displayBytes;
   }
 
   private async createSafeCsv(fileBuffer: Buffer): Promise<Buffer> {

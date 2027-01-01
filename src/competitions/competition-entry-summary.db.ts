@@ -8,6 +8,7 @@ import {
 } from '@/constants';
 import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import { RequestContext } from '@/request.context';
+import { chainEntryTotalsSql } from './competition-chain-entry-totals';
 
 type EntryTotal = {
   entry_id: string;
@@ -52,11 +53,18 @@ export class CompetitionEntrySummaryDb extends LazyDbAccessCompatibleService {
     const params = { competitionId, entryIds, viewer };
     const options = { wrappedConnection: ctx.connection };
     const [totals, scores, voters] = await Promise.all([
+      // An entry with a chain total and no vote rows still gets a row.
       this.db.execute<EntryTotal>(
-        `with vote_rows as (${voteRows})
-         select entry_id,coalesce(sum(value),0) as total,count(nullif(value,0)) as count,
-           count(*) as snapshot_rows,coalesce(max(case when voter_profile_id=:viewer then value end),0) as user_vote
-         from vote_rows group by entry_id`,
+        `with vote_rows as (${voteRows}), vote_totals as (
+           select entry_id,coalesce(sum(value),0) as total,count(nullif(value,0)) as count,
+             count(*) as snapshot_rows,coalesce(max(case when voter_profile_id=:viewer then value end),0) as user_vote
+           from vote_rows group by entry_id
+         ), chain_totals as (${chainEntryTotalsSql('e.competition_id=:competitionId and e.id in (:entryIds)')})
+         select vt.entry_id,coalesce(ct.total,vt.total) as total,vt.count,vt.snapshot_rows,vt.user_vote
+         from vote_totals vt left join chain_totals ct on ct.entry_id=vt.entry_id
+         union all
+         select ct.entry_id,ct.total,0,0,0 from chain_totals ct
+         where ct.entry_id not in (select entry_id from vote_totals)`,
         params,
         options
       ),

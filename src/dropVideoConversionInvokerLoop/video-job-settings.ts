@@ -1,8 +1,51 @@
 import type {
+  Input,
   JobSettings,
   JobTemplateSettings,
   OutputGroup
 } from '@aws-sdk/client-mediaconvert';
+
+/** MediaConvert accepts input clips shorter than 12 hours. */
+const MAX_INPUT_CLIP_SECONDS = 12 * 60 * 60 - 1;
+
+/**
+ * The optional conversion length cap, in whole seconds, from
+ * MAX_VIDEO_CONVERSION_SECONDS. Unset (or not a positive whole number) means
+ * no cap; a cap is held below MediaConvert's 12-hour clip limit.
+ */
+export function maxVideoConversionSecondsFrom(
+  source: Record<string, string | undefined>
+): number | null {
+  const configured = source.MAX_VIDEO_CONVERSION_SECONDS?.trim();
+  if (!configured) return null;
+  const seconds = Number(configured);
+  if (!Number.isSafeInteger(seconds) || seconds < 1) return null;
+  return Math.min(seconds, MAX_INPUT_CLIP_SECONDS);
+}
+
+/** HH:MM:SS:FF, counted from the start of the file. */
+function clipEndTimecode(seconds: number): string {
+  const parts = [
+    Math.floor(seconds / 3600),
+    Math.floor(seconds / 60) % 60,
+    seconds % 60,
+    0
+  ];
+  return parts.map((part) => String(part).padStart(2, '0')).join(':');
+}
+
+/**
+ * Convert only the first `maxDurationSeconds` of the input. Clip timecodes
+ * follow the input timecode source, so count from zero rather than from any
+ * timecode embedded by a camera.
+ */
+function clippedTo(maxDurationSeconds: number | null): Partial<Input> {
+  if (maxDurationSeconds === null) return {};
+  return {
+    TimecodeSource: 'ZEROBASED',
+    InputClippings: [{ EndTimecode: clipEndTimecode(maxDurationSeconds) }]
+  };
+}
 
 function withDestination(group: OutputGroup, destination: string): OutputGroup {
   const settings = group.OutputGroupSettings;
@@ -39,7 +82,8 @@ export function buildDropVideoJobSettings(
   template: JobTemplateSettings,
   bucket: string,
   key: string,
-  generatePoster = true
+  generatePoster = true,
+  { maxDurationSeconds = null }: { maxDurationSeconds?: number | null } = {}
 ): JobSettings {
   const groups = template.OutputGroups ?? [];
   const hlsGroups = groups.filter(
@@ -65,7 +109,8 @@ export function buildDropVideoJobSettings(
       {
         ...input,
         FileInput: `s3://${bucket}/${key}`,
-        VideoSelector: { ...input?.VideoSelector, Rotate: 'AUTO' }
+        VideoSelector: { ...input?.VideoSelector, Rotate: 'AUTO' },
+        ...clippedTo(maxDurationSeconds)
       }
     ],
     OutputGroups: groups

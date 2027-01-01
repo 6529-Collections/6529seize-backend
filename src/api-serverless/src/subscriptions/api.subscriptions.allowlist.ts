@@ -1,8 +1,18 @@
+import {
+  preparationKey,
+  allocateSubscriptions,
+  shadowPrior
+} from '@/drop-forge/drop-forge.subscription-queue';
+import type {
+  PreparationResults,
+  PhasePreparationResult
+} from '@/drop-forge/drop-forge.preparation.repository';
+import { clearNetworkMuseumAllocation } from '@/drop-forge/drop-forge.museum-preparation';
 import { RequestContext } from '@/request.context';
 import { resetDistributionPreparation } from '@/drop-forge/drop-forge.preparation.repository';
 import { Request } from 'express';
 import { Logger } from '@/logging';
-import fetch from 'node-fetch';
+import { discardResponseBody } from '@/api/http-response';
 import { DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES } from '@/airdrop-phases';
 import {
   DISTRIBUTION_NORMALIZED_TABLE,
@@ -161,28 +171,78 @@ export function fetchPhaseResults(
   );
 }
 
+const EMMA_BACKGROUND_RESPONSE_BYTES = 32 * 1024 * 1024;
+
+async function readEmmaBackgroundJson(response: Response): Promise<unknown> {
+  if (!response.body) {
+    throw new SyntaxError('EMMA response body is empty');
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    let chunk = await reader.read();
+    while (!chunk.done) {
+      bytes += chunk.value.byteLength;
+      if (bytes > EMMA_BACKGROUND_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('EMMA response exceeds the 32 MiB background limit');
+      }
+      chunks.push(chunk.value);
+      chunk = await reader.read();
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(Buffer.concat(chunks, bytes).toString('utf8'));
+}
+
 async function fetchEmma<T>(
   path: string,
   auth: string,
   mode: EmmaRequestMode
 ): Promise<T> {
   const background = mode === 'background';
-  const response = await fetch(`${process.env.ALLOWLIST_API_ENDPOINT}${path}`, {
-    ...(background && { timeout: 20000, size: 32 * 1024 * 1024 }),
-    headers: {
-      accept: 'application/json',
-      Authorization: auth
+  const controller = background ? new AbortController() : undefined;
+  const timeout = controller
+    ? setTimeout(() => controller.abort(), 20_000)
+    : undefined;
+  try {
+    const url = `${process.env.ALLOWLIST_API_ENDPOINT}${path}`;
+    const response = await fetch(url, {
+      redirect: 'error',
+      ...(controller && { signal: controller.signal }),
+      headers: {
+        accept: 'application/json',
+        Authorization: auth
+      }
+    });
+    // The body gets a fresh timeout once the headers have arrived.
+    timeout?.refresh();
+    if (background && (response.status === 401 || response.status === 403)) {
+      await discardResponseBody(response);
+      throw new CustomApiCompliantException(
+        response.status,
+        'EMMA access expired or was denied'
+      );
     }
-  });
-  if (background && (response.status === 401 || response.status === 403))
-    throw new CustomApiCompliantException(
-      response.status,
-      'EMMA access expired or was denied'
-    );
-  const json = await response.json();
-  if (response.status !== 200)
-    throw new CustomApiCompliantException(response.status, json.message);
-  return json;
+    const json: unknown = background
+      ? await readEmmaBackgroundJson(response)
+      : await response.json();
+    if (response.status !== 200) {
+      const message =
+        json && typeof json === 'object' && 'message' in json
+          ? json.message
+          : undefined;
+      throw new CustomApiCompliantException(
+        response.status,
+        typeof message === 'string' ? message : response.statusText
+      );
+    }
+    return json as T;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function buildSubscriptionMaps(filteredSubscriptions: NFTFinalSubscription[]): {
@@ -444,7 +504,7 @@ async function shadowSplit(
       async (connection) => {
         await sqlExecutor.execute(
           `SELECT id FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id FOR UPDATE`,
-          { id: `${contract.toLowerCase()}:${tokenId}` },
+          { id: preparationKey(contract, tokenId) },
           { wrappedConnection: connection }
         );
         return split({ connection });
@@ -459,6 +519,93 @@ async function shadowSplit(
         shadowLogger.error('[FAILED REPORT NOT SAVED]', reportError)
     );
   }
+}
+
+export async function prepareSubscriptionQueue(
+  contract: string,
+  tokenId: number,
+  phase: string,
+  gross: ResultsResponse[],
+  previous: PreparationResults,
+  ctx: RequestContext
+): Promise<PhasePreparationResult> {
+  if (!ctx.connection)
+    throw new Error('Subscription queues require the preparation transaction');
+  const { mode, source, targets } = await phaseTargets();
+  const delegations =
+    phase === 'Public'
+      ? []
+      : await fetchProcessedDelegations(
+          MEMES_CONTRACT,
+          USE_CASE_MINTING,
+          undefined,
+          tokenId,
+          ctx
+        );
+  // The cache receives this phase after the split. Shadow must see only the
+  // prior phases even though its comparison runs after commit.
+  const prior = { ...previous };
+  const split = async (
+    tables: SubscriptionTables,
+    writes: string[],
+    tx: RequestContext,
+    shadow = false
+  ) => {
+    const rows = await fetchAllNftFinalSubscriptionsForContractAndToken(
+      contract,
+      tokenId,
+      tables,
+      tx
+    );
+    const { queue, deliveries, direct, first } = allocateSubscriptions(
+      rows,
+      phase,
+      gross,
+      shadow ? shadowPrior(rows, prior) : prior,
+      delegations
+    );
+    if (!shadow && phase !== 'Public')
+      queue.shadowGross = gross.map(({ wallet, amount }) => ({
+        wallet,
+        amount
+      }));
+    await writePhases(
+      { contract, tokenId },
+      phase,
+      deliveries.length,
+      first,
+      writes,
+      tx
+    );
+    return {
+      phase,
+      queue,
+      airdrops: mergeDuplicateWallets(deliveries),
+      airdrops_unconsolidated: deliveries,
+      allowlists: mergeDuplicateWallets(direct)
+    };
+  };
+  const result = await split(source, targets, ctx);
+  if (mode === 'SHADOW') {
+    await afterCommitAwaited(ctx.connection, () =>
+      shadowSplit(
+        contract,
+        tokenId,
+        phase,
+        result.airdrops,
+        async (tx) =>
+          (
+            await split(
+              IDENTITY_SUBSCRIPTION_TABLES,
+              [IDENTITY_SUBSCRIPTION_TABLES.final],
+              tx,
+              true
+            )
+          ).airdrops
+      )
+    );
+  }
+  return result;
 }
 
 export async function splitAllowlistResults(
@@ -700,7 +847,7 @@ async function shadowResetIdentityRows(
       async (wrappedConnection) => {
         await sqlExecutor.execute(
           `SELECT id FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id FOR UPDATE`,
-          { id: `${contract.toLowerCase()}:${tokenId}` },
+          { id: preparationKey(contract, tokenId) },
           { wrappedConnection }
         );
         const resetBefore = await phaseResetBefore(contract, tokenId, {
@@ -752,6 +899,7 @@ export async function resetAllowlistRows(
       resetAllowlistRows(contract, tokenId, { ...ctx, connection })
     );
   }
+  await clearNetworkMuseumAllocation(contract, tokenId, ctx);
   const contractLower = contract.toLowerCase();
   const mode = await subscriptionsIdentitySwitch.writeModeOrFail();
   const finals =

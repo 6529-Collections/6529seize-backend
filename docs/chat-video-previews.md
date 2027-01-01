@@ -133,7 +133,11 @@ event may retry its own submission. At most
 `DROP_VIDEO_CONVERSION_JOB_WINDOW_HOURS` (default 24). Skips log
 `[VIDEO_CONVERSION_SKIPPED]` with the reason. NFT link preview videos under
 `drops/nftlinkvideos/` are converted like uploads: clients play their
-renditions through the same `/drops/` rendition convention.
+renditions through the same `/drops/` rendition convention. Converted
+extensions are `.mp4`, `.mov`, `.qt`, `.avi` and `.webm`. An optional
+`MAX_VIDEO_CONVERSION_SECONDS` (a positive whole number, unset by default)
+converts only that many seconds from the start of the file, through an input
+clip counted from zero; unset, the whole video converts as before.
 
 Before enabling this frontend, deploy the converter and its policy, then the
 API completion handler. The converter's existing shared `lambda-vpc-role`

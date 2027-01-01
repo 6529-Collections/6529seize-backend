@@ -110,7 +110,9 @@ export function computeAllowlistMerkle(
   const proofsByAddress: Record<string, AllowlistMerkleProofItem[]> = {};
   for (let idx = 0; idx < leaves.length; idx++) {
     const address = leafOwners[idx];
-    const proof = merkleTree.getHexProof(leaves[idx]);
+    // Each leaf hashes a distinct index, so passing that index gives the
+    // proof a leaf search would find, without scanning every leaf again.
+    const proof = merkleTree.getHexProof(leaves[idx], idx);
     if (!proofsByAddress[address]) proofsByAddress[address] = [];
     proofsByAddress[address].push({
       merkleProof: proof,

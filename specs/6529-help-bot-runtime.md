@@ -296,13 +296,7 @@ technical-failure behavior. Deterministic fallback answers remain neutral.
 
 ### 4.6 Local shared Memes calendar mode
 
-The canonical pure calendar module is maintained in the frontend and bundled as
-an identical versioned copy in the backend. It owns cadence, historical phases,
-skip/extra/reschedule overrides, and Europe/Athens wall times with DST conversion.
-Next/current/specific-mint questions are calculated locally, using the same query
-functions as the existing frontend calendar API. No calendar HTTP service or
-calendar timeout configuration is needed. The request's site URL only determines
-the environment-correct links in the answer.
+The canonical pure calendar module is maintained in the frontend and bundled as an identical versioned copy in the backend. It owns cadence, historical phases, skip/extra/reschedule overrides, and mint windows. From 1 January 2027, mints run from 15:40 UTC to 15:40 UTC the next day. Public opens at 17:30 UTC. Earlier releases retain Athens time with daylight saving. Next/current/specific-mint questions are calculated locally, using the same query functions as the existing frontend calendar API. No calendar HTTP service or calendar timeout configuration is needed. The request's site URL only determines the environment-correct links in the answer.
 
 This mode retains UTC mint dates and start/end times, past/live/upcoming wording,
 SZN/Year, and links to `/meme-calendar` and `/the-memes/{id}`. Opening is inclusive

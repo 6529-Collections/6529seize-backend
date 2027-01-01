@@ -1,0 +1,123 @@
+{
+  "description": "GET /api/nfts: the NFT list with its contract and id filters, sorting, paging and the error cases a client can hit.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "list",
+      "path": "/api/nfts",
+      "capture": {
+        "contract": "/data/0/contract",
+        "id": "/data/0/id"
+      }
+    },
+    {
+      "name": "list signed in",
+      "path": "/api/nfts?page_size=3",
+      "auth": true
+    },
+    {
+      "name": "list trailing slash",
+      "path": "/api/nfts/?page_size=2"
+    },
+    {
+      "name": "list page 2 ascending",
+      "path": "/api/nfts?page=2&page_size=5&sort_direction=ASC"
+    },
+    {
+      "name": "list lowercase sort direction",
+      "path": "/api/nfts?page_size=3&sort_direction=asc"
+    },
+    {
+      "name": "list descending",
+      "path": "/api/nfts?page_size=3&sort_direction=DESC"
+    },
+    {
+      "name": "list unknown sort direction",
+      "path": "/api/nfts?page_size=3&sort_direction=sideways"
+    },
+    {
+      "name": "list repeated sort direction",
+      "path": "/api/nfts?page_size=3&sort_direction=ASC&sort_direction=DESC"
+    },
+    {
+      "name": "list page size not a number",
+      "path": "/api/nfts?page_size=abc&page=40"
+    },
+    {
+      "name": "list page size zero",
+      "path": "/api/nfts?page_size=0"
+    },
+    {
+      "name": "list page size over the cap",
+      "path": "/api/nfts?page_size=500&page=3"
+    },
+    {
+      "name": "list page size fraction",
+      "path": "/api/nfts?page_size=2.5"
+    },
+    {
+      "name": "list page zero",
+      "path": "/api/nfts?page=0&page_size=3"
+    },
+    {
+      "name": "list page not a number",
+      "path": "/api/nfts?page=abc&page_size=3"
+    },
+    {
+      "name": "list page past the end",
+      "path": "/api/nfts?page=100000&page_size=3"
+    },
+    {
+      "name": "list with an unknown parameter",
+      "path": "/api/nfts?page_size=2&foo=bar"
+    },
+    {
+      "name": "one contract",
+      "path": "/api/nfts?contract={contract}&page_size=4"
+    },
+    {
+      "name": "memes contract mixed case",
+      "path": "/api/nfts?contract=0x33FD426905F149f8376e227d0C9D3340AaD17aF1&page_size=3&sort_direction=asc"
+    },
+    {
+      "name": "two contracts",
+      "path": "/api/nfts?contract=0x33fd426905f149f8376e227d0c9d3340aad17af1,0x0c58ef43ff3032005e472cb5709f8908acb00205&page_size=4&page=2"
+    },
+    {
+      "name": "unknown contract",
+      "path": "/api/nfts?contract=0x0000000000000000000000000000000000000000"
+    },
+    {
+      "name": "repeated contract",
+      "path": "/api/nfts?contract={contract}&contract={contract}"
+    },
+    {
+      "name": "one id",
+      "path": "/api/nfts?id={id}"
+    },
+    {
+      "name": "one id in one contract",
+      "path": "/api/nfts?id={id}&contract={contract}"
+    },
+    {
+      "name": "id list",
+      "path": "/api/nfts?id=1,2,3&page_size=5"
+    },
+    {
+      "name": "id list encoded comma",
+      "path": "/api/nfts?id=1%2C2&sort_direction=asc"
+    },
+    {
+      "name": "id not a number",
+      "path": "/api/nfts?id=abc"
+    },
+    {
+      "name": "empty id",
+      "path": "/api/nfts?id=&page_size=2"
+    },
+    {
+      "name": "repeated id",
+      "path": "/api/nfts?id=1&id=2"
+    }
+  ]
+}

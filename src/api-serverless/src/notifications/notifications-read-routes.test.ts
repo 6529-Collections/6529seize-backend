@@ -3,13 +3,16 @@ import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { getAuthenticationContext } from '@/api/auth/auth';
 import { notificationsApiService } from '@/api/notifications/notifications.api.service';
-import router from '@/api/notifications/notifications.routes';
+import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { AuthenticationContext } from '@/auth-context';
 import { ApiCompliantException, apiCompliantErrorBody } from '@/exceptions';
 
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser:
+    () => (_req: Request, _res: Response, next: NextFunction) =>
+      next(),
+  maybeAuthenticatedUser:
     () => (_req: Request, _res: Response, next: NextFunction) =>
       next()
 }));
@@ -31,7 +34,9 @@ describe('notification read routes', () => {
 
   beforeAll(async () => {
     const app = express();
-    app.use('/api/notifications', router);
+    app.use(express.json());
+    // The read routes are generated since wave 3 batch C.
+    app.use('/api', generatedOpenApiRoutes);
     app.use(
       (error: Error, _req: Request, res: Response, next: NextFunction) => {
         if (error instanceof ApiCompliantException) {
@@ -68,6 +73,20 @@ describe('notification read routes', () => {
     expect(
       notificationsApiService.markAllNotificationsAsRead
     ).toHaveBeenCalledWith('viewer', expect.any(Object));
+  });
+
+  it('still answers wave-subscription/read as a notification read', async () => {
+    const response = await fetch(`${baseUrl}/wave-subscription/read`, {
+      method: 'POST'
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: 'Invalid notification id: wave-subscription.'
+    });
+    expect(
+      notificationsApiService.markNotificationAsRead
+    ).not.toHaveBeenCalled();
   });
 
   it('rejects all as a notification ID without marking anything as read', async () => {

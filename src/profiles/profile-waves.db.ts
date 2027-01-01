@@ -11,6 +11,17 @@ import {
 } from '@/constants';
 import { RequestContext } from '@/request.context';
 import { ProfileWaveEntity } from '@/entities/IProfileWave';
+import { CustomApiCompliantException } from '@/exceptions';
+
+export class ProfileWaveConflictException extends CustomApiCompliantException {
+  constructor() {
+    super(
+      409,
+      'Your profile Wave selection changed. Refresh before replacing it.',
+      'PROFILE_WAVE_CHANGED'
+    );
+  }
+}
 
 export interface EffectiveProfileWave {
   readonly profile_wave_id: string;
@@ -137,24 +148,21 @@ export class ProfileWavesDb extends LazyDbAccessCompatibleService {
     {
       profileId,
       waveId,
+      insertOnly = false,
       profileCurationId
     }: {
       profileId: string;
       waveId: string;
+      insertOnly?: boolean;
       profileCurationId: string | null;
     },
     ctx: RequestContext
   ): Promise<void> {
     try {
       ctx.timer?.start(`${this.constructor.name}->setProfileWave`);
-      await this.db.execute(
-        `
-          delete from ${PROFILE_WAVES_TABLE}
-          where profile_id = :profileId or wave_id = :waveId
-        `,
-        { profileId, waveId },
-        { wrappedConnection: ctx.connection }
-      );
+      // A conflicting Wave belongs to another profile. Let the unique key
+      // reject the transaction instead of deleting someone else's selection.
+      if (!insertOnly) await this.deleteByProfileId(profileId, ctx);
       await this.db.execute(
         `
           insert into ${PROFILE_WAVES_TABLE} (profile_id, wave_id, profile_curation_id)
@@ -163,6 +171,16 @@ export class ProfileWavesDb extends LazyDbAccessCompatibleService {
         { profileId, waveId, profileCurationId },
         { wrappedConnection: ctx.connection }
       );
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'ER_DUP_ENTRY'
+      ) {
+        throw new ProfileWaveConflictException();
+      }
+      throw error;
     } finally {
       ctx.timer?.stop(`${this.constructor.name}->setProfileWave`);
     }
@@ -299,13 +317,15 @@ export class ProfileWavesDb extends LazyDbAccessCompatibleService {
 
   public async findByProfileId(
     profileId: string,
-    connection?: ConnectionWrapper<any>
+    connection?: ConnectionWrapper<any>,
+    forUpdate = false
   ): Promise<ProfileWaveEntity | null> {
     return await this.db.oneOrNull<ProfileWaveEntity>(
       `
         select profile_id, wave_id, profile_curation_id
         from ${PROFILE_WAVES_TABLE}
         where profile_id = :profileId
+        ${forUpdate ? 'for update' : ''}
       `,
       { profileId },
       connection ? { wrappedConnection: connection } : undefined
@@ -314,7 +334,8 @@ export class ProfileWavesDb extends LazyDbAccessCompatibleService {
 
   public async findEffectiveProfileWaveByProfileId(
     profileId: string,
-    ctx: RequestContext
+    ctx: RequestContext,
+    forUpdate = false
   ): Promise<EffectiveProfileWave | null> {
     try {
       ctx.timer?.start(
@@ -336,8 +357,10 @@ export class ProfileWavesDb extends LazyDbAccessCompatibleService {
               where wcg.wave_id = pw.wave_id
               order by wcg.created_at asc, wcg.id asc
               limit 1
+              ${forUpdate ? 'for update' : ''}
             )
           where pw.profile_id = :profileId
+          ${forUpdate ? 'for update' : ''}
         `,
         { profileId },
         { wrappedConnection: ctx.connection }

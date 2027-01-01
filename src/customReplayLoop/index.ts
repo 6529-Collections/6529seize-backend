@@ -7,6 +7,11 @@ import {
   isRepRatingsRemovalEvent,
   parseRepRatingsRemovalRequest
 } from '@/rep-ratings-removal/rep-ratings-removal.request';
+import {
+  isSalePriceRepairEvent,
+  parseSalePriceRepairRequest,
+  repairSalePrices
+} from '@/transactions/sale-price-repair';
 
 const logger = Logger.get('CUSTOM_REPLAY_LOOP');
 
@@ -16,6 +21,13 @@ const logger = Logger.get('CUSTOM_REPLAY_LOOP');
  */
 export const handler = sentryContext.wrapLambdaHandler(
   async (event: unknown, context?: Context) => {
+    if (isSalePriceRepairEvent(event)) {
+      const request = parseSalePriceRepairRequest(event);
+      return doInDbContext(() => repairSalePrices(request), {
+        logger,
+        skipRedis: true
+      });
+    }
     if (isRepRatingsRemovalEvent(event)) {
       // Refuses a bad payload before connecting to anything.
       const request = parseRepRatingsRemovalRequest(event);

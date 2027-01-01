@@ -1,0 +1,69 @@
+import * as db from '../../db-api';
+import authRoutes from './auth/auth.routes';
+import distributionsRoutes from './distributions/api.distributions.routes';
+import generatedOpenApiRoutes from './generated/routes/openapi-generated.routes';
+import contentModerationRoutes from './content-moderation/content-moderation.routes';
+import nextgenRoutes from './nextgen/nextgen.routes';
+import policiesRoutes from './policies/policies.routes';
+import profilesRoutes from './profiles/profiles.routes';
+import chainRoutes from './chain/chain.routes';
+import { identityFreezeMiddleware } from './identity-freeze/identity-freeze.middleware';
+import { chainIdInputs } from '@/api/chain-ids/chain-id-inputs.middleware';
+import { wavesFreezeMiddleware } from '@/api/waves-freeze/waves-freeze.middleware';
+import bulkRepRoutes from './ratings/bulk-rep.routes';
+import wavesRoutes from './waves/waves.routes';
+import xtdhRoutes from './xtdh/xtdh.routes';
+
+import { Router } from 'express';
+import { setNoStoreHeaders } from '@/api/response-headers';
+import subscriptionsRoutes from './subscriptions/api.subscriptions.routes';
+
+/**
+ * Registers every route under `/api`, in order, on the API router. `wireApp()`
+ * in `app.ts` mounts that router at `/api`; the route coverage test
+ * (`api-routes.test.ts`) registers it on a fresh router to compare the routes
+ * with `openapi.yaml`.
+ *
+ * Neither this file nor anything it imports may import `app.ts`: importing it
+ * starts the API's initialization (database, Redis, secrets).
+ */
+export function registerApiRoutes(apiRouter: Router): void {
+  // Intentionally omitted from openapi.yaml. Staging access control is the
+  // only flow that depends on this route to grant access.
+  apiRouter.get(``, async function (req: any, res: any) {
+    const image = await db.fetchRandomImage();
+    return res.json({
+      message: 'WELCOME TO 6529 API',
+      health: '/health',
+      docs: '/docs',
+      image: image[0].scaled ? image[0].scaled : image[0].image
+    });
+  });
+
+  // A chain object's chain id wherever its 6529.io id is taken (path, query,
+  // body): rewritten to the 6529.io id before the freeze checks and routes.
+  apiRouter.use(chainIdInputs());
+  // Identities move to the 6529 chain: while FEATURE_IDENTITY_FROZEN is on,
+  // profile, statement, REP, NIC, rating and REP/NIC proxy writes are refused.
+  apiRouter.use(identityFreezeMiddleware());
+  // Waves, groups and decisions move to the 6529 chain: while the waves
+  // freeze is on, wave, decision, entry, vote, wave REP and poll writes are
+  // refused. Chat stays open.
+  apiRouter.use(wavesFreezeMiddleware());
+  apiRouter.get([`/notifications`, `/v2/notifications`], (_req, res, next) => {
+    setNoStoreHeaders(res);
+    next();
+  });
+  apiRouter.use(`/content-moderation`, contentModerationRoutes);
+  apiRouter.use(`/profiles`, profilesRoutes);
+  apiRouter.use(`/auth`, authRoutes);
+  apiRouter.use(`/nextgen`, nextgenRoutes);
+  apiRouter.use(`/bulk-rep`, bulkRepRoutes);
+  apiRouter.use(`/chain`, chainRoutes);
+  apiRouter.use(`/subscriptions`, subscriptionsRoutes);
+  apiRouter.use(``, distributionsRoutes);
+  apiRouter.use(`/waves`, wavesRoutes);
+  apiRouter.use(`/policies`, policiesRoutes);
+  apiRouter.use(`/xtdh`, xtdhRoutes);
+  apiRouter.use(``, generatedOpenApiRoutes);
+}

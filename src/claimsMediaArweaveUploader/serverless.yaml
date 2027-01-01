@@ -8,8 +8,11 @@ plugins:
 
 provider:
   name: aws
-  runtime: nodejs22.x
-  memorySize: 2048
+  runtime: nodejs24.x
+  # 8192 MB: large mint videos (226 MB for Meme #579) upload to Arweave in
+  # chunks; Lambda gives CPU and network in proportion to memory. Raised by
+  # hand during the 2026-11-25 upload failures and kept here so deploys keep it.
+  memorySize: 8192
   timeout: 900
   architecture: arm64
   logRetentionInDays: 60
@@ -26,6 +29,7 @@ functions:
           arn:
             Fn::GetAtt: [ClaimsMediaArweaveUploadQueue, Arn]
           batchSize: 1
+          functionResponseType: ReportBatchItemFailures
     vpc:
       securityGroupIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):security}
       subnetIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):subnets}
@@ -49,12 +53,31 @@ resources:
         RedrivePolicy:
           deadLetterTargetArn:
             Fn::GetAtt: [ClaimsMediaArweaveUploadDLQ, Arn]
-          maxReceiveCount: 10
+          maxReceiveCount: 200
 
     ClaimsMediaArweaveUploadDLQ:
       Type: AWS::SQS::Queue
       Properties:
         QueueName: claims-media-arweave-upload-dlq
+
+    ClaimsMediaArweaveUploaderFailureAlarm:
+      Type: AWS::CloudWatch::Alarm
+      Properties:
+        AlarmName: !Sub '${AWS::StackName}-claimsMediaArweaveUploader-Failures'
+        AlarmDescription: 'Claim uploader initialization errors, crashes, or hard timeouts require investigation'
+        Namespace: AWS/Lambda
+        MetricName: Errors
+        Dimensions:
+          - Name: FunctionName
+            Value: claimsMediaArweaveUploader
+        Statistic: Sum
+        Period: 60
+        EvaluationPeriods: 1
+        Threshold: 1
+        ComparisonOperator: GreaterThanOrEqualToThreshold
+        TreatMissingData: notBreaching
+        AlarmActions:
+          - ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):cwtopic}
 
     ClaimsMediaArweaveUploadQueuePolicy:
       Type: AWS::SQS::QueuePolicy
@@ -68,6 +91,8 @@ resources:
                 AWS: arn:aws:iam::${aws:accountId}:role/lambda-vpc-role
               Action:
                 - sqs:SendMessage
+                - sqs:ChangeMessageVisibility
+                - sqs:GetQueueUrl
               Resource:
                 - !GetAtt ClaimsMediaArweaveUploadQueue.Arn
 

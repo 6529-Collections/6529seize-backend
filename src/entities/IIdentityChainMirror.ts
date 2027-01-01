@@ -231,6 +231,12 @@ export class IdentityChainMirrorStateEntity {
   @Column({ type: 'varchar', length: 100, nullable: true, default: null })
   readonly sync_after!: string | null;
 
+  /**
+   * When the last full sync ended (ms). Null before the first one ends and
+   * while any full sync runs. A person sets it to NULL to start a full sync:
+   * nothing else does except a relaunch, a retry list over 10,000 keys and
+   * the feed losing its height.
+   */
   @Column({ type: 'bigint', nullable: true, default: null })
   readonly last_full_sync_at!: number | null;
 
@@ -333,14 +339,29 @@ export class IdentityChainMirrorStateEntity {
 
   /**
    * What the mirror could not write, tried again by the next run (JSON:
-   * principals, rating targets and wallets). A full sync starts it again.
+   * principals, rating targets and wallets), and, when there are any, the
+   * `parked` identities: their profile id has more than one profiles row,
+   * and they are tried again when those rows change or once a day. A full
+   * sync starts the three lists again and keeps `parked`.
    */
   @Column({ type: 'mediumtext', nullable: true, default: null })
   readonly retry_json!: string | null;
 
   @Column({ type: 'bigint', nullable: false })
   readonly updated_at!: number;
+
+  /**
+   * When the identity sync last saved a page or reached the feed's head
+   * (epoch ms).
+   */
+  @Column({ type: 'bigint', nullable: true, default: null })
+  readonly identities_synced_at!: number | null;
 }
+
+export const IDENTITY_CHAIN_RATING_RATER_INDEX = {
+  name: 'idx_identity_chain_rating_events_rater',
+  columns: ['rater_profile_id', 'height']
+};
 
 /**
  * One rating change on the 6529 chain, from the feed's Rating records: a
@@ -351,6 +372,12 @@ export class IdentityChainMirrorStateEntity {
  * OPERATION (a rater's RATING_SET) notifies.
  */
 @Entity(IDENTITY_CHAIN_RATING_EVENTS_TABLE)
+// Installed by dbMigrationsLoop using explicit online DDL.
+@Index(
+  IDENTITY_CHAIN_RATING_RATER_INDEX.name,
+  IDENTITY_CHAIN_RATING_RATER_INDEX.columns,
+  { synchronize: false }
+)
 @Index(
   'uq_identity_chain_rating_events_key',
   [

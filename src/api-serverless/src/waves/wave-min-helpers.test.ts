@@ -42,10 +42,30 @@ describe('mapWaveToApiWaveMin', () => {
         pinned: false,
         identityWave: false,
         authenticatedProfileId: null,
-        staysOnSite
+        staysOnSite,
+        chainId: null
       }).stays_on_site;
     expect(map(true)).toBe(true);
     expect(map(false)).toBe(false);
+  });
+
+  it('gives the wave its chain id, or null while it is not on the chain', () => {
+    const map = (chainId: string | null) =>
+      mapWaveToApiWaveMin({
+        wave: wave(),
+        displayByWaveId: {},
+        groupIdsUserIsEligibleFor: [],
+        noRightToVote: false,
+        noRightToParticipate: false,
+        pinned: false,
+        identityWave: false,
+        authenticatedProfileId: null,
+        staysOnSite: false,
+        chainId
+      }).chain_id;
+    const chainId = `0x${'0a'.repeat(32)}`;
+    expect(map(chainId)).toBe(chainId);
+    expect(map(null)).toBeNull();
   });
 
   it('sets authenticated_user_admin when the authenticated user created the wave', () => {
@@ -58,7 +78,8 @@ describe('mapWaveToApiWaveMin', () => {
       pinned: false,
       identityWave: false,
       authenticatedProfileId: 'creator',
-      staysOnSite: false
+      staysOnSite: false,
+      chainId: null
     });
 
     expect(mapped.authenticated_user_admin).toBe(true);
@@ -78,7 +99,8 @@ describe('mapWaveToApiWaveMin', () => {
         pinned: false,
         identityWave: false,
         authenticatedProfileId: 'viewer',
-        staysOnSite: false
+        staysOnSite: false,
+        chainId: null
       });
 
     expect(map(true)).toMatchObject({
@@ -114,7 +136,8 @@ describe('mapWaveToApiWaveMin', () => {
       pinned: false,
       identityWave: false,
       authenticatedProfileId: 'creator',
-      staysOnSite: false
+      staysOnSite: false,
+      chainId: null
     });
 
     expect(mapped.voting_credit_nfts).toEqual([

@@ -9,6 +9,7 @@ import {
   dbSupplier,
   LazyDbAccessCompatibleService
 } from '@/sql-executor';
+import { redactStoredText } from '@/provider-secret-redaction';
 import { RequestContext } from '@/request.context';
 import { Timer } from '@/time';
 
@@ -60,7 +61,10 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
           (:id, :owner_profile_id, :original_file_name, :kind, :declared_mime, :detected_mime, :status,
            :original_bucket, :original_key, :size_bytes, :sha256, :guardduty_status, :verdict,
            :ipfs_cid, :ipfs_url, :error_reason, :created_at, :updated_at)`,
-        attachment,
+        {
+          ...attachment,
+          error_reason: redactStoredText(attachment.error_reason)
+        },
         connection ? { wrappedConnection: connection } : undefined
       );
     } finally {
@@ -103,18 +107,25 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /**
+   * Changes the status only while the row still has `fromStatus` and, when
+   * `updatedBefore` is given, was last updated before it, so that only one
+   * of several concurrent callers wins.
+   */
   async transitionAttachmentStatus(
     {
       id,
       fromStatus,
       toStatus,
       updatedAt,
+      updatedBefore,
       patch = {}
     }: {
       id: string;
       fromStatus: AttachmentStatus;
       toStatus: AttachmentStatus;
       updatedAt: number;
+      updatedBefore?: number;
       patch?: Omit<AttachmentPatch, 'status' | 'updated_at'>;
     },
     {
@@ -138,14 +149,38 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
       const result = await this.db.execute(
         `update ${ATTACHMENTS_TABLE}
          set ${assignments}
-         where id = :id and status = :fromStatus`,
-        { id, fromStatus, ...allowedPatch },
+         where id = :id and status = :fromStatus
+         ${updatedBefore === undefined ? '' : 'and updated_at < :updatedBefore'}`,
+        {
+          id,
+          fromStatus,
+          ...allowedPatch,
+          ...(updatedBefore === undefined ? {} : { updatedBefore })
+        },
         connection ? { wrappedConnection: connection } : undefined
       );
       return this.db.getAffectedRows(result) === 1;
     } finally {
       timer?.stop(`${this.constructor.name}->transitionAttachmentStatus`);
     }
+  }
+
+  /**
+   * PROCESSING rows last updated before `updatedBefore`, oldest first. The
+   * status index narrows the scan to claims in flight, normally a handful.
+   */
+  async findProcessingAttachmentsUpdatedBefore(
+    { updatedBefore, limit }: { updatedBefore: number; limit: number },
+    connection?: ConnectionWrapper<any>
+  ): Promise<AttachmentEntity[]> {
+    return this.db.execute<AttachmentEntity>(
+      `select * from ${ATTACHMENTS_TABLE}
+       where status = :status and updated_at < :updatedBefore
+       order by updated_at
+       limit :limit`,
+      { status: AttachmentStatus.PROCESSING, updatedBefore, limit },
+      connection ? { wrappedConnection: connection } : undefined
+    );
   }
 
   async findAttachmentById(
@@ -392,13 +427,24 @@ export class AttachmentsDb extends LazyDbAccessCompatibleService {
     }
   }
 
+  /**
+   * The columns an update may write. A failed attachment's reason can be an
+   * error's own message, so it is stored without credentials; createAttachment
+   * does the same for the insert, which covers every write of the column.
+   */
   private getAllowedAttachmentPatch(patch: AttachmentPatch): AttachmentPatch {
-    return PATCHABLE_ATTACHMENT_COLUMNS.reduce((acc, column) => {
+    const allowedPatch = PATCHABLE_ATTACHMENT_COLUMNS.reduce((acc, column) => {
       if (hasOwn(patch, column)) {
         acc[column] = patch[column];
       }
       return acc;
     }, {} as AttachmentPatch);
+    if (hasOwn(allowedPatch, 'error_reason')) {
+      allowedPatch.error_reason = redactStoredText(
+        allowedPatch.error_reason as AttachmentEntity['error_reason']
+      );
+    }
+    return allowedPatch;
   }
 }
 

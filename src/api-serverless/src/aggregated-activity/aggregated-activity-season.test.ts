@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import fc from 'fast-check';
 import { fetchAggregatedActivity } from './api.aggregated-activity.db';
-import { AggregatedActivityQuerySchema } from './api.aggregated-activity.routes';
+import { AggregatedActivityQuerySchema } from './aggregated-activity.handlers';
 import { MetricsCollector, MetricsContent } from '@/api/tdh/api.tdh.db';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { BadRequestException } from '@/exceptions';

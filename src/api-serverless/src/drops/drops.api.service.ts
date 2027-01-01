@@ -8,6 +8,7 @@ import {
 } from '@/drops/drops.db';
 import { ConnectionWrapper } from '@/sql-executor';
 import { wavesScopeService } from '@/waves-scope/waves-scope.service';
+import { toChainIdsForOutput } from '@/chain-ids/chain-id-output';
 import {
   BadRequestException,
   ForbiddenException,
@@ -56,14 +57,11 @@ import {
 } from '../identities/identity.fetcher';
 import { ApiLightDrop } from '../generated/models/ApiLightDrop';
 import { ApiDropMedia } from '../generated/models/ApiDropMedia';
+import { apiDropMediaStatusAndError } from '@/api/drops/drop-media.mapper';
 import { enums } from '@/enums';
 import { ApiCurationDrop } from '@/api/generated/models/ApiCurationDrop';
 import { ApiCurationDropsPage } from '@/api/generated/models/ApiCurationDropsPage';
-import { ApiCuratedProfileWaveDropsPage } from '@/api/generated/models/ApiCuratedProfileWaveDropsPage';
 import { ApiDropWithoutWavesPageWithoutCount } from '../generated/models/ApiDropWithoutWavesPageWithoutCount';
-import { ApiPageSortDirection } from '../generated/models/ApiPageSortDirection';
-import { ApiDropsPage } from '../generated/models/ApiDropsPage';
-import { ApiDropBoostsPage } from '../generated/models/ApiDropBoostsPage';
 import { ApiDropId } from '../generated/models/ApiDropId';
 import { metricsRecorder, MetricsRecorder } from '@/metrics/MetricsRecorder';
 import { userNotifier } from '@/notifications/user.notifier';
@@ -108,6 +106,18 @@ import { Logger } from '@/logging';
  * the mapper cannot handle.
  */
 export const ONE_BY_ONE_DROP_MAPPING_BUDGET_MS = 3_000;
+
+/**
+ * Part 1 media of a light drop, read from the stored JSON. Status and error
+ * text go through the same mapping as on the other drops routes; every other
+ * field goes out as stored.
+ */
+function parseLightDropMedias(mediasJson: string | null): ApiDropMedia[] {
+  return (JSON.parse(mediasJson ?? `[]`) as ApiDropMedia[]).map((media) => ({
+    ...media,
+    ...apiDropMediaStatusAndError(media)
+  }));
+}
 
 export class DropsApiService {
   private readonly logger = Logger.get(this.constructor.name);
@@ -358,9 +368,7 @@ export class DropsApiService {
                 : enums.resolveOrThrow(ApiDropType, it.drop_type.toString()),
             title: canView ? it.title : null,
             is_reply_drop: !!it.reply_to_drop_id,
-            part_1_medias: canView
-              ? (JSON.parse(it.medias_json ?? `[]`) as ApiDropMedia[])
-              : [],
+            part_1_medias: canView ? parseLightDropMedias(it.medias_json) : [],
             part_1_text: canView ? it.part_content : null,
             viewer_context: presentation?.viewer ?? {
               author_blocked: false,
@@ -758,10 +766,10 @@ export class DropsApiService {
         },
         ctx.connection
       );
-    const staysOnSite = await wavesScopeService.staysForDisplay(
-      [visibleWave.id],
-      ctx
-    );
+    const [staysOnSite, waveChainIds] = await Promise.all([
+      wavesScopeService.staysForDisplay([visibleWave.id], ctx),
+      toChainIdsForOutput('wave', [visibleWave.id], ctx)
+    ]);
     const waveMin = mapWaveToApiWaveMin({
       wave: {
         ...visibleWave,
@@ -774,7 +782,8 @@ export class DropsApiService {
       pinned: pinnedWaveIds.has(wave_id),
       identityWave: identityWaveIds.has(wave_id),
       authenticatedProfileId: context_profile_id,
-      staysOnSite: staysOnSite.get(visibleWave.id) ?? false
+      staysOnSite: staysOnSite.get(visibleWave.id) ?? false,
+      chainId: waveChainIds.get(visibleWave.id) ?? null
     });
     if (drop_id) {
       const dropEntity = await this.dropsDb.findDropByIdWithEligibilityCheck(
@@ -900,43 +909,6 @@ export class DropsApiService {
     })) as ApiCurationDrop[];
     return {
       data,
-      page,
-      next: entities.length > page_size
-    };
-  }
-
-  public async findCuratedProfileWaveDrops(
-    {
-      page,
-      page_size
-    }: {
-      page: number;
-      page_size: number;
-    },
-    ctx: RequestContext
-  ): Promise<ApiCuratedProfileWaveDropsPage> {
-    if (!(page >= 1) || !(page_size > 0)) {
-      throw new BadRequestException(
-        `Curated profile wave drops pagination requires page >= 1 and page_size > 0`
-      );
-    }
-    const entities = await this.dropsDb.findCuratedProfileWaveDrops(
-      {
-        limit: page_size + 1,
-        offset: page_size * (page - 1)
-      },
-      ctx
-    );
-    const pageEntities = entities.slice(0, page_size);
-    const drops = await this.dropsMappers.convertToDropFulls(
-      {
-        dropEntities: pageEntities,
-        authenticationContext: ctx.authenticationContext
-      },
-      ctx.connection
-    );
-    return {
-      data: drops,
       page,
       next: entities.length > page_size
     };
@@ -1128,10 +1100,10 @@ export class DropsApiService {
         ctx.connection
       );
     const votingPeriodEnd = visibleWaveEntity.voting_period_end;
-    const staysOnSite = await wavesScopeService.staysForDisplay(
-      [visibleWaveEntity.id],
-      ctx
-    );
+    const [staysOnSite, waveChainIds] = await Promise.all([
+      wavesScopeService.staysForDisplay([visibleWaveEntity.id], ctx),
+      toChainIdsForOutput('wave', [visibleWaveEntity.id], ctx)
+    ]);
     const waveMin = mapWaveToApiWaveMin({
       wave: {
         ...visibleWaveEntity,
@@ -1146,7 +1118,8 @@ export class DropsApiService {
       pinned: pinnedWaveIds.has(params.wave_id),
       identityWave: identityWaveIds.has(params.wave_id),
       authenticatedProfileId,
-      staysOnSite: staysOnSite.get(visibleWaveEntity.id) ?? false
+      staysOnSite: staysOnSite.get(visibleWaveEntity.id) ?? false,
+      chainId: waveChainIds.get(visibleWaveEntity.id) ?? null
     });
     const isTimeLockedWave =
       visibleWaveEntity.time_lock_ms !== null &&
@@ -1497,45 +1470,6 @@ export class DropsApiService {
     };
   }
 
-  async findPageOfDropBoosts(
-    searchRequest: GetDropsBoostsRequest,
-    ctx: RequestContext
-  ): Promise<ApiDropBoostsPage> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->findPageOfDropBoosts`);
-      await this.findDropByIdOrThrow({ dropId: searchRequest.drop_id }, ctx);
-      const offset = searchRequest.page_size * (searchRequest.page - 1);
-      const [data, count] = await Promise.all([
-        this.dropsDb.getDropBoosts(
-          {
-            drop_id: searchRequest.drop_id,
-            limit: searchRequest.page_size,
-            offset,
-            order_by: searchRequest.sort,
-            order: searchRequest.sort_direction
-          },
-          ctx
-        ),
-        this.dropsDb.countDropBoosts({ drop_id: searchRequest.drop_id }, ctx)
-      ]);
-      const boostersProfiles = await this.identityFetcher.getOverviewsByIds(
-        data.map((it) => it.booster_id),
-        ctx
-      );
-      return {
-        data: data.map((it) => ({
-          booster: boostersProfiles[it.booster_id],
-          boosted_at: it.boosted_at
-        })),
-        count,
-        page: searchRequest.page,
-        next: count > searchRequest.page_size * searchRequest.page
-      };
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->findPageOfDropBoosts`);
-    }
-  }
-
   async boostDrop(dropId: string, ctx: RequestContext) {
     try {
       ctx.timer?.start(`${this.constructor.name}->boostDrop`);
@@ -1662,100 +1596,6 @@ export class DropsApiService {
       ctx.timer?.stop(`${this.constructor.name}->deleteDropBoost`);
     }
   }
-
-  async findBoostedDrops(
-    req: FindBoostedDropsRequest,
-    ctx: RequestContext
-  ): Promise<ApiDropsPage> {
-    try {
-      ctx.timer?.start(`${this.constructor.name}->findBoostedDrops`);
-      const contextProfileId = getWaveReadContextProfileId(
-        ctx.authenticationContext
-      );
-      const group_ids_user_is_eligible_for =
-        await this.userGroupsService.getGroupsUserIsEligibleFor(
-          contextProfileId
-        );
-      const boosterId =
-        req.booster === null
-          ? null
-          : await this.identityFetcher.getProfileIdByIdentityKeyOrThrow(
-              { identityKey: req.booster },
-              ctx
-            );
-      const authorId =
-        req.author === null
-          ? null
-          : await this.identityFetcher.getProfileIdByIdentityKeyOrThrow(
-              { identityKey: req.author },
-              ctx
-            );
-      const offset = req.page_size * (req.page - 1);
-      const [data, count] = await Promise.all([
-        this.dropsDb.findBoostedDrops(
-          {
-            wave_id: req.wave_id,
-            eligibile_groups: group_ids_user_is_eligible_for,
-            limit: req.page_size,
-            offset,
-            booster_id: boosterId,
-            author_id: authorId,
-            order_by: req.sort,
-            order: req.sort_direction,
-            min_boosts: req.min_boosts,
-            count_only_boosts_after: req.count_only_boosts_after
-          },
-          ctx
-        ),
-        this.dropsDb.countBoostedDrops(
-          {
-            wave_id: req.wave_id,
-            eligibile_groups: group_ids_user_is_eligible_for,
-            booster_id: boosterId,
-            author_id: authorId,
-            min_boosts: req.min_boosts,
-            count_only_boosts_after: req.count_only_boosts_after
-          },
-          ctx
-        )
-      ]);
-      const apiDrops = await this.dropsMappers.convertToDropFulls(
-        {
-          dropEntities: data,
-          authenticationContext: ctx.authenticationContext
-        },
-        ctx.connection
-      );
-      return {
-        data: apiDrops,
-        count,
-        page: req.page,
-        next: count > req.page_size * req.page
-      };
-    } finally {
-      ctx.timer?.stop(`${this.constructor.name}->findBoostedDrops`);
-    }
-  }
-}
-
-export interface GetDropsBoostsRequest {
-  drop_id: string;
-  page_size: number;
-  page: number;
-  sort_direction: ApiPageSortDirection;
-  sort: 'boosted_at';
-}
-
-export interface FindBoostedDropsRequest {
-  author: string | null;
-  booster: string | null;
-  wave_id: string | null;
-  min_boosts: number | null;
-  count_only_boosts_after: number;
-  page_size: number;
-  page: number;
-  sort_direction: ApiPageSortDirection;
-  sort: 'last_boosted_at' | 'first_boosted_at' | 'drop_created_at' | 'boosts';
 }
 
 export const dropsService = new DropsApiService(

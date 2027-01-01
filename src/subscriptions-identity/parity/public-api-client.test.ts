@@ -4,6 +4,9 @@ import {
   HttpResponse,
   PublicApiClient
 } from './public-api-client';
+import { getArweaveFallbackUrls } from '@/arweave-gateway-fallback';
+import { isArweaveSandboxHost } from '@/arweave/gateways';
+import { LegacySubscriptionsApi } from '@/subscriptions-identity/parity/legacy-api';
 
 function fakeClock() {
   let now = 0;
@@ -22,6 +25,215 @@ function fakeClock() {
 }
 
 describe('PublicApiClient', () => {
+  const arweaveUrl = `https://arweave.net/${'a'.repeat(43)}`;
+
+  it.each([404, 503])(
+    'rotates gateways on HTTP %s while rate limiting every request',
+    async (status) => {
+      const clock = fakeClock();
+      const requests: HttpRequest[] = [];
+      const starts: number[] = [];
+      const client = new PublicApiClient({
+        baseUrl: 'https://api.example/api',
+        now: clock.now,
+        sleep: clock.sleep,
+        httpGet: async (request) => {
+          requests.push(request);
+          starts.push(clock.now());
+          return request.url === arweaveUrl
+            ? { status, body: '' }
+            : { status: 200, body: 'published file' };
+        }
+      });
+      expect(await client.getText(arweaveUrl)).toBe('published file');
+      expect(requests.map((r) => r.url)).toEqual([
+        arweaveUrl,
+        getArweaveFallbackUrls(arweaveUrl)[0]
+      ]);
+      expect(starts[1] - starts[0]).toBeGreaterThanOrEqual(500);
+      expect(client.requestCount).toBe(2);
+      expect(requests.every((r) => r.signal?.aborted)).toBe(true);
+    }
+  );
+
+  it.each(['<html>error</html>', 'consolidation_key,count\n"unfinished'])(
+    'recovers malformed HTTP-200 CSV through the real legacy API caller: %j',
+    async (invalid) => {
+      const clock = fakeClock();
+      const requests: string[] = [];
+      const csv = 'consolidation_key,count\n0x123,1\n';
+      const client = new PublicApiClient({
+        baseUrl: 'https://api.example/api',
+        now: clock.now,
+        sleep: clock.sleep,
+        httpGet: async ({ url }) => {
+          requests.push(url);
+          return {
+            status: 200,
+            body: url === arweaveUrl ? invalid : csv
+          };
+        }
+      });
+      expect(
+        await new LegacySubscriptionsApi(client).fileText(arweaveUrl)
+      ).toBe(csv);
+      expect(requests).toHaveLength(2);
+    }
+  );
+
+  it.each(['', 'consolidation_key,count\n'])(
+    'accepts an empty published list: %j',
+    async (body) => {
+      const client = new PublicApiClient({
+        baseUrl: 'https://api.example/api',
+        httpGet: async () => ({ status: 200, body })
+      });
+      expect(
+        await new LegacySubscriptionsApi(client).fileText(arweaveUrl)
+      ).toBe(body);
+    }
+  );
+
+  it('honors an explicit file-host allow-list when choosing alternate gateways', async () => {
+    const clock = fakeClock();
+    const requests: string[] = [];
+    const client = new PublicApiClient({
+      baseUrl: 'https://api.example/api',
+      fileHosts: ['arweave.net', 'gateway.ar.io'],
+      now: clock.now,
+      sleep: clock.sleep,
+      httpGet: async ({ url }) => {
+        requests.push(url);
+        return url === arweaveUrl
+          ? { status: 503, body: '' }
+          : { status: 200, body: 'file' };
+      }
+    });
+    expect(await client.getText(arweaveUrl)).toBe('file');
+    expect(requests).toEqual([
+      arweaveUrl,
+      `https://gateway.ar.io/${'a'.repeat(43)}`
+    ]);
+  });
+
+  it('allows recognized sandbox redirects but rejects unrelated hosts and URL credentials', async () => {
+    const sandbox = `https://${'a'.repeat(52)}.ar.io/${'a'.repeat(43)}`;
+    expect(isArweaveSandboxHost(new URL(sandbox).hostname)).toBe(true);
+    const clock = fakeClock();
+    const requests: string[] = [];
+    const client = new PublicApiClient({
+      baseUrl: 'https://api.example/api',
+      now: clock.now,
+      sleep: clock.sleep,
+      httpGet: async ({ url }) => {
+        requests.push(url);
+        return url === arweaveUrl
+          ? { status: 302, body: '', location: sandbox }
+          : { status: 200, body: 'file' };
+      }
+    });
+    expect(await client.getText(arweaveUrl)).toBe('file');
+    expect(requests).toEqual([arweaveUrl, sandbox]);
+    await expect(
+      client.getText('https://user:password@arweave.net/x')
+    ).rejects.toThrow('credentials');
+    await expect(client.getText('https://elsewhere.ar.io/x')).rejects.toThrow(
+      'allow-list'
+    );
+    expect(requests).toHaveLength(2);
+  });
+
+  it('stops before sending an off-list redirect, including from an alternate gateway', async () => {
+    const clock = fakeClock();
+    const requests: string[] = [];
+    const client = new PublicApiClient({
+      baseUrl: 'https://api.example/api',
+      now: clock.now,
+      sleep: clock.sleep,
+      httpGet: async ({ url }) => {
+        requests.push(url);
+        return url === arweaveUrl
+          ? { status: 503, body: '' }
+          : {
+              status: 302,
+              body: '',
+              location: 'https://attacker.example/file'
+            };
+      }
+    });
+    await expect(client.getText(arweaveUrl)).rejects.toThrow('allow-list');
+    expect(requests).toHaveLength(2);
+  });
+
+  it('exhausts the shared gateway list without an unbounded same-host retry loop', async () => {
+    const clock = fakeClock();
+    const requests: string[] = [];
+    const client = new PublicApiClient({
+      baseUrl: 'https://api.example/api',
+      now: clock.now,
+      sleep: clock.sleep,
+      httpGet: async ({ url }) => {
+        requests.push(url);
+        return { status: 503, body: '' };
+      }
+    });
+    await expect(client.getText(arweaveUrl)).rejects.toThrow('answered 503');
+    expect(requests).toEqual(
+      Array.from(new Set([arweaveUrl, ...getArweaveFallbackUrls(arweaveUrl)]))
+    );
+  });
+
+  it('can recover through a transaction subdomain supplied by the central registry', async () => {
+    const clock = fakeClock();
+    const candidates = getArweaveFallbackUrls(arweaveUrl);
+    const last = candidates[candidates.length - 1];
+    expect(new URL(last).hostname).toBe(`${'a'.repeat(43)}.ar.io`);
+    const requests: string[] = [];
+    const client = new PublicApiClient({
+      baseUrl: 'https://api.example/api',
+      now: clock.now,
+      sleep: clock.sleep,
+      httpGet: async ({ url }) => {
+        requests.push(url);
+        return url === last
+          ? { status: 200, body: 'file' }
+          : { status: 503, body: '' };
+      }
+    });
+    expect(await client.getText(arweaveUrl)).toBe('file');
+    expect(requests[requests.length - 1]).toBe(last);
+  });
+
+  it('cancels a stalled request before recovering through another gateway', async () => {
+    jest.useFakeTimers();
+    try {
+      const signals: AbortSignal[] = [];
+      const client = new PublicApiClient({
+        baseUrl: 'https://api.example/api',
+        httpGet: async ({ url, signal }) => {
+          signals.push(signal!);
+          if (url !== arweaveUrl) return { status: 200, body: 'file' };
+          return new Promise((_resolve, reject) =>
+            signal!.addEventListener(
+              'abort',
+              () => reject(new Error('aborted')),
+              {
+                once: true
+              }
+            )
+          );
+        }
+      });
+      const pending = client.getText(arweaveUrl);
+      await jest.advanceTimersByTimeAsync(15_001);
+      await expect(pending).resolves.toBe('file');
+      expect(signals).toHaveLength(2);
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('starts requests at least 500 ms apart and sends no credentials', async () => {
     const clock = fakeClock();
     const starts: number[] = [];

@@ -1,4 +1,5 @@
-import fetch, { Response } from 'node-fetch';
+import fetch from '@/http/request-once';
+import { SingleHopFixture } from '@/tests/fixtures/single-hop-response';
 import { NftLinkResolver } from './nft-link-resolver';
 import { ManifoldAdapter } from './adapters/manifold';
 import { getAdapterFor } from './adapters/registry';
@@ -7,8 +8,8 @@ import { RequiredNftPageNotFoundError } from './nft-link-page-retry';
 import { HttpError } from './lib/http';
 import { routePublicNetworkToFixtures } from '@/tests/fixtures/public-network-fixture';
 
-jest.mock('node-fetch', () => ({
-  ...jest.requireActual('node-fetch'),
+jest.mock('@/http/request-once', () => ({
+  ...jest.requireActual('@/http/request-once'),
   __esModule: true,
   default: jest.fn()
 }));
@@ -17,7 +18,7 @@ jest.mock('./adapters/registry', () => ({ getAdapterFor: jest.fn() }));
 const page = 'https://transient.xyz/mint/synthetic-fixture';
 const manifold = 'https://app.manifold.xyz/c/synthetic-fixture';
 const response = (status: number, url: string, body = '') =>
-  new Response(body, { status, url });
+  new SingleHopFixture(body, { status, url });
 
 describe('required page error provenance through real HTTP/resolver paths', () => {
   let restoreNetwork: () => void;
@@ -89,7 +90,7 @@ describe('required page error provenance through real HTTP/resolver paths', () =
     for (const results of [
       [response(200, page, '404 not found')],
       [
-        new Response('', {
+        new SingleHopFixture('', {
           status: 301,
           url: page,
           headers: { location: page + '/moved' }

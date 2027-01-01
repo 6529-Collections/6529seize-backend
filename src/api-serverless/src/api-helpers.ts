@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Request, Response } from 'express';
+import { BadRequestException } from '@/exceptions';
 import { numbers } from '../../numbers';
 import { Time } from '../../time';
 import {
@@ -79,7 +80,7 @@ function hostnameOf(host: string): string {
  * wins; otherwise the request host is used only when it is a known API host
  * or a loopback address. Any other host yields root-relative links.
  */
-function paginationOrigin(req: Request): string {
+function paginationOrigin(req: Pick<Request, 'get' | 'protocol'>): string {
   const configured = normalizeWebAppOrigin(process.env.API_PUBLIC_ORIGIN);
   if (configured) {
     return configured;
@@ -115,7 +116,11 @@ function querySeparatorFor(search: string): string {
   return search.endsWith('&') ? '' : '&';
 }
 
-function fullUrl(req: Request, next: string | null) {
+export function nextPageUrl(
+  req: Pick<Request, 'originalUrl' | 'get' | 'protocol'>,
+  next: string | null,
+  currentPage?: number
+) {
   const hasNext = next === 'true';
 
   if (!hasNext) {
@@ -132,7 +137,7 @@ function fullUrl(req: Request, next: string | null) {
   const path = parsed.pathname.replace(/^\/+/, '/');
 
   if (params.has('page')) {
-    const page = normalizePage(params.get('page'));
+    const page = currentPage ?? normalizePage(params.get('page'));
     if (page >= MAX_PAGE) {
       return null;
     }
@@ -173,7 +178,7 @@ export function returnPaginatedResult<T>(
   request: Request<any, any, any, any>,
   response: Response
 ): Response {
-  result.next = fullUrl(request, result.next);
+  result.next = nextPageUrl(request, result.next);
   return response.json(result);
 }
 
@@ -206,8 +211,20 @@ export function giveReadReplicaTimeToCatchUp(millisToGive?: number | null) {
   return Time.millis(ms).sleep();
 }
 
-export function resolveSortDirection(direction: any) {
-  return direction && SORT_DIRECTIONS.includes(direction.toUpperCase())
+/**
+ * `asc` or `desc` in any case, as sent; anything else reads as `DESC`. A
+ * repeated `sort_direction` key arrives as a list, which is refused with 400.
+ */
+export function resolveSortDirection(direction: unknown): string {
+  if (
+    direction !== undefined &&
+    direction !== null &&
+    typeof direction !== 'string'
+  ) {
+    throw new BadRequestException('sort_direction must be a single value');
+  }
+  return direction &&
+    (SORT_DIRECTIONS as string[]).includes(direction.toUpperCase())
     ? direction
     : 'DESC';
 }

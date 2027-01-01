@@ -48,6 +48,10 @@ export class ApiDrop {
     'voters_count_available'?: boolean;
     'id': string;
     /**
+    * The object\'s id on the 6529 chain; null while it is not on the chain. For a drop it is the chain id of the drop\'s competition entry, so it is null for a drop that is not an entry.
+    */
+    'chain_id': string | null;
+    /**
     * The client_drop_id sent when the drop was created. Present on the create response (including a retried create) and on the DROP_UPDATE broadcast for that creation, so the author\'s client can match its pending send. Omitted on other reads.
     */
     'client_drop_id'?: string | null;
@@ -69,6 +73,10 @@ export class ApiDrop {
     * Time when the drop was updated in milliseconds since 1-1-1970 00:00:00.0 UTC
     */
     'updated_at': number | null;
+    /**
+    * Last millisecond of the standard author edit window since the Unix epoch, or null when disabled. Wave descriptions are exempt. Other editing restrictions still apply.
+    */
+    'editable_until'?: number | null;
     'title': string | null;
     'parts': Array<ApiDropPart>;
     /**
@@ -140,6 +148,12 @@ export class ApiDrop {
             "format": ""
         },
         {
+            "name": "chain_id",
+            "baseName": "chain_id",
+            "type": "string",
+            "format": ""
+        },
+        {
             "name": "client_drop_id",
             "baseName": "client_drop_id",
             "type": "string",
@@ -196,6 +210,12 @@ export class ApiDrop {
         {
             "name": "updated_at",
             "baseName": "updated_at",
+            "type": "number",
+            "format": "int64"
+        },
+        {
+            "name": "editable_until",
+            "baseName": "editable_until",
             "type": "number",
             "format": "int64"
         },

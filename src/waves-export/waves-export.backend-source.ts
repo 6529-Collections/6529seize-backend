@@ -36,7 +36,9 @@ import {
 } from '@/competitions/legacy-competition-get-facade';
 import {
   COMPETITIONS_TABLE,
+  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
   DROPS_TABLE,
+  PROFILES_ACTIVITY_LOGS_TABLE,
   RATINGS_TABLE,
   USER_GROUPS_TABLE,
   WAVE_CURATIONS_TABLE,
@@ -46,8 +48,9 @@ import { dropsDb } from '@/drops/drops.db';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
 import { DropType } from '@/entities/IDrop';
 import { RateMatter } from '@/entities/IRating';
-import { RequestContext } from '@/request.context';
+import { ChainIdOutputContext } from '@/chain-ids/chain-id-output';
 import { sqlExecutor } from '@/sql-executor';
+import { isMissingTableError } from '@/waves-chain-index/waves-chain-mapping';
 import {
   ChainStateSql,
   MOVED_ON_CHAIN_COLUMN,
@@ -112,6 +115,7 @@ function toMillis(value: unknown): number | null {
 }
 
 const API_STAYS_ON_SITE = 'stays_on_site';
+const API_CHAIN_ID = 'chain_id';
 
 /**
  * A JSON round trip: what the API's response body holds, without the API's
@@ -120,12 +124,28 @@ const API_STAYS_ON_SITE = 'stays_on_site';
  * field on objects nested in what the export reads (a wave's description
  * drop's wave, a drop's mentioned waves), so the strip goes to every depth,
  * and the documents read as they did before the field.
+ *
+ * The API's chain_id goes the same way. A wave's configuration and a
+ * decision had it before the API gave it to every chain object: those keep
+ * theirs at the top (asJsonWithChainId); every other copy is left out.
  */
 function asJson<T>(value: T): Json {
+  return withoutApiFields(value, false);
+}
+
+function asJsonWithChainId<T>(value: T): Json {
+  return withoutApiFields(value, true);
+}
+
+function withoutApiFields<T>(value: T, keepTopChainId: boolean): Json {
   return JSON.parse(
-    JSON.stringify(value, (key, field) =>
-      key === API_STAYS_ON_SITE ? undefined : field
-    )
+    JSON.stringify(value, function (this: unknown, key: string, field) {
+      if (key === API_STAYS_ON_SITE) return undefined;
+      if (key === API_CHAIN_ID && !(keepTopChainId && this === value)) {
+        return undefined;
+      }
+      return field;
+    })
   ) as Json;
 }
 
@@ -183,9 +203,35 @@ const RULE_BEFORE_SWITCH_ON: ChainStateSql = { switchedOn: false };
  * configuration, decisions or drops.
  */
 export class BackendWavesExportSource implements WavesExportSource {
-  private readonly ctx: RequestContext = {
-    authenticationContext: AuthenticationContext.notAuthenticated()
+  // Strict chain id outputs: a wave configuration's chain_id goes into the
+  // file the chain imports, so a failed lookup fails the export instead of
+  // writing null.
+  private readonly ctx: ChainIdOutputContext = {
+    authenticationContext: AuthenticationContext.notAuthenticated(),
+    strictChainIdOutputs: true
   };
+  private useVoteHistory?: Promise<boolean>;
+
+  /** Exports also run against restored snapshots from before the cutover. */
+  private async snapshotUsesVoteHistory(): Promise<boolean> {
+    try {
+      // On a fresh database the checkpoint is empty. The shared log's type
+      // index makes the existence check bounded to its vote entries.
+      const state = await sqlExecutor.oneOrNull<{ use_history: number }>(
+        `select coalesce(
+          (select reads_enabled from ${COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE}
+            where id = :id),
+          not exists (select 1 from ${PROFILES_ACTIVITY_LOGS_TABLE}
+            where type = 'DROP_VOTE_EDIT')
+        ) as use_history`,
+        { id: 'competition-vote-activity' }
+      );
+      return Number(state?.use_history) === 1;
+    } catch (error) {
+      if (isMissingTableError(error)) return false;
+      throw error;
+    }
+  }
 
   async listWaves(scope: {
     readonly recordsWaveId: string | null;
@@ -268,7 +314,7 @@ export class BackendWavesExportSource implements WavesExportSource {
   ): Promise<Json> {
     // The /v3/waves/{id} configuration: the wave hub's shared configuration,
     // with the wave's own groups eligible so a private group shows its id.
-    return asJson(
+    return asJsonWithChainId(
       await waveApiService.findWaveByIdOrThrow(
         wave.id,
         eligibleGroupIds,
@@ -332,7 +378,7 @@ export class BackendWavesExportSource implements WavesExportSource {
       this.ctx
     );
     return {
-      competition: asJson(api),
+      competition: asJsonWithChainId(api),
       details: {
         // The API names an entry's submitter by its profile object; the
         // export by its id, the one field the import reads.
@@ -414,6 +460,11 @@ export class BackendWavesExportSource implements WavesExportSource {
       }
       return rows;
     }
+    const useHistory = await (this.useVoteHistory ??=
+      this.snapshotUsesVoteHistory().catch((error: unknown) => {
+        this.useVoteHistory = undefined;
+        throw error;
+      }));
     for (let offset = 0; ; offset += LOG_PAGE) {
       const page = await asLegacyGet(() =>
         dropsDb.findDropVoteEditLogEntities(
@@ -422,7 +473,8 @@ export class BackendWavesExportSource implements WavesExportSource {
             drop_id: drop.id,
             offset,
             limit: LOG_PAGE,
-            sort_direction: PageSortDirection.DESC
+            sort_direction: PageSortDirection.DESC,
+            voteActivitySource: useHistory ? 'history' : 'legacy-snapshot'
           },
           this.ctx
         )

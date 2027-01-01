@@ -1,0 +1,28 @@
+{
+  "environments": [
+    "prod"
+  ],
+  "statistic": "p95",
+  "windowSeconds": 3600,
+  "minRequests": 100,
+  "defaultThresholdMs": 1500,
+  "routes": {
+    "GET /api/drop-media/uploads/:media_upload_id": {
+      "bucket": "media-ready-wait",
+      "thresholdMs": 4000
+    },
+    "POST /api/drop-media/multipart-upload/completion": {
+      "bucket": "media-ready-wait",
+      "thresholdMs": 4000
+    },
+    "POST /api/wave-media/multipart-upload/completion": {
+      "bucket": "media-ready-wait",
+      "thresholdMs": 4000
+    }
+  },
+  "excluded": [
+    "(rate limited)",
+    "(unmatched)",
+    "OPTIONS (preflight)"
+  ]
+}

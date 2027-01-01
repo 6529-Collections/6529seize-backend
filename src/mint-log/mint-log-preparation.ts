@@ -1,8 +1,10 @@
 import {
+  PreparationResults,
   dropForgePreparationRepository,
   resetDistributionPreparation
 } from '@/drop-forge/drop-forge.preparation.repository';
 import type { RequestContext } from '@/request.context';
+import { ensureNetworkMuseumAllocation } from '@/drop-forge/drop-forge.museum-preparation';
 import { sqlExecutor } from '@/sql-executor';
 import {
   MintLogRecorder,
@@ -28,9 +30,13 @@ export async function loggedPreparationWrite<T>(args: {
   readonly spec: MintWriteSpec<T>;
   readonly contract: string;
   readonly claim: number;
-  readonly write: (ctx: RequestContext) => Promise<T>;
+  readonly write: (
+    ctx: RequestContext,
+    results: PreparationResults
+  ) => Promise<T>;
   readonly ctx?: RequestContext;
   readonly start?: PreparationStart;
+  readonly allowPending?: boolean;
   readonly recorder?: MintLogRecorder;
 }): Promise<T> {
   const recorder = args.recorder ?? mintLogRecorder;
@@ -39,10 +45,20 @@ export async function loggedPreparationWrite<T>(args: {
       dropForgePreparationRepository.run(
         args.contract,
         args.claim,
-        (_, txCtx) =>
-          recorder.writeWithin(args.spec, connection, () => args.write(txCtx)),
+        async (results, txCtx) => {
+          if (args.start === 'MANUAL')
+            await ensureNetworkMuseumAllocation(
+              args.contract,
+              args.claim,
+              txCtx,
+              recorder
+            );
+          return recorder.writeWithin(args.spec, connection, () =>
+            args.write(txCtx, results)
+          );
+        },
         { ...args.ctx, connection },
-        false,
+        args.allowPending ?? false,
         false,
         args.start
       ),

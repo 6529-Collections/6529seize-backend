@@ -1,3 +1,4 @@
+import { DropSavedRefreshException } from '@/api/drops/drop-saved-refresh';
 import * as Joi from 'joi';
 import { AuthenticationContext } from '@/auth-context';
 import { dropsDb, DropsDb } from '@/drops/drops.db';
@@ -21,6 +22,7 @@ import {
   DEVICE_EVENT_KEY_TYPE,
   DEVICE_EVENT_KIND_VERSION,
   DeviceEventKind,
+  dropIdOfEvent,
   verifyEd25519EventSignature
 } from './device-event';
 import {
@@ -629,7 +631,23 @@ export class DeviceSignedWritesService {
     try {
       result = await write();
     } catch (error) {
-      await this.releaseReservation(reservation, ctx);
+      if (
+        reservation.kind === DeviceEventKind.POST &&
+        error instanceof DropSavedRefreshException
+      ) {
+        const id = dropIdOfEvent(reservation.eventId);
+        if (error.matchesCommittedDrop(id)) {
+          // The original event committed, but the drop may have been edited
+          // since. Link the event without changing the current signature.
+          await this.finalize(reservation, id, ctx, 'none');
+        } else {
+          this.logger.warn(
+            'Signed post receipt mismatch. Keeping the event reserved.'
+          );
+        }
+      } else {
+        await this.releaseReservation(reservation, ctx);
+      }
       throw error;
     }
     await this.finalize(reservation, dropIdOf(result), ctx);
@@ -737,15 +755,14 @@ export class DeviceSignedWritesService {
   private async finalize(
     reservation: ReservedDeviceEvent,
     dropId: string,
-    ctx: RequestContext
+    ctx: RequestContext,
+    effect?: AuthorSignatureEffect
   ): Promise<void> {
     try {
-      await this.db.executeNativeQueriesInTransaction((connection) =>
-        this.finalizeInTransaction(reservation, dropId, {
-          timer: ctx.timer,
-          connection
-        })
-      );
+      await this.db.executeNativeQueriesInTransaction((connection) => {
+        const tx = { timer: ctx.timer, connection };
+        return this.finalizeInTransaction(reservation, dropId, tx, effect);
+      });
     } catch (error) {
       this.logger.error(
         `Failed to finalize device signed event ${reservation.eventId} for drop ${dropId}`,
@@ -757,9 +774,9 @@ export class DeviceSignedWritesService {
   private async finalizeInTransaction(
     reservation: ReservedDeviceEvent,
     dropId: string,
-    ctx: RequestContext
+    ctx: RequestContext,
+    effect = SIGNED_AUTHOR_SIGNATURE_EFFECT[reservation.kind]
   ): Promise<void> {
-    const effect = SIGNED_AUTHOR_SIGNATURE_EFFECT[reservation.kind];
     await this.db.attachEventToDrop(
       { eventId: reservation.eventId, dropId },
       ctx

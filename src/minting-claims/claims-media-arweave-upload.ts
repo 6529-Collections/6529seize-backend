@@ -1,3 +1,4 @@
+import { arweaveContentUrl } from '@/arweave/gateways';
 import { assertValidGlb } from '@/minting-claims/glb-validation';
 import {
   IMAGE_DETAILS_KEYS,
@@ -30,6 +31,26 @@ import { createHash } from 'node:crypto';
 
 const logger = Logger.get('claims-media-arweave-upload');
 export const MIN_EDITION_SIZE = 300;
+
+export type ClaimMediaUploadKind = 'image' | 'animation' | 'metadata';
+export type ClaimFilePublisher = (
+  kind: ClaimMediaUploadKind,
+  bytes: Buffer,
+  contentType: string,
+  source: string
+) => Promise<{ url: string }>;
+
+function publishFile(
+  kind: ClaimMediaUploadKind,
+  bytes: Buffer,
+  contentType: string,
+  source: string,
+  publisher?: ClaimFilePublisher
+): Promise<{ url: string }> {
+  return publisher
+    ? publisher(kind, bytes, contentType, source)
+    : arweaveFileUploader.uploadFile(bytes, contentType);
+}
 
 const FETCH_MEDIA_TIMEOUT_MS = 60_000;
 const ARWEAVE_TX_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -186,7 +207,7 @@ function buildMintingClaimLocationUrl(
   const ref = parseDecentralizedMediaRef(trimmed);
   if (ref) {
     if (ref.protocol === 'arweave') {
-      return toExternalFallbackUrls(ref)[0] ?? trimmed;
+      return arweaveContentUrl(toNativeUri(ref).slice('ar://'.length));
     }
     if (allowProtocolPassthrough) {
       return isFirstPartyMediaGatewayUrl(trimmed) ? toNativeUri(ref) : trimmed;
@@ -227,11 +248,21 @@ function computeSha256Hex(buffer: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
+type VerifyReuse = (
+  kind: ClaimMediaUploadKind,
+  id: string,
+  bytes: Buffer
+) => Promise<void>;
+
 async function uploadImageToArweaveOrThrow(
   claim: MintingClaimRow,
   imageUrl: string,
-  beforePublish?: () => Promise<void>
+  beforePublish?: () => Promise<void>,
+  publisher?: ClaimFilePublisher,
+  beforeFetch?: () => Promise<void>,
+  verifyReuse?: VerifyReuse
 ): Promise<string> {
+  await beforeFetch?.();
   const fetched = await fetchUrlToBuffer(imageUrl);
   const inferred = inferImageContentTypeFromUrl(imageUrl);
   const contentType = fetched.contentType.startsWith('image/')
@@ -255,20 +286,31 @@ async function uploadImageToArweaveOrThrow(
       logger.info(
         `Reusing existing image_location for claim_id=${claim.claim_id} based on matching sha256`
       );
+      await verifyReuse?.(
+        'image',
+        arweaveTxIdFromUrl(existingArweaveUrl),
+        fetched.buffer
+      );
       return existingArweaveUrl;
     }
   }
   await beforePublish?.();
-  const { url } = await arweaveFileUploader.uploadFile(
+  const { url } = await publishFile(
+    'image',
     fetched.buffer,
-    contentType
+    contentType,
+    imageUrl,
+    publisher
   );
   return buildMintingClaimLocationUrl(url, false) ?? url;
 }
 
 async function uploadAnimationToArweaveIfPresent(
   claim: MintingClaimRow,
-  beforePublish?: () => Promise<void>
+  beforePublish?: () => Promise<void>,
+  publisher?: ClaimFilePublisher,
+  beforeFetch?: () => Promise<void>,
+  verifyReuse?: VerifyReuse
 ): Promise<string | null> {
   const animationUrl = claim.animation_url?.trim() || null;
   if (animationUrl === null || animationUrl === '') return null;
@@ -291,6 +333,7 @@ async function uploadAnimationToArweaveIfPresent(
     }
   })();
   const expectsGlb = details?.format === 'GLB' || lowerPath.endsWith('.glb');
+  await beforeFetch?.();
   const { buffer, contentType } = await fetchUrlToBuffer(fetchUrl);
   const hasGenericContentType =
     contentType === '' ||
@@ -317,13 +360,21 @@ async function uploadAnimationToArweaveIfPresent(
       logger.info(
         `Reusing existing animation_location for claim_id=${claim.claim_id} based on matching sha256`
       );
+      await verifyReuse?.(
+        'animation',
+        arweaveTxIdFromUrl(existingArweaveUrl),
+        buffer
+      );
       return existingArweaveUrl;
     }
   }
   await beforePublish?.();
-  const { url } = await arweaveFileUploader.uploadFile(
+  const { url } = await publishFile(
+    'animation',
     buffer,
-    contentTypeToUpload
+    contentTypeToUpload,
+    animationUrl,
+    publisher
   );
   return buildMintingClaimLocationUrl(url, false) ?? url;
 }
@@ -566,8 +617,12 @@ async function uploadClaimMetadataToArweave(
   animationLocation: string | null,
   typeMemeId: number | null,
   seasonValue: number | null,
-  beforePublish?: () => Promise<void>
+  options: {
+    beforePublish?: () => Promise<void>;
+    publisher?: ClaimFilePublisher;
+  } = {}
 ): Promise<string> {
+  const { beforePublish, publisher } = options;
   const metadata = buildArweaveMetadataPayload(
     contract,
     claim,
@@ -577,10 +632,27 @@ async function uploadClaimMetadataToArweave(
     seasonValue
   );
   const buffer = Buffer.from(JSON.stringify(metadata), 'utf8');
+  // Claim columns are fenced by the recovery input hash. Pin the remaining
+  // resolved inputs too, while allowing the checkpoint's original issuance
+  // month to survive a retry across a calendar boundary.
+  const metadataSource = `claim-metadata:${computeSha256Hex(
+    Buffer.from(
+      JSON.stringify({
+        contract: contract.toLowerCase(),
+        typeMemeId,
+        seasonValue,
+        imageLocation,
+        animationLocation
+      })
+    )
+  )}`;
   await beforePublish?.();
-  const { url } = await arweaveFileUploader.uploadFile(
+  const { url } = await publishFile(
+    'metadata',
     buffer,
-    'application/json'
+    'application/json',
+    metadataSource,
+    publisher
   );
   return buildMintingClaimLocationUrl(url, false) ?? url;
 }
@@ -1005,6 +1077,9 @@ export async function uploadMintingClaimToArweave(
   claim: MintingClaimRow,
   callbacks: {
     beforePublish?: () => Promise<void>;
+    publishFile?: ClaimFilePublisher;
+    verifyReuse?: VerifyReuse;
+    beforeSourceFetch?: () => Promise<void>;
     onImageUploaded?: (locationUrl: string) => Promise<void>;
     onAnimationUploaded?: (locationUrl: string) => Promise<void>;
   } = {}
@@ -1018,12 +1093,18 @@ export async function uploadMintingClaimToArweave(
   const imageLocationUrl = await uploadImageToArweaveOrThrow(
     claim,
     imageUrl,
-    callbacks.beforePublish
+    callbacks.beforePublish,
+    callbacks.publishFile,
+    callbacks.beforeSourceFetch,
+    callbacks.verifyReuse
   );
   await callbacks.onImageUploaded?.(imageLocationUrl);
   const animationLocationUrl = await uploadAnimationToArweaveIfPresent(
     claim,
-    callbacks.beforePublish
+    callbacks.beforePublish,
+    callbacks.publishFile,
+    callbacks.beforeSourceFetch,
+    callbacks.verifyReuse
   );
   if (animationLocationUrl) {
     await callbacks.onAnimationUploaded?.(animationLocationUrl);
@@ -1035,7 +1116,7 @@ export async function uploadMintingClaimToArweave(
     animationLocationUrl,
     typeMemeId,
     seasonValue,
-    callbacks.beforePublish
+    { beforePublish: callbacks.beforePublish, publisher: callbacks.publishFile }
   );
   return {
     imageLocationUrl,

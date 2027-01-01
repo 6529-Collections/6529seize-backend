@@ -1,5 +1,8 @@
 import type { JobTemplateSettings } from '@aws-sdk/client-mediaconvert';
-import { buildDropVideoJobSettings } from './video-job-settings';
+import {
+  buildDropVideoJobSettings,
+  maxVideoConversionSecondsFrom
+} from './video-job-settings';
 
 function template(): JobTemplateSettings {
   return {
@@ -202,4 +205,59 @@ it('preserves video selectors while applying automatic rotation', () => {
     buildDropVideoJobSettings(source, 'bucket', 'drops/video.mp4').Inputs?.[0]
       .VideoSelector
   ).toEqual({ Rotate: 'AUTO', ColorSpace: 'REC_709' });
+});
+
+it('leaves the input unclipped when no conversion cap is set', () => {
+  const source = template();
+  const input = buildDropVideoJobSettings(source, 'bucket', 'drops/clip.mp4')
+    .Inputs?.[0];
+  expect(input).not.toHaveProperty('InputClippings');
+  expect(input).not.toHaveProperty('TimecodeSource');
+  expect(
+    buildDropVideoJobSettings(source, 'bucket', 'drops/clip.mp4', true, {
+      maxDurationSeconds: null
+    })
+  ).toEqual(buildDropVideoJobSettings(source, 'bucket', 'drops/clip.mp4'));
+});
+
+it.each([
+  [1, '00:00:01:00'],
+  [90, '00:01:30:00'],
+  [3_725, '01:02:05:00'],
+  [43_199, '11:59:59:00']
+])(
+  'clips the input to %i seconds from the start of the file',
+  (seconds, endTimecode) => {
+    const input = buildDropVideoJobSettings(
+      template(),
+      'bucket',
+      'drops/clip.qt',
+      true,
+      { maxDurationSeconds: seconds }
+    ).Inputs?.[0];
+    expect(input).toMatchObject({
+      FileInput: 's3://bucket/drops/clip.qt',
+      TimecodeSource: 'ZEROBASED',
+      InputClippings: [{ EndTimecode: endTimecode }],
+      AudioSelectors: { 'Audio Selector 1': { DefaultSelection: 'DEFAULT' } },
+      VideoSelector: { Rotate: 'AUTO' }
+    });
+  }
+);
+
+it.each([
+  [undefined, null],
+  ['', null],
+  ['  ', null],
+  ['0', null],
+  ['-5', null],
+  ['1.5', null],
+  ['ten', null],
+  ['600', 600],
+  [' 600 ', 600],
+  ['86400', 43_199]
+])('reads MAX_VIDEO_CONVERSION_SECONDS=%p as %p', (configured, expected) => {
+  expect(
+    maxVideoConversionSecondsFrom({ MAX_VIDEO_CONVERSION_SECONDS: configured })
+  ).toBe(expected);
 });

@@ -21,13 +21,10 @@ import {
 import { Logger } from '@/logging';
 import * as notifier from '@/notifier';
 import * as sentryContext from '@/sentry.context';
-import { sqs } from '@/sqs';
 import { sqlExecutor } from '@/sql-executor';
 import { Time } from '@/time';
-import { XTDH_LOOP_PHASE } from '@/xtdh/xtdh-loop-phase';
 
 const logger = Logger.get('IDENTITY_TDH_SYNC');
-const XTDH_LOOP_QUEUE_NAME = 'xtdh-start.fifo';
 
 /** Longer than the loops' 15 minute Lambda timeout. */
 const LEASE_TTL_MS = Time.minutes(16).toMillis();
@@ -237,35 +234,22 @@ async function syncScopedMetrics(
   });
 }
 
-/** After the sync: the xTDH loop recomputes against the synced identities. */
-async function enqueueXTdhUniverseRecalculation(): Promise<void> {
-  await sqs.sendToQueueName({
-    queueName: XTDH_LOOP_QUEUE_NAME,
-    message: {
-      phase: XTDH_LOOP_PHASE.UNIVERSE,
-      queued_at_ms: Date.now()
-    }
-  });
-}
-
 /**
  * Tells TDH consumers the synced identities are ready. A full TDH write's
- * "TDH calculations done" event (xTDH, over-rate revocation, wave scores) is
+ * "TDH calculations done" event (over-rate revocation, wave scores) is
  * published exactly once, after its generation is synced; any other write
- * gets the partial xTDH recalculation.
+ * announces nothing. xTDH is retired: no write queues an xTDH recalculation,
+ * and its figures stay at the last run.
  */
 async function announceSynced(generation: number): Promise<void> {
-  if (await identityTdhSyncStateDb.claimFullAnnouncement(generation)) {
-    try {
-      await notifier.notifyTdhCalculationsDone();
-    } catch (error) {
-      await identityTdhSyncStateDb.rearmFullAnnouncement(generation);
-      throw error;
-    }
-    logger.info(`[TDH CALCULATIONS DONE ANNOUNCED] [GENERATION ${generation}]`);
-    return;
+  if (!(await identityTdhSyncStateDb.claimFullAnnouncement(generation))) return;
+  try {
+    await notifier.notifyTdhCalculationsDone();
+  } catch (error) {
+    await identityTdhSyncStateDb.rearmFullAnnouncement(generation);
+    throw error;
   }
-  await enqueueXTdhUniverseRecalculation();
+  logger.info(`[TDH CALCULATIONS DONE ANNOUNCED] [GENERATION ${generation}]`);
 }
 
 /**
@@ -287,9 +271,6 @@ async function announceSynced(generation: number): Promise<void> {
  * - E: TDH consumers are told (`announceSynced`), then the pending
  *   generation read at the start is marked synced, with C's ratings
  *   watermark, and its scope rows are dropped.
- * - D and E wait for a later sync while the generation is an interim day
- *   or a newer one is pending (`whyDAndEWait`); the generation is still
- *   marked synced.
  *
  * B, C and D are idempotent, so a run that stops part way is finished by the
  * next call. The run stops cleanly between steps or chunks once the
@@ -444,18 +425,13 @@ export async function syncIdentitiesAfterTdh(
     // D and E are short and finish the sync even past the deadline.
     await lease.renew();
     const stepD = Time.now();
-    const held = await whyDAndEWait(generation);
-    if (held) {
-      logger.info(`[D AND E HELD] [GENERATION ${generation}] [${held}]`);
-    } else {
-      await revokeTdhBasedDropWavesOverVotesPerCompetition();
-      logger.info(
-        `[D OVERVOTES DONE] [${stepD.diffFromNow()}] [${start.diffFromNow()}]`
-      );
-    }
+    await revokeTdhBasedDropWavesOverVotesPerCompetition();
+    logger.info(
+      `[D OVERVOTES DONE] [${stepD.diffFromNow()}] [${start.diffFromNow()}]`
+    );
     await lease.renew();
     const stepE = Time.now();
-    if (!held) await announceSynced(generation);
+    await announceSynced(generation);
     await identityTdhSyncStateDb.markSynced({
       generation,
       block: progress.pendingBlock,
@@ -471,31 +447,6 @@ export async function syncIdentitiesAfterTdh(
       logger.error(`[LEASE RELEASE FAILED] ${error}`);
     });
   }
-}
-
-/**
- * Why steps D and E wait for a later sync, or null when they run now.
- *
- * - An interim write is 6529.io's own day while TDH comes from the 6529
- *   chain: the chain's day replaces it, so votes are not revoked and nothing
- *   is announced on its values until its interim ends
- *   (identity-tdh-sync-state.db.ts).
- * - A newer write that committed during this sync (the chain's day landing
- *   in the middle of an interim walk) leaves identities partly at this
- *   generation's values. The newer generation's sync revokes and announces
- *   once every identity has its values.
- *
- * The interim is read first: the chain's write ends it in the same
- * transaction that adds the newer generation, so a write between the two
- * reads is always seen as the newer generation.
- */
-async function whyDAndEWait(generation: number): Promise<string | null> {
-  if (await identityTdhSyncStateDb.isInterim(generation)) return 'INTERIM DAY';
-  const { pendingGeneration } = await identityTdhSyncStateDb.readProgress();
-  if (pendingGeneration > generation) {
-    return `GENERATION ${pendingGeneration} PENDING`;
-  }
-  return null;
 }
 
 /**
@@ -600,7 +551,7 @@ async function syncConsolidations(generation: number): Promise<void> {
 
 /**
  * The sync for a loop whose other work must go on (delegations, the TDH block
- * record, the xTDH trigger): a failure is logged and sent to Sentry, and the
+ * record): a failure is logged and sent to Sentry, and the
  * generation stays pending for the next resume, instead of failing the
  * invocation and every one after it.
  */

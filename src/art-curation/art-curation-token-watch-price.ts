@@ -1,4 +1,5 @@
 import { SEAPORT_IFACE } from '@/abis/seaport';
+import { mergeMatchedOrdersForToken } from '@/seaport-matched-orders';
 import { equalIgnoreCase } from '@/strings';
 import { ethers } from 'ethers';
 
@@ -200,6 +201,7 @@ function attributeSeaportTransferPrice({
   let mergedOfferCurrencyTotal = chosen.offerCurrencyTotal;
   let mergedConsiderationCurrencyTotal = chosen.considerationCurrencyTotal;
   let matchedGroupDistinctTokenCount = 0;
+  let matchedGroupLeftOutOrders = false;
 
   try {
     for (const log of receipt.logs) {
@@ -250,21 +252,19 @@ function attributeSeaportTransferPrice({
         relevantSiblings.push(chosen);
       }
 
-      mergedCurrencySplits = [];
-      mergedOfferNfts = [];
-      mergedConsiderationNfts = [];
-      mergedCurrency = chosen.currency;
-      mergedOfferCurrencyTotal = BigInt(0);
-      mergedConsiderationCurrencyTotal = BigInt(0);
-
-      for (const sibling of relevantSiblings) {
-        mergedOfferNfts.push(...sibling.offerNfts);
-        mergedConsiderationNfts.push(...sibling.considerationNfts);
-        mergedCurrency ??= sibling.currency;
-        mergedCurrencySplits.push(...sibling.currencySplits);
-        mergedOfferCurrencyTotal += sibling.offerCurrencyTotal;
-        mergedConsiderationCurrencyTotal += sibling.considerationCurrencyTotal;
-      }
+      const merged = mergeMatchedOrdersForToken({
+        chosen,
+        orders: relevantSiblings,
+        isThisToken: tokenMatch,
+        parties: [row.fromAddress, row.toAddress]
+      });
+      mergedCurrencySplits = merged.currencySplits;
+      mergedOfferNfts = merged.offerNfts;
+      mergedConsiderationNfts = merged.considerationNfts;
+      mergedCurrency = merged.currency;
+      mergedOfferCurrencyTotal = merged.offerCurrencyTotal;
+      mergedConsiderationCurrencyTotal = merged.considerationCurrencyTotal;
+      matchedGroupLeftOutOrders = merged.leftOutOrders;
       matchedGroupDistinctTokenCount = siblingDistinctTokens.size;
       break;
     }
@@ -317,6 +317,7 @@ function attributeSeaportTransferPrice({
       });
       if (
         matchedGroupDistinctTokenCount === 1 &&
+        !matchedGroupLeftOutOrders &&
         buyerOut > groupTotalCurrency
       ) {
         groupTotalCurrency = buyerOut;

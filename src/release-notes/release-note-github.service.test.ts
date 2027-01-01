@@ -1,9 +1,9 @@
-jest.mock('node-fetch', () => ({
+jest.mock('./fetch-github', () => ({
   __esModule: true,
   default: jest.fn()
 }));
 
-import fetch from 'node-fetch';
+import fetch from './fetch-github';
 import {
   NonRetryableReleaseNoteError,
   UntrustedReleaseNoteMetadataError

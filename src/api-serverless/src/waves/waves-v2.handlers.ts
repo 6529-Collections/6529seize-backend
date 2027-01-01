@@ -1,3 +1,4 @@
+import { displayFeed, displayPage } from '@/api/waves/wave-completed-display';
 import {
   decodeDropSearchCursor,
   MAX_GLOBAL_SEARCH_PAGE
@@ -399,6 +400,7 @@ export async function handleDeleteWaveMetadata(
 export async function handleGetWaveDropsV2(
   req: GetWaveDropsV2Request
 ): Promise<ApiWaveDropsFeedV2> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetWaveDropsV2PathParamsSchema
@@ -413,24 +415,27 @@ export async function handleGetWaveDropsV2(
     respect_drop_reply_collapse
   } = getValidatedByJoiOrThrow(req.query, WaveTimelineV2QuerySchema);
 
-  return apiWaveV2Service.findDropsFeed(
-    {
-      wave_id: id,
-      drop_id: null,
-      amount: limit,
-      serial_no_limit,
-      search_strategy,
-      drop_type,
-      curation_id: null,
-      ...(respect_drop_reply_collapse ? { respect_drop_reply_collapse } : {})
-    },
-    { authenticationContext, timer }
+  return displayFeed(
+    await apiWaveV2Service.findDropsFeed(
+      {
+        wave_id: id,
+        drop_id: null,
+        amount: limit,
+        serial_no_limit,
+        search_strategy,
+        drop_type,
+        curation_id: null,
+        ...(respect_drop_reply_collapse ? { respect_drop_reply_collapse } : {})
+      },
+      { authenticationContext, timer }
+    )
   );
 }
 
 export async function handleGetWaveCompetitionDropsV2(
   req: GetWaveCompetitionDropsV2Request
 ): Promise<ApiDropV2PageWithoutCount> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetWaveCompetitionDropsV2PathParamsSchema
@@ -442,24 +447,27 @@ export async function handleGetWaveCompetitionDropsV2(
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
 
-  return apiWaveV2Service.findWaveCompetitionDrops(
-    {
-      wave_id: id,
-      author_id,
-      drop_type:
-        drop_type === ApiDropType.Participatory
-          ? DropType.PARTICIPATORY
-          : DropType.WINNER,
-      page,
-      page_size
-    },
-    { authenticationContext, timer }
+  return displayPage(
+    await apiWaveV2Service.findWaveCompetitionDrops(
+      {
+        wave_id: id,
+        author_id,
+        drop_type:
+          drop_type === ApiDropType.Participatory
+            ? DropType.PARTICIPATORY
+            : DropType.WINNER,
+        page,
+        page_size
+      },
+      { authenticationContext, timer }
+    )
   );
 }
 
 export async function handleGetDropRepliesV2(
   req: GetDropRepliesV2Request
 ): Promise<ApiWaveDropsFeedV2> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetDropRepliesV2PathParamsSchema
@@ -469,21 +477,24 @@ export async function handleGetDropRepliesV2(
   const { limit, serial_no_limit, search_strategy, drop_type } =
     getValidatedByJoiOrThrow(req.query, DropsFeedV2QuerySchema);
 
-  return apiWaveV2Service.findDropRepliesFeed(
-    {
-      drop_id: id,
-      amount: limit,
-      serial_no_limit,
-      search_strategy,
-      drop_type
-    },
-    { authenticationContext, timer }
+  return displayFeed(
+    await apiWaveV2Service.findDropRepliesFeed(
+      {
+        drop_id: id,
+        amount: limit,
+        serial_no_limit,
+        search_strategy,
+        drop_type
+      },
+      { authenticationContext, timer }
+    )
   );
 }
 
 export async function handleListWaveCurationDropsV2(
   req: ListWaveCurationDropsV2Request
 ): Promise<ApiDropV2PageWithoutCount> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const timer = Timer.getFromRequest(req);
   const authenticationContext = await getAuthenticationContext(req, timer);
   const { id, curation_id } = getValidatedByJoiOrThrow(
@@ -494,14 +505,16 @@ export async function handleListWaveCurationDropsV2(
     req.query,
     ListWaveCurationDropsV2QuerySchema
   );
-  return apiWaveV2Service.findWaveCurationDrops(
-    {
-      wave_id: id,
-      curation_id,
-      page,
-      page_size
-    },
-    { authenticationContext, timer }
+  return displayPage(
+    await apiWaveV2Service.findWaveCurationDrops(
+      {
+        wave_id: id,
+        curation_id,
+        page,
+        page_size
+      },
+      { authenticationContext, timer }
+    )
   );
 }
 
@@ -527,6 +540,7 @@ export async function handleGetWaveDecisionsV2(
 export async function handleGetWaveLeaderboardV2(
   req: GetWaveLeaderboardV2Request
 ): Promise<ApiDropsLeaderboardPageV2> {
+  req.res?.setHeader('Cache-Control', 'private, no-store');
   const { id } = getValidatedByJoiOrThrow(
     req.params,
     GetWaveLeaderboardV2PathParamsSchema
@@ -537,10 +551,12 @@ export async function handleGetWaveLeaderboardV2(
     wave_id: id,
     ...getValidatedByJoiOrThrow(req.query, GetWaveLeaderboardV2QuerySchema)
   };
-  return dropsService.findLeaderboardV2(params, {
-    authenticationContext,
-    timer
-  });
+  return displayFeed(
+    await dropsService.findLeaderboardV2(params, {
+      authenticationContext,
+      timer
+    })
+  );
 }
 
 export async function handleListWaveSubwaves(

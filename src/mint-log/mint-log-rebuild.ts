@@ -10,6 +10,7 @@ import {
 } from '@/constants';
 import { Logger } from '@/logging';
 import { ConnectionWrapper, dbSupplier, SqlExecutor } from '@/sql-executor';
+import { fetchDistributionMintBound } from '@/transactionsProcessingLoop/distribution-mint-bound';
 import { MintStateWriter, mintStateWriter } from './mint-log-apply';
 import { MintStateReader, mintStateReader } from './mint-log-capture';
 import { diffCardState } from './mint-log-diff';
@@ -102,8 +103,9 @@ function cardKey(card: MintCardRef): string {
  * Then the columns the log leaves out are derived again:
  * - minted counts: paid mints from Manifold or the null address to the wallet
  *   after the block where they last restarted (a normalize, or the genesis,
- *   whose pinned counts they add to), up to the newest transaction, as the
- *   distribution loop counts them; its cursor is set to that block;
+ *   whose pinned counts they add to), up to the distribution loop's bound
+ *   (fetchDistributionMintBound), as the loop counts them; its cursor is set
+ *   to that block;
  * - card name and mint date from the NFT index, where a normalize left them
  *   empty, as the NFT loop fills them.
  */
@@ -224,25 +226,11 @@ export class MintLogRebuilder {
     }
   }
 
-  /** The newest transaction: minted counts go up to its block. */
+  /** The distribution loop's bound: minted counts go up to its block. */
   private async lastTransaction(
     connection: ConnectionWrapper<any>
   ): Promise<{ block: number; timestamp: number } | null> {
-    const [row] = await this.db().execute<{
-      block: number;
-      transaction_date: Date | string;
-    }>(
-      `select block, transaction_date from ${TRANSACTIONS_TABLE}
-       where block = (select max(block) from ${TRANSACTIONS_TABLE})
-       limit 1`,
-      undefined,
-      { wrappedConnection: connection }
-    );
-    if (!row) return null;
-    return {
-      block: Number(row.block),
-      timestamp: new Date(row.transaction_date).getTime()
-    };
+    return fetchDistributionMintBound(this.db(), connection);
   }
 
   /** As the distribution loop records it after counting up to a block. */

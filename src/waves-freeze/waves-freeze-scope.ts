@@ -22,6 +22,22 @@ import { wavesScopeService } from '@/waves-scope/waves-scope.service';
  * same check sees the write, so it also refuses a write that would make a
  * staying wave move, or make a group a moving wave uses: such a wave would
  * have changed after the freeze, and the chain does not hold it.
+ *
+ * Before the switch-on, and after it until the chain index is ready, the
+ * chain may already hold an imported wave the rule alone would keep here:
+ * the chain mirror copies the chain's groups for it, or its closing of it,
+ * onto the wave's row, and a decision made on the chain joins it. The scope
+ * reads such a wave as moving (src/waves-scope/waves-scope-held.ts), so
+ * these checks refuse its entries, votes and other writes with the
+ * freeze's refusal, and the decision loop leaves its decisions to the
+ * chain: one writer for each decision. A wave made on the chain, which the
+ * mirror writes with its chain id as its id and a created_at after the
+ * freeze, reads as moving the same way, so its writes are refused here too:
+ * a new decision, entries and votes in its decisions (the freeze's refusal
+ * comes before a DISABLED decision's own), its description drop, changes
+ * to the groups it uses, wave edits, metadata, polls and wave REP. Its chat
+ * is not: chat is no waves write
+ * (src/api-serverless/src/waves-freeze/waves-freeze.middleware.ts).
  */
 
 /** The wave a decision belongs to (a migrated one also names its legacy wave). */

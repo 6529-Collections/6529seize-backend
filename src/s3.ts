@@ -1,3 +1,9 @@
+import { memesTag, readMemesFile } from '@/media/memes-renderer';
+import {
+  gradientImageTag,
+  gradientFormat,
+  readGradientImage
+} from '@/media/gradient-renderer';
 import { LabNFT, NFT } from '@/entities/INFT';
 import { s3ObjectExists, s3UploadObject } from './helpers/s3_helpers';
 import {
@@ -5,7 +11,6 @@ import {
   MEMELAB_CONTRACT,
   MEMES_CONTRACT
 } from '@/constants';
-import { Stream } from 'stream';
 import { Logger } from './logging';
 import axios from 'axios';
 import axiosRetry from 'axios-retry';
@@ -24,6 +29,13 @@ import { withArweaveFallback } from '@/arweave-gateway-fallback';
 import { downloadImageBuffer } from '@/media/image-download';
 import { assertUnreachable } from '@/assertions';
 import { REWRITABLE_MEDIA_CACHE_CONTROL } from '@/media/media-cache-control';
+import {
+  collectVideoScaleOutput,
+  withoutSignedQuery
+} from '@/media/video-scale-output';
+import { GetObjectCommand } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { getS3 } from './s3.client';
 
 const logger = Logger.get('S3');
 const limit = pLimit(3);
@@ -42,8 +54,14 @@ axiosRetry(axios as Parameters<typeof axiosRetry>[0], {
 });
 
 const fetchUrl = async (url: string): Promise<Buffer> => {
-  const fetchOne = async (u: string) => {
-    const response = await axios.get(u, { responseType: 'arraybuffer' });
+  const fetchOne = async (u: string, signal: AbortSignal) => {
+    const requestOptions = {
+      responseType: 'arraybuffer' as const,
+      signal,
+      timeout: 15000,
+      'axios-retry': { retries: 0 }
+    };
+    const response = await axios.get(u, requestOptions);
     return Buffer.from(response.data);
   };
   return withArweaveFallback(url, fetchOne);
@@ -182,9 +200,12 @@ async function processNftImages(
   }
 
   const { format, imageUrl, requestedVariants } = imageDetails;
-  const imageTxId = getTxId(imageUrl, `${n.contract}-${n.id}`);
+  const imageTxId =
+    memesTag(n, 'image') ??
+    gradientImageTag(n.contract, n.id, imageUrl) ??
+    getTxId(imageUrl, `${n.contract}-${n.id}`);
   const imageKey = `images/original/${n.contract}/${n.id}.${format}`;
-  const getImageBlob = createImageBlobProvider(imageUrl);
+  const getImageBlob = createImageBlobProvider(imageUrl, n);
 
   await maybeHandleOriginalImage({
     requestedVariants,
@@ -251,12 +272,23 @@ function resolveNftImageFormat(n: ProcessableNft): string | null {
     return n.metadata?.image_details?.format ?? null;
   }
   if (equalIgnoreCase(n.contract, GRADIENT_CONTRACT)) {
-    return n.metadata?.image?.split?.('.').pop() ?? null;
+    return (
+      gradientFormat(n.contract, n.id, n.metadata) ??
+      n.metadata?.image?.split?.('.').pop() ??
+      null
+    );
   }
   return null;
 }
 
-function createImageBlobProvider(imageUrl: string) {
+async function getImageSource(imageUrl: string, n: ProcessableNft) {
+  if (memesTag(n, 'image')) return readMemesFile(n, 'image');
+  if (gradientImageTag(n.contract, n.id, imageUrl))
+    return readGradientImage(n.contract, n.id, n.metadata);
+  return downloadImageBuffer(imageUrl);
+}
+
+function createImageBlobProvider(imageUrl: string, n: ProcessableNft) {
   let cachedBlob: Buffer | null = null;
   let inFlightPromise: Promise<Buffer> | null = null;
   return async () => {
@@ -266,7 +298,7 @@ function createImageBlobProvider(imageUrl: string) {
 
     inFlightPromise ??= (async () => {
       try {
-        const blob = await downloadImageBuffer(imageUrl);
+        const blob = await getImageSource(imageUrl, n);
         cachedBlob = blob;
         return blob;
       } catch (err) {
@@ -316,7 +348,8 @@ async function maybeHandleOriginalImage({
     s3Key: imageKey,
     height: null,
     toWEBP: false,
-    contentType: `image/${format.toLowerCase()}`,
+    contentType:
+      format === 'SVG' ? 'image/svg+xml' : `image/${format.toLowerCase()}`,
     imageTxId,
     myBucket,
     sourceBlobProvider: getImageBlob
@@ -419,12 +452,17 @@ async function processNftVideos(
       S3UploaderVideoVariant.SCALED_750
     ]
   );
-  const videoTxId = getTxId(videoUrl, `${n.contract}-${n.id}`);
+  const archiveHash = memesTag(n, 'animation');
+  const videoTxId = archiveHash ?? getTxId(videoUrl, `${n.contract}-${n.id}`);
   const videoFormat = normalizedFormat;
   const videoKey = `videos/${n.contract}/${n.id}.${videoFormat}`;
 
-  if (requestedVariants.has(S3UploaderVideoVariant.ORIGINAL)) {
-    const videoExists = await s3ObjectExists(myBucket, videoKey, videoTxId);
+  // The transcoder needs the verified original even when retrying just a preview.
+  if (archiveHash || requestedVariants.has(S3UploaderVideoVariant.ORIGINAL)) {
+    // An empty original is a failed earlier upload, not a finished one.
+    const videoExists = await s3ObjectExists(myBucket, videoKey, videoTxId, {
+      requireNonEmpty: true
+    });
     if (videoExists.exists) {
       logger.info(
         `[SKIP VIDEO ORIGINAL] [KEY ${videoKey}] [reason=already_exists]`
@@ -433,7 +471,9 @@ async function processNftVideos(
       logger.info(`[MISSING ${videoFormat}] [KEY ${videoKey}]`);
       logger.info(`[FETCHING ${videoFormat}] [KEY ${videoKey}]`);
 
-      const buffer = await fetchUrl(videoUrl);
+      const buffer = archiveHash
+        ? await readMemesFile(n, 'animation')
+        : await fetchUrl(videoUrl);
       logger.info(`[DOWNLOADED ${videoFormat}] [KEY ${videoKey}]`);
 
       const uploadedVideo = await s3UploadObject({
@@ -455,7 +495,14 @@ async function processNftVideos(
   }
 
   if (requestedVariants.has(S3UploaderVideoVariant.SCALED_750)) {
-    await handleVideoScaling(n, videoUrl, videoFormat, myBucket, videoTxId);
+    await handleVideoScaling(
+      n,
+      videoUrl,
+      videoFormat,
+      myBucket,
+      videoTxId,
+      videoKey
+    );
   } else {
     logger.info(
       `[SKIP VIDEO SCALED_750] [${n.contract}#${n.id}] [reason=variant_not_requested]`
@@ -568,11 +615,15 @@ async function handleVideoScaling(
   videoUrl: string,
   videoFormat: string,
   myBucket: string,
-  txId: string
+  txId: string,
+  originalKey: string
 ) {
   const scaledVideoKey = `videos/${n.contract}/scaledx750/${n.id}.${videoFormat}`;
 
-  const videoExists = await s3ObjectExists(myBucket, scaledVideoKey, txId);
+  // An empty scaled video is a failed earlier attempt, not a finished one.
+  const videoExists = await s3ObjectExists(myBucket, scaledVideoKey, txId, {
+    requireNonEmpty: true
+  });
   if (videoExists.exists) {
     logger.info(
       `[SKIP VIDEO SCALED] [KEY ${scaledVideoKey}] [reason=already_exists]`
@@ -581,51 +632,41 @@ async function handleVideoScaling(
   }
 
   logger.info(`[MISSING SCALED ${videoFormat}] [KEY ${scaledVideoKey}]`);
-
   logger.info(`[SCALING ${scaledVideoKey}]`);
-  let resizedVideoStream: NodeJS.ReadableStream;
+
+  let scaled: Buffer;
   try {
-    resizedVideoStream = await scaleVideo(videoUrl, videoFormat.toLowerCase());
+    scaled = await scaleVideoFromBestSource({
+      bucket: myBucket,
+      originalKey,
+      videoUrl,
+      txId,
+      format: videoFormat.toLowerCase(),
+      label: scaledVideoKey,
+      // Decided from the source URL on purpose: the scale may read a
+      // presigned S3 URL, which never ends in 30.MP4.
+      fitWidth:
+        videoUrl.endsWith('30.MP4') ||
+        (videoUrl.startsWith('onchain:') && n.id === 30)
+    });
   } catch (err) {
-    logger.error(`[scaleVideo FAILED] [${scaledVideoKey}]`, err);
+    logger.error(`[SCALING FAILED ${scaledVideoKey}]`, err);
     throw err instanceof Error ? err : new Error(String(err));
   }
+  logger.info(`[S3] [SCALED ${scaledVideoKey}] [bytes ${scaled.length}]`);
 
-  logger.info(`[ACQUIRED SCALED STREAM ${scaledVideoKey}]`);
-
-  let totalChunks = 0;
-  let totalBytes = 0;
-  const countingStream = new Stream.Transform({
-    transform(chunk, _encoding, callback) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      totalChunks++;
-      totalBytes += buf.length;
-      callback(null, buf);
-    }
-  });
-
-  resizedVideoStream.on('error', (err) => {
-    logger.error(
-      `[resizedVideoStream] [SCALING FAILED ${scaledVideoKey}]`,
-      err
-    );
-    countingStream.destroy(err instanceof Error ? err : new Error(String(err)));
-  });
-  resizedVideoStream.pipe(countingStream, { end: true });
-
+  // Uploaded only once ffmpeg has finished cleanly, so a failed scale never
+  // leaves an empty or partial object behind.
   try {
     const uploadedScaledVideo = await s3UploadObject({
       bucket: myBucket,
       key: scaledVideoKey,
-      body: countingStream,
+      body: scaled,
       contentType: `video/${videoFormat.toLowerCase()}`,
       txId,
+      contentLength: scaled.length,
       cacheControl: REWRITABLE_MEDIA_CACHE_CONTROL
     });
-
-    logger.info(
-      `[S3] [SCALING STREAM SUMMARY ${scaledVideoKey}] [chunks ${totalChunks}] [bytes ${totalBytes}]`
-    );
     logger.info(
       `[KEY UPLOADED ${scaledVideoKey}] [ETAG ${uploadedScaledVideo.ETag}]`
     );
@@ -636,10 +677,55 @@ async function handleVideoScaling(
   }
 }
 
-async function scaleVideo(
-  url: string,
-  format: string
-): Promise<NodeJS.ReadableStream> {
+/**
+ * Scales the video from the copy already stored in S3 when there is one
+ * (the same bytes, and no public gateway in the way), else from its source
+ * URL and, for Arweave, the other gateways in turn.
+ */
+async function scaleVideoFromBestSource({
+  bucket,
+  originalKey,
+  videoUrl,
+  txId,
+  format,
+  label,
+  fitWidth
+}: {
+  bucket: string;
+  originalKey: string;
+  videoUrl: string;
+  txId: string;
+  format: string;
+  label: string;
+  fitWidth: boolean;
+}): Promise<Buffer> {
+  const scale = (url: string) =>
+    collectVideoScaleOutput(scaleVideo(url, format, fitWidth), label);
+  const original = await s3ObjectExists(bucket, originalKey, txId, {
+    requireNonEmpty: true
+  });
+  if (original.exists) {
+    try {
+      // Signing can fail too; any failure here falls back to the source URL.
+      const signedUrl = await getSignedUrl(
+        getS3(),
+        new GetObjectCommand({ Bucket: bucket, Key: originalKey }),
+        { expiresIn: 3600 }
+      );
+      return await scale(signedUrl);
+    } catch (err) {
+      logger.warn(
+        `[SCALE FROM S3 FAILED] [${label}] [source=${originalKey}] trying the source URL`,
+        withoutSignedQuery(err)
+      );
+    }
+  }
+  if (videoUrl.startsWith('onchain:'))
+    throw new Error('Verified video unavailable for scaling');
+  return withArweaveFallback(videoUrl, scale);
+}
+
+function scaleVideo(url: string, format: string, fitWidth: boolean) {
   const ff = ffmpeg({ source: url })
     .videoCodec('libx264')
     .audioCodec('aac')
@@ -650,7 +736,7 @@ async function scaleVideo(
       '-crf 25',
       '-movflags frag_keyframe+empty_moov'
     ]);
-  if (url.endsWith('30.MP4')) {
+  if (fitWidth) {
     logger.info(`[SPECIAL CASE 30.MP4`);
     ff.outputOptions(['-filter:v scale=750:-1']);
   }

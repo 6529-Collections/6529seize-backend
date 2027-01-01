@@ -13,6 +13,14 @@ export interface LoggerContextValue {
   requestId?: string;
   jwtSub?: string;
   sql?: RequestSqlTotals;
+  /**
+   * 'mirror' once an identity lookup of this request was answered from the
+   * identity mirror's tables because the chain gateway couldn't answer
+   * (ChainIdentityReads); the response then says so in a header.
+   */
+  identitySource?: 'mirror';
+  voteStamp?: string | null;
+  waveDisplay?: 'completed' | 'finalized' | 'mixed';
 }
 
 const storage = new AsyncLocalStorage<LoggerContextValue>();
@@ -34,6 +42,28 @@ export const loggerContext = {
     const store = storage.getStore();
     if (store) {
       store.jwtSub = jwtSub;
+    }
+  },
+  setWaveDisplay(source: 'completed' | 'finalized') {
+    const store = storage.getStore();
+    if (store) {
+      store.waveDisplay =
+        store.waveDisplay && store.waveDisplay !== source ? 'mixed' : source;
+    }
+  },
+  setVoteStamp(value: string) {
+    const store = storage.getStore();
+    if (store) {
+      store.voteStamp =
+        store.voteStamp === undefined || store.voteStamp === value
+          ? value
+          : null;
+    }
+  },
+  setIdentitySource(source: 'mirror') {
+    const store = storage.getStore();
+    if (store) {
+      store.identitySource = source;
     }
   }
 };

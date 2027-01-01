@@ -120,6 +120,86 @@ Malware scanning:
 - status transitions use conditional updates so stale retry messages do not
   overwrite newer attachment states
 
+Processing retries:
+
+- a processing claim older than the processor's 900-second timeout plus a
+  10-second margin belongs to an invocation that ran out of memory or time; a
+  delivery up to the second of a processing message takes it back with a
+  conditional update, so only one wins, and from that message's third
+  delivery on such a claim fails the attachment. The limit is per message: a
+  new processing message (see below) starts its own count and may take the
+  claim back again
+- a delivery that finds a younger claim is retried later rather than dropped;
+  the very last delivery, which SQS does not retry, waits up to two minutes for
+  a claim that is about to pass that age
+- on the last two deliveries of the `attachments-processing` queue (its
+  `maxReceiveCount` is 10) an abandoned claim fails the attachment instead of
+  being processed again, and an operational failure on the last delivery fails
+  it instead of returning it to verifying
+- the orchestrator queues a new processing message for an abandoned claim
+  only when an orchestration event (an object-created event or an
+  orchestration retry) arrives for that attachment. It then releases the
+  claim back to VERIFYING with a conditional update and a status
+  notification, so the new message claims it as usual (a processor that took
+  the claim back first keeps it)
+- a processor that crashes on the last delivery leaves no message to finish
+  its claim. After its own work, every orchestrator invocation (any upload or
+  orchestration retry, from anyone) fails up to five PROCESSING attachments,
+  oldest first, untouched for 24 hours. With on-time deliveries a processing
+  message lives at most the queue's `maxReceiveCount` times its 930-second
+  visibility timeout (about two and a half hours), but a backed-up queue
+  (throttling or an outage) delivers late, and failing an attachment whose
+  message is still waiting is worse than leaving a dead claim for a day. A
+  queue configured to live longer than 24 hours raises the cutoff to its
+  deliveries times the visibility timeout, plus 30 minutes. The sweep uses
+  the same conditional transition and status notification, and a failure of
+  it is logged without affecting the invocation. A larger backlog clears over
+  several events
+- the sweep never fails an attachment requeued by the same invocation: the
+  release above takes it out of PROCESSING, and the sweep also skips the
+  invocation's requeued attachments in case the release did not apply. Once
+  released, no other invocation's sweep can fail it either; only a
+  concurrent sweep whose update lands between another invocation's requeue
+  and release, on a claim already a day old, still can
+- this recovery depends on attachment activity from anyone, not on a timer:
+  with no uploads or orchestration retries, a stale attachment stays
+  PROCESSING until the next event. A scheduled sweep is a planned follow-up;
+  until then, operators can recover stale claims by hand (below)
+- each IPFS add is aborted after 120 seconds, response included
+
+Recovering stale processing claims by hand (times are epoch milliseconds; the
+cutoff is now minus 86,400,000, that is 24 hours; to retry one claim
+instead of failing it, send the `attachments-orchestration` queue a retry
+message for that attachment itself, in the format below, once its claim is
+older than 910 seconds):
+
+1. Find them:
+
+   ```sql
+   select id, owner_profile_id, updated_at
+   from attachments
+   where status = 'PROCESSING' and updated_at < :cutoff
+   order by updated_at;
+   ```
+
+2. Either fail each with the sweep's conditional update (this sends no status
+   notification; the owner sees the failure on the next read):
+
+   ```sql
+   update attachments
+   set status = 'FAILED', verdict = 'PROCESSING_INCOMPLETE',
+       error_reason = 'Attachment processing did not finish. Upload the file again.',
+       updated_at = :now
+   where id = :id and status = 'PROCESSING' and updated_at < :cutoff;
+   ```
+
+   or trigger orchestration events so the sweep does it, with notifications:
+   send the `attachments-orchestration` queue a retry message for an
+   attachment that is already READY, which the orchestrator leaves alone:
+   `{"attachment_id":"<id>","original_bucket":"<its original_bucket>","original_key":"<its original_key>","upload_attempt":0,"scan_attempt":0}`.
+   Each message fails up to five stale claims; repeat until the query in
+   step 1 returns nothing.
+
 PDF validation:
 
 - PDF signature must be valid
@@ -128,6 +208,28 @@ PDF validation:
   XFA, submit forms, and similar risky markers are blocked
 - file size and page limits are enforced
 - PDFs must parse successfully and have a parser-readable page count
+- before pdf-lib inflates object and cross-reference streams, validation
+  inflates each with a bound: 16 MiB per stream and 32 MiB per document; a PDF
+  over either, or whose object streams use a filter other than Flate or end
+  before their final compressed block, is blocked. Content and image streams
+  are not inflated during validation
+- each PDF is validated in a child process of its own, discarded afterwards,
+  so pdf-lib's module-level pools (names and references) never outlive one
+  document; the process gets its own 384 MB heap limit (a worker thread's
+  limit would be overridden by the heap flag the Lambda runtime sets), only
+  the executable and native loader paths of the environment (no credentials
+  or Node options), and a five-minute limit. Running out of heap (V8's report
+  at the end of its stderr, or an abort) or time blocks the PDF instead of
+  crashing the processor. The child peaks at about 585 MiB at that heap
+  limit, which with the processor itself stays under its 1 GiB. On Lambda a
+  missing validation bundle fails validation operationally; tests and local
+  runs validate in process instead. attachmentsProcessor and
+  artworkDocumentationProcessor bundle the validation entry
+  (`pdf-validation-worker.js`) next to their handler
+- pdf-lib keeps every object reference it creates in a pool it never empties;
+  validation gives it a pool of its own, dropped afterwards, and blocks a PDF
+  that names more than 500,000 distinct objects (cross-reference tables and
+  streams, object headers and references alike)
 - PDF files are validated and then published as the original PDF bytes when
   they pass validation
 

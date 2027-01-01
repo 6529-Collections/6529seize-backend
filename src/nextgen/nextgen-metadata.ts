@@ -1,4 +1,8 @@
 import {
+  getArweaveFallbackUrls,
+  withArweaveFallback
+} from '@/arweave-gateway-fallback';
+import {
   getPayloadPreview,
   normalizeMetadataPayload
 } from '@/metadata-payload';
@@ -23,6 +27,17 @@ export class NextGenMetadataFetchError extends Error {
 export async function fetchNextGenMetadata(
   metadataLink: string
 ): Promise<Record<string, unknown>> {
+  if (getArweaveFallbackUrls(metadataLink).length > 0) {
+    return withArweaveFallback(
+      metadataLink,
+      async (candidate, signal) => {
+        const metadata = await fetchNextGenMetadataOnce(candidate, signal);
+        getRequiredMetadataName(metadata, candidate);
+        return metadata;
+      },
+      { timeoutMs: METADATA_FETCH_TIMEOUT_MS, attemptTimeoutMs: 10000 }
+    );
+  }
   let attempt = 1;
   while (true) {
     try {
@@ -41,17 +56,31 @@ export async function fetchNextGenMetadata(
 }
 
 async function fetchNextGenMetadataOnce(
-  metadataLink: string
+  metadataLink: string,
+  attemptSignal?: AbortSignal
 ): Promise<Record<string, unknown>> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(
-    () => controller.abort(),
-    METADATA_FETCH_TIMEOUT_MS
-  );
+  const timeoutId = attemptSignal
+    ? undefined
+    : setTimeout(() => controller.abort(), METADATA_FETCH_TIMEOUT_MS);
 
+  try {
+    return await readNextGenMetadata(
+      metadataLink,
+      attemptSignal ?? controller.signal
+    );
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function readNextGenMetadata(
+  metadataLink: string,
+  signal: AbortSignal
+): Promise<Record<string, unknown>> {
   let res: Response;
   try {
-    res = await fetch(metadataLink, { signal: controller.signal });
+    res = await fetch(metadataLink, { signal });
   } catch (error: unknown) {
     if (error instanceof Error && error.name === 'AbortError') {
       throw new NextGenMetadataFetchError(
@@ -63,8 +92,6 @@ async function fetchNextGenMetadataOnce(
       `Metadata fetch failed for ${metadataLink}: ${errorMessage(error)}`,
       true
     );
-  } finally {
-    clearTimeout(timeoutId);
   }
 
   const body = await res.text();

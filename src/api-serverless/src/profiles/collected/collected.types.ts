@@ -1,4 +1,5 @@
 import { FullPageRequest } from '../../page-request';
+import type { ApiCollectedCard } from '@/api/generated/models/ApiCollectedCard';
 
 export enum CollectionType {
   MEMES = 'MEMES',
@@ -13,16 +14,7 @@ export enum CardSeizedStatus {
   ALL = 'ALL'
 }
 
-export interface CollectedCard {
-  readonly collection: string;
-  readonly token_id: number;
-  readonly token_name: string;
-  readonly img: string;
-  readonly tdh: number | null;
-  readonly rank: number | null;
-  readonly seized_count: number | null;
-  readonly szn: string | null;
-}
+export type CollectedCard = Readonly<ApiCollectedCard>;
 
 export interface CollectedQuery extends FullPageRequest<
   'token_id' | 'tdh' | 'rank'

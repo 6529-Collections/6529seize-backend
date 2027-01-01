@@ -18,6 +18,8 @@ import { ApiWaveV2Service } from '@/api/waves/api-wave-v2.service';
 import { competitionService } from '@/competitions/competition.service';
 import { contentModerationDb } from '@/content-moderation/content-moderation.db';
 import { DropModerationStatus } from '@/entities/IContentModeration';
+import { ApiWaveOverviewMapper } from '@/api/waves/api-wave-overview.mapper';
+import { waveOverviewMapperWithScope } from '@/tests/fixtures/api-wave-overview-mapper.fixture';
 
 function makeDrop(overrides: Partial<DropEntity> = {}): DropEntity {
   return {
@@ -93,7 +95,13 @@ function makeWave(overrides: Partial<WaveEntity> = {}): WaveEntity {
   };
 }
 
-function createService() {
+const AUTHOR_CHAIN_ID = `0x${'ab'.repeat(32)}`;
+
+function createService({
+  waveOverviewMapper
+}: {
+  readonly waveOverviewMapper?: ApiWaveOverviewMapper;
+} = {}) {
   const wave = makeWave();
   const dropsDb = {
     findWaveByIdOrNull: jest.fn().mockResolvedValue(wave),
@@ -157,6 +165,11 @@ function createService() {
       )
     )
   };
+  const identityChainIds = {
+    findByProfileIds: jest
+      .fn()
+      .mockResolvedValue(new Map([['author-1', AUTHOR_CHAIN_ID]]))
+  };
   const apiWaveOverviewMapper = {
     mapWaves: jest.fn().mockImplementation(async (waves: WaveEntity[]) =>
       waves.reduce(
@@ -177,7 +190,8 @@ function createService() {
       wavesApiDb as any,
       identityFetcher as any,
       apiDropMapper as any,
-      apiWaveOverviewMapper as any
+      (waveOverviewMapper ?? apiWaveOverviewMapper) as any,
+      identityChainIds as any
     ),
     deps: {
       dropsDb,
@@ -186,7 +200,8 @@ function createService() {
       wavesApiDb,
       identityFetcher,
       apiDropMapper,
-      apiWaveOverviewMapper
+      apiWaveOverviewMapper,
+      identityChainIds
     },
     wave
   };
@@ -355,7 +370,8 @@ describe('ApiWaveV2Service', () => {
         offset: 1,
         authenticated_user_id: 'viewer-1',
         exclude_followed: false
-      })
+      }),
+      ctx
     );
     expect(result).toEqual({
       data: [{ id: 'wave-1' }],
@@ -913,11 +929,32 @@ describe('ApiWaveV2Service', () => {
         { wave_id: 'wave-1', handle: 'ali', limit: 10 },
         ctx
       )
-    ).resolves.toEqual([{ id: 'author-1', handle: 'alice', pfp: null }]);
+    ).resolves.toEqual([
+      { id: 'author-1', chain_id: AUTHOR_CHAIN_ID, handle: 'alice', pfp: null }
+    ]);
     expect(deps.dropsDb.searchWaveAuthors).toHaveBeenCalledWith(
       { wave_id: 'wave-1', handle: 'ali', limit: 10 },
       ctx
     );
+    expect(deps.identityChainIds.findByProfileIds).toHaveBeenCalledTimes(1);
+    expect(deps.identityChainIds.findByProfileIds).toHaveBeenCalledWith(
+      ['author-1'],
+      ctx
+    );
+  });
+
+  it('gives an author whose identity is not on the chain a null chain id', async () => {
+    const { service, deps } = createService();
+    deps.identityChainIds.findByProfileIds.mockResolvedValue(new Map());
+
+    await expect(
+      service.searchWaveAuthors(
+        { wave_id: 'wave-1', handle: 'ali', limit: 10 },
+        { authenticationContext: AuthenticationContext.fromProfileId('v-1') }
+      )
+    ).resolves.toEqual([
+      { id: 'author-1', chain_id: null, handle: 'alice', pfp: null }
+    ]);
   });
 
   it('does not expose author candidates when the wave is not visible', async () => {
@@ -981,6 +1018,99 @@ describe('ApiWaveV2Service', () => {
     expect(result.next).toBe(true);
     expect(result.cursor).toBe(
       encodeDropSearchCursor({ created_at: 100, id: 'search-drop-2' })
+    );
+  });
+});
+
+describe('ApiWaveV2Service wave stays_on_site', () => {
+  const ctx = () => ({
+    authenticationContext: AuthenticationContext.fromProfileId('viewer-1')
+  });
+
+  function setup() {
+    const overviews = waveOverviewMapperWithScope({
+      staying: ['staying-wave']
+    });
+    const { service, deps } = createService({
+      waveOverviewMapper: overviews.mapper
+    });
+    return { service, deps, staysForDisplay: overviews.staysForDisplay };
+  }
+
+  it.each([
+    ['moved-wave', false],
+    ['staying-wave', true]
+  ])(
+    'marks the wave of a drops feed and a reply feed in %s',
+    async (waveId, staysOnSite) => {
+      const { service, deps } = setup();
+      deps.dropsDb.findWaveByIdOrNull.mockResolvedValue(
+        makeWave({ id: waveId })
+      );
+      deps.dropsDb.findLatestDropsSimple.mockResolvedValue([
+        makeDrop({ wave_id: waveId })
+      ]);
+      deps.dropsDb.findDropByIdWithEligibilityCheck.mockResolvedValue(
+        makeDrop({ id: 'root-drop', wave_id: waveId })
+      );
+      deps.dropsDb.findLatestDropRepliesSimple.mockResolvedValue([
+        makeDrop({
+          id: 'reply-1',
+          wave_id: waveId,
+          reply_to_drop_id: 'root-drop'
+        })
+      ]);
+      const request = {
+        wave_id: waveId,
+        amount: 10,
+        serial_no_limit: null,
+        search_strategy: ApiDropSearchStrategy.Older,
+        drop_type: null,
+        curation_id: null
+      };
+
+      const feed = await service.findDropsFeed(
+        { ...request, drop_id: null },
+        ctx()
+      );
+      const replies = await service.findDropsFeed(
+        { ...request, drop_id: 'root-drop' },
+        ctx()
+      );
+
+      expect(feed.wave.id).toBe(waveId);
+      expect(feed.wave.stays_on_site).toBe(staysOnSite);
+      expect(replies.wave.id).toBe(waveId);
+      expect(replies.wave.stays_on_site).toBe(staysOnSite);
+    }
+  );
+
+  it('marks each result wave in a drop search across waves, from one lookup', async () => {
+    const { service, deps, staysForDisplay } = setup();
+    deps.dropsDb.searchDropsInWave.mockResolvedValue([
+      makeDrop({ id: 'moved-drop', wave_id: 'moved-wave' }),
+      makeDrop({ id: 'staying-drop', wave_id: 'staying-wave' })
+    ]);
+    deps.wavesApiDb.findWavesByIdsEligibleForRead.mockResolvedValue([
+      makeWave({ id: 'moved-wave' }),
+      makeWave({ id: 'staying-wave' })
+    ]);
+
+    const result = await service.searchDrops(
+      { term: 'hello', page: 1, size: 2 },
+      ctx()
+    );
+
+    expect(
+      result.data.map((drop) => [drop.id, drop.wave?.stays_on_site])
+    ).toEqual([
+      ['moved-drop', false],
+      ['staying-drop', true]
+    ]);
+    expect(staysForDisplay).toHaveBeenCalledTimes(1);
+    expect(staysForDisplay).toHaveBeenCalledWith(
+      ['moved-wave', 'staying-wave'],
+      expect.anything()
     );
   });
 });

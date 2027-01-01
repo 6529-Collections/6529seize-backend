@@ -29,6 +29,8 @@ export class IdentityEntity {
   @Index('identity_tdh_index_idx')
   @Column({ type: 'bigint', nullable: false })
   public readonly tdh!: number;
+  /** Present on a direct identity read only. Never inferred from local block time. */
+  readonly chainTdhDay?: number;
 
   @Index('identity_rep_index_idx')
   @Column({ type: 'bigint', nullable: false })

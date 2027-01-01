@@ -9,6 +9,7 @@ import {
   PreviewTarget
 } from '@/media/png-preview-policy';
 import { UnprocessableResizeInput } from '@/media/resize-input';
+import { minimalChildProcessEnv } from '@/media/child-process-env';
 
 const DEADLINE_MS = 30_000;
 const UPLOAD_RESERVE_MS = 2000;
@@ -111,17 +112,12 @@ async function runPngWorker(
     {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
-      env: {
-        PATH: process.env.PATH,
-        // Keep native loader paths while withholding credentials and Node hooks.
-        LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH,
-        DYLD_LIBRARY_PATH: process.env.DYLD_LIBRARY_PATH,
-        DYLD_FALLBACK_LIBRARY_PATH: process.env.DYLD_FALLBACK_LIBRARY_PATH,
-        SystemRoot: process.env.SystemRoot,
+      // Keep native loader paths while withholding credentials and Node hooks.
+      env: minimalChildProcessEnv({
         TMPDIR: directory,
         TEMP: directory,
         TMP: directory
-      }
+      })
     }
   );
   let failure: Error | undefined;

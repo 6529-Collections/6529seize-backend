@@ -3,7 +3,10 @@ import {
   AttachmentKind,
   AttachmentStatus
 } from '@/entities/IAttachment';
-import { mapAttachmentSafetyToApi } from './attachments.mappers';
+import {
+  mapAttachmentSafetyToApi,
+  mapAttachmentToApiAttachment
+} from './attachments.mappers';
 import { ApiAttachmentSafetyScanner } from '@/api/generated/models/ApiAttachmentSafetyScanner';
 import { ApiAttachmentSafetyStatus } from '@/api/generated/models/ApiAttachmentSafetyStatus';
 import { ApiAttachmentSafetyValidation } from '@/api/generated/models/ApiAttachmentSafetyValidation';
@@ -123,5 +126,20 @@ describe('attachments mappers', () => {
         scanner: ApiAttachmentSafetyScanner.Guardduty
       })
     );
+  });
+
+  it('redacts provider credentials from a stored error reason', () => {
+    const key = 'PlantedAttachmentKey0123456789ab';
+    const mapped = mapAttachmentToApiAttachment({
+      ...baseAttachment,
+      status: AttachmentStatus.VERIFYING,
+      error_reason: `upload failed: https://eth-mainnet.g.alchemy.com/v2/${key}`
+    });
+    expect(mapped.error_reason).toBe(
+      'upload failed: https://eth-mainnet.g.alchemy.com/v2/[redacted]'
+    );
+    expect(
+      mapAttachmentToApiAttachment(baseAttachment).error_reason
+    ).toBeNull();
   });
 });

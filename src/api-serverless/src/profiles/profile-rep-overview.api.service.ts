@@ -1,3 +1,8 @@
+import { isHelpBotCreditCategory } from '@/identity-chain-mirror/help-bot-credit-category';
+import {
+  ContributorScores,
+  profileRatingDisplay
+} from './profile-rating-display';
 import { identitiesDb, IdentitiesDb } from '@/identities/identities.db';
 import { NotFoundException } from '@/exceptions';
 import {
@@ -39,18 +44,26 @@ export class ProfileRepOverviewApiService {
       readonly page: number;
       readonly page_size: number;
     },
-    ctx: RequestContext
+    ctx: RequestContext & { onCompleted?: () => void }
   ): Promise<ApiRepOverview> {
     const contextProfileId = await this.resolveProfileIdOrThrow(identity, ctx);
+    const badges = new ContributorScores(ctx.onCompleted);
+    const source =
+      (await profileRatingDisplay(
+        contextProfileId,
+        direction,
+        'REP',
+        badges.capture
+      )) ?? this.profileRepOverviewDb;
     const authenticatedProfileId =
       ctx.authenticationContext?.getActingAsId() ?? null;
     const [overviewStats, contributorsPage] = await Promise.all([
-      this.profileRepOverviewDb.getRepOverviewStats({
+      source.getRepOverviewStats({
         contextProfileId,
         direction,
         authenticatedProfileId
       }),
-      this.profileRepOverviewDb.getRepContributorsPage({
+      source.getRepContributorsPage({
         contextProfileId,
         direction,
         page,
@@ -68,7 +81,11 @@ export class ProfileRepOverviewApiService {
             ) ?? 0),
       contributor_count:
         numbers.parseIntOrNull(overviewStats.contributor_count) ?? 0,
-      contributors: await this.mapContributorsPage(contributorsPage, ctx)
+      contributors: await this.mapContributorsPage(
+        contributorsPage,
+        ctx,
+        badges
+      )
     };
   }
 
@@ -86,35 +103,41 @@ export class ProfileRepOverviewApiService {
       readonly page_size: number;
       readonly top_contributors_limit: number;
     },
-    ctx: RequestContext
+    ctx: RequestContext & { onCompleted?: () => void }
   ): Promise<ApiRepCategoriesPage> {
     const contextProfileId = await this.resolveProfileIdOrThrow(identity, ctx);
+    const badges = new ContributorScores(ctx.onCompleted);
+    const source =
+      (await profileRatingDisplay(
+        contextProfileId,
+        direction,
+        'REP',
+        badges.capture
+      )) ?? this.profileRepOverviewDb;
     const authenticatedProfileId =
       ctx.authenticationContext?.getActingAsId() ?? null;
-    const categoriesPage = await this.profileRepOverviewDb.getRepCategoriesPage(
-      {
-        contextProfileId,
-        direction,
-        authenticatedProfileId,
-        page,
-        page_size
-      }
-    );
+    const categoriesPage = await source.getRepCategoriesPage({
+      contextProfileId,
+      direction,
+      authenticatedProfileId,
+      page,
+      page_size
+    });
     const categories = categoriesPage.data.map((it) => it.category);
-    const topContributors =
-      await this.profileRepOverviewDb.getTopRepContributorsByCategories({
-        contextProfileId,
-        direction,
-        categories,
-        topContributorsLimit: top_contributors_limit
-      });
+    const topContributors = await source.getTopRepContributorsByCategories({
+      contextProfileId,
+      direction,
+      categories,
+      topContributorsLimit: top_contributors_limit
+    });
     const topContributorsByCategory = new Map<string, ApiRepContributor[]>();
     const topContributorsProfiles = await this.mapContributors(
       topContributors.map((it) => ({
         profile_id: it.profile_id,
         contribution: it.contribution
       })),
-      ctx
+      ctx,
+      badges
     );
     topContributors.forEach((row, index) => {
       const existing = topContributorsByCategory.get(row.category) ?? [];
@@ -152,18 +175,26 @@ export class ProfileRepOverviewApiService {
       readonly page: number;
       readonly page_size: number;
     },
-    ctx: RequestContext
+    ctx: RequestContext & { onCompleted?: () => void }
   ): Promise<ApiRepContributorsPage> {
     const contextProfileId = await this.resolveProfileIdOrThrow(identity, ctx);
-    const contributorsPage =
-      await this.profileRepOverviewDb.getRepContributorsPage({
-        contextProfileId,
-        direction,
-        page,
-        page_size,
-        category
-      });
-    return this.mapContributorsPage(contributorsPage, ctx);
+    const badges = new ContributorScores(ctx.onCompleted);
+    const source = isHelpBotCreditCategory(category)
+      ? this.profileRepOverviewDb
+      : ((await profileRatingDisplay(
+          contextProfileId,
+          direction,
+          'REP',
+          badges.capture
+        )) ?? this.profileRepOverviewDb);
+    const contributorsPage = await source.getRepContributorsPage({
+      contextProfileId,
+      direction,
+      page,
+      page_size,
+      category
+    });
+    return this.mapContributorsPage(contributorsPage, ctx, badges);
   }
 
   private async resolveProfileIdOrThrow(
@@ -182,18 +213,20 @@ export class ProfileRepOverviewApiService {
 
   private async mapContributorsPage(
     contributorsPage: CountlessPage<RepContributorAggregationRow>,
-    ctx: RequestContext
+    ctx: RequestContext,
+    badges: ContributorScores
   ): Promise<ApiRepContributorsPage> {
     return {
       page: contributorsPage.page,
       next: contributorsPage.next,
-      data: await this.mapContributors(contributorsPage.data, ctx)
+      data: await this.mapContributors(contributorsPage.data, ctx, badges)
     };
   }
 
   private async mapContributors(
     rows: RepContributorAggregationRow[],
-    ctx: RequestContext
+    ctx: RequestContext,
+    badges: ContributorScores
   ): Promise<ApiRepContributor[]> {
     if (!rows.length) {
       return [];
@@ -212,7 +245,7 @@ export class ProfileRepOverviewApiService {
       }
       return {
         contribution: numbers.parseIntOrNull(row.contribution) ?? 0,
-        profile
+        profile: badges.display(profile)
       };
     });
   }

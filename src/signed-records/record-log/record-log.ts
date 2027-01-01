@@ -1,12 +1,11 @@
-import fetch from 'node-fetch';
+import { fetchFromIpfs } from './ipfs-reader';
 import { deviceSignedWritesService } from '@/api/device-signing/device-signed-writes.service';
 import { dropCreationService } from '@/api/drops/drop-creation.api.service';
 import { arweaveFileUploader } from '@/arweave';
 import { ipfsFileUploader } from '@/attachments/ipfs-file-uploader';
-import { deviceGrantProofSource } from '../record-grants';
 import { loadProviderKeys } from '../sealed-crypto';
 import { recordLogDb } from './record-log.db';
-import { RecordLogSegmenter, RecordLogWriter } from './record-log.service';
+import { RecordLogSegmenter } from './record-log.service';
 import { LocalRecordsWaveReader } from './records-wave-local-reader';
 import {
   loadServiceIdentity,
@@ -14,35 +13,8 @@ import {
 } from './records-wave-poster';
 
 const SEGMENT_CONTENT_TYPE = 'application/x-ndjson';
-const IPFS_READ_TIMEOUT_MS = 60_000;
 
-/** Reads a pinned file back through the IPFS node uploads go to. */
-async function fetchFromIpfs(cid: string): Promise<Buffer> {
-  const apiEndpoint = process.env.IPFS_API_ENDPOINT;
-  if (!apiEndpoint) {
-    throw new Error('IPFS_API_ENDPOINT not configured');
-  }
-  const response = await fetch(
-    `${apiEndpoint.replace(/\/$/, '')}/api/v0/cat?arg=${encodeURIComponent(cid)}`,
-    { method: 'POST', timeout: IPFS_READ_TIMEOUT_MS }
-  );
-  if (!response.ok) {
-    throw new Error(
-      `IPFS read of ${cid} failed with status ${response.status}`
-    );
-  }
-  return response.buffer();
-}
-
-/**
- * The writer the lanes append to, in their own transactions. Entries wait
- * in signed_record_log_entries until the loop closes a segment; with the
- * loop off they wait, and nothing is lost.
- */
-export const recordLog = new RecordLogWriter(
-  recordLogDb,
-  deviceGrantProofSource
-);
+export { recordLog } from './record-log-writer';
 
 /** The loop's segmenter, from config. Throws when the identity or keys are missing. */
 export function createRecordLogSegmenter(

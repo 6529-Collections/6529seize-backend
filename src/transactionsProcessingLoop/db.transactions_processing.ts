@@ -17,7 +17,7 @@ export async function getLastProcessingBlock<T extends ObjectLiteral>(
 
 export async function persistBlock<T extends ObjectLiteral>(
   repo: Repository<T>,
-  tx: Transaction
+  tx: Pick<Transaction, 'block' | 'transaction_date'>
 ) {
   const obj: any = {
     created_at: new Date(),

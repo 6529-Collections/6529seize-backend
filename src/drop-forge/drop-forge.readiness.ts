@@ -2,6 +2,7 @@ import { Result, ZeroAddress, ZeroHash } from 'ethers';
 import {
   DISTRIBUTION_PHASE_AIRDROP,
   DISTRIBUTION_PHASE_AIRDROP_ARTIST,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
   DISTRIBUTION_PHASE_AIRDROP_TEAM
 } from '@/airdrop-phases';
 import { fetchMintingClaimByClaimId } from '@/api/minting-claims/api.minting-claims.db';
@@ -62,6 +63,11 @@ const groups = [
     flag: 'TEAM_AIRDROP'
   },
   {
+    phase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+    label: 'Network Museum airdrops',
+    flag: 'NETWORK_MUSEUM_AIRDROP'
+  },
+  {
     phase: 'Phase 0',
     label: 'Phase 0 subscription airdrops',
     flag: 'PHASE0_AIRDROP'
@@ -82,7 +88,13 @@ const groups = [
     flag: 'PUBLIC_PHASE_AIRDROP'
   }
 ];
-const checkpointGroups = [groups.slice(0, 4), [groups[4]], groups.slice(5), []];
+const checkpointGroups = [groups.slice(0, 5), [groups[5]], groups.slice(6), []];
+const separateGroups = [
+  groups.slice(0, 5),
+  [groups[5]],
+  [groups[6]],
+  [groups[7]]
+];
 const phaseKey = (name: string) => name.toLowerCase().replace(/\s/g, '');
 const isPublic = (name: string) =>
   ['public', 'publicphase'].includes(phaseKey(name));
@@ -105,10 +117,15 @@ export function resolveReadinessCheckpoint(id: string) {
     return null;
   return {
     ...checkpoint,
+    time:
+      schedule.timeZone === 'UTC'
+        ? scheduledAt.toISOString().slice(11, 16)
+        : checkpoint.time,
     scheduledAt,
     claimId: schedule.mintNumber,
     phase,
-    phaseIndex
+    phaseIndex,
+    separatePublic: schedule.phases[3].start > schedule.phases[2].end
   };
 }
 
@@ -335,7 +352,9 @@ async function checkAirdrops(
   checkpoint: Checkpoint,
   plan: LaunchData | undefined
 ): Promise<string[]> {
-  const required = checkpointGroups[checkpoint.phaseIndex];
+  const required = (
+    checkpoint.separatePublic ? separateGroups : checkpointGroups
+  )[checkpoint.phaseIndex];
   if (!required.length) return [];
   const { creator } = policy;
   const claimId = checkpoint.claimId;

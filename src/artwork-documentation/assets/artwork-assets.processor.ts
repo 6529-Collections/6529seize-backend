@@ -28,9 +28,9 @@ import {
 } from '@/artwork-documentation/assets/artwork-assets.types';
 import {
   MAX_PDF_BYTES,
-  PdfContentViolationError,
-  validatePdfContent
+  PdfContentViolationError
 } from '@/attachments/pdf-content-validator';
+import { validatePdfInWorker } from '@/attachments/pdf-validation-runner';
 import { characterizeAssetHeader } from '@/artwork-documentation/assets/artwork-assets.characterization';
 import { inspectArtworkArchive } from '@/artwork-documentation/assets/artwork-assets.archive';
 import { identifyPronomFormat } from '@/artwork-documentation/assets/artwork-assets.pronom';
@@ -185,7 +185,9 @@ export class ArtworkAssetsProcessor {
         } else technical.warnings.push('TIFF_CHARACTERIZATION_LIMIT');
       }
       if (asset.extension === 'pdf' && path) {
-        const validated = await validatePdfContent(await readFile(path));
+        const validated = await validatePdfInWorker(await readFile(path), {
+          signal: controller.signal
+        });
         technical.properties.page_count = validated.pageCount;
         technical.properties.pdf_object_stream_normalization_required =
           validated.normalized;

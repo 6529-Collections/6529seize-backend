@@ -15,7 +15,6 @@ import { MemesSeason } from '../entities/ISeason';
 import {
   ConsolidatedTDH,
   ConsolidatedTDHMemes,
-  TDH,
   TDHENS,
   TokenTDH
 } from '../entities/ITDH';
@@ -34,13 +33,11 @@ import { getConsolidationWallets } from './consolidation-wallets';
 import { calculateMemesTdh } from './tdh_memes';
 import { calculateNftTDH } from './tdh_nft';
 import { syncIdentitiesAfterTdhOrLeavePending } from '../identity-tdh-sync';
-import { TdhClusterSource } from './tdh-cluster-source';
-import { keepConsolidationKeysThatFit } from './tdh-key-width';
 
 const logger = Logger.get('TDH_CONSOLIDATION');
 
 export type TdhConsolidationRequest =
-  | { readonly mode: 'FULL'; readonly interim?: boolean }
+  | { readonly mode: 'FULL' }
   | {
       readonly mode: 'PARTIAL';
       readonly wallets: string[];
@@ -49,8 +46,7 @@ export type TdhConsolidationRequest =
 
 export async function consolidateTDHForWallets(
   tdh: TDHENS[],
-  MEMES_COUNT: number,
-  clusters?: TdhClusterSource
+  MEMES_COUNT: number
 ) {
   const consolidatedTdh: ConsolidatedTDH[] = [];
   const allGradientsTDH: any[] = [];
@@ -58,9 +54,8 @@ export async function consolidateTDHForWallets(
 
   logger.info(`Starting to consolidate TDH for ${tdh.length} wallets`);
   const allWallets = tdh.map((t) => t.wallet.toLowerCase());
-  const consolidationsForWallets = clusters
-    ? clusters.keysFor(allWallets)
-    : await retrieveConsolidationsForWallets(allWallets);
+  const consolidationsForWallets =
+    await retrieveConsolidationsForWallets(allWallets);
   const allConsolidationKeys = Object.values(consolidationsForWallets);
   const allConsolidationDisplays =
     await fetchConsolidationDisplays(allConsolidationKeys);
@@ -279,16 +274,13 @@ export const consolidateAndPersistTDH = async (
     request.mode === 'PARTIAL' ? request.wallets : undefined;
   const currentConsolidatedTdh =
     request.mode === 'PARTIAL' ? request.currentConsolidatedTdh : undefined;
-  const computed = await consolidateTDH(
-    block,
-    blockTimestamp,
-    startingWallets,
-    currentConsolidatedTdh
-  );
-  const { adjustedSeasons, consolidationKeysToReplace } = computed;
-  const consolidatedTdh = await keepConsolidationKeysThatFit(
-    computed.consolidatedTdh
-  );
+  const { adjustedSeasons, consolidatedTdh, consolidationKeysToReplace } =
+    await consolidateTDH(
+      block,
+      blockTimestamp,
+      startingWallets,
+      currentConsolidatedTdh
+    );
   const memesTdh = (await calculateMemesTdh(
     adjustedSeasons,
     consolidatedTdh,
@@ -299,10 +291,7 @@ export const consolidateAndPersistTDH = async (
   const nftTdh = calculateNftTDH(consolidatedTdh);
 
   assertNoOverlappingConsolidationWallets(consolidatedTdh);
-  let persistenceScope: ConsolidatedTdhPersistenceScope =
-    request.mode === 'FULL' && request.interim
-      ? { mode: 'FULL', interim: true }
-      : { mode: 'FULL' };
+  let persistenceScope: ConsolidatedTdhPersistenceScope = { mode: 'FULL' };
   if (request.mode === 'PARTIAL') {
     if (!consolidationKeysToReplace) {
       throw new Error(
@@ -326,11 +315,10 @@ export const consolidateAndPersistTDH = async (
   );
   // The TDH rows and their tdh_blocks row are committed. A partial write
   // (delegationsLoop) syncs identities now when a scoped sync suffices,
-  // within the invocation's budget; the sync then triggers xTDH. A full
-  // rewrite (tdhLoop) leaves the sync to delegationsLoop's resume after its
-  // delegations work, which also announces its completion, so tdhLoop stays
-  // well inside its timeout. Anything left pending, a needed full walk
-  // included, resumes there.
+  // within the invocation's budget. A full rewrite (tdhLoop) leaves the sync
+  // to delegationsLoop's resume after its delegations work, which also
+  // announces its completion, so tdhLoop stays well inside its timeout.
+  // Anything left pending, a needed full walk included, resumes there.
   if (request.mode === 'PARTIAL') {
     await syncIdentitiesAfterTdhOrLeavePending('AFTER_TDH_WRITE');
   } else {
@@ -429,38 +417,6 @@ export const consolidateTDH = async (
     consolidationKeysToReplace
   };
 };
-
-/**
- * Consolidates wallet rows held in memory, grouped by `clusters`, without
- * reading or writing the TDH tables: the chain-day ingest's path. The rows
- * passed in are copied first, since consolidating merges token objects in
- * place.
- */
-export async function consolidateTDHInMemory(
-  walletTdh: TDH[],
-  blockTimestamp: Date,
-  clusters: TdhClusterSource
-): Promise<{
-  adjustedSeasons: MemesSeason[];
-  consolidatedTdh: ConsolidatedTDH[];
-}> {
-  const tdh = structuredClone(walletTdh) as TDHENS[];
-  const NEXTGEN_NFTS: NextGenToken[] = await fetchNextgenTokens();
-  const { ADJUSTED_NFTS, MEMES_COUNT, ADJUSTED_SEASONS } =
-    await getAdjustedMemesAndSeasons(blockTimestamp);
-  const { consolidatedTdh, allGradientsTDH, allNextgenTDH } =
-    await consolidateTDHForWallets(tdh, MEMES_COUNT, clusters);
-  const boosted = await calculateBoosts(ADJUSTED_SEASONS, consolidatedTdh);
-  const ranked = await calculateRanks(
-    allGradientsTDH,
-    allNextgenTDH,
-    boosted,
-    ADJUSTED_NFTS,
-    NEXTGEN_NFTS
-  );
-  assertNoOverlappingConsolidationWallets(ranked);
-  return { adjustedSeasons: ADJUSTED_SEASONS, consolidatedTdh: ranked };
-}
 
 export function assertNoOverlappingConsolidationWallets(
   consolidations: ConsolidatedTDH[]

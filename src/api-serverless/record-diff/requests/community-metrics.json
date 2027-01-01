@@ -1,0 +1,62 @@
+{
+  "description": "GET /api/community-metrics: summary, series and mints, with fixed past time ranges and invalid values.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "day",
+      "path": "/api/community-metrics?interval=DAY"
+    },
+    {
+      "name": "week",
+      "path": "/api/community-metrics?interval=WEEK"
+    },
+    {
+      "name": "no interval",
+      "path": "/api/community-metrics"
+    },
+    {
+      "name": "unknown interval",
+      "path": "/api/community-metrics?interval=MONTH"
+    },
+    {
+      "name": "series one week",
+      "path": "/api/community-metrics/series?since=1762128000000&to=1762732800000"
+    },
+    {
+      "name": "series to before since",
+      "path": "/api/community-metrics/series?since=1762732800000&to=1762128000000"
+    },
+    {
+      "name": "series under a day",
+      "path": "/api/community-metrics/series?since=1762128000000&to=1762131600000"
+    },
+    {
+      "name": "series over a year",
+      "path": "/api/community-metrics/series?since=1700000000000&to=1762732800000"
+    },
+    {
+      "name": "series in the future",
+      "path": "/api/community-metrics/series?since=1893456000000&to=1894060800000"
+    },
+    {
+      "name": "series missing to",
+      "path": "/api/community-metrics/series?since=1762128000000"
+    },
+    {
+      "name": "mints",
+      "path": "/api/community-metrics/mints"
+    },
+    {
+      "name": "mints page 2 asc",
+      "path": "/api/community-metrics/mints?page=2&page_size=5&sort_direction=ASC"
+    },
+    {
+      "name": "mints page size zero",
+      "path": "/api/community-metrics/mints?page_size=0"
+    },
+    {
+      "name": "mints unknown sort",
+      "path": "/api/community-metrics/mints?sort=other"
+    }
+  ]
+}

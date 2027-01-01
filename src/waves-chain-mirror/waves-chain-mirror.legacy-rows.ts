@@ -333,11 +333,11 @@ export function mirrorPlannedRows(input: {
     },
     {
       table: 'competition_vote_history',
-      where: `competition_id in (${IMPORTED_DECISIONS}) and occurred_at < ${switchAt}`,
-      rows: `votes before ${beforeSwitch}`,
+      where: `activity_only = 1 or (competition_id in (${IMPORTED_DECISIONS}) and occurred_at < ${switchAt})`,
+      rows: `retained vote activity and votes from before ${beforeSwitch}`,
       columns: null,
       reason:
-        "the chain keeps each entry's total over time, not each vote 6529.io recorded",
+        "the chain keeps each entry's total over time. 6529.io holds the individual votes and original activity records",
       change: NOT_SCHEDULED
     },
     {

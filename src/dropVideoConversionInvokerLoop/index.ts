@@ -7,7 +7,10 @@ import {
   GetJobTemplateCommand,
   MediaConvertClient
 } from '@aws-sdk/client-mediaconvert';
-import { buildDropVideoJobSettings } from './video-job-settings';
+import {
+  buildDropVideoJobSettings,
+  maxVideoConversionSecondsFrom
+} from './video-job-settings';
 import { createHash } from 'node:crypto';
 import { S3Client } from '@aws-sdk/client-s3';
 import { hasDeviceVideoPoster } from './has-device-poster';
@@ -53,7 +56,8 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
     const template = env.getStringOrThrow('MC_DROPS_VIDEO_TEMPLATE_NAME');
     const bucket = env.getStringOrThrow('S3_BUCKET');
     const bucketRegion = env.getStringOrThrow('BUCKET_REGION');
-    const exts = ['mp4', 'mov', 'avi', 'webm'];
+    // The upload API stores video/quicktime as .mov or .qt.
+    const exts = ['mp4', 'mov', 'qt', 'avi', 'webm'];
     const key = event.detail.object.key;
     if (
       !key.startsWith('drops/') ||
@@ -84,6 +88,15 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
       return;
     }
 
+    const maxDurationSeconds = maxVideoConversionSecondsFrom(process.env);
+    if (
+      maxDurationSeconds === null &&
+      process.env.MAX_VIDEO_CONVERSION_SECONDS?.trim()
+    ) {
+      logger.warn(
+        `[VIDEO_CONVERSION_CAP_IGNORED] MAX_VIDEO_CONVERSION_SECONDS is not a positive whole number`
+      );
+    }
     const mc = new MediaConvertClient({ region: bucketRegion, endpoint });
     const fileInput = `s3://${bucket}/${key}`;
     // UploadMediaService generates a random upload UUID path and slugged name.
@@ -115,7 +128,8 @@ export const handler = sentryContext.wrapLambdaHandler(async (event) => {
           jobTemplate.Settings,
           bucket,
           key,
-          !hasDevicePoster
+          !hasDevicePoster,
+          { maxDurationSeconds }
         )
       })
     );

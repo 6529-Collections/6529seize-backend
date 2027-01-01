@@ -1,11 +1,14 @@
 import { inSequence } from '@/db/in-sequence';
 import { IdentityNotificationCause } from '../entities/IIdentityNotification';
+import { Logger } from '../logging';
 import { RequestContext } from '../request.context';
 import { ConnectionWrapper } from '../sql-executor';
 import { Timer } from '../time';
 import {
   identityNotificationsDb,
-  IdentityNotificationsDb
+  IdentityNotificationsDb,
+  notificationDropIdsFit,
+  notificationLeftOutMessage
 } from './identity-notifications.db';
 import type { NewIdentityNotification } from './identity-notifications.db';
 import {
@@ -27,6 +30,8 @@ import {
 } from './user-notification.types';
 
 export class UserNotifier {
+  private readonly logger = Logger.get(UserNotifier.name);
+
   constructor(
     private readonly identityNotificationsDb: IdentityNotificationsDb
   ) {}
@@ -180,7 +185,8 @@ export class UserNotifier {
       amount,
       rater_rating,
       total,
-      category
+      category,
+      proxy_id
     }: IdentityRepNotificationData,
     connection?: ConnectionWrapper<any>
   ) {
@@ -195,7 +201,13 @@ export class UserNotifier {
           related_drop_2_part_no: null,
           wave_id: null,
           cause: IdentityNotificationCause.IDENTITY_REP,
-          additional_data: { amount, rater_rating, total, category },
+          additional_data: {
+            amount,
+            rater_rating,
+            total,
+            category,
+            ...(proxy_id ? { proxy_id } : {})
+          },
           visibility_group_id: null
         },
         connection
@@ -209,7 +221,8 @@ export class UserNotifier {
       rated_id,
       amount,
       rater_rating,
-      total
+      total,
+      proxy_id
     }: IdentityNicNotificationData,
     connection?: ConnectionWrapper<any>
   ) {
@@ -224,7 +237,12 @@ export class UserNotifier {
           related_drop_2_part_no: null,
           wave_id: null,
           cause: IdentityNotificationCause.IDENTITY_NIC,
-          additional_data: { amount, rater_rating, total },
+          additional_data: {
+            amount,
+            rater_rating,
+            total,
+            ...(proxy_id ? { proxy_id } : {})
+          },
           visibility_group_id: null
         },
         connection
@@ -531,6 +549,12 @@ export class UserNotifier {
         alreadyNotifiedIdentityIds.has(recipientId) ||
         notificationsByRecipient.has(recipientId)
       ) {
+        return;
+      }
+      // A notice naming a drop made on the 6529 Network can't be stored yet.
+      // It leaves the recipient's slot free for the next notice down.
+      if (!notificationDropIdsFit(notification)) {
+        this.logger.warn(notificationLeftOutMessage(notification));
         return;
       }
       notificationsByRecipient.set(recipientId, notification);

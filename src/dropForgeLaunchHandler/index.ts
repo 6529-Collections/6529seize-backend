@@ -1,3 +1,7 @@
+import type {
+  MemesExtensionWorker,
+  MemesStep
+} from '@/drop-forge/memes-extension-worker';
 import type { SQSHandler } from 'aws-lambda';
 import { getDropForgeConfig } from '@/drop-forge/drop-forge.config';
 import { EthereumLaunchChain } from '@/drop-forge/drop-forge.chain';
@@ -11,6 +15,7 @@ import {
 } from '@/drop-forge/drop-forge.wake';
 import {
   scheduleLaunchGroups,
+  queueLaunchCheck,
   launchWatchdog,
   removeLaunchWatchdog,
   continueLaunch
@@ -25,14 +30,35 @@ import { recordPostMintPreview } from '@/drop-forge/drop-forge.preview';
 
 const logger = Logger.get('DROP_FORGE_LAUNCH_HANDLER');
 export async function runLaunchDelivery(
-  delivery: ForgeDelivery
+  delivery: ForgeDelivery,
+  messageId: string,
+  extension?: {
+    worker: MemesExtensionWorker;
+    onStep: (step: MemesStep) => Promise<void>;
+  }
 ): Promise<void> {
+  if (delivery.id.startsWith('memes-extension:')) {
+    const token = Number(delivery.id.slice('memes-extension:'.length));
+    if (
+      !extension ||
+      !Number.isSafeInteger(token) ||
+      token <= 0 ||
+      delivery.id !== 'memes-extension:' + token
+    ) {
+      throw new Error('Extension worker unavailable or invalid token');
+    }
+    // Never route these actions through V7, its signing key, or its payment worker.
+    const result = await extension.worker.tick(token, delivery.revision);
+    await extension.onStep(result);
+    return;
+  }
   if (delivery.id.startsWith('readiness:')) {
     await runReadinessDelivery(delivery.id);
     return;
   }
   if (delivery.id.startsWith('funding:')) {
-    await processForgeFunding(getDropForgeConfig(), delivery);
+    const state = await processForgeFunding(getDropForgeConfig(), delivery);
+    if (state === 'PENDING') await queueLaunchCheck(delivery, 60, messageId);
     return;
   }
   const record = await dropForgeRepository.find(delivery.id, {});
@@ -44,7 +70,7 @@ export async function runLaunchDelivery(
   // Install every future group before attempting opening work. Earlier action
   // failures cannot prevent the later phase deliveries from being triggered.
   if (['ARMED', 'RUNNING'].includes(record.state))
-    await scheduleLaunchGroups(record, now);
+    await scheduleLaunchGroups(record, now, delivery.queueHops);
   const watchdog = await launchWatchdog(
     { id: record.id, revision: record.revision },
     now
@@ -85,6 +111,7 @@ export async function runLaunchDelivery(
       updated,
       Math.floor(Date.now() / 1000),
       true,
+      { messageId, queueHops: delivery.queueHops },
       await readForgeSettings(config)
     );
   } finally {
@@ -95,7 +122,9 @@ export async function runLaunchDelivery(
 const launchHandler: SQSHandler = async (event) => {
   for (const record of event.Records) {
     await consumeForgeDelivery(record, false, (delivery) =>
-      doInDbContext(() => runLaunchDelivery(delivery), { logger })
+      doInDbContext(() => runLaunchDelivery(delivery, record.messageId), {
+        logger
+      })
     );
   }
 };

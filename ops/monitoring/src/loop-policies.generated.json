@@ -166,29 +166,6 @@
       ]
     },
     {
-      "service": "externalCollectionLiveTailingLoop",
-      "intervalSeconds": 60,
-      "reservedConcurrency": 1,
-      "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "externalCollectionSnapshottingLoop",
-      "intervalSeconds": 60,
-      "expectedOverlap": false,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
       "service": "gradientsTransactionsLoop",
       "intervalSeconds": 60,
       "reservedConcurrency": 1,
@@ -325,17 +302,6 @@
       "delaySeconds": 600,
       "stallSeconds": 420,
       "freshSeconds": 240,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "newsletterLoop",
-      "reservedConcurrency": 1,
-      "expectedOverlap": false,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
       "operations": [
         "processing"
       ]
@@ -684,6 +650,30 @@
       ]
     },
     {
+      "service": "validatorRosterLoop",
+      "intervalSeconds": 3600,
+      "reservedConcurrency": 1,
+      "expectedOverlap": false,
+      "delaySeconds": 7200,
+      "stallSeconds": 10800,
+      "freshSeconds": 7200,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
+      "service": "votingCreditReturnNotificationsLoop",
+      "intervalSeconds": 60,
+      "reservedConcurrency": 1,
+      "expectedOverlap": true,
+      "delaySeconds": 600,
+      "stallSeconds": 360,
+      "freshSeconds": 180,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
       "service": "waveDecisionExecutionLoop",
       "intervalSeconds": 60,
       "reservedConcurrency": 1,
@@ -715,6 +705,17 @@
       "delaySeconds": 600,
       "stallSeconds": 1200,
       "freshSeconds": 1020,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
+      "service": "waveFanoutWorker",
+      "reservedConcurrency": 30,
+      "expectedOverlap": false,
+      "delaySeconds": 600,
+      "stallSeconds": 315,
+      "freshSeconds": 135,
       "operations": [
         "processing"
       ]
@@ -755,29 +756,6 @@
       "delaySeconds": 600,
       "stallSeconds": 390,
       "freshSeconds": 210,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "xTdhGrantsReviewerLoop",
-      "intervalSeconds": 60,
-      "reservedConcurrency": 1,
-      "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "xTdhLoop",
-      "reservedConcurrency": 1,
-      "expectedOverlap": false,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
       "operations": [
         "processing"
       ]
@@ -942,29 +920,6 @@
       "intervalSeconds": 300,
       "reservedConcurrency": 1,
       "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "externalCollectionLiveTailingLoop",
-      "intervalSeconds": 60,
-      "reservedConcurrency": 1,
-      "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "externalCollectionSnapshottingLoop",
-      "intervalSeconds": 60,
-      "expectedOverlap": false,
       "delaySeconds": 600,
       "stallSeconds": 1200,
       "freshSeconds": 1020,
@@ -1411,6 +1366,30 @@
       ]
     },
     {
+      "service": "validatorRosterLoop",
+      "intervalSeconds": 3600,
+      "reservedConcurrency": 1,
+      "expectedOverlap": false,
+      "delaySeconds": 7200,
+      "stallSeconds": 10800,
+      "freshSeconds": 7200,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
+      "service": "votingCreditReturnNotificationsLoop",
+      "intervalSeconds": 60,
+      "reservedConcurrency": 1,
+      "expectedOverlap": true,
+      "delaySeconds": 600,
+      "stallSeconds": 360,
+      "freshSeconds": 180,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
       "service": "waveDecisionExecutionLoop",
       "intervalSeconds": 60,
       "reservedConcurrency": 1,
@@ -1442,6 +1421,17 @@
       "delaySeconds": 600,
       "stallSeconds": 1200,
       "freshSeconds": 1020,
+      "operations": [
+        "processing"
+      ]
+    },
+    {
+      "service": "waveFanoutWorker",
+      "reservedConcurrency": 30,
+      "expectedOverlap": false,
+      "delaySeconds": 600,
+      "stallSeconds": 315,
+      "freshSeconds": 135,
       "operations": [
         "processing"
       ]
@@ -1482,29 +1472,6 @@
       "delaySeconds": 600,
       "stallSeconds": 390,
       "freshSeconds": 210,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "xTdhGrantsReviewerLoop",
-      "intervalSeconds": 60,
-      "reservedConcurrency": 1,
-      "expectedOverlap": true,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
-      "operations": [
-        "processing"
-      ]
-    },
-    {
-      "service": "xTdhLoop",
-      "reservedConcurrency": 1,
-      "expectedOverlap": false,
-      "delaySeconds": 600,
-      "stallSeconds": 1200,
-      "freshSeconds": 1020,
       "operations": [
         "processing"
       ]

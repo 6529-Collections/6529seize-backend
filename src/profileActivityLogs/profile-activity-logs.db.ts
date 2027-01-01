@@ -1,6 +1,9 @@
+import { profileActivityLogColumns } from '@/competitions/competition-vote-activity-history';
+import { RatingActivity, withRatingActivity } from './profile-rating-activity';
 import {
   buildProfileNicActivityQuery,
-  ProfileNicActivitySearch
+  ProfileNicActivitySearch,
+  withoutVoteLogTypes
 } from './profile-nic-activity.query';
 import {
   ConnectionWrapper,
@@ -18,6 +21,7 @@ import {
 import {
   PROFILE_LATEST_LOG_TABLE,
   PROFILES_ACTIVITY_LOGS_TABLE,
+  COMPETITION_VOTE_HISTORY_TABLE,
   COMPETITIONS_TABLE,
   COMPETITION_ENTRIES_TABLE,
   WAVES_TABLE
@@ -44,6 +48,11 @@ import {
 } from '@/competitions/competition-anonymity';
 
 const mysql = require('mysql');
+
+/** Most log entries one page returns. */
+export const PROFILE_LOGS_MAX_PAGE_SIZE = 500;
+
+const ACTIVITY_BRANCH_LIMIT = 1000;
 
 const PROFILE_LATEST_LOG_RETRY_CODES = new Set([
   'ER_LOCK_DEADLOCK',
@@ -318,7 +327,8 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
   public async searchNicLogs(
     search: ProfileNicActivitySearch,
     eligibleGroupIds: string[],
-    ctx: RequestContext
+    ctx: RequestContext,
+    activity?: RatingActivity
   ) {
     const access = buildProfileLogReadAccessFilter(
       search.types,
@@ -326,9 +336,15 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       ctx
     );
     const query = buildProfileNicActivityQuery(search, access);
+    if (!query) {
+      return { logs: [], nextPosition: null };
+    }
+    const merged = withRatingActivity(query, activity, 'DESC', {
+      after: search.after
+    });
     const rows = await this.db.execute<
       ProfileActivityLog & { nic_cursor_created_at: string | null }
-    >(query.sql, query.params);
+    >(merged.sql, merged.params);
     const last = rows[search.size - 1];
     return {
       logs: rows
@@ -345,24 +361,43 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
   }
 
   public async searchLogs(
-    params: ProfileLogSearchParams,
+    request: ProfileLogSearchParams,
     ctx: RequestContext
   ): Promise<ProfileActivityLog[]> {
+    const type = withoutVoteLogTypes(request.type);
+    if (request.type?.length && !type.length) {
+      return [];
+    }
+    const params: ProfileLogSearchParams = { ...request, type };
     ctx.timer?.start(`${this.constructor.name}->searchLogs`);
+    const allTypes = !type.length;
 
-    const MAX_PAGE_SIZE = 500;
     const DEFAULT_PAGE_SIZE = 200;
 
     const page = params.pageRequest.page;
     const page_size =
       params.pageRequest.page_size < 1
         ? DEFAULT_PAGE_SIZE
-        : params.pageRequest.page_size > MAX_PAGE_SIZE
-          ? MAX_PAGE_SIZE
+        : params.pageRequest.page_size > PROFILE_LOGS_MAX_PAGE_SIZE
+          ? PROFILE_LOGS_MAX_PAGE_SIZE
           : params.pageRequest.page_size;
 
     const offsetVal = (page - 1) * page_size;
-    const limitVal = page_size + 1; // “hasNextPage” sentinel
+    // Never fill a page beyond the site's bounded prefix with chain rows alone.
+    // Include the has-next sentinel only when the next row remains reachable.
+    const network = params.ratingActivity?.direction === 'network';
+    if (
+      network &&
+      (!Number.isSafeInteger(offsetVal) ||
+        offsetVal < 0 ||
+        offsetVal >= ACTIVITY_BRANCH_LIMIT)
+    ) {
+      ctx.timer?.stop(`${this.constructor.name}->searchLogs`);
+      return [];
+    }
+    const limitVal = network
+      ? Math.min(page_size + 1, ACTIVITY_BRANCH_LIMIT - offsetVal)
+      : page_size + 1;
 
     // --- Helpers -------------------------------------------------------------
 
@@ -377,7 +412,8 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
         : 2
       : 1;
 
-    const branchCushion = 1.5;
+    // The merged page can draw all its site rows from one branch.
+    const branchCushion = params.ratingActivity ? numBranches : 1.5;
     const perBranchLimit = Math.min(
       Math.max(
         // at least a few rows per branch
@@ -386,7 +422,7 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
           ((limitVal + offsetVal) * branchCushion) / Math.max(1, numBranches)
         )
       ),
-      1000 // hard cap
+      ACTIVITY_BRANCH_LIMIT
     );
 
     // Correct index names per branch (IMPORTANT: use index *names*, not columns)
@@ -439,6 +475,21 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
     const viewerGroupsCteSql = sharedViewerGroups
       ? `${sharedViewerGroups.cteSql},`
       : '';
+    if (allTypes) {
+      try {
+        return await this.searchAllTypes(params, {
+          groupPieces,
+          waveAccess,
+          viewerGroupsCteSql,
+          orderDir,
+          perBranchLimit,
+          offsetVal,
+          limitVal
+        });
+      } finally {
+        ctx.timer?.stop(`${this.constructor.name}->searchLogs`);
+      }
+    }
 
     // Build one branch that returns only (id, created_at)
     const buildIdsBranch = (
@@ -489,7 +540,7 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
           FROM ${PROFILES_ACTIVITY_LOGS_TABLE} pa_logs FORCE INDEX (${idxName})
           ${groupPieces.join}
           WHERE ${baseConditions.join(' AND ')}${typeCondition}
-          ORDER BY pa_logs.created_at ${orderDir}
+          ORDER BY pa_logs.created_at ${orderDir}, pa_logs.id ${orderDir}
           LIMIT ${perBranchLimit}
         `;
       };
@@ -510,7 +561,7 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
           FROM (
             ${typeBranches.join('\nUNION ALL\n')}
           ) ids_by_type
-          ORDER BY ids_by_type.created_at ${orderDir}
+          ORDER BY ids_by_type.created_at ${orderDir}, ids_by_type.id ${orderDir}
           LIMIT ${perBranchLimit}
         `;
         return { sql, params: p };
@@ -557,7 +608,7 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       SELECT pa_logs.*
       FROM ${PROFILES_ACTIVITY_LOGS_TABLE} pa_logs
       JOIN ids USING (id)
-      ORDER BY pa_logs.created_at ${orderDir}
+      ORDER BY pa_logs.created_at ${orderDir}, pa_logs.id ${orderDir}
       LIMIT :limit OFFSET :offset
     `;
 
@@ -603,7 +654,7 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
         .join('');
 
       // If this path is hot, add a compound index that matches those filters.
-      single += ` ORDER BY pa_logs.created_at ${orderDir} LIMIT ${perBranchLimit}`;
+      single += ` ORDER BY pa_logs.created_at ${orderDir}, pa_logs.id ${orderDir} LIMIT ${perBranchLimit}`;
 
       finalSql = `
       WITH ${viewerGroupsCteSql} ids AS (
@@ -612,17 +663,21 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       SELECT pa_logs.*
       FROM ${PROFILES_ACTIVITY_LOGS_TABLE} pa_logs
       JOIN ids USING (id)
-      ORDER BY pa_logs.created_at ${orderDir}
+      ORDER BY pa_logs.created_at ${orderDir}, pa_logs.id ${orderDir}
       LIMIT :limit OFFSET :offset
     `;
 
       finalParams = { ...p, limit: limitVal, offset: offsetVal };
     }
 
-    // Execute
+    const merged = withRatingActivity(
+      { sql: finalSql, params: finalParams },
+      params.ratingActivity,
+      orderDir
+    );
     const rows = await this.db.execute<
       Omit<ProfileActivityLog, 'created_at'> & { created_at: string }
-    >(finalSql, finalParams);
+    >(merged.sql, merged.params);
 
     const result = rows.map((r) => ({
       ...r,
@@ -631,6 +686,84 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
 
     ctx.timer?.stop(`${this.constructor.name}->searchLogs`);
     return result;
+  }
+
+  /** Without a type filter, limit each actor branch before merging. Apply
+   * visibility before limits. Stored DROP_VOTE_EDIT rows stay out. */
+  private async searchAllTypes(
+    params: ProfileLogSearchParams,
+    {
+      groupPieces,
+      waveAccess,
+      viewerGroupsCteSql,
+      orderDir,
+      perBranchLimit,
+      offsetVal,
+      limitVal
+    }: {
+      groupPieces: {
+        where: string;
+        join: string;
+        params: Record<string, unknown>;
+      };
+      waveAccess: { conditions: string[]; params: Record<string, unknown> };
+      viewerGroupsCteSql: string;
+      orderDir: 'ASC' | 'DESC';
+      perBranchLimit: number;
+      offsetVal: number;
+      limitVal: number;
+    }
+  ): Promise<ProfileActivityLog[]> {
+    const filters = [...waveAccess.conditions];
+    if (params.rating_matter)
+      filters.push('pa_logs.additional_data_1 = :ratingMatter');
+    if (params.category) filters.push('pa_logs.additional_data_2 = :category');
+    if (params.target_id) filters.push('pa_logs.target_id = :targetId');
+    const actorColumns = ['profile_id', 'proxy_id'];
+    if (params.includeProfileIdToIncoming) actorColumns.push('target_id');
+    const actorFilters = params.profile_id
+      ? actorColumns.map((column) => `pa_logs.${column} = :profileId`)
+      : ['1 = 1'];
+    const columns = profileActivityLogColumns
+      .map((column) => `pa_logs.${column}`)
+      .join(', ');
+    const branches = actorFilters.map(
+      (actor) => `(
+        ${groupPieces.where}
+        select ${columns} from ${PROFILES_ACTIVITY_LOGS_TABLE} pa_logs ${groupPieces.join}
+        where ${["pa_logs.type <> 'DROP_VOTE_EDIT'", actor, ...filters].join(' and ')}
+        order by pa_logs.created_at ${orderDir}, pa_logs.id ${orderDir}
+        limit :branchLimit
+      )`
+    );
+    const merged = withRatingActivity(
+      {
+        sql: `with ${viewerGroupsCteSql} candidates as (${branches.join(' union all ')})
+       select * from candidates
+       order by created_at ${orderDir}, id ${orderDir}
+       limit :limit offset :offset`,
+        params: {
+          ...groupPieces.params,
+          ...waveAccess.params,
+          branchLimit: perBranchLimit,
+          limit: limitVal,
+          offset: offsetVal,
+          ratingMatter: params.rating_matter,
+          category: params.category,
+          targetId: params.target_id,
+          profileId: params.profile_id
+        }
+      },
+      params.ratingActivity,
+      orderDir
+    );
+    const rows = await this.db.execute<
+      Omit<ProfileActivityLog, 'created_at'> & { created_at: string }
+    >(merged.sql, merged.params);
+    return rows.map((row) => ({
+      ...row,
+      created_at: new Date(row.created_at)
+    }));
   }
 
   async changeSourceProfileIdInLogs(
@@ -644,6 +777,18 @@ export class ProfileActivityLogsDb extends LazyDbAccessCompatibleService {
       `
       update ${PROFILES_ACTIVITY_LOGS_TABLE} set profile_id = :newSourceId where profile_id = :oldSourceId
       `,
+      param,
+      { wrappedConnection: connectionHolder }
+    );
+    await this.db.execute(
+      `update ${COMPETITION_VOTE_HISTORY_TABLE} set activity_profile_id = :newSourceId
+       where activity_profile_id = :oldSourceId`,
+      param,
+      { wrappedConnection: connectionHolder }
+    );
+    await this.db.execute(
+      `update ${COMPETITION_VOTE_HISTORY_TABLE} set activity_author_id = :newSourceId
+       where activity_author_id = :oldSourceId`,
       param,
       { wrappedConnection: connectionHolder }
     );
@@ -775,6 +920,7 @@ export type NewProfileActivityLog = Omit<
 >;
 
 export interface ProfileLogSearchParams {
+  ratingActivity?: RatingActivity;
   readonly group_id: string | null;
   // Read-context groups of the viewer; empty for anonymous viewers.
   readonly viewer_eligible_group_ids: string[];

@@ -11,8 +11,10 @@ import {
   buildBotDeviceGrant
 } from '@/api/device-signing/bot-device-grant';
 import {
+  BotDeviceKeySource,
   BotDeviceSigner,
-  BotDeviceSignerDeps
+  BotDeviceSignerDeps,
+  SeedKeySource
 } from '@/api/device-signing/bot-device-signer';
 import { DeviceSignedWritesService } from '@/api/device-signing/device-signed-writes.service';
 import type { DeviceSigningDb } from '@/api/device-signing/device-signing.db';
@@ -36,16 +38,21 @@ export const TEST_NOW = 1_792_324_900_000;
 export async function testBotDeviceKeyEntry({
   issuedAt = new Date(TEST_NOW - 60_000),
   origin = BOT_GRANT_ORIGIN,
-  walletKey = TEST_BOT_WALLET_KEY
+  walletKey = TEST_BOT_WALLET_KEY,
+  deviceKey = TEST_BOT_DEVICE_KEY,
+  deviceSeed = TEST_BOT_DEVICE_SEED
 }: {
   readonly issuedAt?: Date;
   readonly origin?: string;
   readonly walletKey?: string;
+  /** Another device key than the DN1 test key (with its seed). */
+  readonly deviceKey?: string;
+  readonly deviceSeed?: string;
 } = {}): Promise<BotDeviceKeyEntry> {
   const message = buildAppDeviceGrantMessage(
     buildBotDeviceGrant({
       wallet: TEST_BOT_WALLET,
-      deviceKey: TEST_BOT_DEVICE_KEY,
+      deviceKey,
       issuedAt,
       origin
     })
@@ -56,7 +63,7 @@ export async function testBotDeviceKeyEntry({
     message
   );
   return {
-    device_seed: TEST_BOT_DEVICE_SEED,
+    device_seed: deviceSeed,
     grant_message: serializeAppDeviceGrantMessage(message),
     grant_signature: signature
   };
@@ -76,13 +83,16 @@ export interface SigningBotStore {
 
 /**
  * A BotDeviceSigner over the real DeviceSignedWritesService, with in-memory
- * tables. `walletProfileId` is the profile the test wallet belongs to.
+ * tables. `walletProfileId` is the profile the test wallet belongs to. The
+ * keys come from `keySource` when given (a KMS source over fake AWS, say),
+ * else from a WAVES_BOT_DEVICE_KEYS `setting`.
  */
 export async function signingBot({
   profileId,
   walletProfileId = profileId,
   otherWallets = {},
   setting,
+  keySource,
   now = () => TEST_NOW
 }: {
   readonly profileId: string;
@@ -91,6 +101,8 @@ export async function signingBot({
   readonly otherWallets?: Readonly<Record<string, string>>;
   /** WAVES_BOT_DEVICE_KEYS; by default one entry for `profileId`. */
   readonly setting?: string;
+  /** Where the keys come from instead of `setting`. */
+  readonly keySource?: BotDeviceKeySource;
   readonly now?: () => number;
 }): Promise<{
   readonly signer: BotDeviceSigner;
@@ -203,7 +215,7 @@ export async function signingBot({
   const deps: BotDeviceSignerDeps = { writes, grants: db, identities };
   const signer = new BotDeviceSigner(
     async () => deps,
-    () => value,
+    keySource ?? new SeedKeySource(() => value, now),
     now
   );
   return { signer, store, setting: value, deps, writes };

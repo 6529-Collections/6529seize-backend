@@ -10,7 +10,8 @@ import { EnvelopeHead } from './chain-envelope';
  *
  * RATING_SET (0x0701, the ratings module) is not one: it also carries
  * identity REP and NIC, which opened before the waves. Wave REP through it
- * is left to the chain.
+ * is left to the chain. PTDH_RATE (0x0804) is not one either; a wave
+ * rating through it is left to the chain.
  */
 export const WAVES_OP_MODULES: ReadonlySet<number> = new Set([
   0x04, 0x05, 0x06

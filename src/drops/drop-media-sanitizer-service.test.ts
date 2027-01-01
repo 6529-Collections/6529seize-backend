@@ -12,12 +12,14 @@ import {
   DropMediaUploadPurpose,
   DropMediaUploadStatus
 } from '@/entities/IDropMediaUpload';
+import { DropMediaUploadsDb } from '@/drops/drop-media-uploads.db';
 import { Logger } from '@/logging';
 import * as pixelVerifiedStrip from '@/media/metadata-strip/pixel-verified-metadata-strip';
 import { minimalOrientationTiff } from '@/media/metadata-strip/exif-orientation';
 import {
   animatedGifFixture,
   IDENTIFYING_STRINGS,
+  IDENTIFYING_XMP,
   identifyingGif,
   identifyingJpeg,
   identifyingWebp
@@ -29,6 +31,7 @@ import {
 import { stripMetadataLosslessly } from '@/media/metadata-strip/lossless-metadata-strip';
 import * as uploadImagePreviews from '@/media/upload-image-previews';
 import * as mediaPlaceholder from './media-placeholder';
+import { Time } from '@/time';
 
 const ORIENTATION_6_EXIF = Buffer.concat([
   Buffer.from('Exif\0\0'),
@@ -388,8 +391,21 @@ describe('image format validation before publication', () => {
         retryFailed,
         approximateReceiveCount
       });
+    // The original and its previews are written in parallel, so find each
+    // write by its key rather than by call order.
+    const writes = () =>
+      publicSend.mock.calls.map(([command]) => command.input);
+    const original = () => {
+      const found = writes().filter((input) => input.Key === upload.public_key);
+      expect(found).toHaveLength(1);
+      return found[0];
+    };
+    const previewWrites = () =>
+      writes().filter((input) => input.Key !== upload.public_key);
     return {
       process,
+      original,
+      previewWrites,
       publicSend,
       ingestSend,
       uploadsDb,
@@ -406,15 +422,13 @@ describe('image format validation before publication', () => {
       const input = fixture(format);
       const p = pipeline(input, `image/${format}`);
       await p.process();
-      expect(p.publicSend.mock.calls[0][0].input).toMatchObject({
+      expect(p.original()).toMatchObject({
         Body: input,
         ContentType: `image/${format}`,
         Metadata: { 'format-validated': 'true' },
         CacheControl: 'public, max-age=31536000, immutable'
       });
-      expect(p.publicSend.mock.calls[0][0].input.Metadata).not.toHaveProperty(
-        'privacy-sanitized'
-      );
+      expect(p.original().Metadata).not.toHaveProperty('privacy-sanitized');
       expect(p.body.transformToByteArray).not.toHaveBeenCalled();
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
         expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
@@ -484,7 +498,7 @@ describe('image format validation before publication', () => {
       // The default argument models new uploads; remove metadata to model legacy.
       if (policy === 'legacy') p.object.Metadata = {};
       await p.process();
-      const published = p.publicSend.mock.calls[0][0].input;
+      const published = p.original();
       expect(published.Body).not.toEqual(input);
       expect(published.Metadata).toEqual({
         'privacy-sanitized': 'true',
@@ -509,7 +523,7 @@ describe('image format validation before publication', () => {
       const { jpeg } = await identifyingJpeg();
       const p = pipeline(jpeg, 'image/jpeg', policy, purpose);
       await p.process();
-      const published = p.publicSend.mock.calls[0][0].input;
+      const published = p.original();
       expect(published.Metadata).toEqual({
         'privacy-sanitized': 'true',
         'format-validated': 'true'
@@ -542,7 +556,7 @@ describe('image format validation before publication', () => {
         DropMediaUploadPurpose.CHAT
       );
       await p.process();
-      const body = p.publicSend.mock.calls[0][0].input.Body as Buffer;
+      const body = p.original().Body as Buffer;
       expectNoIdentifyingStrings(body);
       const [before, after] = await Promise.all([
         Sharp(input, { animated: true }).metadata(),
@@ -580,7 +594,7 @@ describe('image format validation before publication', () => {
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
         expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
       );
-      const body = p.publicSend.mock.calls[0][0].input.Body as Buffer;
+      const body = p.original().Body as Buffer;
       expect(body).toEqual(stripMetadataLosslessly(input, format).output);
       expectNoIdentifyingStrings(body);
     },
@@ -610,7 +624,7 @@ describe('image format validation before publication', () => {
       });
     const p = pipeline(jpeg, 'image/jpeg', 'true', DropMediaUploadPurpose.CHAT);
     await p.process();
-    expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(output);
+    expect(p.original().Body).toEqual(output);
     expect(lengthsAtPreview).toEqual([0, 0]);
   });
 
@@ -625,7 +639,7 @@ describe('image format validation before publication', () => {
         DropMediaUploadPurpose.DECISION_ENTRY
       );
       await p.process();
-      const published = p.publicSend.mock.calls[0][0].input;
+      const published = p.original();
       expect(published.Body).toEqual(jpeg);
       expect(published.Metadata).toEqual({ 'format-validated': 'true' });
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
@@ -643,7 +657,7 @@ describe('image format validation before publication', () => {
       DropMediaUploadPurpose.CHAT
     );
     await p.process();
-    expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(jpeg);
+    expect(p.original().Body).toEqual(jpeg);
   });
 
   it('re-encodes, without loading it, a source above the lossless size limit', async () => {
@@ -664,7 +678,7 @@ describe('image format validation before publication', () => {
     expect(warning).toHaveBeenCalledWith(
       expect.stringContaining('source is larger than the lossless strip limit')
     );
-    const published = p.publicSend.mock.calls[0][0].input;
+    const published = p.original();
     expect((await Sharp(published.Body).metadata()).exif).toBeUndefined();
     expectNoIdentifyingStrings(published.Body);
   });
@@ -677,7 +691,7 @@ describe('image format validation before publication', () => {
     const { jpeg } = await identifyingJpeg();
     const p = pipeline(jpeg, 'image/jpeg', 'true', DropMediaUploadPurpose.CHAT);
     await p.process();
-    const published = p.publicSend.mock.calls[0][0].input;
+    const published = p.original();
     expect((await Sharp(published.Body).metadata()).exif).toBeUndefined();
     expectNoIdentifyingStrings(published.Body);
     expect(warning).toHaveBeenCalledWith(
@@ -761,8 +775,8 @@ describe('image format validation before publication', () => {
     expect((await Sharp(input).metadata()).exif).toBeDefined();
     const p = pipeline(input, 'image/jpg');
     await p.process();
-    expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(input);
-    expect(p.publicSend.mock.calls[0][0].input.ContentType).toBe('image/jpeg');
+    expect(p.original().Body).toEqual(input);
+    expect(p.original().ContentType).toBe('image/jpeg');
   });
 
   it.each(['true', 'false'])(
@@ -818,7 +832,7 @@ describe('image format validation before publication', () => {
   it('continues converting AVIF when privacy stripping is disabled', async () => {
     const p = pipeline(fixture('avif'), 'image/avif');
     await p.process();
-    const published = p.publicSend.mock.calls[0][0].input;
+    const published = p.original();
     expect(published.ContentType).toBe('image/webp');
     expect(published.Metadata['privacy-sanitized']).toBe('true');
     expect((await Sharp(published.Body).metadata()).format).toBe('webp');
@@ -895,22 +909,29 @@ describe('image format validation before publication', () => {
       );
       release();
       await processing;
-      const keys = p.publicSend.mock.calls.map(
-        ([command]) => command.input.Key
+      // The three writes run in parallel, so their call order is not fixed.
+      const bodies = new Map<string, Buffer>(
+        p.publicSend.mock.calls.map(([command]) => [
+          command.input.Key,
+          command.input.Body
+        ])
       );
-      expect(keys).toEqual([
-        'drops/author/image.jpg',
-        'drops/author/AUTOx450/image.jpg',
-        'drops/author/AUTOx1080/image.jpg'
-      ]);
-      for (const [command] of p.publicSend.mock.calls.slice(1)) {
-        expect(await Sharp(command.input.Body).metadata()).toMatchObject({
-          format
-        });
+      expect(p.publicSend).toHaveBeenCalledTimes(3);
+      expect(Array.from(bodies.keys())).toEqual(
+        expect.arrayContaining([
+          'drops/author/image.jpg',
+          'drops/author/AUTOx450/image.jpg',
+          'drops/author/AUTOx1080/image.jpg'
+        ])
+      );
+      for (const option of ['AUTOx450', 'AUTOx1080']) {
+        expect(
+          await Sharp(bodies.get(`drops/author/${option}/image.jpg`)).metadata()
+        ).toMatchObject({ format });
       }
       if (format === 'gif') {
-        expect(p.publicSend.mock.calls[2][0].input.Body).toEqual(
-          p.publicSend.mock.calls[1][0].input.Body
+        expect(bodies.get('drops/author/AUTOx1080/image.jpg')).toEqual(
+          bodies.get('drops/author/AUTOx450/image.jpg')
         );
       }
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
@@ -935,6 +956,207 @@ describe('image format validation before publication', () => {
       expect(p.notifier.notifyStatusTransition).not.toHaveBeenCalled();
     }
   );
+
+  it('stores the original and both previews in parallel', async () => {
+    const p = pipeline(fixture('jpeg'));
+    const write = p.publicSend.getMockImplementation()!;
+    let inFlight = 0;
+    let mostInFlight = 0;
+    let releaseAll!: () => void;
+    const allStarted = new Promise<void>((resolve) => {
+      releaseAll = resolve;
+    });
+    p.publicSend.mockImplementation(async (command) => {
+      inFlight += 1;
+      mostInFlight = Math.max(mostInFlight, inFlight);
+      if (inFlight === 3) releaseAll();
+      // Serial writes would never reach three; the timer keeps such a
+      // regression a failed assertion rather than a hung test.
+      await Promise.race([allStarted, Time.millis(2000).sleep()]);
+      try {
+        return await write(command);
+      } finally {
+        inFlight -= 1;
+      }
+    });
+    await p.process();
+    expect(mostInFlight).toBe(3);
+    expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
+    );
+  });
+
+  it('lets every write settle before a failed write fails the attempt', async () => {
+    const p = pipeline(fixture('jpeg'));
+    const write = p.publicSend.getMockImplementation()!;
+    const error = new Error('preview storage unavailable');
+    const finished: string[] = [];
+    p.publicSend.mockImplementation(async (command) => {
+      const key: string = command.input.Key;
+      if (key.includes('/AUTOx450/')) throw error;
+      // The other writes are still running when the first one fails.
+      await Time.millis(50).sleep();
+      const result = await write(command);
+      finished.push(key);
+      return result;
+    });
+    await expect(p.process()).rejects.toBe(error);
+    expect(finished).toEqual(
+      expect.arrayContaining([
+        'drops/author/image.jpg',
+        'drops/author/AUTOx1080/image.jpg'
+      ])
+    );
+    expect(p.uploadsDb.transitionStatus).toHaveBeenCalledTimes(1);
+    expect(p.ingestSend).toHaveBeenCalledTimes(1);
+  });
+
+  describe('timing line', () => {
+    function timingLine(info: jest.SpyInstance): Record<string, string> {
+      const lines = info.mock.calls
+        .map(([message]) => message)
+        .filter(
+          (message): message is string =>
+            typeof message === 'string' &&
+            message.startsWith('drop_media_sanitizer_timing ')
+        );
+      expect(lines).toHaveLength(1);
+      return Object.fromEntries(
+        lines[0]
+          .split(' ')
+          .slice(1)
+          .map((pair) => pair.split('=') as [string, string])
+      );
+    }
+
+    it('reports every step of a ready upload with its image facts', async () => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const input = fixture('jpeg');
+      const metadata = await Sharp(input).metadata();
+      const p = pipeline(input, 'image/jpeg', 'true');
+      await p.process(2);
+      const line = timingLine(info);
+      expect(line).toMatchObject({
+        v: '1',
+        upload: 'upload',
+        outcome: 'ready',
+        reached: 'notify',
+        failed_in: '-',
+        error: '-',
+        receive_count: '2',
+        declared_type: 'image/jpeg',
+        input_bytes: String(input.length),
+        output_bytes: String(p.original().Body.length),
+        width: String(metadata.width),
+        height: String(metadata.height),
+        frames: '1',
+        animated: 'false',
+        strip: 'lossless',
+        handle_error_ms: '-'
+      });
+      for (const phase of [
+        'total',
+        'find',
+        'claim',
+        'ingest_fetch',
+        'prepare',
+        'previews',
+        'publish',
+        'describe',
+        'temp_cleanup',
+        'mark_ready',
+        'ingest_delete',
+        'notify'
+      ]) {
+        expect(line[`${phase}_ms`]).toMatch(/^\d+$/);
+      }
+    });
+
+    it.each([
+      ['png', 'kept'],
+      ['webp', 'kept'],
+      ['gif', 'kept']
+    ])('reports %s dimensions and frames', async (format, strip) => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const input = fixture(format);
+      const metadata = await Sharp(input, { animated: true }).metadata();
+      const p = pipeline(input, `image/${format}`);
+      await p.process();
+      const frames = metadata.pages ?? 1;
+      expect(timingLine(info)).toMatchObject({
+        outcome: 'ready',
+        width: String(metadata.width),
+        height: String(metadata.pageHeight ?? metadata.height),
+        frames: String(format === 'png' ? 1 : frames),
+        animated: String(format !== 'png' && frames > 1),
+        strip
+      });
+    });
+
+    it('reports a still AVIF converted to WebP', async () => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const input = await Sharp({
+        create: { width: 24, height: 16, channels: 3, background: '#336699' }
+      })
+        .avif()
+        .toBuffer();
+      const p = pipeline(input, 'image/avif');
+      await p.process();
+      expect(timingLine(info)).toMatchObject({
+        outcome: 'ready',
+        width: '24',
+        height: '16',
+        frames: '1',
+        strip: 'avif_to_webp'
+      });
+    });
+
+    it('names the step a retried attempt stopped in', async () => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      const p = pipeline(fixture('jpeg'));
+      const write = p.publicSend.getMockImplementation()!;
+      const error = new Error('storage unavailable');
+      p.publicSend.mockImplementation(async (command) => {
+        if (command.input.Key.includes('/AUTOx1080/')) throw error;
+        return write(command);
+      });
+      await expect(p.process()).rejects.toBe(error);
+      const line = timingLine(info);
+      expect(line).toMatchObject({
+        outcome: 'retry',
+        reached: 'handle_error',
+        failed_in: 'publish',
+        error: 'Error',
+        mark_ready_ms: '-'
+      });
+      expect(line.publish_ms).toMatch(/^\d+$/);
+    });
+
+    it('names the step that rejected an image permanently', async () => {
+      const info = jest.spyOn(Logger.prototype, 'info');
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const p = pipeline(fixture('png'), 'image/jpeg');
+      await p.process();
+      expect(timingLine(info)).toMatchObject({
+        outcome: 'failed',
+        failed_in: 'prepare',
+        error: 'PermanentMediaSanitizationError',
+        previews_ms: '-'
+      });
+    });
+
+    it('reports a ready redelivery as skipped', async () => {
+      const p = pipeline(fixture('jpeg'));
+      await p.process();
+      const info = jest.spyOn(Logger.prototype, 'info');
+      await p.process();
+      expect(timingLine(info)).toMatchObject({
+        outcome: 'skipped',
+        reached: 'ingest_delete',
+        prepare_ms: '-'
+      });
+    });
+  });
 
   it('rejects corrupt PNG pixel data before publishing the original', async () => {
     const valid = fixture('png');
@@ -971,7 +1193,7 @@ describe('image format validation before publication', () => {
       const p = pipeline(input, 'image/png', policy);
       await p.process();
       expect(p.publicSend).toHaveBeenCalledTimes(3);
-      const original = p.publicSend.mock.calls[0][0].input;
+      const original = p.original();
       if (policy === 'false') expect(original.Body).toEqual(input);
       else {
         // Stored pixels are untouched; Orientation 6 still shows it upright.
@@ -988,16 +1210,14 @@ describe('image format validation before publication', () => {
           await orientedPixels(input)
         );
       }
-      for (const [command] of p.publicSend.mock.calls.slice(1)) {
-        expect(await Sharp(command.input.Body).metadata()).toMatchObject({
+      for (const preview of p.previewWrites()) {
+        expect(await Sharp(preview.Body).metadata()).toMatchObject({
           format: 'png',
           hasAlpha: true,
           width: 20,
           height: 40
         });
-        expect(
-          (await Sharp(command.input.Body).metadata()).exif
-        ).toBeUndefined();
+        expect((await Sharp(preview.Body).metadata()).exif).toBeUndefined();
       }
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
         expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
@@ -1111,13 +1331,13 @@ describe('image format validation before publication', () => {
     });
     const p = pipeline(input, 'image/png');
     await p.process();
-    expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(input);
-    for (const [command] of p.publicSend.mock.calls.slice(1)) {
-      expect(await Sharp(command.input.Body).metadata()).toMatchObject({
+    expect(p.original().Body).toEqual(input);
+    for (const preview of p.previewWrites()) {
+      expect(await Sharp(preview.Body).metadata()).toMatchObject({
         format: 'png',
         hasAlpha: true
       });
-      expect(command.input.CacheControl).toBe('public, max-age=86400');
+      expect(preview.CacheControl).toBe('public, max-age=86400');
     }
   });
   it.each(['jpeg', 'webp', 'gif'])(
@@ -1129,13 +1349,207 @@ describe('image format validation before publication', () => {
       ).sanitizeBuffer({ input, declaredMimeType: `image/${format}` });
       const p = pipeline(input, `image/${format}`, 'true');
       await p.process();
-      expect(p.publicSend.mock.calls[0][0].input.Body).toEqual(expected.buffer);
+      expect(p.original().Body).toEqual(expected.buffer);
       expect(p.body.transformToByteArray).not.toHaveBeenCalled();
       expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
         expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
       );
     }
   );
+
+  /** Three distinct frames, so encoders cannot merge them. */
+  async function animatedWebp(orientation?: number): Promise<Buffer> {
+    const width = 8;
+    const height = 6;
+    const pages = 3;
+    const raw = Buffer.alloc(width * height * pages * 4);
+    for (let page = 0; page < pages; page++) {
+      const frameBytes = width * height * 4;
+      raw.fill(page * 80 + 10, page * frameBytes, (page + 1) * frameBytes);
+    }
+    const image = Sharp(raw, {
+      raw: { width, height: height * pages, channels: 4, pageHeight: height }
+    }).webp({ loop: 0, delay: [100, 200, 300] });
+    // sharp writes the orientation it carries, not an Orientation EXIF tag.
+    return (orientation ? image.withMetadata({ orientation }) : image)
+      .withExifMerge({
+        IFD0: { Make: 'SynthCam Make', Artist: 'Jane Synthetic' }
+      })
+      .withXmp(IDENTIFYING_XMP.toString('latin1'))
+      .toBuffer();
+  }
+
+  function failLosslessStrip() {
+    jest
+      .spyOn(pixelVerifiedStrip, 'stripMetadataWithPixelCheck')
+      .mockResolvedValue({ kind: 'unverified', reason: 'synthetic failure' });
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  }
+
+  /** Report a large animation; a still load sees one frame, as sharp does. */
+  function reportAnimation(pages: number) {
+    const metadata = Sharp.prototype.metadata;
+    jest.spyOn(Sharp.prototype, 'metadata').mockImplementation(async function (
+      this: any
+    ) {
+      const actual = await metadata.call(this);
+      const animated = this.options.input.pages === -1;
+      return {
+        ...actual,
+        width: 1000,
+        pages,
+        height: animated ? 1000 * pages : 1000,
+        ...(animated ? { pageHeight: 1000 } : {})
+      };
+    } as any);
+  }
+
+  it.each([
+    ['a synthetic', animatedWebp],
+    ['the identifying', identifyingWebp]
+  ])(
+    'keeps every frame of %s animated WebP it re-encodes',
+    async (_name, build) => {
+      failLosslessStrip();
+      const input = await build();
+      const before = await Sharp(input, { animated: true }).metadata();
+      expect(before.pages).toBeGreaterThan(1);
+      const p = pipeline(
+        input,
+        'image/webp',
+        'true',
+        DropMediaUploadPurpose.CHAT
+      );
+      await p.process();
+      const published = p.original().Body;
+      const after = await Sharp(published, { animated: true }).metadata();
+      expect(after).toMatchObject({
+        format: 'webp',
+        width: before.width,
+        pageHeight: before.pageHeight,
+        pages: before.pages,
+        delay: before.delay,
+        loop: before.loop
+      });
+      expect(after.exif).toBeUndefined();
+      expect(after.xmp).toBeUndefined();
+      expectNoIdentifyingStrings(published);
+      expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
+      );
+    }
+  );
+
+  it.each([2, 3, 4, 5, 6, 7, 8])(
+    'keeps the frames, their order and only the orientation tag of an animated WebP with orientation %i',
+    async (orientation) => {
+      failLosslessStrip();
+      const input = await animatedWebp(orientation);
+      expect(
+        (await Sharp(input, { animated: true }).metadata()).orientation
+      ).toBe(orientation);
+      const p = pipeline(
+        input,
+        'image/webp',
+        'true',
+        DropMediaUploadPurpose.CHAT
+      );
+      await p.process();
+      const published = p.original().Body;
+      const after = await Sharp(published, { animated: true }).metadata();
+      expect(after).toMatchObject({
+        width: 8,
+        pageHeight: 6,
+        pages: 3,
+        orientation,
+        delay: [100, 200, 300]
+      });
+      // Frames were filled darkest first; flipping the strip would reverse them.
+      const brightness = await Promise.all(
+        [0, 1, 2].map(
+          async (page) =>
+            (await Sharp(published, { page }).stats()).channels[0].mean
+        )
+      );
+      expect(brightness[0]).toBeLessThan(brightness[1]);
+      expect(brightness[1]).toBeLessThan(brightness[2]);
+      expect(after.xmp).toBeUndefined();
+      expectNoIdentifyingStrings(published);
+      expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ toStatus: DropMediaUploadStatus.READY })
+      );
+    }
+  );
+
+  it('refuses an animated WebP whose frames exceed the re-encoding budget', async () => {
+    failLosslessStrip();
+    // 200 frames of 1000 x 1000 still fit the pixel check, not the budget.
+    reportAnimation(200);
+    const p = pipeline(
+      await animatedWebp(),
+      'image/webp',
+      'true',
+      DropMediaUploadPurpose.CHAT
+    );
+    await p.process();
+    expect(p.publicSend).not.toHaveBeenCalled();
+    expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toStatus: DropMediaUploadStatus.FAILED,
+        patch: expect.objectContaining({
+          error_reason: expect.stringContaining('animation frame count')
+        })
+      })
+    );
+  });
+
+  it('counts every WebP frame before stripping when the pixel check cannot verify it', async () => {
+    const strip = jest.spyOn(pixelVerifiedStrip, 'stripMetadataWithPixelCheck');
+    reportAnimation(300);
+    const p = pipeline(
+      await animatedWebp(),
+      'image/webp',
+      'true',
+      DropMediaUploadPurpose.CHAT
+    );
+    await p.process();
+    expect(strip).not.toHaveBeenCalled();
+    expect(p.publicSend).not.toHaveBeenCalled();
+    expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toStatus: DropMediaUploadStatus.FAILED,
+        patch: expect.objectContaining({
+          error_reason: expect.stringMatching(
+            /1000 x 1000 pixels.*animation frame count/
+          )
+        })
+      })
+    );
+  });
+
+  it('derives how often it retries operational failures from the deployed limit', async () => {
+    const previous = process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+    process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = '10';
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    jest.mocked(process.memoryUsage).mockReturnValue({
+      ...process.memoryUsage(),
+      rss: 2 * 1024 * 1024 * 1024
+    });
+    try {
+      const p = pipeline(fixture('png'), 'image/png');
+      await expect(p.process(3)).rejects.toThrow(
+        'PNG_PREVIEW_MEMORY_BUDGET_EXCEEDED'
+      );
+      await p.process(8);
+      expect(p.uploadsDb.transitionStatus).toHaveBeenLastCalledWith(
+        expect.objectContaining({ toStatus: DropMediaUploadStatus.FAILED })
+      );
+    } finally {
+      if (previous === undefined)
+        delete process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+      else process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = previous;
+    }
+  });
 
   it('retries worker memory failures and reports temporary processing failure after exhaustion', async () => {
     const errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation();
@@ -1160,6 +1574,320 @@ describe('image format validation before publication', () => {
     );
     expect(errorLog).toHaveBeenCalledTimes(1);
     expect(p.publicSend).not.toHaveBeenCalled();
+  });
+});
+
+describe('error text a failed image leaves in the database', () => {
+  const PLANTED_KEY = 'PlantedDropMediaKey0123456789abc';
+
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** The reason the real uploads DB writes when sanitizing throws `error`. */
+  async function reasonStoredFor(error: unknown): Promise<unknown> {
+    const execute = jest.fn(
+      async (sql: string, _params?: Record<string, unknown>) =>
+        sql.startsWith('select')
+          ? [
+              {
+                id: 'upload',
+                declared_mime_type: 'image/jpeg',
+                status: DropMediaUploadStatus.PROCESSING
+              }
+            ]
+          : { affectedRows: 1 }
+    );
+    const uploadsDb = new DropMediaUploadsDb(
+      () =>
+        ({
+          execute,
+          executeNativeQueriesInTransaction: (
+            run: (connection: object) => Promise<unknown>
+          ) => run({}),
+          getAffectedRows: () => 1
+        }) as never
+    );
+    const service = new DropMediaSanitizerService(
+      uploadsDb,
+      jest.fn() as any,
+      jest.fn() as any,
+      { notifyStatusTransition: jest.fn().mockResolvedValue(undefined) } as any
+    );
+    jest.spyOn(service as any, 'sanitizeAndPublish').mockRejectedValue(error);
+
+    await service.processUpload({
+      mediaUploadId: 'upload',
+      approximateReceiveCount: 3
+    });
+
+    // A WebSocket outbox insert can follow the upload update.
+    const updates = execute.mock.calls.filter(
+      ([sql, values]) =>
+        sql.startsWith('update ') &&
+        values?.status === DropMediaUploadStatus.FAILED
+    );
+    expect(updates).toHaveLength(1);
+    const params = updates[0]?.[1];
+    if (!params) throw new Error('Missing failed upload update');
+    expect(params.status).toBe(DropMediaUploadStatus.FAILED);
+    return params.error_reason;
+  }
+
+  it('redacts a credential in an error it does not classify', async () => {
+    await expect(
+      reasonStoredFor(
+        new Error(
+          `failed: https://user:${PLANTED_KEY}@storage.example.test/upload`
+        )
+      )
+    ).resolves.toBe('failed: https://[redacted]@storage.example.test/upload');
+  });
+
+  it.each([
+    [
+      'an unclassified error without a credential',
+      new Error('socket hang up'),
+      'socket hang up'
+    ],
+    [
+      'a permanent input error',
+      new PermanentMediaSanitizationError('Unsupported image format tiff'),
+      'Unsupported image format tiff'
+    ],
+    [
+      'a preview worker failure',
+      new Error('PNG_PREVIEW_MEMORY_BUDGET_EXCEEDED'),
+      'Preview processing is temporarily unavailable. Please try uploading again later.'
+    ]
+  ])('stores the same text as before for %s', async (_name, error, text) => {
+    await expect(reasonStoredFor(error)).resolves.toBe(text);
+  });
+});
+
+describe('abandoned sanitizer claims', () => {
+  const NOW = 1_800_000_000_000;
+  const originalLimit = process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+  let clock = NOW;
+  let sleep: jest.SpyInstance;
+
+  beforeEach(() => {
+    delete process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+    clock = NOW;
+    jest.spyOn(Time, 'currentMillis').mockImplementation(() => clock);
+    sleep = jest
+      .spyOn(Time.prototype, 'sleep')
+      .mockImplementation(async function (this: Time) {
+        clock += this.toMillis();
+      });
+    jest.spyOn(Logger.prototype, 'error').mockImplementation();
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalLimit === undefined)
+      delete process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT;
+    else process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = originalLimit;
+  });
+
+  /** A row whose conditional updates behave like the SQL they model. */
+  function harness(
+    status: DropMediaUploadStatus,
+    claimAgeMs: number
+  ): {
+    row: { status: DropMediaUploadStatus; updated_at: number };
+    uploadsDb: { findById: jest.Mock; transitionStatus: jest.Mock };
+    notifier: { notifyStatusTransition: jest.Mock };
+    sanitize: jest.SpyInstance;
+    deliver: (receiveCount: number) => Promise<void>;
+  } {
+    const row = { status, updated_at: NOW - claimAgeMs };
+    const uploadsDb = {
+      findById: jest.fn(async () => ({ id: 'upload', ...row })),
+      transitionStatus: jest.fn(
+        async ({
+          fromStatuses,
+          toStatus,
+          updatedBefore
+        }: {
+          fromStatuses: DropMediaUploadStatus[];
+          toStatus: DropMediaUploadStatus;
+          updatedBefore?: number;
+        }) => {
+          if (!fromStatuses.includes(row.status)) return false;
+          if (updatedBefore !== undefined && row.updated_at >= updatedBefore)
+            return false;
+          row.status = toStatus;
+          row.updated_at = Time.currentMillis();
+          return true;
+        }
+      )
+    };
+    const notifier = {
+      notifyStatusTransition: jest.fn().mockResolvedValue(undefined)
+    };
+    const service = new DropMediaSanitizerService(
+      uploadsDb as any,
+      jest.fn() as any,
+      () => ({ send: jest.fn().mockResolvedValue({}) }) as any,
+      notifier as any
+    );
+    const sanitize = jest
+      .spyOn(service as any, 'sanitizeAndPublish')
+      .mockResolvedValue(null);
+    const deliver = (receiveCount: number) =>
+      service.processUpload({
+        mediaUploadId: 'upload',
+        approximateReceiveCount: receiveCount
+      });
+    return { row, uploadsDb, notifier, sanitize, deliver };
+  }
+
+  const PRIOR_ATTEMPT_AGE = Time.seconds(915).toMillis();
+
+  it.each([4, 5])(
+    'fails a claim from an earlier delivery on receive %i of 5 without decoding again',
+    async (receiveCount) => {
+      const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+      await h.deliver(receiveCount);
+      expect(h.sanitize).not.toHaveBeenCalled();
+      expect(h.uploadsDb.transitionStatus).toHaveBeenCalledTimes(1);
+      expect(h.uploadsDb.transitionStatus).toHaveBeenCalledWith({
+        id: 'upload',
+        fromStatuses: [DropMediaUploadStatus.SANITIZING],
+        toStatus: DropMediaUploadStatus.FAILED,
+        updatedBefore: NOW - Time.seconds(910).toMillis(),
+        patch: {
+          error_reason: expect.stringContaining('did not finish'),
+          completed_at: NOW
+        }
+      });
+      expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
+      expect(h.notifier.notifyStatusTransition).toHaveBeenCalledWith('upload');
+    }
+  );
+
+  it('fails a stale claim on a final delivery instead of decoding it once more', async () => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.minutes(30).toMillis()
+    );
+    await h.deliver(4);
+    expect(h.sanitize).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
+  });
+
+  it('leaves a claim younger than the function timeout to the worker holding it', async () => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(600).toMillis()
+    );
+    await expect(h.deliver(5)).rejects.toThrow('already sanitizing');
+    expect(h.uploadsDb.transitionStatus).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(DropMediaUploadStatus.SANITIZING);
+    expect(h.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+  });
+
+  it('keeps ordinary retries before the final deliveries unchanged', async () => {
+    const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+    await expect(h.deliver(2)).rejects.toThrow('already sanitizing');
+    expect(h.uploadsDb.transitionStatus).not.toHaveBeenCalled();
+
+    h.row.updated_at = NOW - Time.minutes(21).toMillis();
+    await h.deliver(3);
+    expect(h.uploadsDb.transitionStatus).toHaveBeenNthCalledWith(1, {
+      id: 'upload',
+      fromStatuses: [DropMediaUploadStatus.SANITIZING],
+      toStatus: DropMediaUploadStatus.SANITIZING,
+      updatedBefore: NOW - Time.minutes(20).toMillis()
+    });
+    expect(h.sanitize).toHaveBeenCalledTimes(1);
+    expect(h.row.status).toBe(DropMediaUploadStatus.READY);
+  });
+
+  it('still decodes an unclaimed upload on a final delivery', async () => {
+    const h = harness(DropMediaUploadStatus.PROCESSING, PRIOR_ATTEMPT_AGE);
+    await h.deliver(5);
+    expect(h.sanitize).toHaveBeenCalledTimes(1);
+    expect(h.row.status).toBe(DropMediaUploadStatus.READY);
+  });
+
+  it('lets only one of two concurrent final deliveries record the failure', async () => {
+    const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+    await Promise.all([h.deliver(4), h.deliver(4)]);
+    expect(h.uploadsDb.transitionStatus).toHaveBeenCalledTimes(2);
+    const outcomes = await Promise.all(
+      h.uploadsDb.transitionStatus.mock.results.map((result) => result.value)
+    );
+    expect(outcomes.filter(Boolean)).toHaveLength(1);
+    expect(h.notifier.notifyStatusTransition).toHaveBeenCalledTimes(1);
+    expect(h.sanitize).not.toHaveBeenCalled();
+  });
+
+  it('does not fail an upload that a newer claim or outcome replaced', async () => {
+    const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+    h.uploadsDb.transitionStatus.mockResolvedValueOnce(false);
+    await h.deliver(5);
+    expect(h.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+    expect(h.sanitize).not.toHaveBeenCalled();
+  });
+
+  it('waits on the last delivery for an earlier claim about to qualify, then fails it', async () => {
+    // Written 900 s ago: a slow start on the earlier delivery, 10 s short.
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(900).toMillis()
+    );
+    await h.deliver(5);
+    expect(sleep).toHaveBeenCalledTimes(1);
+    expect(clock - NOW).toBe(Time.seconds(11).toMillis());
+    expect(h.uploadsDb.transitionStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toStatus: DropMediaUploadStatus.FAILED,
+        updatedBefore: clock - Time.seconds(910).toMillis()
+      })
+    );
+    expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
+    expect(h.sanitize).not.toHaveBeenCalled();
+    expect(h.notifier.notifyStatusTransition).toHaveBeenCalledWith('upload');
+  });
+
+  it('leaves an upload its claimant finished during the wait', async () => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(900).toMillis()
+    );
+    sleep.mockImplementation(async function (this: Time) {
+      clock += this.toMillis();
+      h.row.status = DropMediaUploadStatus.READY;
+    });
+    await h.deliver(5);
+    expect(h.row.status).toBe(DropMediaUploadStatus.READY);
+    expect(h.notifier.notifyStatusTransition).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a delivery SQS will retry', 4, 900],
+    ['a claim far from qualifying', 5, 600]
+  ])('does not wait for %s', async (_name, receiveCount, claimAgeSeconds) => {
+    const h = harness(
+      DropMediaUploadStatus.SANITIZING,
+      Time.seconds(claimAgeSeconds).toMillis()
+    );
+    await expect(h.deliver(receiveCount)).rejects.toThrow('already sanitizing');
+    expect(sleep).not.toHaveBeenCalled();
+    expect(h.row.status).toBe(DropMediaUploadStatus.SANITIZING);
+  });
+
+  it('follows the deployed retry limit', async () => {
+    process.env.DROP_MEDIA_SANITIZER_MAX_RECEIVE_COUNT = '10';
+    const h = harness(DropMediaUploadStatus.SANITIZING, PRIOR_ATTEMPT_AGE);
+    await expect(h.deliver(4)).rejects.toThrow('already sanitizing');
+    await h.deliver(9);
+    expect(h.row.status).toBe(DropMediaUploadStatus.FAILED);
   });
 });
 

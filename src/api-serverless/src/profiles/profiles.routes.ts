@@ -1,18 +1,13 @@
 import { Request, Response } from 'express';
 import { ApiResponse } from '../api-response';
 import {
-  getAuthenticationContext,
   getAuthenticatedWalletOrNull,
   getWalletOrThrow,
   maybeAuthenticatedUser,
   needsAuthenticatedUser
 } from '../auth/auth';
 import * as Joi from 'joi';
-import {
-  getAcceptedMediaOrigins,
-  getUserMediaOrigin,
-  PROFILE_HANDLE_REGEX
-} from '@/constants';
+import { PROFILE_HANDLE_REGEX } from '@/constants';
 import { getValidatedByJoiOrThrow } from '../validation';
 import { BadRequestException, NotFoundException } from '../../../exceptions';
 import { initMulterSingleMiddleware } from '../multer-middleware';
@@ -27,26 +22,32 @@ import {
 import { profilesService } from '../../../profiles/profiles.service';
 import profileCicRoutes from './profile-cic.routes';
 import profileRepRoutes from './profile-rep.routes';
-import profileCollectedRoutes from './collected/collected.routes';
 import profilePrimaryAddressRoutes from './profile-primary-address.routes';
-import profileProfileProxiesRoutes from './proxies/profile-proxies.routes';
 import { giveReadReplicaTimeToCatchUp } from '../api-helpers';
 import { resolveSubClassification } from './profile.helper';
 import { ApiIdentity } from '../generated/models/ApiIdentity';
 import { ApiCreateOrUpdateProfileRequest } from '../generated/models/ApiCreateOrUpdateProfileRequest';
 import { ApiProfileClassification } from '../generated/models/ApiProfileClassification';
-import { ApiProfileWave } from '@/api/generated/models/ApiProfileWave';
-import { ApiSetProfileWaveRequest } from '../generated/models/ApiSetProfileWaveRequest';
-import { identitiesService } from '../identities/identities.service';
 import { identityFetcher } from '../identities/identity.fetcher';
 import { Timer } from '../../../time';
 import { enums } from '../../../enums';
-import { profileWavesApiService } from '@/api/profiles/profile-waves.api.service';
 import {
   PROFILE_PICTURE_MAX_BYTES,
   profilePictureIpfsUploadService
 } from './profile-picture-ipfs-upload';
 import { ProfilePictureUrlSchema } from '@/api/profiles/profile-picture-url';
+import {
+  chainIdentityReads,
+  TESTNET_HANDLE_PATTERN,
+  identityReadsFromChain
+} from '@/identity-chain-mirror/chain-identity-reads';
+import { identityReadsShadow } from '@/identity-chain-mirror/identity-reads-shadow';
+import {
+  checkProfileBannerPair,
+  ProfileBanner1Schema,
+  ProfileBanner2Schema,
+  ProfileWebsiteSchema
+} from '@/api/profiles/profile-write.schemas';
 
 const router = asyncRouter();
 
@@ -92,11 +93,27 @@ router.get(
     const maybeAuthenticatedWallet = getAuthenticatedWalletOrNull(req);
     const timer = Timer.getFromRequest(req);
     const proposedHandle = req.params.handle.toLowerCase();
-    if (!proposedHandle.match(PROFILE_HANDLE_REGEX)) {
+    // The Network decides when the testnet namespace opens.
+    const network = identityReadsFromChain();
+    const testnetName = network && TESTNET_HANDLE_PATTERN.test(proposedHandle);
+    if (!testnetName && !proposedHandle.match(PROFILE_HANDLE_REGEX)) {
       return res.status(200).send({
         available: false,
         message: `Invalid username. Use 3-15 letters, numbers, or underscores.`
       });
+    }
+    identityReadsShadow.note('availability', proposedHandle);
+    if (network) {
+      // Handles are claimed on the 6529 chain: its rule decides, for the
+      // signed-in wallet's identity when there is one.
+      return res
+        .status(200)
+        .send(
+          await chainIdentityReads.handleAvailability(
+            proposedHandle,
+            maybeAuthenticatedWallet
+          )
+        );
     }
     const authenticatedHandle = maybeAuthenticatedWallet
       ? (
@@ -207,124 +224,6 @@ router.post(
   }
 );
 
-router.post(
-  `/:identity/pfp`,
-  needsAuthenticatedUser(),
-  initMulterSingleMiddleware('pfp', {
-    maxFileSizeBytes: PROFILE_PICTURE_MAX_BYTES
-  }),
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      ApiUploadProfilePictureRequest,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<{ pfp_url: string }>>
-  ) {
-    const authenticatedWallet = getWalletOrThrow(req);
-    const identity = req.params.identity.toLowerCase();
-    const { meme } = getValidatedByJoiOrThrow(
-      req.body,
-      ApiUploadProfilePictureRequestSchema
-    );
-    const file = req.file;
-    const response = await identitiesService.updateProfilePfp({
-      authenticatedWallet,
-      identity,
-      memeOrFile: { file, meme }
-    });
-    await giveReadReplicaTimeToCatchUp();
-    res.status(201).send(response);
-  }
-);
-
-router.get(
-  `/:identity/wave`,
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiProfileWave>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const response = await profileWavesApiService.getProfileWave(
-      req.params.identity.toLowerCase(),
-      { timer }
-    );
-    res.status(200).send(response);
-  }
-);
-
-router.post(
-  `/:identity/wave`,
-  needsAuthenticatedUser(),
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      ApiSetProfileWaveRequest,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiIdentity>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const request = getValidatedByJoiOrThrow(
-      req.body,
-      ApiSetProfileWaveRequestSchema
-    );
-    const response = await profileWavesApiService.setProfileWave(
-      req.params.identity.toLowerCase(),
-      request,
-      { authenticationContext, timer }
-    );
-    await giveReadReplicaTimeToCatchUp();
-    res.status(200).send(response);
-  }
-);
-
-router.delete(
-  `/:identity/wave`,
-  needsAuthenticatedUser(),
-  async function (
-    req: Request<
-      {
-        identity: string;
-      },
-      any,
-      any,
-      any,
-      any
-    >,
-    res: Response<ApiResponse<ApiIdentity>>
-  ) {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const response = await profileWavesApiService.clearProfileWave(
-      req.params.identity.toLowerCase(),
-      { authenticationContext, timer }
-    );
-    await giveReadReplicaTimeToCatchUp();
-    res.status(200).send(response);
-  }
-);
-
-const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
-const BANNER_IMAGE_EXTENSION_REGEX = /\.(png|jpeg|jpg|gif|webp)$/i;
-
 const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateProfileRequest> =
   Joi.object({
     handle: Joi.string()
@@ -335,96 +234,18 @@ const ApiCreateOrUpdateProfileRequestSchema: Joi.ObjectSchema<ApiCreateOrUpdateP
       .messages({
         'string.pattern.base': `Invalid username. Use 3-15 letters, numbers, or underscores.`
       }),
-    banner_1: Joi.string()
-      .optional()
-      .allow(null)
-      .custom((value, helpers) => {
-        if (value === null || value === undefined) {
-          return value;
-        }
-        if (HEX_COLOR_REGEX.test(value)) {
-          return value;
-        }
-        if (
-          getAcceptedMediaOrigins().some((origin) =>
-            value.startsWith(`${origin}/`)
-          )
-        ) {
-          if (!BANNER_IMAGE_EXTENSION_REGEX.test(value)) {
-            return helpers.message({
-              custom: `Banner URL must end with .png, .jpeg, .jpg, webp, or .gif`
-            });
-          }
-          return value;
-        }
-        return helpers.message({
-          custom: `Banner must be either a hex color code (e.g., #0f3BAc) or an image URL starting with ${getUserMediaOrigin()}/`
-        });
-      }),
-    banner_2: Joi.string().optional().allow(null),
-    website: Joi.string().uri().optional().messages({
-      'string.uri': `Please enter a valid website link, starting with 'http://' or 'https://'.`
-    }),
+    banner_1: ProfileBanner1Schema,
+    banner_2: ProfileBanner2Schema,
+    website: ProfileWebsiteSchema,
     classification: Joi.string()
       .valid(...Object.values(ApiProfileClassification))
       .required(),
     sub_classification: Joi.string().optional().allow(null).default(null),
     pfp_url: ProfilePictureUrlSchema.optional().allow(null).default(null)
-  }).custom((value, helpers) => {
-    const { banner_1, banner_2 } = value;
-
-    if (banner_1 === null || banner_1 === undefined) {
-      if (banner_2 !== null && banner_2 !== undefined) {
-        return helpers.message({
-          custom: `Banner 2 must be null or missing when banner 1 is not set`
-        });
-      }
-      return value;
-    }
-
-    if (HEX_COLOR_REGEX.test(banner_1)) {
-      if (banner_2 === null || banner_2 === undefined) {
-        return helpers.message({
-          custom: `Banner 2 is required when banner 1 is a hex color`
-        });
-      }
-      if (!HEX_COLOR_REGEX.test(banner_2)) {
-        return helpers.message({
-          custom: `Banner 2 must be a valid hex color code (e.g., #0f3BAc) when banner 1 is a hex color`
-        });
-      }
-      return value;
-    }
-
-    if (banner_2 !== null && banner_2 !== undefined) {
-      return helpers.message({
-        custom: `Banner 2 must be null or missing when banner 1 is a URL`
-      });
-    }
-
-    return value;
-  });
-
-interface ApiUploadProfilePictureRequest {
-  readonly meme?: number;
-  readonly file?: Express.Multer.File;
-}
-
-const ApiUploadProfilePictureRequestSchema: Joi.ObjectSchema<ApiUploadProfilePictureRequest> =
-  Joi.object({
-    meme: Joi.number().optional()
-  });
-
-const ApiSetProfileWaveRequestSchema: Joi.ObjectSchema<ApiSetProfileWaveRequest> =
-  Joi.object({
-    wave_id: Joi.string().trim().required().min(1).max(100),
-    profile_curation_id: Joi.string().trim().min(1).max(50).allow(null)
-  });
+  }).custom(checkProfileBannerPair);
 
 router.use('/:identity/cic', profileCicRoutes);
 router.use('/:identity/rep', profileRepRoutes);
-router.use('/:identity/collected', profileCollectedRoutes);
 router.use('/:identity/primary-address', profilePrimaryAddressRoutes);
-router.use('/:identity/proxies', profileProfileProxiesRoutes);
 
 export default router;

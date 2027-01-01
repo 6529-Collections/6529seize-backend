@@ -31,6 +31,7 @@ export interface ChainIdentityView {
   readonly rep: number;
   readonly cic: number;
   readonly levelRaw: number | null;
+  readonly levelTdh?: number | null;
 }
 
 export interface IdentityRowState {
@@ -81,6 +82,8 @@ export interface CurrentIdentityState {
    */
   readonly handleHolder: {
     readonly external_id: string;
+    /** The handle it holds, as read: the row its release renames. */
+    readonly normalised_handle: string;
     readonly releaseHandle: string;
   } | null;
   /** Whether another profile holds the placeholder `id-<primary>`. */
@@ -90,12 +93,18 @@ export interface CurrentIdentityState {
 export type ProfileWrite = Omit<ProfileRowState, 'external_id'> & {
   readonly external_id: string;
   readonly insert: boolean;
+  /**
+   * The row's normalised handle as read (null: no row, it is inserted): the
+   * update writes that row only, never another row of the same profile id.
+   */
+  readonly current_normalised_handle: string | null;
 };
 
 export interface IdentityPlan {
   /** Identity rows (and their address keys) removed first. */
   readonly deleteKeys: string[];
   readonly identity: IdentityRowState;
+  readonly writesLevelTdh?: boolean;
   /** Rows for wallets that left the identity: each alone, no profile. */
   readonly soloRows: IdentityRowState[];
   /**
@@ -110,6 +119,8 @@ export interface IdentityPlan {
   readonly releaseHandle: {
     readonly external_id: string;
     readonly handle: string;
+    /** The handle it held, as read: only that row is renamed. */
+    readonly current_normalised_handle: string;
   } | null;
   /** The statements to hold; null: leave them as they are. */
   readonly statements: ProfileDocStatement[] | null;
@@ -250,7 +261,7 @@ export function profileHandle(
     : placeholderHandle(chain.primary);
 }
 
-/** TDH and xTDH stay with the profile until the TDH loops recompute them. */
+/** Keep the last observation when a gateway has not copied the new day yet. */
 function carriedMetrics(
   chain: ChainIdentityView,
   rows: readonly IdentityRowState[]
@@ -394,10 +405,12 @@ export function planIdentity(
       (it) => it.subClassification,
       ownRow?.sub_classification ?? null
     ),
-    ...metrics
+    ...metrics,
+    tdh: chain.levelTdh ?? metrics.tdh
   };
   const profile: ProfileWrite = {
     insert: !current,
+    current_normalised_handle: current?.normalised_handle ?? null,
     external_id: chain.profileId,
     handle,
     normalised_handle: normalised,
@@ -412,7 +425,11 @@ export function planIdentity(
   const holder = state.handleHolder;
   const releaseHandle =
     chain.handle && holder && holder.external_id !== chain.profileId
-      ? { external_id: holder.external_id, handle: holder.releaseHandle }
+      ? {
+          external_id: holder.external_id,
+          handle: holder.releaseHandle,
+          current_normalised_handle: holder.normalised_handle
+        }
       : null;
   const deleteKeys = uniqueSorted(
     state.rows.map((it) => it.consolidation_key)
@@ -420,6 +437,7 @@ export function planIdentity(
   return {
     deleteKeys,
     identity,
+    writesLevelTdh: chain.levelTdh != null,
     soloRows: leavers.map(soloRow),
     rekeyedRows: rekeyed.rows,
     addressKeys: [

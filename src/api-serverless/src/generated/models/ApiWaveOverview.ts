@@ -20,11 +20,18 @@ import { HttpFile } from '../http/http';
 
 export class ApiWaveOverview {
     'id': string;
+    /**
+    * The object\'s id on the 6529 chain; null while it is not on the chain.
+    */
+    'chain_id': string | null;
     'name': string;
     'pfp'?: string;
     'creator': ApiProfileMin;
     'last_drop_time': number;
     'created_at': number;
+    /**
+    * The wave\'s number of subscribers. `overview_type=MOST_SUBSCRIBED` ranks waves by it.
+    */
     'subscribers_count': number;
     'has_competition': boolean;
     'is_dm_wave': boolean;
@@ -36,6 +43,10 @@ export class ApiWaveOverview {
     'description_drop': ApiWaveOverviewDescriptionDrop;
     'total_drops_count': number;
     'is_private': boolean;
+    /**
+    * True when the wave stays on 6529.io, as on ApiWave; false when it moves to the 6529 chain.
+    */
+    'stays_on_site': boolean;
     'contributors'?: Array<ApiWaveOverviewContributor>;
     'context_profile_context'?: ApiWaveOverviewContextProfileContext;
     'parent_wave'?: ApiWaveOverview;
@@ -51,6 +62,12 @@ export class ApiWaveOverview {
         {
             "name": "id",
             "baseName": "id",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "chain_id",
+            "baseName": "chain_id",
             "type": "string",
             "format": ""
         },
@@ -129,6 +146,12 @@ export class ApiWaveOverview {
         {
             "name": "is_private",
             "baseName": "is_private",
+            "type": "boolean",
+            "format": ""
+        },
+        {
+            "name": "stays_on_site",
+            "baseName": "stays_on_site",
             "type": "boolean",
             "format": ""
         },

@@ -1,0 +1,225 @@
+{
+  "description": "The 16 drop writes (POST and DELETE under /api/drops) on staging, before and after the move to generated routes (wave 3 batch 6). Refusals only: every request is refused before anything is written, so the set changes nothing and needs no cleanup. Requests without a token answer 401. With a token, the drop no-such-drop-b6 does not exist, and the bodies fail validation where the route validates first. A caller without a profile gets 403 where the route checks the profile first. Needs --allow-writes (the tool treats any POST or DELETE as a write) and a staging identity in RECORD_DIFF_BEARER_TOKEN. DELETE /drops/{dropId} and DELETE /drops/{dropId}/boosts are only asked without a token: with one, a missing drop is a no-op that answers 200.",
+  "requests": [
+    {
+      "name": "create without token",
+      "method": "POST",
+      "path": "/api/drops",
+      "body": {}
+    },
+    {
+      "name": "create empty body refused",
+      "method": "POST",
+      "path": "/api/drops",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "update without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6",
+      "body": {
+        "parts": [
+          {
+            "content": "record-diff"
+          }
+        ]
+      }
+    },
+    {
+      "name": "update missing drop",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6",
+      "auth": true,
+      "body": {
+        "parts": [
+          {
+            "content": "record-diff"
+          }
+        ]
+      }
+    },
+    {
+      "name": "delete without token",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6"
+    },
+    {
+      "name": "add curation without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/curations",
+      "body": {
+        "curation_id": "no-such-curation-b6"
+      }
+    },
+    {
+      "name": "add curation empty body refused",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/curations",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "remove curation without token",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/curations",
+      "body": {
+        "curation_id": "no-such-curation-b6"
+      }
+    },
+    {
+      "name": "remove curation empty body refused",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/curations",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "toggle link preview without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/toggle-hide-link-preview",
+      "body": {
+        "hide_link_preview": true
+      }
+    },
+    {
+      "name": "toggle link preview missing drop",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/toggle-hide-link-preview",
+      "auth": true,
+      "body": {
+        "hide_link_preview": true
+      }
+    },
+    {
+      "name": "rate without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/ratings",
+      "body": {
+        "rating": 1
+      }
+    },
+    {
+      "name": "rate empty body refused",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/ratings",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "subscribe without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/subscriptions",
+      "body": {
+        "actions": ["DROP_REPLIED"]
+      }
+    },
+    {
+      "name": "subscribe unknown action refused",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/subscriptions",
+      "auth": true,
+      "body": {
+        "actions": ["NOT_AN_ACTION"]
+      }
+    },
+    {
+      "name": "unsubscribe without token",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/subscriptions",
+      "body": {
+        "actions": ["DROP_REPLIED"]
+      }
+    },
+    {
+      "name": "unsubscribe unknown action refused",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/subscriptions",
+      "auth": true,
+      "body": {
+        "actions": ["NOT_AN_ACTION"]
+      }
+    },
+    {
+      "name": "react without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/reaction",
+      "body": {
+        "reaction": ":fire:"
+      }
+    },
+    {
+      "name": "react empty body refused",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/reaction",
+      "auth": true,
+      "body": {}
+    },
+    {
+      "name": "remove reaction without token",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/reaction",
+      "body": {
+        "reaction": ":fire:"
+      }
+    },
+    {
+      "name": "remove reaction missing drop",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/reaction",
+      "auth": true,
+      "body": {
+        "reaction": ":fire:"
+      }
+    },
+    {
+      "name": "mark unread without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/mark-unread"
+    },
+    {
+      "name": "mark unread missing drop",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/mark-unread",
+      "auth": true
+    },
+    {
+      "name": "boost without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/boosts"
+    },
+    {
+      "name": "boost missing drop",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/boosts",
+      "auth": true
+    },
+    {
+      "name": "remove boost without token",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/boosts"
+    },
+    {
+      "name": "bookmark without token",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/bookmark"
+    },
+    {
+      "name": "bookmark missing drop",
+      "method": "POST",
+      "path": "/api/drops/no-such-drop-b6/bookmark",
+      "auth": true
+    },
+    {
+      "name": "unbookmark without token",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/bookmark"
+    },
+    {
+      "name": "unbookmark missing drop",
+      "method": "DELETE",
+      "path": "/api/drops/no-such-drop-b6/bookmark",
+      "auth": true
+    }
+  ]
+}

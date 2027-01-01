@@ -1,0 +1,108 @@
+{
+  "description": "Wave 3 S4: GET /drops (getLatestDrops, deprecated for /v2/drops). Pages are anchored below the winner of the memes wave's first decision (from /api/settings) so they stay put between runs. Covers the profile page's request (author, replies, public only, paging, context_profile), each filter the route reads, limits outside 1..20, and the 400 and 404 answers. 82% of production calls are signed in; signed-in requests run only against a local API.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: settings",
+      "path": "/api/settings",
+      "capture": {
+        "memes": "/memes_wave_id"
+      }
+    },
+    {
+      "name": "seed: first memes decision",
+      "path": "/api/waves/{memes}/decisions?page_size=1&sort_direction=ASC",
+      "capture": {
+        "winner": "/data/0/winners/0/drop/id",
+        "anchor": "/data/0/winners/0/drop/serial_no",
+        "author": "/data/0/winners/0/drop/author/handle"
+      }
+    },
+    {
+      "name": "latest drops below the anchor",
+      "path": "/api/drops?serial_no_less_than={anchor}"
+    },
+    {
+      "name": "the profile page's request",
+      "path": "/api/drops?limit=20&author={author}&include_replies=true&public_only=true&serial_no_less_than={anchor}&context_profile={author}"
+    },
+    {
+      "name": "author without replies",
+      "path": "/api/drops?author={author}&serial_no_less_than={anchor}&limit=5"
+    },
+    {
+      "name": "memes wave below the anchor",
+      "path": "/api/drops?wave_id={memes}&serial_no_less_than={anchor}&limit=5"
+    },
+    {
+      "name": "by id",
+      "path": "/api/drops?ids={winner}"
+    },
+    {
+      "name": "by serial number",
+      "path": "/api/drops?serial_nos={anchor}"
+    },
+    {
+      "name": "participatory drops in memes",
+      "path": "/api/drops?drop_type=PARTICIPATORY&wave_id={memes}&serial_no_less_than={anchor}&limit=3"
+    },
+    {
+      "name": "drops with media in memes",
+      "path": "/api/drops?contains_media=true&wave_id={memes}&serial_no_less_than={anchor}&limit=3"
+    },
+    {
+      "name": "public only below the anchor",
+      "path": "/api/drops?public_only=true&serial_no_less_than={anchor}&limit=5"
+    },
+    {
+      "name": "limit above 20 falls back to 10",
+      "path": "/api/drops?limit=50&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "limit 0",
+      "path": "/api/drops?limit=0&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "a curation name no curation has",
+      "path": "/api/drops?curation_name=no-such-curation-s4&serial_no_less_than={anchor}"
+    },
+    {
+      "name": "a group that does not exist",
+      "path": "/api/drops?group_id=no-such-group-s4&serial_no_less_than={anchor}&limit=3"
+    },
+    {
+      "name": "400: serial numbers that are not valid",
+      "path": "/api/drops?serial_nos=abc"
+    },
+    {
+      "name": "400: public_only that is not a boolean",
+      "path": "/api/drops?public_only=maybe"
+    },
+    {
+      "name": "400: curation name over 50 characters",
+      "path": "/api/drops?curation_name=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "400: curation id and name together",
+      "path": "/api/drops?curation_id=6f1c2a8e-5b4d-4e3a-9c7f-0000000000a5&curation_name=x"
+    },
+    {
+      "name": "404: unknown curation id",
+      "path": "/api/drops?curation_id=6f1c2a8e-5b4d-4e3a-9c7f-0000000000a4"
+    },
+    {
+      "name": "404: unknown author",
+      "path": "/api/drops?author=no-such-identity-s4"
+    },
+    {
+      "name": "latest drops below the anchor, signed in",
+      "path": "/api/drops?serial_no_less_than={anchor}",
+      "auth": true
+    },
+    {
+      "name": "the profile page's request, signed in",
+      "path": "/api/drops?limit=20&author={author}&include_replies=true&public_only=true&serial_no_less_than={anchor}&context_profile={author}",
+      "auth": true
+    }
+  ]
+}

@@ -80,19 +80,26 @@ import {
   signSiweWebAuthChallenge
 } from '../wallet-signatures/siwe-wallet-auth';
 import './auth.routes';
+import { handleGetAuthToken } from './legacy-auth.handlers';
+import { handleGetWalletAuthSessionNonce } from './session-nonce.handler';
+import { generatedAuthRoute } from './generated-auth-route-for-tests';
 
 const JWT_SECRET = 'auth-routes-siwe-test-secret';
 const wallet = new ethers.Wallet(
   '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80'
 );
 
-const sessionNonceHandler = getRouteHandler(mockRouterGet, '/session-nonce');
+const sessionNonceHandler = generatedAuthRoute(
+  handleGetWalletAuthSessionNonce
+).at(-1)!;
 const sessionLoginHandler = getRouteHandler(mockRouterPost, '/session-login');
 const sessionRefreshHandler = getRouteHandler(
   mockRouterPost,
   '/session-refresh'
 );
-const legacyLoginHandler = getRouteHandler(mockRouterPost, '/login');
+const legacyLoginHandler = generatedAuthRoute(handleGetAuthToken, {
+  successStatus: 201
+}).at(-1)!;
 
 describe('wallet auth SIWE routes', () => {
   const originalEnv = {

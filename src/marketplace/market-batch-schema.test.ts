@@ -126,6 +126,20 @@ describe('strict batch request', () => {
     value.items[0].allocations[1].recipient = MARKET_ZERO_ADDRESS;
     expect(marketBatchPrepareSchema.safeParse(value).success).toBe(false);
   });
+  it('reports only the collection limit for an oversized batch', () => {
+    const result = marketBatchPrepareSchema.safeParse({
+      ...request(),
+      items: Array.from(
+        { length: MARKET_BATCH_LIMITS.max_orders + 1 },
+        () => ({})
+      )
+    });
+
+    expect(result.error?.issues).toMatchObject([
+      { code: 'too_big', path: ['items'] }
+    ]);
+  });
+
   it('bounds order count without introducing a financial cap', () => {
     const value = request();
     const price = BigInt(`0x1${'0'.repeat(50)}`).toString();

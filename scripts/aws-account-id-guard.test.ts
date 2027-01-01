@@ -8,7 +8,9 @@ import path from 'node:path';
  * different accounts). Derive the account instead: `${aws:accountId}` in
  * Serverless files, `${AWS::AccountId}` in CloudFormation, `aws sts
  * get-caller-identity` in workflows, and environment or SDK lookups at
- * runtime. Tests and fixtures may use literal IDs.
+ * runtime. Tests and fixtures may use literal IDs. The IAM runbooks under
+ * `ops/iam/` write account IDs as placeholders such as `<prod-account-id>`;
+ * their policy documents are exact IAM JSON and keep the literal values.
  */
 const repoRoot = path.resolve(__dirname, '..');
 
@@ -24,6 +26,7 @@ function isGuarded(file: string): boolean {
   if (file === '.github/workflows/deploy.yml') return true;
   if (file === 'scripts/generate-deploy-config.mjs') return true;
   if (file.startsWith('serverless-config/')) return true;
+  if (file.startsWith('ops/iam/')) return file.endsWith('.md');
   if (!file.startsWith('src/')) return false;
   if (/\/serverless\.ya?ml$/.test(file)) return true;
   return file.endsWith('.ts') && !isTestOrFixture(file);
@@ -70,6 +73,7 @@ describe('AWS account ID guard', () => {
     const files = trackedFiles().filter(isGuarded);
     expect(files).toContain('serverless-config/staging/vpc.js');
     expect(files).toContain('src/tdhLoop/serverless.yaml');
+    expect(files).toContain('ops/iam/backend-production/README.md');
 
     const offenders = files.flatMap((file) =>
       findAccountIds(readFileSync(path.join(repoRoot, file), 'utf8')).map(

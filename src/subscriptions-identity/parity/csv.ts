@@ -5,13 +5,19 @@ const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
  * separated, fields optionally in double quotes, quotes doubled inside.
  * Returns one object per data row, keyed by the header row.
  */
-export function parseCsv(text: string): Record<string, string>[] {
+export function parseCsv(
+  text: string,
+  requiredColumns: readonly string[] = []
+): Record<string, string>[] {
   const body = text.startsWith(BYTE_ORDER_MARK) ? text.slice(1) : text;
   const records = readRecords(body);
   if (records.length === 0) {
     return [];
   }
   const header = records[0];
+  if (requiredColumns.some((column) => !header.includes(column))) {
+    throw new Error('Published CSV is missing required columns');
+  }
   return records.slice(1).map((record) => {
     if (record.length !== header.length) {
       throw new Error(

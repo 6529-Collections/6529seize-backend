@@ -1,0 +1,159 @@
+{
+  "description": "GET /api/memes_extended_data: the Meme Cards with stats, every sort column, sort directions, id and season filters, paging and the error cases a client can hit.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "list",
+      "path": "/api/memes_extended_data",
+      "capture": {
+        "id": "/data/0/id",
+        "season": "/data/0/season"
+      }
+    },
+    {
+      "name": "list signed in",
+      "path": "/api/memes_extended_data?page_size=3",
+      "auth": true
+    },
+    {
+      "name": "list trailing slash",
+      "path": "/api/memes_extended_data/?page_size=2"
+    },
+    {
+      "name": "age ascending",
+      "path": "/api/memes_extended_data?sort=age&sort_direction=ASC&page_size=3"
+    },
+    {
+      "name": "age descending page 2",
+      "path": "/api/memes_extended_data?sort=age&sort_direction=DESC&page=2&page_size=3"
+    },
+    {
+      "name": "edition size",
+      "path": "/api/memes_extended_data?sort=edition_size&page_size=3"
+    },
+    {
+      "name": "meme ascending",
+      "path": "/api/memes_extended_data?sort=meme&sort_direction=ASC&page_size=3"
+    },
+    {
+      "name": "hodlers",
+      "path": "/api/memes_extended_data?sort=hodlers&page_size=3"
+    },
+    {
+      "name": "tdh",
+      "path": "/api/memes_extended_data?sort=tdh&page_size=3"
+    },
+    {
+      "name": "percent unique",
+      "path": "/api/memes_extended_data?sort=percent_unique&page_size=3"
+    },
+    {
+      "name": "percent unique cleaned ascending",
+      "path": "/api/memes_extended_data?sort=percent_unique_cleaned&sort_direction=asc&page_size=3"
+    },
+    {
+      "name": "floor price",
+      "path": "/api/memes_extended_data?sort=floor_price&page_size=3"
+    },
+    {
+      "name": "market cap",
+      "path": "/api/memes_extended_data?sort=market_cap&page_size=3"
+    },
+    {
+      "name": "volume 24 hours",
+      "path": "/api/memes_extended_data?sort=total_volume_last_24_hours&page_size=3"
+    },
+    {
+      "name": "volume 7 days",
+      "path": "/api/memes_extended_data?sort=total_volume_last_7_days&page_size=3"
+    },
+    {
+      "name": "volume 1 month",
+      "path": "/api/memes_extended_data?sort=total_volume_last_1_month&page_size=3"
+    },
+    {
+      "name": "volume all time",
+      "path": "/api/memes_extended_data?sort=total_volume&page_size=3"
+    },
+    {
+      "name": "highest offer",
+      "path": "/api/memes_extended_data?sort=highest_offer&page_size=3"
+    },
+    {
+      "name": "unknown sort",
+      "path": "/api/memes_extended_data?sort=id&page_size=3"
+    },
+    {
+      "name": "sort not listed",
+      "path": "/api/memes_extended_data?sort=name&sort_direction=ASC&page_size=3"
+    },
+    {
+      "name": "repeated sort",
+      "path": "/api/memes_extended_data?sort=tdh&sort=hodlers&page_size=3"
+    },
+    {
+      "name": "unknown sort direction",
+      "path": "/api/memes_extended_data?sort=tdh&sort_direction=sideways&page_size=3"
+    },
+    {
+      "name": "repeated sort direction",
+      "path": "/api/memes_extended_data?sort_direction=ASC&sort_direction=DESC&page_size=3"
+    },
+    {
+      "name": "page size not a number",
+      "path": "/api/memes_extended_data?page_size=abc&page=2"
+    },
+    {
+      "name": "page size zero",
+      "path": "/api/memes_extended_data?page_size=0"
+    },
+    {
+      "name": "page size over the cap",
+      "path": "/api/memes_extended_data?page_size=500&page=2"
+    },
+    {
+      "name": "page zero",
+      "path": "/api/memes_extended_data?page=0&page_size=3"
+    },
+    {
+      "name": "page past the end",
+      "path": "/api/memes_extended_data?page=100000&page_size=3"
+    },
+    {
+      "name": "one id",
+      "path": "/api/memes_extended_data?id={id}"
+    },
+    {
+      "name": "id list",
+      "path": "/api/memes_extended_data?id=1,2,3&sort=tdh"
+    },
+    {
+      "name": "id not a number",
+      "path": "/api/memes_extended_data?id=abc"
+    },
+    {
+      "name": "repeated id",
+      "path": "/api/memes_extended_data?id=1&id=2"
+    },
+    {
+      "name": "one season",
+      "path": "/api/memes_extended_data?season={season}&page_size=5"
+    },
+    {
+      "name": "season list",
+      "path": "/api/memes_extended_data?season=1,2&sort=hodlers&sort_direction=ASC&page_size=5&page=2"
+    },
+    {
+      "name": "season and id",
+      "path": "/api/memes_extended_data?season=1&id=1,2,500"
+    },
+    {
+      "name": "unknown season",
+      "path": "/api/memes_extended_data?season=9999"
+    },
+    {
+      "name": "repeated season",
+      "path": "/api/memes_extended_data?season=1&season=2"
+    }
+  ]
+}

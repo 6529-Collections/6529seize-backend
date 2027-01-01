@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { performance } from 'node:perf_hooks';
 import { SqlExecutionBudgetExceededError } from '@/db/sql-execution-budget';
-import { ApiCompliantException } from '@/exceptions';
+import { ApiCompliantException, DesignedRetryResponse } from '@/exceptions';
 import { Logger } from '@/logging';
 import { SqlTransactionOptions } from '@/sql-executor';
 
@@ -59,8 +59,13 @@ export class WriteOutcomeUnknownException extends ApiCompliantException {
   }
 }
 
-export class WriteBusyException extends ApiCompliantException {
+export class WriteBusyException
+  extends ApiCompliantException
+  implements DesignedRetryResponse
+{
   readonly retryAfterSeconds = WRITE_BUSY_RETRY_AFTER_SECONDS;
+  /** A designed retry: Sentry skips it; `Write transaction gave up` counts it. */
+  readonly designedRetryLabel = 'WRITE_BUSY';
 
   constructor() {
     super('The server is busy. Please try again.', 'WRITE_BUSY');

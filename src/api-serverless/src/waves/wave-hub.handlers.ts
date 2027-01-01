@@ -40,6 +40,7 @@ export async function readWaveHub(
       create_competition:
         configuration.wave.authenticated_user_eligible_for_admin
     },
+    chain_id: configuration.chain_id,
     configuration
   };
 }
@@ -77,6 +78,7 @@ export async function handleUpdateWaveHubV3(
       create_competition:
         configuration.wave.authenticated_user_eligible_for_admin
     },
+    chain_id: configuration.chain_id,
     configuration
   };
 }

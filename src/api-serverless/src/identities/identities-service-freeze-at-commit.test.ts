@@ -14,74 +14,9 @@ import {
   freezeClock,
   settle
 } from '@/tests/fixtures/freeze-at-commit.fixture';
-import { IdentitiesService, identitiesService } from './identities.service';
+import { identitiesService } from './identities.service';
 
 const WALLET = '0x1111111111111111111111111111111111111111';
-
-describe('a profile picture change admitted before the identity freeze that commits after it', () => {
-  let clock: ReturnType<typeof freezeClock>;
-  beforeEach(() => {
-    clock = freezeClock();
-  });
-  afterEach(() => {
-    clock.restore();
-    jest.restoreAllMocks();
-  });
-
-  function setup(onWrite: () => void) {
-    const tx = fakeTransactionalDb();
-    const db = {
-      executeNativeQueriesInTransaction: tx.executeNativeQueriesInTransaction,
-      getMemeThumbnailUriById: jest
-        .fn()
-        .mockResolvedValue('https://example.com/thumbnail.png'),
-      updateProfilePfpUri: jest.fn(async () => onWrite())
-    };
-    const fetcher = {
-      getIdentityAndConsolidationsByIdentityKey: jest.fn().mockResolvedValue({
-        id: 'profile-id',
-        handle: 'someone',
-        pfp: null,
-        wallets: [{ wallet: WALLET }]
-      })
-    };
-    jest
-      .spyOn(profileActivityLogsDb, 'insert')
-      .mockResolvedValue(undefined as any);
-    const service = new IdentitiesService(
-      db as any,
-      {} as any,
-      {} as any,
-      fetcher as any,
-      {} as any
-    );
-    const run = () =>
-      service.updateProfilePfp({
-        authenticatedWallet: WALLET,
-        identity: 'someone',
-        memeOrFile: { meme: 1 }
-      });
-    return { tx, db, run };
-  }
-
-  it('updateProfilePfp refuses at COMMIT and rolls back', async () => {
-    const { tx, db, run } = setup(() => clock.pass());
-    await expectRefusedAtCommit(run(), tx.statements);
-    expect(db.updateProfilePfpUri).toHaveBeenCalledWith(
-      'https://example.com/thumbnail.png',
-      'profile-id',
-      expect.objectContaining({ connection: tx.connection })
-    );
-  });
-
-  it('updateProfilePfp commits a change that ends before T', async () => {
-    const { tx, run } = setup(() => undefined);
-    await expect(run()).resolves.toEqual({
-      pfp_url: 'https://example.com/thumbnail.png'
-    });
-    expectCommitted(tx.statements);
-  });
-});
 
 describe('a drop that nominates a wallet with no identity, straddling the freeze', () => {
   let clock: ReturnType<typeof freezeClock>;

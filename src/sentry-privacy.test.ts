@@ -1,9 +1,11 @@
+import fc from 'fast-check';
 import {
   sanitizeSentryEvent,
   sanitizeProviderBreadcrumb,
   sanitizeProviderTransaction
 } from './sentry-privacy';
 import type { LambdaSentryEvent } from './sentry.context';
+import { reloadProviderSecrets } from '@/provider-secret-redaction';
 
 const sensitiveRequest = {
   method: 'POST',
@@ -155,7 +157,7 @@ describe('provider URL credentials', () => {
       };
       const safe = sanitizeProviderBreadcrumb(breadcrumb);
       expect(safe.data.url).toBe(
-        'https://eth-mainnet.g.alchemy.com/v2/[redacted]'
+        'https://eth-mainnet.g.alchemy.com/v2/[redacted]?secret=[redacted]'
       );
       expect(safe.data.method).toBe('POST');
       expect(safe.data.status_code).toBe(status);
@@ -180,6 +182,23 @@ describe('provider URL credentials', () => {
     expect(safe.spans[0].timestamp).toBe(99);
     expect(safe.spans[0].data['http.status_code']).toBe(200);
   });
+  it.each(['apikey=private-test-key&chain=1', '?apikey=private-test-key'])(
+    'redacts the bare http.query field (%s)',
+    (query) => {
+      const breadcrumb = {
+        category: 'http',
+        data: { url: 'https://rpc.example.test/', 'http.query': query }
+      };
+      const safe = sanitizeProviderBreadcrumb(breadcrumb);
+      expect(safe.data['http.query']).toContain('apikey=[redacted]');
+      expect(JSON.stringify(safe)).not.toContain('private-test-key');
+      const span = sanitizeProviderTransaction({ spans: [breadcrumb] });
+      expect(JSON.stringify(span)).not.toContain('private-test-key');
+      const plain = { data: { 'http.query': 'chain=1&limit=20' } };
+      expect(sanitizeProviderBreadcrumb(plain)).toBe(plain);
+    }
+  );
+
   it('preserves unrelated telemetry references', () => {
     const breadcrumb = {
       data: { url: 'https://api.6529.io/health', status_code: 200 }
@@ -187,5 +206,73 @@ describe('provider URL credentials', () => {
     expect(sanitizeProviderBreadcrumb(breadcrumb)).toBe(breadcrumb);
     const event = { spans: [{ description: 'GET /health' }] };
     expect(sanitizeProviderTransaction(event)).toBe(event);
+    const errorEvent: LambdaSentryEvent = {
+      message: 'Database unavailable',
+      exception: { values: [{ type: 'Error', value: 'Database unavailable' }] },
+      extra: { attempt: 2, nested: { url: 'https://api.6529.io/health' } },
+      tags: { service: 'api' }
+    };
+    expect(sanitizeSentryEvent(errorEvent)).toBe(errorEvent);
+  });
+});
+
+describe('provider credentials in error events', () => {
+  const secret = 'PlantedSentryKey0123456789abcdef';
+  const providerError = `server response 401 Unauthorized (info={ "requestUrl": "https://eth-mainnet.g.alchemy.com/v2/${secret}" }, code=SERVER_ERROR)`;
+  const savedKey = process.env.ALCHEMY_API_KEY;
+  afterEach(() => {
+    if (savedKey === undefined) delete process.env.ALCHEMY_API_KEY;
+    else process.env.ALCHEMY_API_KEY = savedKey;
+    reloadProviderSecrets();
+  });
+
+  it('redacts exception values, messages, extra data, contexts and tags', () => {
+    const event: LambdaSentryEvent = {
+      message: providerError,
+      logentry: { message: providerError, params: [providerError] },
+      exception: {
+        values: [
+          { type: 'Error', value: 'unrelated failure' },
+          {
+            type: 'Error',
+            value: providerError,
+            stacktrace: { frames: [{ filename: 'rpc.ts', lineno: 3 }] }
+          }
+        ]
+      },
+      extra: {
+        error: { info: { requestUrl: providerError }, list: [providerError] }
+      },
+      contexts: { provider: { url: providerError } },
+      tags: { last_error: providerError }
+    };
+    const sanitized = sanitizeSentryEvent(event);
+    expect(JSON.stringify(sanitized)).not.toContain(secret);
+    expect(sanitized.exception?.values?.[0]).toBe(event.exception?.values?.[0]);
+    expect(sanitized.exception?.values?.[1].stacktrace).toEqual(
+      event.exception?.values?.[1].stacktrace
+    );
+    expect(sanitized.exception?.values?.[1].value).toContain(
+      'server response 401 Unauthorized'
+    );
+    expect(JSON.stringify(event)).toContain(secret);
+  });
+
+  it('redacts the configured key outside URLs', () => {
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[A-Za-z0-9_-]{16,48}$/),
+        fc.string({ maxLength: 40 }),
+        (key, prefix) => {
+          process.env.ALCHEMY_API_KEY = key;
+          reloadProviderSecrets();
+          const sanitized = sanitizeSentryEvent({
+            exception: { values: [{ value: `${prefix}${key}` }] },
+            extra: { key }
+          });
+          expect(JSON.stringify(sanitized)).not.toContain(key);
+        }
+      )
+    );
   });
 });

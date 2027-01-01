@@ -150,6 +150,28 @@ function createMapper() {
       })
     })
   };
+  // The waves that stay on 6529.io; every other wave moves.
+  const staying = new Set<string>();
+  const wavesScope = {
+    staysForDisplay: jest.fn(
+      async (waveIds: string[]) =>
+        new Map(waveIds.map((id) => [id, staying.has(id)]))
+    )
+  };
+
+  // Chain ids by wave id; a wave left out is not on the chain.
+  const chainIdsByWaveId = new Map<string, string>();
+  const chainIds = {
+    toChainIds: jest.fn(
+      async (_kind: string, waveIds: string[]) =>
+        new Map(
+          waveIds.flatMap((id): [string, string][] => {
+            const chainId = chainIdsByWaveId.get(id);
+            return chainId ? [[id, chainId]] : [];
+          })
+        )
+    )
+  };
 
   return {
     mapper: new ApiWaveOverviewMapper(
@@ -158,7 +180,9 @@ function createMapper() {
       identitySubscriptionsDb as any,
       userGroupsService as any,
       directMessageWaveDisplayService as any,
-      identityFetcher as any
+      identityFetcher as any,
+      wavesScope,
+      chainIds
     ),
     deps: {
       wavesApiDb,
@@ -166,8 +190,12 @@ function createMapper() {
       identitySubscriptionsDb,
       userGroupsService,
       directMessageWaveDisplayService,
-      identityFetcher
-    }
+      identityFetcher,
+      wavesScope,
+      chainIds
+    },
+    staying,
+    chainIdsByWaveId
   };
 }
 
@@ -226,6 +254,8 @@ describe('ApiWaveOverviewMapper', () => {
       description_drop: {},
       total_drops_count: 3,
       is_private: false,
+      stays_on_site: false,
+      chain_id: null,
       ...expectedNeutralWaveRepAndScore()
     });
     expect(result['wave-1']).not.toHaveProperty('pfp');
@@ -425,6 +455,122 @@ describe('ApiWaveOverviewMapper', () => {
     );
   });
 
+  it('says whether each wave stays on 6529.io, from one lookup for the response', async () => {
+    const { mapper, deps, staying } = createMapper();
+    staying.add('staying-wave');
+    const ctx = {
+      authenticationContext: AuthenticationContext.notAuthenticated()
+    };
+
+    const result = await mapper.mapWaves(
+      [makeWave({ id: 'moved-wave' }), makeWave({ id: 'staying-wave' })],
+      ctx
+    );
+
+    expect(result['moved-wave'].stays_on_site).toBe(false);
+    expect(result['staying-wave'].stays_on_site).toBe(true);
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledTimes(1);
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledWith(
+      ['moved-wave', 'staying-wave'],
+      ctx
+    );
+  });
+
+  it('gives a parent wave its own stays_on_site from the same lookup', async () => {
+    const { mapper, deps, staying } = createMapper();
+    const parentWave = makeWave({
+      id: 'moved-parent',
+      description_drop_id: 'parent-description-drop'
+    });
+    const subwave = makeWave({
+      id: 'staying-subwave',
+      parent_wave_id: parentWave.id
+    });
+    staying.add(subwave.id);
+    deps.wavesApiDb.findVisibleParentWavesByChildWaveIds.mockResolvedValue({
+      [subwave.id]: parentWave
+    });
+    const ctx = {
+      authenticationContext: AuthenticationContext.notAuthenticated()
+    };
+
+    const result = await mapper.mapWaves([subwave], ctx);
+
+    expect(result[subwave.id].stays_on_site).toBe(true);
+    expect(result[subwave.id].parent_wave?.stays_on_site).toBe(false);
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledTimes(1);
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledWith(
+      [subwave.id, parentWave.id],
+      ctx
+    );
+  });
+
+  it('says a wave moves when the stays_on_site lookup leaves it out', async () => {
+    const { mapper, deps } = createMapper();
+    deps.wavesScope.staysForDisplay.mockResolvedValueOnce(
+      new Map([['listed-wave', true]])
+    );
+
+    const result = await mapper.mapWaves(
+      [makeWave({ id: 'listed-wave' }), makeWave({ id: 'unlisted-wave' })],
+      { authenticationContext: AuthenticationContext.notAuthenticated() }
+    );
+
+    expect(result['listed-wave'].stays_on_site).toBe(true);
+    expect(result['unlisted-wave'].stays_on_site).toBe(false);
+  });
+
+  it('rejects with no partial result when the stays_on_site lookup fails', async () => {
+    const { mapper, deps } = createMapper();
+    const failure = new Error('scope lookup failed');
+    deps.wavesScope.staysForDisplay.mockRejectedValueOnce(failure);
+    let result: Awaited<ReturnType<typeof mapper.mapWaves>> | undefined;
+    let error: unknown;
+
+    try {
+      result = await mapper.mapWaves([makeWave({ id: 'moved-wave' })], {
+        authenticationContext: AuthenticationContext.notAuthenticated()
+      });
+    } catch (e) {
+      error = e;
+    }
+
+    expect(error).toBe(failure);
+    expect(result).toBeUndefined();
+    expect(deps.wavesScope.staysForDisplay).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives each wave its chain id from one lookup, parents included', async () => {
+    const { mapper, deps, chainIdsByWaveId } = createMapper();
+    const parentWave = makeWave({
+      id: 'imported-parent',
+      description_drop_id: 'parent-description-drop'
+    });
+    const subwave = makeWave({
+      id: 'site-only-subwave',
+      parent_wave_id: parentWave.id
+    });
+    const parentChainId = `0x${'ab'.repeat(32)}`;
+    chainIdsByWaveId.set(parentWave.id, parentChainId);
+    deps.wavesApiDb.findVisibleParentWavesByChildWaveIds.mockResolvedValue({
+      [subwave.id]: parentWave
+    });
+    const ctx = {
+      authenticationContext: AuthenticationContext.notAuthenticated()
+    };
+
+    const result = await mapper.mapWaves([subwave], ctx);
+
+    expect(result[subwave.id].chain_id).toBeNull();
+    expect(result[subwave.id].parent_wave?.chain_id).toBe(parentChainId);
+    expect(deps.chainIds.toChainIds).toHaveBeenCalledTimes(1);
+    expect(deps.chainIds.toChainIds).toHaveBeenCalledWith(
+      'wave',
+      [subwave.id, parentWave.id],
+      ctx
+    );
+  });
+
   it('maps part-one description drop content, media, total drops count and privacy', async () => {
     const { mapper, deps } = createMapper();
     deps.dropsDb.getDropPartOnes.mockResolvedValue({
@@ -478,7 +624,8 @@ describe('ApiWaveOverviewMapper', () => {
   });
 
   it('maps authenticated context and direct-message display overrides', async () => {
-    const { mapper, deps } = createMapper();
+    const { mapper, deps, staying } = createMapper();
+    staying.add('wave-1');
     const wave = makeWave({
       type: WaveType.RANK,
       picture: 'original.png',
@@ -548,6 +695,8 @@ describe('ApiWaveOverviewMapper', () => {
       description_drop: {},
       total_drops_count: 3,
       is_private: false,
+      stays_on_site: true,
+      chain_id: null,
       contributors: [
         {
           handle: 'alice',

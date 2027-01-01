@@ -541,3 +541,24 @@ describe('PrePublicationModerationService', () => {
     );
   });
 });
+
+describe('read-only Wave submission screen', () => {
+  it('withholds suspended, flagged and reviewed submissions without starting evaluation', async () => {
+    const { service, moderationDb, reviews, aiService, verdictCache } =
+      createService();
+    const check = () => service.canDisplaySubmission(input('A new submission'));
+    await expect(check()).resolves.toBe(true);
+    moderationDb.getProfileStatus.mockResolvedValueOnce(
+      ModeratedProfileStatus.SUSPENDED
+    );
+    await expect(check()).resolves.toBe(false);
+    moderationDb.countRecentMatchingDrops.mockResolvedValueOnce(4);
+    await expect(check()).resolves.toBe(false);
+    reviews.find.mockResolvedValueOnce({ id: 'existing' });
+    await expect(check()).resolves.toBe(false);
+    expect(reviews.start).not.toHaveBeenCalled();
+    expect(aiService.assessPrePublication).not.toHaveBeenCalled();
+    expect(moderationDb.recordPrePublicationCheck).not.toHaveBeenCalled();
+    expect(verdictCache.set).not.toHaveBeenCalled();
+  });
+});

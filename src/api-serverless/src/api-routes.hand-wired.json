@@ -1,0 +1,237 @@
+[
+  {
+    "method": "GET",
+    "path": "/",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/session-login",
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/session-logout",
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/session-refresh",
+    "reason": "sets session cookies; a generated route would pass the raw response through and check no cookie"
+  },
+  {
+    "method": "POST",
+    "path": "/bulk-rep",
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
+  },
+  {
+    "method": "GET",
+    "path": "/chain/pending",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/chain/pending",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "DELETE",
+    "path": "/chain/pending/:tx_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/chain/pending/:tx_id",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/chain/pending/:tx_id/retry",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/chain/pending/:tx_id/signatures",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/chain/submit",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/content-moderation/drops/:drop_id/decision",
+    "reason": "never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx"
+  },
+  {
+    "method": "POST",
+    "path": "/content-moderation/profiles/:profile_id/status",
+    "reason": "never succeeds: 403 or 409 since September 2026, and its spec documents no 2xx"
+  },
+  {
+    "method": "POST",
+    "path": "/distributions/:contract/:id/github-upload",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/distributions/:contract/:id/normalize",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/nextgen/create_allowlist",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/nextgen/register_burn_collection",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "DELETE",
+    "path": "/policies/cookies-consent",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/policies/cookies-consent",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "GET",
+    "path": "/policies/country-check",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles",
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:handle/availability",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/:identity/cic/rating",
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/:identity/cic/statements",
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
+  },
+  {
+    "method": "DELETE",
+    "path": "/profiles/:identity/cic/statements/:statementId",
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
+  },
+  {
+    "method": "GET",
+    "path": "/profiles/:identity/primary-address/tdh-address",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/:identity/rep/rating",
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
+  },
+  {
+    "method": "POST",
+    "path": "/profiles/pfp/ipfs",
+    "reason": "never succeeds: 423 since identities moved to the 6529 Network"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/:consolidation_key/subscribe-all-editions",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/:consolidation_key/subscription",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/:consolidation_key/subscription-count",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/:consolidation_key/subscription-mode",
+    "reason": "legacy, migrate"
+  },
+  {
+    "method": "GET",
+    "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/:phase_id",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "POST",
+    "path": "/subscriptions/allowlists/:contract/:token_id/:allowlist_id/reset",
+    "reason": "hidden on purpose: no spec entry (owner decisions, 8 and 19 December 2026)"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/collections",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/grantees",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/grants",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "POST",
+    "path": "/xtdh/grants",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/grants/:id",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "POST",
+    "path": "/xtdh/grants/:id",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/grants/:id/tokens",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/stats",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/stats/:identity",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/tokens",
+    "reason": "xTDH is being retired"
+  },
+  {
+    "method": "GET",
+    "path": "/xtdh/tokens/:contract/:token/contributors",
+    "reason": "xTDH is being retired"
+  }
+]

@@ -1,0 +1,148 @@
+{
+  "description": "GET /api/profile-logs: the legacy log and NIC mode, anonymous and signed in, with filters and invalid values. The local database lacks a column the unfiltered log reads, so most legacy requests filter on RATING_EDIT; the unfiltered ones are for staging.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: a rating",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&page_size=1",
+      "capture": {
+        "rater": "/data/0/profile_handle",
+        "rated": "/data/0/target_profile_handle"
+      }
+    },
+    {
+      "name": "newest entries",
+      "path": "/api/profile-logs?page_size=5"
+    },
+    {
+      "name": "newest entries signed in",
+      "path": "/api/profile-logs?page_size=5",
+      "auth": true
+    },
+    {
+      "name": "unknown log type",
+      "path": "/api/profile-logs?log_type=NOPE&page_size=3"
+    },
+    {
+      "name": "ratings",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&page_size=5"
+    },
+    {
+      "name": "ratings signed in",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&page_size=5",
+      "auth": true
+    },
+    {
+      "name": "ratings trailing slash",
+      "path": "/api/profile-logs/?log_type=RATING_EDIT&page_size=3"
+    },
+    {
+      "name": "ratings oldest first, page 2",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&order=asc&page=2&page_size=3"
+    },
+    {
+      "name": "ratings order in capitals",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&order=ASC&page_size=3"
+    },
+    {
+      "name": "ratings log type in lower case with an unknown one",
+      "path": "/api/profile-logs?log_type=rating_edit,NOPE&page_size=3"
+    },
+    {
+      "name": "ratings by one rater",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&profile={rater}&page_size=5"
+    },
+    {
+      "name": "ratings of one identity with incoming",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&profile={rated}&include_incoming=true&page_size=5"
+    },
+    {
+      "name": "ratings received",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&target={rated}&page_size=5"
+    },
+    {
+      "name": "REP ratings",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&rating_matter=REP&page_size=3"
+    },
+    {
+      "name": "NIC ratings",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&rating_matter=CIC&page_size=3"
+    },
+    {
+      "name": "ratings unknown profile",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&profile=no-such-handle-zz&page_size=3"
+    },
+    {
+      "name": "ratings page size not a number",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&page_size=abc"
+    },
+    {
+      "name": "ratings page size zero",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&page_size=0"
+    },
+    {
+      "name": "ratings page zero",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&page=0&page_size=2"
+    },
+    {
+      "name": "unknown group",
+      "path": "/api/profile-logs?group_id=no-such-group&page_size=3"
+    },
+    {
+      "name": "NIC by one rater, first page",
+      "path": "/api/profile-logs?profile={rater}&activity_scope=NIC&page_size=1",
+      "capture": {
+        "cursor": "/next_cursor"
+      }
+    },
+    {
+      "name": "NIC by one rater, first page signed in",
+      "path": "/api/profile-logs?profile={rater}&activity_scope=NIC&page_size=1",
+      "auth": true
+    },
+    {
+      "name": "NIC by one rater, page 2",
+      "path": "/api/profile-logs?profile={rater}&activity_scope=NIC&page=2&page_size=1&cursor={cursor}"
+    },
+    {
+      "name": "NIC received",
+      "path": "/api/profile-logs?target={rated}&activity_scope=NIC&page_size=2"
+    },
+    {
+      "name": "NIC own entries",
+      "path": "/api/profile-logs?profile={rated}&activity_scope=NIC&page_size=2"
+    },
+    {
+      "name": "NIC default page size",
+      "path": "/api/profile-logs?profile={rated}&activity_scope=NIC"
+    },
+    {
+      "name": "NIC without a profile",
+      "path": "/api/profile-logs?activity_scope=NIC&page_size=2"
+    },
+    {
+      "name": "NIC page 2 without cursor",
+      "path": "/api/profile-logs?profile={rated}&activity_scope=NIC&page=2&page_size=2"
+    },
+    {
+      "name": "NIC with rating matter",
+      "path": "/api/profile-logs?profile={rated}&activity_scope=NIC&rating_matter=CIC&page_size=2"
+    },
+    {
+      "name": "NIC page size not a number",
+      "path": "/api/profile-logs?profile={rated}&activity_scope=NIC&page_size=nope"
+    },
+    {
+      "name": "NIC in lower case",
+      "path": "/api/profile-logs?profile={rated}&activity_scope=nic&page_size=2"
+    },
+    {
+      "name": "cursor without NIC",
+      "path": "/api/profile-logs?profile={rated}&cursor=bad"
+    },
+    {
+      "name": "repeated profile",
+      "path": "/api/profile-logs?log_type=RATING_EDIT&profile={rater}&profile={rated}&page_size=2"
+    }
+  ]
+}

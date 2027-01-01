@@ -7,7 +7,7 @@ const serverlessConfiguration: AWS = {
   plugins: ['serverless-esbuild', 'serverless-offline'],
   provider: {
     name: 'aws',
-    runtime: 'nodejs22.x',
+    runtime: 'nodejs24.x',
     apiGateway: {
       minimumCompressionSize: 1024,
       shouldStartNameWithService: true

@@ -14,14 +14,22 @@ import {
   IdentitiesDb,
   WaveMentionSearchCandidate
 } from '@/identities/identities.db';
+import {
+  identityChainIdOf,
+  identityChainIds,
+  IdentityChainIds,
+  IdentityChainIdsById
+} from '@/identities/identity-chain-ids';
 import { getLevelFromScore } from '@/profiles/profile-level';
 import { RequestContext } from '@/request.context';
 
 function toMentionSearchResult(
-  candidate: WaveMentionSearchCandidate
+  candidate: WaveMentionSearchCandidate,
+  chainIds: IdentityChainIdsById
 ): ApiWaveMentionSearchResult {
   return {
     id: candidate.id,
+    chain_id: identityChainIdOf(chainIds, candidate.id),
     handle: candidate.handle,
     display: candidate.display,
     pfp: candidate.pfp,
@@ -33,7 +41,11 @@ export class WaveMentionSearchApiService {
   constructor(
     private readonly identitiesDb: IdentitiesDb,
     private readonly wavesApiDb: WavesApiDb,
-    private readonly userGroupsService: UserGroupsService
+    private readonly userGroupsService: UserGroupsService,
+    private readonly identityChainIds: Pick<
+      IdentityChainIds,
+      'findByProfileIds'
+    >
   ) {}
 
   public async search(
@@ -80,7 +92,7 @@ export class WaveMentionSearchApiService {
       eligibility,
       ctx
     );
-    return candidates.map(toMentionSearchResult);
+    return this.toMentionSearchResults(candidates, ctx);
   }
 
   public async searchDraft(
@@ -119,12 +131,26 @@ export class WaveMentionSearchApiService {
       eligibility,
       ctx
     );
-    return candidates.map(toMentionSearchResult);
+    return this.toMentionSearchResults(candidates, ctx);
+  }
+
+  private async toMentionSearchResults(
+    candidates: WaveMentionSearchCandidate[],
+    ctx: RequestContext
+  ): Promise<ApiWaveMentionSearchResult[]> {
+    const chainIds = await this.identityChainIds.findByProfileIds(
+      candidates.map((candidate) => candidate.id),
+      ctx
+    );
+    return candidates.map((candidate) =>
+      toMentionSearchResult(candidate, chainIds)
+    );
   }
 }
 
 export const waveMentionSearchApiService = new WaveMentionSearchApiService(
   identitiesDb,
   wavesApiDb,
-  userGroupsService
+  userGroupsService,
+  identityChainIds
 );

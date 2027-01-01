@@ -1,9 +1,9 @@
 import { connect, disconnect, type DbConnectionSelection } from './db';
 import type { SchemaSyncOptions } from './db/bounded-schema-sync';
 
-type SchemaSyncAcknowledgement = Pick<
+type CallerSchemaSyncOptions = Pick<
   SchemaSyncOptions,
-  'acknowledgedDestructivePlanSha256'
+  'acknowledgedDestructivePlanSha256' | 'allowStatement'
 >;
 import { prepEnvironment } from './env';
 import { Logger } from './logging';
@@ -14,7 +14,7 @@ async function loadEnv(
   entities: any[] = [],
   syncEntities = false,
   selection?: DbConnectionSelection,
-  schemaSync?: SchemaSyncAcknowledgement
+  schemaSync?: CallerSchemaSyncOptions
 ) {
   await prepEnvironment();
   if (selection) await connect(entities, syncEntities, selection);
@@ -33,7 +33,7 @@ export async function doInDbContext<T>(
     reportRedisConnectionRecovery?: boolean;
     databaseSelection?: DbConnectionSelection;
     /** Passed to the schema sync that `syncEntities` runs. */
-    schemaSync?: SchemaSyncAcknowledgement;
+    schemaSync?: CallerSchemaSyncOptions;
   }
 ): Promise<T> {
   const start = Time.now();

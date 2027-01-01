@@ -3,7 +3,7 @@ package:
   artifact: dist/index.zip
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   stage: ${opt:stage, 'staging'}
   memorySize: 2048
   timeout: 300

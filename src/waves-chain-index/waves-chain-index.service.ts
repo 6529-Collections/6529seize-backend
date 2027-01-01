@@ -48,6 +48,7 @@ import {
   VoteTrust
 } from './waves-chain-index.events';
 import {
+  EditLink,
   emptyFeedEffects,
   FeedEffects,
   feedEffects,
@@ -125,6 +126,7 @@ const CLAIM_SENDS_PER_RUN = 20;
 export const CLAIM_CATCH_UP_PER_RUN = 50;
 /** A feed read answered `gone` is asked again this many times first. */
 const GONE_RETRIES = 2;
+const MAX_QUIET_ADVANCE = 950;
 /**
  * A full read reads at most this far below the run's height, at the feed's
  * height (the nodes keep 64); further behind, it waits for the feed.
@@ -147,6 +149,12 @@ export interface WavesChainIndexReport {
   feedFrom: number | null;
   feedNext: number | null;
   feedBatches: number;
+  logProgress?: {
+    eventsNext: number | null;
+    trustFrom: number;
+    entryRereads: number;
+    voteRereads: number;
+  };
   reread: Record<string, number>;
   votes: number;
   /** Events written to the log. */
@@ -498,6 +506,12 @@ export class WavesChainIndex {
       throw error;
     }
     report.feedNext = state.feedNext;
+    report.logProgress = {
+      eventsNext: state.eventsNext,
+      trustFrom: state.trustFrom,
+      entryRereads: state.voteRereads.entries.length,
+      voteRereads: state.voteRereads.votes.length
+    };
     report.full.generation = state.generation;
     report.full.phase = state.fullPhase;
     return report;
@@ -563,6 +577,97 @@ export class WavesChainIndex {
     }
   }
 
+  private canAdvanceQuiet(state: WavesChainIndexState) {
+    return (
+      state.network &&
+      state.feedPart === 0 &&
+      !state.fullPhase &&
+      state.lastFullAt !== null &&
+      !state.lastError &&
+      state.generation >= state.trustFrom &&
+      !state.voteRereads.entries.length &&
+      !state.voteRereads.votes.length
+    );
+  }
+
+  // A filtered finalized page can legitimately omit every block. Advance
+  // only the event watermark, with the usual write-before-apply transaction.
+  // A failed save can leave this ahead of feedNext; replay never rewinds it.
+  private async recordQuiet(
+    state: WavesChainIndexState,
+    page: ChainFeedPage,
+    end: number
+  ): Promise<WavesChainIndexState> {
+    const from = state.eventsNext;
+    if (
+      !from ||
+      !this.canAdvanceQuiet(state) ||
+      page.network !== state.network ||
+      page.atHead ||
+      page.from !== from ||
+      !Number.isSafeInteger(from) ||
+      from < 1 ||
+      !Number.isSafeInteger(end) ||
+      end <= from ||
+      end - from > MAX_QUIET_ADVANCE ||
+      !Number.isSafeInteger(page.through) ||
+      page.through < end - 1 ||
+      page.nextHeight !== page.through + 1 ||
+      String(page.next) !== String(page.nextHeight)
+    )
+      return state;
+    let previous = from - 1;
+    for (const block of page.blocks) {
+      if (
+        !Number.isSafeInteger(block.height) ||
+        block.height <= previous ||
+        block.height > page.through ||
+        block.complete !== true ||
+        block.recordsFrom !== 0 ||
+        (block.height < end && block.records.length !== 0)
+      )
+        return state;
+      previous = block.height;
+    }
+    await this.db.writeEvents([], end, state.scanState);
+    return { ...state, eventsNext: end };
+  }
+
+  // At most one extra finalized page per run, from the actual log cursor.
+  // A missing *older* page must never trigger the ordinary feed gap reset.
+  private async verifyQuietPrefix(
+    state: WavesChainIndexState,
+    height: number,
+    deadline: number
+  ): Promise<WavesChainIndexState> {
+    const { eventsNext, feedNext } = state;
+    if (
+      !eventsNext ||
+      !feedNext ||
+      eventsNext >= feedNext ||
+      feedNext > height + 1 ||
+      !Number.isSafeInteger(eventsNext) ||
+      eventsNext < 1 ||
+      !Number.isSafeInteger(feedNext) ||
+      this.now() >= deadline ||
+      !this.canAdvanceQuiet(state)
+    )
+      return state;
+    let page: ChainFeedPage;
+    try {
+      page = await this.api.feed(eventsNext, FEED_FAMILIES);
+    } catch {
+      return state;
+    }
+    if (this.now() >= deadline) return state;
+    const end = Math.min(
+      feedNext,
+      eventsNext + MAX_QUIET_ADVANCE,
+      page.nextHeight
+    );
+    return this.recordQuiet(state, page, end);
+  }
+
   /**
    * Applies the feed from the cursor up to H in batches of about
    * BATCH_READS reads, each batch's events logged first, saving the cursor
@@ -581,7 +686,7 @@ export class WavesChainIndex {
     deadline: number,
     report: WavesChainIndexReport
   ): Promise<WavesChainIndexState> {
-    let state = initial;
+    let state = await this.verifyQuietPrefix(initial, height, deadline);
     let next = state.feedNext as number;
     const stamp = { height, generation: state.generation };
     const carry: { value: EventCarry } = {
@@ -609,6 +714,12 @@ export class WavesChainIndex {
       let batch = emptyFeedEffects();
       let batchBlocks: ChainFeedBlock[] = [];
       const apply = async (to: number) => {
+        if (
+          !batchBlocks.length &&
+          state.eventsNext === next &&
+          next === state.feedNext
+        )
+          state = await this.recordQuiet(state, page, to);
         state = await this.logEvents(
           state,
           batchBlocks,
@@ -1055,6 +1166,35 @@ export class WavesChainIndex {
     return { state, finished: true };
   }
 
+  /**
+   * An edited entry (status edited, rule version 16) with the entry that
+   * replaced it as `entryEditedTo` and the edit's block as `editedHeight`.
+   * From the feed's EntryEditedTo record of the batch (the block it came
+   * in), else read by key at `at`: the record (written once and kept) and
+   * the next entry's IdToNumber, whose `assignedHeight` is the block that
+   * made it, the edit's. The node's entry has neither field; the mirror
+   * follows the link to the latest version and resets ratings at the
+   * edit's block time. Any other entry is as read.
+   */
+  private async withEditLink(
+    entry: ChainObject | null,
+    edits: ReadonlyMap<string, EditLink>,
+    at: number
+  ): Promise<ChainObject | null> {
+    if (!entry || entry.status !== 'edited') return entry;
+    const entryId = idOf(entry, 'entryId');
+    if (!entryId) return entry;
+    const fed = edits.get(entryId);
+    const next = fed?.next ?? (await this.api.entryEditedTo(entryId, at));
+    if (!next) return entry;
+    const height = fed?.height ?? (await this.api.entryNumberHeight(next, at));
+    return {
+      ...entry,
+      entryEditedTo: next,
+      ...(height !== null ? { editedHeight: height } : {})
+    };
+  }
+
   /** Reads one object again: its row, or none when the chain has none. */
   private async refreshOne(
     table: IndexTableName,
@@ -1152,7 +1292,11 @@ export class WavesChainIndex {
       async (id) => {
         const entry = await this.refreshOne(
           'entries',
-          await this.api.entry(id, at),
+          await this.withEditLink(
+            await this.api.entry(id, at),
+            effects.edits,
+            at
+          ),
           entryRow,
           { entry_id: id },
           stamp,
@@ -1568,7 +1712,18 @@ export class WavesChainIndex {
       );
       const entries = page.items.filter((entry) => idOf(entry, 'entryId'));
       for (const chunk of chunks(entries, READ_CONCURRENCY)) {
-        await this.db.upsert('entries', chunk.map(entryRow), stamp);
+        // An edited entry's link is read by its key: a link written while
+        // the feed was not followed is never lost.
+        const linked = await Promise.all(
+          chunk.map((entry) =>
+            this.withEditLink(entry, new Map(), stamp.height)
+          )
+        );
+        await this.db.upsert(
+          'entries',
+          linked.map((entry) => entryRow(entry as ChainObject)),
+          stamp
+        );
         await Promise.all(
           chunk.map(async (entry) => {
             const votes = await this.api.entryVotes(

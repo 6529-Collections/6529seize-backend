@@ -4,7 +4,7 @@ jest.mock('passport', () => ({
   )
 }));
 
-import { isDesktopSessionOriginAllowed } from './auth.routes';
+import { isDesktopSessionOriginAllowed } from './auth-request-helpers';
 
 describe('desktop auth origin validation', () => {
   it.each([

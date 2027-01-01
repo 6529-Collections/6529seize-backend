@@ -10,7 +10,8 @@ const mockFetchLatestTdhDate = jest.fn();
 const mockUpdateTdh = jest.fn();
 const mockConsolidateAndPersistTdh = jest.fn();
 const mockFindNftTdh = jest.fn();
-const mockUploadTdh = jest.fn();
+const mockUploadMissingForLatestBlock = jest.fn();
+const mockUploadComputed = jest.fn();
 const mockNotifyTdhCalculationsDone = jest.fn();
 const mockGetStringOrNull = jest.fn();
 
@@ -30,8 +31,11 @@ jest.mock('./nft_tdh', () => ({
   findNftTDH: mockFindNftTdh
 }));
 
-jest.mock('./tdh_upload', () => ({
-  uploadTDH: mockUploadTdh
+jest.mock('./tdh-upload-guard', () => ({
+  tdhUploadGuard: {
+    uploadMissingForLatestBlock: mockUploadMissingForLatestBlock,
+    uploadComputed: mockUploadComputed
+  }
 }));
 
 jest.mock('../notifier', () => ({
@@ -51,7 +55,6 @@ jest.mock('../identity-tdh-sync-state.db', () => ({
   }
 }));
 
-import { tdhChainDaysDb } from '@/tdhChain/tdh-chain-days.db';
 import { tdhLoop } from './index';
 
 describe('tdhLoop xTDH completion trigger', () => {
@@ -59,7 +62,7 @@ describe('tdhLoop xTDH completion trigger', () => {
   const tdh = [{ wallet: '0xabc' }];
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
     mockGetStringOrNull.mockReturnValue(null);
     mockFetchLatestTdhDate.mockResolvedValue({
       block: 122,
@@ -77,7 +80,8 @@ describe('tdhLoop xTDH completion trigger', () => {
     });
     mockConsolidateAndPersistTdh.mockResolvedValue([]);
     mockFindNftTdh.mockResolvedValue(undefined);
-    mockUploadTdh.mockResolvedValue(undefined);
+    mockUploadMissingForLatestBlock.mockResolvedValue(undefined);
+    mockUploadComputed.mockResolvedValue(undefined);
     mockNotifyTdhCalculationsDone.mockResolvedValue(undefined);
     mockHasPendingFullAnnouncement.mockResolvedValue(false);
   });
@@ -115,55 +119,35 @@ describe('tdhLoop xTDH completion trigger', () => {
     expect(mockNotifyTdhCalculationsDone).not.toHaveBeenCalled();
   });
 
-  describe('with TDH from the 6529 chain or its shadow', () => {
-    const run = async (flag: string, chainWrote = false) => {
-      const wrote = jest
-        .spyOn(tdhChainDaysDb, 'chainWroteDay')
-        .mockResolvedValue(chainWrote);
-      process.env[flag] = 'true';
-      try {
-        await tdhLoop(true);
-        // The days asked about, read before the spy is restored.
-        return wrote.mock.calls.map(([cycleDay]) => cycleDay);
-      } finally {
-        delete process.env[flag];
-        wrote.mockRestore();
-      }
-    };
-
-    it("computes 6529.io's own day at 00:01 in chain mode, so the day is never missing, interim: no announcement, no uploads", async () => {
-      // Today's cycle day, the latest UTC midnight.
-      expect(await run('FEATURE_TDH_FROM_CHAIN')).toEqual([
-        Math.floor(Date.now() / 86_400_000)
-      ]);
-      expect(mockUpdateTdh).toHaveBeenCalledTimes(1);
-      expect(mockConsolidateAndPersistTdh).toHaveBeenCalledWith(
-        123,
-        blockTimestamp,
-        { mode: 'FULL', interim: true }
-      );
-      expect(mockUploadTdh).not.toHaveBeenCalled();
-      expect(mockFindNftTdh).toHaveBeenCalledTimes(1);
-      expect(mockNotifyTdhCalculationsDone).not.toHaveBeenCalled();
+  it('finishes NFT calculations before an export failure, and still propagates the failure', async () => {
+    const order: string[] = [];
+    mockConsolidateAndPersistTdh.mockImplementationOnce(async () => {
+      order.push('persist');
+      return [];
+    });
+    mockFindNftTdh.mockImplementationOnce(async () => {
+      order.push('nft-calculations');
+    });
+    mockUploadComputed.mockImplementationOnce(async () => {
+      order.push('export');
+      throw new Error('export failed');
     });
 
-    it("leaves a day the chain wrote alone, so a retry or a manual run can't undo it", async () => {
-      await run('FEATURE_TDH_FROM_CHAIN', true);
-      expect(mockUpdateTdh).not.toHaveBeenCalled();
-      expect(mockConsolidateAndPersistTdh).not.toHaveBeenCalled();
-      expect(mockNotifyTdhCalculationsDone).not.toHaveBeenCalled();
-    });
+    await expect(tdhLoop(true)).rejects.toThrow('export failed');
 
-    it('computes, uploads and announces as before while the chain is only shadowed', async () => {
-      expect(await run('FEATURE_TDH_CHAIN_SHADOW')).toEqual([]);
-      expect(mockConsolidateAndPersistTdh).toHaveBeenCalledWith(
-        123,
-        blockTimestamp,
-        { mode: 'FULL' }
-      );
-      expect(mockUploadTdh).toHaveBeenCalledTimes(2);
-      expect(mockFindNftTdh).toHaveBeenCalledTimes(1);
-    });
+    expect(order).toEqual(['persist', 'nft-calculations', 'export']);
+    expect(mockFindNftTdh).toHaveBeenCalledTimes(1);
+    expect(mockNotifyTdhCalculationsDone).not.toHaveBeenCalled();
+  });
+
+  it('does not export or announce a day whose NFT calculations failed', async () => {
+    mockFindNftTdh.mockRejectedValueOnce(new Error('NFT persistence failed'));
+
+    await expect(tdhLoop(true)).rejects.toThrow('NFT persistence failed');
+
+    expect(mockConsolidateAndPersistTdh).toHaveBeenCalledTimes(1);
+    expect(mockUploadComputed).not.toHaveBeenCalled();
+    expect(mockNotifyTdhCalculationsDone).not.toHaveBeenCalled();
   });
 
   it('preserves completion notification on skipped retry attempts', async () => {
@@ -178,5 +162,37 @@ describe('tdhLoop xTDH completion trigger', () => {
     expect(mockConsolidateAndPersistTdh).not.toHaveBeenCalled();
     expect(mockFindNftTdh).toHaveBeenCalledTimes(2);
     expect(mockNotifyTdhCalculationsDone).toHaveBeenCalledTimes(2);
+  });
+
+  it('resumes missing uploads before computing, and uploads the computed day through the guard', async () => {
+    const consolidated = [{ consolidation_key: '0xabc' }];
+    mockConsolidateAndPersistTdh.mockResolvedValue(consolidated);
+    const order: string[] = [];
+    mockUploadMissingForLatestBlock.mockImplementation(async () => {
+      order.push('resume');
+    });
+    mockUpdateTdh.mockImplementation(async () => {
+      order.push('compute');
+      return { block: 123, blockTimestamp, tdh };
+    });
+
+    await tdhLoop(true);
+
+    expect(order).toEqual(['resume', 'compute']);
+    expect(mockUploadComputed).toHaveBeenCalledTimes(1);
+    expect(mockUploadComputed).toHaveBeenCalledWith(
+      123,
+      blockTimestamp,
+      tdh,
+      consolidated
+    );
+  });
+
+  it('still resumes missing uploads on a run that computes nothing', async () => {
+    await tdhLoop();
+
+    expect(mockUploadMissingForLatestBlock).toHaveBeenCalledTimes(1);
+    expect(mockUpdateTdh).not.toHaveBeenCalled();
+    expect(mockUploadComputed).not.toHaveBeenCalled();
   });
 });

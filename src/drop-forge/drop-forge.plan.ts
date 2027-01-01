@@ -1,8 +1,17 @@
 import { createHash } from 'node:crypto';
 import { getAddress, ZeroHash } from 'ethers';
 import { computeAllowlistMerkle } from '@/api/minting-claims/allowlist-merkle';
-import { DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES } from '@/airdrop-phases';
+import {
+  DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
+  DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM,
+  DISTRIBUTION_PHASE_AIRDROP_TEAM
+} from '@/airdrop-phases';
+import {
+  isNetworkMuseumDelivery,
+  usesNetworkMuseumPolicy
+} from '@/minting-claims/memes-airdrop-policy';
 import { DropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { launchActionConfirmations } from '@/drop-forge/drop-forge.policy';
 import {
   DistributionRow,
   RankedSubscription,
@@ -38,7 +47,7 @@ export interface LaunchSource {
 export const hashLaunchSource = (source: LaunchSource) =>
   createHash('sha256').update(JSON.stringify(source)).digest('hex');
 
-function validateLaunchInput(
+export function validateLaunchInput(
   claim: number,
   input: LaunchPlanInput,
   source: LaunchSource,
@@ -114,7 +123,7 @@ function buildPhase(
   return { ...phase, price_wei: BigInt(phase.price_wei).toString(), root };
 }
 
-function buildPhases(
+export function buildPhases(
   input: LaunchPlanInput,
   source: LaunchSource
 ): LaunchPhase[] {
@@ -205,7 +214,14 @@ function buildPhaseActions(
         : group.recipients.length;
       return n + Math.ceil(wallets / 100);
     }, 0);
-    const minimumLead = launchPreparationSeconds(config, batches + 1);
+    const confirmations = launchActionConfirmations(
+      phase === 0 ? 'INITIALIZE' : 'UPDATE',
+      config.confirmations
+    );
+    const minimumLead = launchPreparationSeconds(
+      { confirmations },
+      batches + 1
+    );
     const { due, deadline } = phaseActionWindow(
       phases[phase],
       phases[phase - 1],
@@ -233,6 +249,25 @@ function buildPhaseActions(
   return actions;
 }
 
+function validateNetworkMuseumAllocation(
+  claim: number,
+  rows: DistributionRow[]
+): boolean {
+  const museum = deriveAirdropRecipients(rows, [
+    DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+  ]);
+  const required = usesNetworkMuseumPolicy(claim);
+  const valid = required
+    ? isNetworkMuseumDelivery(museum) &&
+      !rows.some((row) => row.phase === DISTRIBUTION_PHASE_AIRDROP_TEAM)
+    : museum.length === 0;
+  if (!valid)
+    throw new LaunchSafetyError(
+      'Network Museum allocations do not match the airdrop policy'
+    );
+  return required;
+}
+
 export function buildLaunchPlan(
   config: DropForgeConfig,
   claim: number,
@@ -243,15 +278,34 @@ export function buildLaunchPlan(
 ): LaunchData {
   validateLaunchInput(claim, input, source, now, immediate);
   const phases = buildPhases(input, source);
+  const networkMuseum = validateNetworkMuseumAllocation(claim, source.rows);
   const categories = DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.filter(
     (name) =>
       name === 'Airdrop' ||
+      (name === DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM && networkMuseum) ||
       (name === 'Airdrop - Artist' && input.include_artist_airdrops) ||
       (name === 'Airdrop - Team' && input.include_team_airdrops)
   );
   // A gapless Public phase shares the preceding transition's time window.
   // Keep its allocations in their own batches, even for overlapping wallets.
   const ranked = source.subscriptions !== undefined;
+  if (
+    ranked &&
+    networkMuseum &&
+    phases.some(
+      (phase, i) =>
+        i > 0 &&
+        input.phases[i].is_public &&
+        phases[i - 1].end === phase.start &&
+        source.subscriptions?.some(
+          (row) => row.phase === 'Public' && row.amount > 0
+        )
+    )
+  ) {
+    throw new LaunchSafetyError(
+      'Public subscriptions require their own transition window'
+    );
+  }
   const phaseGroups = phases.map((phase, index): AirdropGroup[] => {
     if (input.phases[index].is_public && phases[index - 1]?.end === phase.start)
       return [];
@@ -261,7 +315,11 @@ export function buildLaunchPlan(
         ? PUBLIC_SUBSCRIPTION_AIRDROP_LABEL
         : `${name} Subscription Airdrops`,
       ...(ranked && { ranked: true }),
-      recipients: subscriptionRecipients(source, name)
+      recipients: subscriptionRecipients(
+        source,
+        name,
+        usesNetworkMuseumPolicy(claim)
+      )
     });
     const current = group(phase.name, input.phases[index].is_public);
     return next?.is_public && next.start === phase.end
@@ -340,14 +398,16 @@ export function buildLaunchPlan(
   };
 }
 
-function subscriptionRecipients(
+export function subscriptionRecipients(
   source: LaunchSource,
-  name: string
+  name: string,
+  preserveRank = false
 ): LaunchAction['recipients'] {
   if (!source.subscriptions)
     return deriveAirdropRecipients(source.rows, [name]);
   const key = (phase: string) => phase.toLowerCase().replace(/\s/g, '');
   const phase = key(name);
+  const ranked: LaunchAction['recipients'] = [];
   const wallets = new Map<string, number>();
   for (const row of source.subscriptions) {
     if (key(row.phase) !== phase) continue;
@@ -356,6 +416,7 @@ function subscriptionRecipients(
       throw new LaunchSafetyError('Invalid ranked subscription amount');
     if (amount === 0) continue;
     const address = getAddress(row.wallet);
+    if (preserveRank) ranked.push({ address, amount });
     wallets.set(address, (wallets.get(address) ?? 0) + amount);
   }
   if (
@@ -365,10 +426,11 @@ function subscriptionRecipients(
     )
   )
     throw new LaunchSafetyError(`Ranked subscriptions are missing for ${name}`);
+  if (preserveRank) return ranked;
   return Array.from(wallets, ([address, amount]) => ({ address, amount }));
 }
 
-function deriveAirdropRecipients(
+export function deriveAirdropRecipients(
   rows: DistributionRow[],
   categories: readonly string[]
 ): Array<{ address: string; amount: number }> {

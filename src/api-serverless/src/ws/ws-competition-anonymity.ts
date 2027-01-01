@@ -39,6 +39,8 @@ export function anonymizeDropBroadcast(
     );
     delete candidate.submission_artist;
     candidate.collaborators = [];
+    // The entry on the chain names its author.
+    candidate.chain_id = null;
   });
   return result;
 }

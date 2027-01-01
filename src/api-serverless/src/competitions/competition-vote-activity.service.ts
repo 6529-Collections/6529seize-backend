@@ -1,3 +1,5 @@
+import { loggerContext } from '@/logger-context';
+import { publicDecisionPage } from './public-decision-ballots';
 import { competitionService } from '@/competitions/competition.service';
 import { competitionRepository } from '@/competitions/competition.repository';
 import { competitionVoteActivityRepository } from '@/competitions/competition-vote-activity.repository';
@@ -18,19 +20,38 @@ export async function listCompetitionVoteActivity(
   ctx: RequestContext
 ): Promise<ApiWaveLog[]> {
   // The competition service masks invisible waves, drafts and mismatched children.
-  await competitionService.getCompetition(waveId, competitionId, ctx);
+  const competition = await competitionService.getCompetition(
+    waveId,
+    competitionId,
+    ctx
+  );
   const record = await competitionRepository.findCompetitionRecordById(
     competitionId,
     ctx
   );
   if (!record || record.wave_id !== waveId)
     throw new NotFoundException('Decision not found');
-  const rows = await competitionVoteActivityRepository.list(
-    competitionId,
-    offset,
-    limit,
-    ctx
+  const projected = await publicDecisionPage(
+    async () => competition,
+    ctx,
+    ({ tail }) =>
+      competitionVoteActivityRepository.list(
+        competitionId,
+        offset,
+        limit,
+        ctx,
+        tail
+      )
   );
+  if (!projected) loggerContext.setWaveDisplay('finalized');
+  const rows =
+    projected ??
+    (await competitionVoteActivityRepository.list(
+      competitionId,
+      offset,
+      limit,
+      ctx
+    ));
   const profiles = await identityFetcher.getOverviewsByIds(
     Array.from(
       new Set(

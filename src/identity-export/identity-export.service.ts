@@ -148,7 +148,8 @@ export function exportRules(
     rep: 'sum_of_file_ratings',
     cic: 'as_stored',
     level: 'rep+tdh',
-    level_table: '6529.io levels, capped at 100',
+    level_table:
+      '6529.io levels: the table to 100, then each level a 25th more',
     tdh: 'boosted',
     xtdh: 'as_stored',
     bulk_threshold: bulkThreshold,
@@ -1012,7 +1013,7 @@ export async function buildIdentityExport(
         ]
       : []),
     ...scopeNotes(core, excluded, bulkCategories, options.bulkThreshold, scope),
-    `rep is the sum of the REP ratings to the profile in this file (help-bot credits are not in it); level_raw is rep + TDH, without xTDH (xtdh is written as stored); level is 6529.io's level table on level_raw, capped at 100 (rules.level_table): the builder must compute the chain's level from level_raw. cic is as stored. io_rep, io_level_raw and io_level are 6529.io's own values as stored, xTDH and help-bot credits included, for comparisons with 6529.io. The public-API exporter must write these fields the same way`,
+    `rep is the sum of the REP ratings to the profile in this file (help-bot credits are not in it); level_raw is rep + TDH, without xTDH (xtdh is written as stored); level is 6529.io's level on level_raw (rules.level_table: the table to 100, then each level a 25th more than the one before, as on the chain): the builder must compute the chain's level from level_raw. cic is as stored. io_rep, io_level_raw and io_level are 6529.io's own values as stored, xTDH and help-bot credits included, for comparisons with 6529.io. The public-API exporter must write these fields the same way`,
     TDH_NOTE,
     HELP_BOT_CREDIT_RULE_NOTE,
     ...(credits.ratings

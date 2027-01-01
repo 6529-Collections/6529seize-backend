@@ -1,5 +1,4 @@
 import type { Request, Response } from 'express';
-import { asyncRouter } from '@/api/async.router';
 import { assertMintingClaimActionAccess } from '@/api/minting-claims/minting-claim-actions.authorization';
 import { fetchMintingClaimByClaimId } from '@/api/minting-claims/api.minting-claims.db';
 import {
@@ -9,10 +8,12 @@ import {
 } from '@/api/minting-claims/minting-claim-actions.api.service';
 import { MEMES_CONTRACT } from '@/constants';
 import { ForbiddenException } from '@/exceptions';
+import {
+  handleGetMintingClaimActionTypes,
+  handleGetMintingClaimActions
+} from '@/api/minting-claims/minting-claims-reads.handlers';
+import { handlePostMintingClaimAction } from '@/api/minting-claims/minting-claims-writes.handlers';
 
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: jest.fn(() => ({ get: jest.fn(), post: jest.fn() }))
-}));
 jest.mock('@/api/auth/auth', () => ({
   needsAuthenticatedUser: jest.fn(() => jest.fn()),
   getAuthenticatedWalletOrNull: jest.fn(
@@ -37,23 +38,24 @@ jest.mock('@/time', () => ({
   ...jest.requireActual('@/time'),
   Timer: { getFromRequest: jest.fn(() => ({})) }
 }));
-import '@/api/minting-claims/api.minting-claims.actions.routes';
-
-const router = jest.mocked(asyncRouter).mock.results[0].value;
-const routes = {
-  get: [...router.get.mock.calls],
-  post: [...router.post.mock.calls]
-};
 const cases = [
   ['get', '/:contract/types'],
   ['get', '/:contract/:claim_id'],
   ['post', '/:contract/:claim_id']
 ] as const;
+// Every action route is generated since wave 4: each one sends its
+// handler's result.
+const HANDLERS: Record<string, (req: any, res: any) => Promise<unknown>> = {
+  'get /:contract/types': handleGetMintingClaimActionTypes,
+  'get /:contract/:claim_id': handleGetMintingClaimActions,
+  'post /:contract/:claim_id': handlePostMintingClaimAction
+};
+function handlerFor(method: 'get' | 'post', path: string) {
+  return HANDLERS[`${method} ${path}`];
+}
 function invoke(method: 'get' | 'post', path: string) {
-  const route = routes[method].find((args: unknown[]) => args[0] === path);
-  if (!route) throw new Error('Missing route');
   const response = { json: jest.fn() };
-  const handler = route.at(-1);
+  const handler = handlerFor(method, path);
   return {
     response,
     promise: handler(

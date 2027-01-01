@@ -18,7 +18,7 @@ export function handlePreflightMarketBatch(
 ): Promise<PreflightMarketBatchResponse> {
   return executeMarketRequest(req, (auth) =>
     preflightMarketBatch(
-      z.string().uuid().parse(req.params.id),
+      z.guid().parse(req.params.id),
       auth,
       inputSchema.parse(req.body)
     )

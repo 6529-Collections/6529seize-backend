@@ -87,6 +87,14 @@ describe('imported decisions', () => {
     expect(row).toEqual(record);
   });
 
+  it('writes no chain_id: only a decision made on the chain has one', () => {
+    const read = parseImportedDecisionDoc(docOf(primary()));
+    if (!read.ok) throw new Error(read.reason);
+    // The column's default (null) stands; the chain names an imported
+    // decision in chain_decisions.legacy_id.
+    expect(importedCompetitionRecord(read.doc)).not.toHaveProperty('chain_id');
+  });
+
   it("refuses a document that isn't a decision's", () => {
     expect(parseImportedDecisionDoc(Buffer.from('{'))).toEqual({
       ok: false,

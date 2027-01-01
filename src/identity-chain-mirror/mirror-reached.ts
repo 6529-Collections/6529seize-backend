@@ -4,7 +4,9 @@ import type { MirrorState } from './identity-chain-mirror.db';
  * Whether the identity mirror's identities rows and wallets stand as of
  * chain height `height`: a full sync ended and none is under way, the feed
  * and the wallet bindings have been followed past the height, and no
- * identity or wallet waits to be tried again. A writer that resolves a
+ * identity or wallet waits to be tried again. A parked identity (its profile
+ * id has more than one profiles row) doesn't hold this back: its 6529.io
+ * rows stay as they were until it is written. A writer that resolves a
  * listed address to its identity as of a height (the waves mirror's group
  * lists) waits until this holds, so a mirror catching up and a rebuild
  * resolve it alike. The rating events, level sweeps and ledger rebuilds

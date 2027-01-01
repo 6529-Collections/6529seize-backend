@@ -5,6 +5,7 @@ import {
 } from '@/competitions/competition-id';
 import {
   COMPETITION_ENTRIES_TABLE,
+  COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE,
   COMPETITION_VOTE_HISTORY_TABLE,
   COMPETITION_VOTES_TABLE,
   DROPS_TABLE,
@@ -14,6 +15,7 @@ import { ProfileActivityLogType } from '@/entities/IProfileActivityLog';
 import { WaveType } from '@/entities/IWave';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
+import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { seedNativeOriginalPrimaryFixture } from '@/tests/fixtures/native-competition.fixture';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import { BackendWavesExportSource } from './waves-export.backend-source';
@@ -147,7 +149,15 @@ describeWithSeed(
         history(1, ACTIVE_ENTRY, ACTIVE_DROP, VOTER_A, 0, 5, 5, 2_000),
         history(2, ACTIVE_ENTRY, ACTIVE_DROP, VOTER_B, 0, 3, 8, 3_000),
         history(3, ACTIVE_ENTRY, ACTIVE_DROP, VOTER_A, 5, 8, 11, 4_000),
-        history(4, WINNER_ENTRY, WINNER_DROP, VOTER_B, 0, 2, 2, 2_500)
+        history(4, WINNER_ENTRY, WINNER_DROP, VOTER_B, 0, 2, 2, 2_500),
+        archivedVoteActivity({
+          id: 'migrated-log-1',
+          profile_id: VOTER_A,
+          target_id: LEGACY_DROP,
+          additional_data_2: LEGACY_WAVE.id,
+          created_at: new Date(5_000),
+          contents: { oldVote: 0, newVote: 4 }
+        })
       ]
     },
     {
@@ -168,9 +178,22 @@ describeWithSeed(
     }
   ],
   () => {
-    const source = new BackendWavesExportSource();
+    const legacyEntry = {
+      competition_id: legacyCompetitionId(LEGACY_WAVE.id),
+      wave_id: LEGACY_WAVE.id,
+      entry_id: 'made-up-legacy-entry',
+      drop_id: LEGACY_DROP
+    };
+    const legacyLog = {
+      id: 'made-up-log-1',
+      voter_profile_id: VOTER_A,
+      old_vote: 0,
+      new_vote: 4,
+      created_at: 5_000
+    };
 
     it("exports a native entry's stored votes, active or a winner, and a legacy entry's activity log", async () => {
+      const source = new BackendWavesExportSource();
       await seedNativeOriginalPrimaryFixture(NATIVE_WAVE);
       const active = await source.entryVoteLog({
         competition_id: COMPETITION_ID,
@@ -231,22 +254,81 @@ describeWithSeed(
       ]);
 
       // A legacy entry: the activity log, as before.
+      expect(await source.entryVoteLog(legacyEntry)).toEqual([legacyLog]);
+    });
+
+    it.each([false, true])(
+      'selects the vote source for a snapshot with reads_enabled=%s',
+      async (enabled) => {
+        await sqlExecutor.execute(
+          `insert into ${COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE}
+           (id,backfill_complete,reads_enabled,writes_retired)
+           values ('competition-vote-activity',1,:enabled,:enabled)`,
+          { enabled }
+        );
+        expect(
+          await new BackendWavesExportSource().entryVoteLog(legacyEntry)
+        ).toEqual([
+          { ...legacyLog, id: enabled ? 'migrated-log-1' : legacyLog.id }
+        ]);
+      }
+    );
+
+    it('uses history on databases without legacy vote logs or a cutover row', async () => {
+      await sqlExecutor.execute(`delete from ${PROFILES_ACTIVITY_LOGS_TABLE}`);
       expect(
-        await source.entryVoteLog({
-          competition_id: legacyCompetitionId(LEGACY_WAVE.id),
-          wave_id: LEGACY_WAVE.id,
-          entry_id: 'made-up-legacy-entry',
-          drop_id: LEGACY_DROP
-        })
-      ).toEqual([
-        {
-          id: 'made-up-log-1',
-          voter_profile_id: VOTER_A,
-          old_vote: 0,
-          new_vote: 4,
-          created_at: 5_000
-        }
-      ]);
+        await new BackendWavesExportSource().entryVoteLog(legacyEntry)
+      ).toEqual([{ ...legacyLog, id: 'migrated-log-1' }]);
+    });
+
+    it('exports the original logs when the snapshot predates the checkpoint table', async () => {
+      const read = sqlExecutor.oneOrNull.bind(sqlExecutor);
+      const query = jest
+        .spyOn(sqlExecutor, 'oneOrNull')
+        .mockImplementation((sql, params, options) => {
+          if (sql.includes(COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE)) {
+            return Promise.reject(
+              Object.assign(new Error('Missing checkpoint table'), {
+                code: 'ER_NO_SUCH_TABLE'
+              })
+            );
+          }
+          return read(sql, params, options);
+        });
+      try {
+        expect(
+          await new BackendWavesExportSource().entryVoteLog(legacyEntry)
+        ).toEqual([legacyLog]);
+      } finally {
+        query.mockRestore();
+      }
+    });
+
+    it('can retry source selection after a transient snapshot lookup error', async () => {
+      const read = sqlExecutor.oneOrNull.bind(sqlExecutor);
+      const error = new Error('Snapshot lookup interrupted');
+      let interrupted = false;
+      const query = jest
+        .spyOn(sqlExecutor, 'oneOrNull')
+        .mockImplementation((sql, params, options) => {
+          if (
+            !interrupted &&
+            sql.includes(COMPETITION_VOTE_ACTIVITY_MIGRATION_TABLE)
+          ) {
+            interrupted = true;
+            return Promise.reject(error);
+          }
+          return read(sql, params, options);
+        });
+      const source = new BackendWavesExportSource();
+      try {
+        await expect(source.entryVoteLog(legacyEntry)).rejects.toBe(error);
+        await expect(source.entryVoteLog(legacyEntry)).resolves.toEqual([
+          legacyLog
+        ]);
+      } finally {
+        query.mockRestore();
+      }
     });
   }
 );

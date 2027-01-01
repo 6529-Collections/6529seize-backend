@@ -27,7 +27,8 @@ describe('IdentityFetcher ENS resolution', () => {
     {} as never,
     {} as never,
     {} as never,
-    () => ({ resolveName })
+    () => ({ resolveName }),
+    { findByProfileIds: jest.fn() }
   );
   const lookup = () =>
     fetcher.getIdentityAndConsolidationsByIdentityKey(

@@ -3,7 +3,8 @@ import { competitionAnonymityService } from '@/competitions/competition-anonymit
 import {
   ConnectionWrapper,
   dbSupplier,
-  LazyDbAccessCompatibleService
+  LazyDbAccessCompatibleService,
+  SqlExecutor
 } from '../sql-executor';
 import { IdentityEntity } from '../entities/IIdentity';
 import {
@@ -13,9 +14,7 @@ import {
   DROPS_TABLE,
   ENS_TABLE,
   IDENTITIES_TABLE,
-  MEMES_CONTRACT,
   MEMES_PREVOTE_ARTIST_PROFILES_TABLE,
-  NFTS_TABLE,
   PROFILES_ARCHIVE_TABLE,
   PROFILES_TABLE,
   TDH_NFT_TABLE,
@@ -23,7 +22,6 @@ import {
   WALLET_REGEX,
   WALLETS_TDH_TABLE,
   WAVES_TABLE,
-  X_TDH_COEFFICIENT,
   MEME_COLLABORATION_INVITATIONS_TABLE
 } from '@/constants';
 import { Profile, ProfileClassification } from '../entities/IProfile';
@@ -57,8 +55,42 @@ import {
 } from '@/waves/wave-voting-credit-nfts';
 
 import { creditTdhSql } from '@/rates/rating-credit';
+import {
+  chainIdResolver,
+  ChainIdResolver
+} from '@/chain-ids/chain-id.resolver';
+import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
+import {
+  addressIdentityId,
+  addressIdentityIdsFrom,
+  pickAddressIdentityId
+} from '@/identities/address-identity-id';
 
 const mysql = require('mysql');
+
+/** Addresses per statement when giving address-only identities. */
+const ADDRESS_ONLY_CHUNK = 40;
+/** Derived candidates checked per address and round. */
+const ADDRESS_ID_CANDIDATES = 4;
+
+/**
+ * Escapes the characters `like` reads as wildcards, so the text matches
+ * itself: a handle can hold `_`, and `___` would otherwise match every row.
+ */
+function asLiteralLikeText(text: string): string {
+  return text.replace(/[\\%_]/g, String.raw`\$&`);
+}
+
+/**
+ * What GET /identities narrows a text search by. `groupSql` is the
+ * membership SQL of the group to keep, as the user groups service builds
+ * it; null means no group filter.
+ */
+export interface IdentityTextSearchFilters {
+  readonly groupSql: { sql: string; params: Record<string, unknown> } | null;
+  readonly classification: ProfileClassification | null;
+  readonly subclassification: string | null;
+}
 
 export interface WaveMentionSearchCandidate {
   readonly id: string;
@@ -107,6 +139,21 @@ function groupDropIdsByProfile(
 }
 
 export class IdentitiesDb extends LazyDbAccessCompatibleService {
+  constructor(
+    supplyDb: () => SqlExecutor,
+    private readonly chainIds?: Pick<ChainIdResolver, 'toSiteIds'>
+  ) {
+    super(supplyDb);
+  }
+
+  /**
+   * The resolver given, else the shared one, read when it is used: an
+   * import cycle could leave the shared one undefined while this is built.
+   */
+  private get chainIdLookup(): Pick<ChainIdResolver, 'toSiteIds'> {
+    return this.chainIds ?? chainIdResolver;
+  }
+
   async getEverythingRelatedToIdentitiesByAddresses(
     addresses: string[],
     connection: ConnectionWrapper<any>
@@ -255,43 +302,219 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
     return new Set(rows.map((it) => it.id.toLowerCase()));
   }
 
+  /**
+   * Identities rows for listed addresses that hold none, as 6529.io's group
+   * create gives them, and a profile id for an address's own row (its key
+   * the address) that has none: never a second row for an address.
+   * - From switch-on, as of `idTimeMillis` (a chain writer passes the block
+   *   time of the event that lists the addresses, the API the wall time), an
+   *   address's id is its derived one: the first that no identities row or
+   *   profile holds (address-identity-id.ts). Before it, a random one.
+   * - Addresses are lowercased. One mapped to another row (an identity of
+   *   several wallets) is left as it is.
+   * - A row or mapping another writer made first is left as it is. Rows are
+   *   written in address order, so two writers listing the same addresses
+   *   lock them in the same order.
+   * Returns each address's profile id as it now stands, read with a lock so
+   * a row another writer committed meanwhile is seen; an address whose row
+   * has no id (one mapped to another row) is absent.
+   */
   public async insertIdentitiesOnAddressesOnly(
-    addresses: string[],
-    connection: ConnectionWrapper<any>
-  ) {
-    if (!addresses.length) {
-      return;
+    addresses: readonly string[],
+    connection: ConnectionWrapper<any>,
+    idTimeMillis: number
+  ): Promise<Map<string, string>> {
+    const wanted = collections
+      .distinct(addresses.map((it) => it.toLowerCase()))
+      .sort((a, b) => (a < b ? -1 : Number(a > b)));
+    const out = new Map<string, string>();
+    for (let i = 0; i < wanted.length; i += ADDRESS_ONLY_CHUNK) {
+      const chunk = wanted.slice(i, i + ADDRESS_ONLY_CHUNK);
+      const ids = await this.insertAddressOnlyChunk(
+        chunk,
+        connection,
+        idTimeMillis
+      );
+      ids.forEach((id, address) => out.set(address, id));
     }
-    const identitiesSql = `insert into ${IDENTITIES_TABLE} (
-                                         profile_id,
-                                         consolidation_key,
-                                         primary_address,
-                                         tdh,
-                                         rep,
-                                         cic,
-                                         level_raw)
-        values ${addresses
-          .map(
-            (address) =>
-              `(${mysql.escape(randomUUID())}, ${mysql.escape(
-                address
-              )}, ${mysql.escape(address)}, 0, 0, 0, 0)`
-          )
-          .join(',')}`;
-    const paramsSql = `insert into ${ADDRESS_CONSOLIDATION_KEY} (address, consolidation_key)
-        values ${addresses
-          .map(
-            (address) => `(${mysql.escape(address)}, ${mysql.escape(address)})`
-          )
-          .join(',')}`;
-    await Promise.all([
-      this.db.execute(identitiesSql, undefined, {
-        wrappedConnection: connection
-      }),
-      this.db.execute(paramsSql, undefined, {
-        wrappedConnection: connection
-      })
-    ]);
+    return out;
+  }
+
+  private async insertAddressOnlyChunk(
+    addresses: readonly string[],
+    connection: ConnectionWrapper<any>,
+    idTimeMillis: number
+  ): Promise<Map<string, string>> {
+    const opts = { wrappedConnection: connection };
+    const own = new Map<string, string | null>(
+      (
+        await this.db.execute<{
+          consolidation_key: string;
+          profile_id: string | null;
+        }>(
+          `select consolidation_key, profile_id from ${IDENTITIES_TABLE}
+            where consolidation_key in (:addresses)`,
+          { addresses },
+          opts
+        )
+      ).map((it) => [it.consolidation_key.toLowerCase(), it.profile_id])
+    );
+    const mappedTo = new Map<string, string>(
+      (
+        await this.db.execute<{ address: string; consolidation_key: string }>(
+          `select address, consolidation_key from ${ADDRESS_CONSOLIDATION_KEY}
+            where address in (:addresses)`,
+          { addresses },
+          opts
+        )
+      ).map((it) => [
+        it.address.toLowerCase(),
+        it.consolidation_key.toLowerCase()
+      ])
+    );
+    const ours = addresses.filter((address) => {
+      const key = mappedTo.get(address);
+      return key === undefined || key === address;
+    });
+    const inserts = ours.filter((address) => !own.has(address));
+    const updates = ours.filter(
+      (address) => own.has(address) && !own.get(address)
+    );
+    const ids = await this.addressOnlyIds(
+      [...inserts, ...updates],
+      connection,
+      idTimeMillis
+    );
+    if (inserts.length) {
+      // A row another writer made first stays as it is.
+      await this.db.execute(
+        `insert into ${IDENTITIES_TABLE}
+           (profile_id, consolidation_key, primary_address, tdh, rep, cic, level_raw)
+         values ${inserts
+           .map(
+             (address) =>
+               `(${mysql.escape(ids.get(address))}, ${mysql.escape(
+                 address
+               )}, ${mysql.escape(address)}, 0, 0, 0, 0)`
+           )
+           .join(', ')}
+         on duplicate key update consolidation_key = consolidation_key`,
+        undefined,
+        opts
+      );
+    }
+    if (updates.length) {
+      // Only a row still without an id: one another writer gave an id keeps it.
+      await this.db.execute(
+        `update ${IDENTITIES_TABLE}
+            set profile_id = case consolidation_key ${updates
+              .map(
+                (address) =>
+                  `when ${mysql.escape(address)} then ${mysql.escape(
+                    ids.get(address)
+                  )}`
+              )
+              .join(' ')} end
+          where consolidation_key in (:updates) and profile_id is null`,
+        { updates },
+        opts
+      );
+    }
+    const unmapped = ours.filter((address) => !mappedTo.has(address));
+    if (unmapped.length) {
+      // Only to a row under the address's own key: an insert left out (its
+      // address another row's primary) maps nothing.
+      await this.db.execute(
+        `insert into ${ADDRESS_CONSOLIDATION_KEY} (address, consolidation_key)
+         select consolidation_key, consolidation_key from ${IDENTITIES_TABLE}
+          where consolidation_key in (:unmapped)
+         on duplicate key update consolidation_key = ${ADDRESS_CONSOLIDATION_KEY}.consolidation_key`,
+        { unmapped },
+        opts
+      );
+    }
+    if (inserts.length) {
+      // A row this call made that no mapping points to (another writer
+      // mapped its address elsewhere after the reads above) goes again.
+      await this.db.execute(
+        `delete from ${IDENTITIES_TABLE}
+          where (consolidation_key, profile_id) in (${inserts
+            .map(
+              (address) =>
+                `(${mysql.escape(address)}, ${mysql.escape(ids.get(address))})`
+            )
+            .join(', ')})
+            and not exists (
+              select 1 from ${ADDRESS_CONSOLIDATION_KEY} a
+               where a.consolidation_key = ${IDENTITIES_TABLE}.consolidation_key)`,
+        undefined,
+        opts
+      );
+    }
+    const rows = await this.db.execute<{
+      address: string;
+      profile_id: string | null;
+    }>(
+      `select a.address, i.profile_id
+         from ${ADDRESS_CONSOLIDATION_KEY} a
+         join ${IDENTITIES_TABLE} i on i.consolidation_key = a.consolidation_key
+        where a.address in (:addresses)
+        lock in share mode`,
+      { addresses },
+      opts
+    );
+    return new Map(
+      rows
+        .filter((it) => !!it.profile_id)
+        .map((it) => [it.address.toLowerCase(), it.profile_id!])
+    );
+  }
+
+  /**
+   * A new profile id for each address: from switch-on (as of
+   * `idTimeMillis`) its derived one, the first candidate no identities row
+   * or profile holds and no other address here takes; before it, a random
+   * one.
+   */
+  private async addressOnlyIds(
+    addresses: readonly string[],
+    connection: ConnectionWrapper<any>,
+    idTimeMillis: number
+  ): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!addressIdentityIdsFrom(idTimeMillis)) {
+      addresses.forEach((address) => out.set(address, randomUUID()));
+      return out;
+    }
+    const held = new Set<string>();
+    const chosen = new Set<string>();
+    const window = (address: string, from: number) =>
+      Array.from({ length: ADDRESS_ID_CANDIDATES }, (_, i) =>
+        addressIdentityId(address, from + i)
+      );
+    let open = [...addresses];
+    // A few candidates at a time; more only for an address whose candidates
+    // are all held.
+    for (let from = 0; open.length; from += ADDRESS_ID_CANDIDATES) {
+      const taken = await this.takenProfileIds(
+        open.flatMap((address) => window(address, from)),
+        connection
+      );
+      taken.forEach((id) => held.add(id));
+      const isTaken = (id: string) => held.has(id) || chosen.has(id);
+      const next: string[] = [];
+      for (const address of open) {
+        if (window(address, from).every(isTaken)) {
+          next.push(address);
+          continue;
+        }
+        const id = pickAddressIdentityId(address, isTaken);
+        chosen.add(id);
+        out.set(address, id);
+      }
+      open = next;
+    }
+    return out;
   }
 
   async updateIdentityProfile(
@@ -876,6 +1099,22 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
           )
           .then((it) => it?.profile_id ?? null);
       }
+      if (chainIdOf(key)) {
+        const profileId = (
+          await this.chainIdLookup.toSiteIds('identity', [key], ctx)
+        ).get(key);
+        return profileId
+          ? await this.db
+              .oneOrNull<{
+                profile_id: string;
+              }>(
+                `select profile_id from ${IDENTITIES_TABLE} where profile_id = :profileId`,
+                { profileId },
+                { wrappedConnection: ctx.connection }
+              )
+              .then((it) => it?.profile_id ?? null)
+          : null;
+      }
       if (WALLET_REGEX.exec(key)) {
         return await this.db
           .oneOrNull<{ profile_id: string }>(
@@ -1160,56 +1399,6 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
     );
   }
 
-  public async updateProfilePfpUri(
-    thumbnailUri: string,
-    profileId: string,
-    connection: ConnectionWrapper<any>
-  ) {
-    await this.db.execute(
-      `update ${PROFILES_TABLE}
-       set pfp_url = :pfp
-       where external_id = :profileId`,
-      {
-        pfp: thumbnailUri,
-        profileId
-      },
-      { wrappedConnection: connection }
-    );
-    await this.db.execute(
-      `update ${IDENTITIES_TABLE}
-       set pfp = :pfp
-       where profile_id = :profileId`,
-      {
-        pfp: thumbnailUri,
-        profileId
-      },
-      { wrappedConnection: connection }
-    );
-    await this.getIdentityByProfileId(profileId, connection).then(
-      async (it) => {
-        if (it) {
-          await this.insertProfileArchiveRecord(it, connection);
-        }
-      }
-    );
-  }
-
-  public async getMemeThumbnailUriById(
-    id: number,
-    connection?: ConnectionWrapper<any>
-  ): Promise<string | null> {
-    const opts = connection ? { wrappedConnection: connection } : undefined;
-    const result = await this.db.execute(
-      `select thumbnail from ${NFTS_TABLE} where id = :id and contract = :contract order by id asc limit 1`,
-      {
-        id,
-        contract: MEMES_CONTRACT
-      },
-      opts
-    );
-    return result.at(0)?.thumbnail ?? null;
-  }
-
   public async insertProfileArchiveRecord(
     param: Omit<
       IdentityEntity,
@@ -1343,17 +1532,20 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
     limit,
     onlyProfileOwners,
     ensCandidate,
-    sortByLevel = false
+    sortByLevel = false,
+    filters
   }: {
     limit: number;
     onlyProfileOwners: boolean;
     ensCandidate: string;
     sortByLevel?: boolean;
+    filters?: IdentityTextSearchFilters;
   }): Promise<(IdentityEntity & { ens: string })[]> {
     if (ensCandidate.endsWith('eth') && ensCandidate.length <= 6) {
       return [];
     }
     {
+      const filter = this.identityTextSearchFilterSql(filters);
       const orderBy = sortByLevel
         ? `
           i.level_raw desc,
@@ -1362,38 +1554,50 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
         `
         : 'i.tdh desc';
       const sql = `
+      ${filter.prelude}
       select i.*,
              e.display as ens
       from ${IDENTITIES_TABLE} i
+               ${filter.join}
                join ${ADDRESS_CONSOLIDATION_KEY} a on i.consolidation_key = a.consolidation_key
                left join ${ENS_TABLE} e on a.address = lower(e.wallet)
-      where e.display like concat('%', :ensCandidate ,'%') 
+      where e.display like concat('%', :ensLike ,'%') 
       ${onlyProfileOwners ? ' and i.profile_id is not null ' : ''}
+      ${filter.where}
       order by ${orderBy}
       limit :limit
     `;
-      return this.db.execute(sql, { ensCandidate: ensCandidate, limit });
+      return this.db.execute(sql, {
+        ...filter.params,
+        ensLike: asLiteralLikeText(ensCandidate),
+        limit
+      });
     }
   }
 
   async searchCommunityMembersWhereHandleLike({
     limit,
     handle,
-    sortByLevel = false
+    sortByLevel = false,
+    onlyProfileOwners = false,
+    filters
   }: {
     limit: number;
     handle: string;
     sortByLevel?: boolean;
+    onlyProfileOwners?: boolean;
+    filters?: IdentityTextSearchFilters;
   }): Promise<(IdentityEntity & { ens: string })[]> {
+    const filter = this.identityTextSearchFilterSql(filters);
     const orderBy = sortByLevel
       ? `
         case
           when i.normalised_handle not like 'id-0x%'
             and i.normalised_handle = lower(:handle) then 300
           when i.normalised_handle not like 'id-0x%'
-            and i.normalised_handle like concat(lower(:handle), '%') then 200
+            and i.normalised_handle like concat(lower(:handleLike), '%') then 200
           when i.normalised_handle not like 'id-0x%' then 100
-          when lower(e.display) like concat('%', lower(:handle), '%') then 50
+          when lower(e.display) like concat('%', lower(:handleLike), '%') then 50
           else 0
         end desc,
         i.level_raw desc,
@@ -1402,16 +1606,116 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       `
       : 'i.tdh desc';
     const sql = `
+      ${filter.prelude}
       select
           i.*,
           e.display as ens
       from ${IDENTITIES_TABLE} i
+           ${filter.join}
            left join ${ENS_TABLE} e on lower(e.wallet) = i.primary_address
-      where i.normalised_handle like concat('%', lower(:handle), '%')
+      where i.normalised_handle like concat('%', lower(:handleLike), '%')
+      ${onlyProfileOwners ? ' and i.profile_id is not null ' : ''}
+      ${filter.where}
       order by ${orderBy}
       limit :limit
     `;
-    return this.db.execute(sql, { handle, limit });
+    return this.db.execute(sql, {
+      ...filter.params,
+      handle,
+      handleLike: asLiteralLikeText(handle),
+      limit
+    });
+  }
+
+  /**
+   * The SQL pieces that apply a text search's filters to a query over
+   * identities `i`. Without filters, every piece is empty.
+   */
+  private identityTextSearchFilterSql(filters?: IdentityTextSearchFilters): {
+    prelude: string;
+    join: string;
+    where: string;
+    params: Record<string, unknown>;
+  } {
+    const params: Record<string, unknown> = {
+      ...(filters?.groupSql?.params ?? {})
+    };
+    const clauses: string[] = [];
+    if (filters?.classification) {
+      clauses.push('and i.classification = :classification');
+      params['classification'] = filters.classification;
+    }
+    if (filters?.subclassification) {
+      clauses.push('and i.sub_classification = :subclassification');
+      params['subclassification'] = filters.subclassification;
+    }
+    return {
+      prelude: filters?.groupSql?.sql ?? '',
+      join: filters?.groupSql
+        ? 'join user_groups_view ug on i.profile_id = ug.profile_id'
+        : '',
+      where: clauses.join(' '),
+      params
+    };
+  }
+
+  /**
+   * Of the given consolidation keys, the ones whose identity passes the
+   * text search's filters.
+   */
+  async findConsolidationKeysPassingTextSearchFilters(
+    consolidationKeys: string[],
+    filters: IdentityTextSearchFilters,
+    ctx: RequestContext
+  ): Promise<Set<string>> {
+    if (!consolidationKeys.length) {
+      return new Set();
+    }
+    const filter = this.identityTextSearchFilterSql(filters);
+    const rows = await this.db.execute<{ consolidation_key: string }>(
+      `
+      ${filter.prelude}
+      select i.consolidation_key
+      from ${IDENTITIES_TABLE} i
+           ${filter.join}
+      where i.consolidation_key in (:consolidationKeys)
+      ${filter.where}
+    `,
+      { ...filter.params, consolidationKeys },
+      { wrappedConnection: ctx.connection }
+    );
+    return new Set(rows.map((it) => it.consolidation_key));
+  }
+
+  /**
+   * The display names of the given consolidations, by consolidation key.
+   * A consolidation without one is left out.
+   */
+  async findConsolidationDisplays(
+    consolidationKeys: string[],
+    ctx: RequestContext
+  ): Promise<Record<string, string>> {
+    if (!consolidationKeys.length) {
+      return {};
+    }
+    const rows = await this.db.execute<{
+      consolidation_key: string;
+      consolidation_display: string | null;
+    }>(
+      `
+      select consolidation_key, consolidation_display
+      from ${CONSOLIDATED_WALLETS_TDH_TABLE}
+      where consolidation_key in (:consolidationKeys)
+    `,
+      { consolidationKeys },
+      { wrappedConnection: ctx.connection }
+    );
+    return rows.reduce<Record<string, string>>((acc, it) => {
+      if (it.consolidation_display) {
+        acc[it.consolidation_key] = it.consolidation_display;
+      }
+      return acc;
+    }, {});
   }
 
   public async getIdsByHandles(
@@ -1609,18 +1913,6 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       },
       {} as Record<string, number[]>
     );
-  }
-
-  async getProducedXTdhRate(id: string, ctx: RequestContext): Promise<number> {
-    const row = await this.db.oneOrNull<{ basetdh_rate: number }>(
-      `
-    select basetdh_rate from identities where profile_id = :id
-    `,
-      { id },
-      { wrappedConnection: ctx.connection }
-    );
-
-    return (row?.basetdh_rate ?? 0) * X_TDH_COEFFICIENT;
   }
 
   async migrateBoosterIdsInBoosts(

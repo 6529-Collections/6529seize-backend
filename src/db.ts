@@ -15,7 +15,6 @@ import {
   DataSource,
   EntityManager,
   IsNull,
-  MoreThanOrEqual,
   Brackets,
   QueryRunner,
   Repository,
@@ -23,11 +22,6 @@ import {
 } from 'typeorm';
 import { consolidationTools } from './consolidation-tools';
 import { formatConsolidationDisplay } from './consolidation-display';
-import {
-  ConsolidationRowPlan,
-  planConsolidationEvent,
-  planConsolidationRewind
-} from './consolidation-row-plan';
 import {
   ADDRESS_CONSOLIDATION_KEY,
   ARTISTS_TABLE,
@@ -44,7 +38,6 @@ import {
   NFTS_TABLE,
   PROFILES_TABLE,
   TDH_BLOCKS_TABLE,
-  TDH_CHAIN_DAYS_TABLE,
   TDH_NFT_TABLE,
   TRANSACTIONS_TABLE,
   UPLOADS_TABLE,
@@ -60,18 +53,8 @@ import {
   resolveDbConnectionTargets,
   sslOptionsFor
 } from './db-iam-auth';
-import { writeDelegations } from '@/delegation-row';
 import { Artist } from './entities/IArtist';
-import {
-  Consolidation,
-  ConsolidationEvent,
-  Delegation,
-  DelegationEvent,
-  NFTDelegationBlock,
-  NFTDelegationLogAfterFreeze,
-  NftDelegationLogRecord,
-  WalletConsolidationKey
-} from './entities/IDelegation';
+import { Consolidation, WalletConsolidationKey } from './entities/IDelegation';
 import { ENS } from './entities/IENS';
 import { NextGenTokenTDH } from './entities/INextGen';
 import {
@@ -190,7 +173,10 @@ export async function connect(
   entities: any[] = [],
   syncEntities = false,
   selection?: DbConnectionSelection,
-  schemaSync?: Pick<SchemaSyncOptions, 'acknowledgedDestructivePlanSha256'>
+  schemaSync?: Pick<
+    SchemaSyncOptions,
+    'acknowledgedDestructivePlanSha256' | 'allowStatement'
+  >
 ) {
   validateDbConnectionSelection(syncEntities, selection);
   // The TypeORM data source is write-side only; reads use the db-api pools.
@@ -378,12 +364,13 @@ async function execNativeTransactionally<T>(
     return result;
   }
   const queryRunner = AppDataSource.createQueryRunner();
-  await queryRunner.connect();
-  await queryRunner.startTransaction(options?.isolationLevel);
-  openAfterCommitScope(queryRunner);
-
   let committed: { result: T; afterCommit: (() => unknown)[] };
   try {
+    // Inside the try: a failed connect or BEGIN still releases the
+    // pooled connection in the finally below.
+    await queryRunner.connect();
+    await queryRunner.startTransaction(options?.isolationLevel);
+    openAfterCommitScope(queryRunner);
     const result = await executable({ connection: queryRunner });
     runBeforeCommitChecks(queryRunner);
     await queryRunner.commitTransaction();
@@ -591,45 +578,6 @@ export async function fetchLatestConsolidationsBlockNumber() {
     .select('MAX(block)', 'maxBlock')
     .getRawOne();
   return block.maxBlock;
-}
-
-export async function fetchLatestNftDelegationBlock(): Promise<number> {
-  const repo = AppDataSource.getRepository(NFTDelegationBlock);
-  const block = await repo
-    .createQueryBuilder()
-    .select('MAX(block)', 'maxBlock')
-    .getRawOne();
-  return block.maxBlock ?? 0;
-}
-
-/**
- * Keeps NFTDelegation logs after the identity freeze block for the record.
- * A log already kept (same block and log index) is left as it is, so a scan
- * that reads a block twice stores it once.
- */
-export async function persistNftDelegationLogsAfterFreeze(
-  logs: NftDelegationLogRecord[],
-  freezeBlock: number
-) {
-  if (!logs.length) {
-    return;
-  }
-  await AppDataSource.getRepository(NFTDelegationLogAfterFreeze)
-    .createQueryBuilder()
-    .insert()
-    .values(logs.map((log) => ({ ...log, freeze_block: freezeBlock })))
-    .orIgnore()
-    .execute();
-}
-
-export async function persistNftDelegationBlock(
-  blockNo: number,
-  timestamp: number
-) {
-  const block = new NFTDelegationBlock();
-  block.block = blockNo;
-  block.timestamp = timestamp;
-  await AppDataSource.getRepository(NFTDelegationBlock).save(block);
 }
 
 export async function fetchLatestTDHBDate(): Promise<{
@@ -1388,51 +1336,18 @@ export async function persistTDH(
         }
       );
     } else {
-      await replaceWalletTdhRows(manager, block, {
-        tdh,
-        memesTdh,
-        tdhEditions
-      });
+      logger.info(`[TDH] [DELETING ALL WALLETS FOR BLOCK ${block}]`);
+      await tdhRepo.delete({ block: block });
+      await deleteAll(tdhMemesRepo);
+      await deleteAll(tdhEditionsRepo);
+      logger.info(`[TDH AND TDH_MEMES CLEARED]`);
+      await insertWithoutUpdate(tdhRepo, tdh);
+      await insertWithoutUpdate(tdhMemesRepo, memesTdh);
+      await insertWithoutUpdate(tdhEditionsRepo, tdhEditions);
     }
   });
 
   logger.info(`[TDH] PERSISTED ALL WALLETS TDH [${tdh.length}]`);
-}
-
-export interface WalletTdhRows {
-  readonly tdh: TDH[];
-  readonly memesTdh: TDHMemes[];
-  readonly tdhEditions: TDHEditions[];
-}
-
-/** A full write of the wallet TDH tables, inside the caller's transaction. */
-async function replaceWalletTdhRows(
-  manager: EntityManager,
-  block: number,
-  { tdh, memesTdh, tdhEditions }: WalletTdhRows
-) {
-  const tdhRepo = manager.getRepository(TDH);
-  const tdhMemesRepo = manager.getRepository(TDHMemes);
-  const tdhEditionsRepo = manager.getRepository(TDHEditions);
-  logger.info(`[TDH] [DELETING ALL WALLETS FOR BLOCK ${block}]`);
-  await tdhRepo.delete({ block: block });
-  await deleteAll(tdhMemesRepo);
-  await deleteAll(tdhEditionsRepo);
-  logger.info(`[TDH AND TDH_MEMES CLEARED]`);
-  await insertWithoutUpdate(tdhRepo, tdh);
-  await insertWithoutUpdate(tdhMemesRepo, memesTdh);
-  await insertWithoutUpdate(tdhEditionsRepo, tdhEditions);
-}
-
-/**
- * What the chain-day write adds to a full consolidated write, in the same
- * transaction: the wallet tables, and a last step (the day's own record),
- * so the day's TDH, its tdh_blocks row, the identities sync marker and the
- * record of the day commit together or not at all.
- */
-export interface ConsolidatedTdhWriteExtras {
-  readonly walletTdh?: WalletTdhRows;
-  readonly afterWrite?: (connection: ConnectionWrapper<any>) => Promise<void>;
 }
 
 /** With a transaction's manager, the block row commits with its TDH rows. */
@@ -1459,8 +1374,7 @@ export async function persistTDHBlock(
 }
 
 export type ConsolidatedTdhPersistenceScope =
-  /** `interim`: 6529.io's own day while TDH comes from the 6529 chain. */
-  | { readonly mode: 'FULL'; readonly interim?: boolean }
+  | { readonly mode: 'FULL' }
   | {
       readonly mode: 'PARTIAL';
       readonly wallets: string[];
@@ -1494,12 +1408,8 @@ export async function persistConsolidatedTDH(
   nftTdh: NftTDH[],
   scope: ConsolidatedTdhPersistenceScope,
   blockTimestamp: Date,
-  { writeAllRows }: Pick<PartialTdhWriteOptions, 'writeAllRows'> = {},
-  extras: ConsolidatedTdhWriteExtras = {}
+  { writeAllRows }: Pick<PartialTdhWriteOptions, 'writeAllRows'> = {}
 ) {
-  if (extras.walletTdh && scope.mode !== 'FULL') {
-    throw new Error('wallet rows ride along with a full write only');
-  }
   logger.info(`[CONSOLIDATED TDH] PERSISTING WALLETS TDH [${tdh.length}]`);
   // Fails before any TDH write if the marker table is missing.
   await identityTdhSyncStateDb.ensureRows();
@@ -1550,9 +1460,6 @@ export async function persistConsolidatedTDH(
         }
       );
     } else {
-      if (extras.walletTdh) {
-        await replaceWalletTdhRows(manager, block, extras.walletTdh);
-      }
       logger.info(`[CONSOLIDATED TDH] [DELETING ALL WALLETS]`);
       await deleteAll(tdhRepo);
       await deleteAll(tdhMemesRepo);
@@ -1583,23 +1490,12 @@ export async function persistConsolidatedTDH(
       { writeAllRows }
     );
     await persistTDHBlock(block, blockTimestamp, tdh, manager);
-    // The tables no longer hold the 6529 chain's values for this block if
-    // the chain wrote it: /api/blocks says SITE again. The chain's own write
-    // records its day after this, in `afterWrite`, which clears the mark.
-    await dbSupplier().execute(
-      `update ${TDH_CHAIN_DAYS_TABLE} set superseded_at = :now
-       where block = :block and mode = 'CHAIN' and superseded_at is null`,
-      { block, now: Date.now() },
-      { wrappedConnection: qrHolder }
-    );
     // A full rewrite (tdhLoop) leaves the sync to delegationsLoop and has its
-    // completion announced once the sync is done; an interim one (6529.io's
-    // own day while TDH comes from the 6529 chain) is not announced.
-    const interim = scope.mode === 'FULL' && scope.interim === true;
+    // completion announced once the sync is done.
     const generation = await identityTdhSyncStateDb.markPending(
       block,
       qrHolder,
-      { announceFull: scope.mode === 'FULL' && !interim, interim }
+      { announceFull: scope.mode === 'FULL' }
     );
     // A partial write records the keys it replaced and the keys whose
     // boosted TDH or rate it changed (it rewrites every row, re-ranked), so
@@ -1616,7 +1512,6 @@ export async function persistConsolidatedTDH(
         qrHolder
       );
     }
-    await extras.afterWrite?.(qrHolder);
   });
 
   logger.info(`[CONSOLIDATED TDH] PERSISTED ALL WALLETS TDH [${tdh.length}]`);
@@ -1936,117 +1831,6 @@ export async function fetchRoyalties(startDate: Date, endDate: Date) {
     end_date: endDate
   });
   return results;
-}
-
-export async function persistConsolidations(
-  startBlock: number | undefined,
-  consolidations: ConsolidationEvent[],
-  resetBlockTimestamp?: number
-) {
-  logger.info(
-    `[CONSOLIDATIONS] [START_BLOCK ${startBlock}] [PERSISTING ${consolidations.length} RESULTS]`
-  );
-
-  // One transaction, so a failure part-way through a batch cannot leave a
-  // pair with its old row removed and its new row unsaved.
-  await AppDataSource.transaction(async (manager) => {
-    const repo = manager.getRepository(Consolidation);
-
-    if (startBlock) {
-      await rewindConsolidationsForReplay(
-        repo,
-        startBlock,
-        resetBlockTimestamp
-      );
-    }
-
-    for (const consolidation of consolidations) {
-      const sameDirection = await repo.findOne({
-        where: {
-          wallet1: consolidation.wallet1,
-          wallet2: consolidation.wallet2
-        }
-      });
-      const reverseDirection = sameDirection
-        ? null
-        : await repo.findOne({
-            where: {
-              wallet1: consolidation.wallet2,
-              wallet2: consolidation.wallet1
-            }
-          });
-      await applyConsolidationRowPlan(
-        repo,
-        planConsolidationEvent(consolidation, sameDirection, reverseDirection)
-      );
-    }
-  });
-
-  logger.info(
-    `[CONSOLIDATIONS] [ALL ${consolidations.length} RESULTS PERSISTED]`
-  );
-}
-
-async function applyConsolidationRowPlan(
-  repo: Repository<Consolidation>,
-  plan: ConsolidationRowPlan
-) {
-  if (plan.remove.length) {
-    await repo.remove(plan.remove);
-  }
-  if (plan.save.length) {
-    await repo.save(plan.save);
-  }
-}
-
-// Before replaying from a reset block, drop only the directions registered at
-// or after that block's time instead of whole rows, so directions registered
-// earlier (and their times) survive the replay. Without the block's time, rows
-// changed at or after the reset block are deleted as before.
-async function rewindConsolidationsForReplay(
-  repo: Repository<Consolidation>,
-  startBlock: number,
-  resetBlockTimestamp: number | undefined
-) {
-  if (resetBlockTimestamp === undefined) {
-    await repo.delete({ block: MoreThanOrEqual(startBlock) });
-    return;
-  }
-  const rows = await repo.find({
-    where: { block: MoreThanOrEqual(startBlock) }
-  });
-  for (const row of rows) {
-    await applyConsolidationRowPlan(
-      repo,
-      planConsolidationRewind(row, resetBlockTimestamp)
-    );
-  }
-}
-
-export async function persistDelegations(
-  startBlock: number | undefined,
-  registrations: DelegationEvent[],
-  revocations: DelegationEvent[]
-) {
-  logger.info(
-    `[DELEGATIONS] [START_BLOCK ${startBlock}] [PERSISTING ${registrations.length} REGISTRATIONS] [PERSISTING ${revocations.length} REVOCATIONS]`
-  );
-
-  // One transaction, so a failure part-way through cannot leave the replay
-  // delete or some registrations applied without the rest, and readers never
-  // see a replay half-written.
-  await AppDataSource.transaction((manager) =>
-    writeDelegations(
-      manager.getRepository(Delegation),
-      startBlock,
-      registrations,
-      revocations
-    )
-  );
-
-  logger.info(
-    `[DELEGATIONS] [${registrations.length} REGISTRATIONS PERSISTED] [${revocations.length} REVOCATIONS PERSISTED]`
-  );
 }
 
 export async function persistNftHistory(nftHistory: NFTHistory[]) {

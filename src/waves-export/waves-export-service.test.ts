@@ -318,8 +318,12 @@ class FakeSource implements WavesExportSource {
         group:
           id === 'g-vote'
             ? {
-                tdh: { min: 1, max: null, inclusion_strategy: 'BOTH' },
-                rep: { user_identity: 'rater-handle', category: 'Art' },
+                tdh: { min: 1, max: null, inclusion_strategy: 'TDH' },
+                rep: {
+                  user_identity: 'rater-handle',
+                  category: 'Art',
+                  direction: 'SENT'
+                },
                 cic: {},
                 level: {},
                 owns_nfts: [],
@@ -610,7 +614,7 @@ describe('WavesExport', () => {
       }
     });
     expect(raw('group_users.json')).toEqual({ 'rater-handle': 'p-rater' });
-    // TDH plus xTDH is not a clause yet: that group is its members.
+    // Sent REP is not a chain clause, so the group exports its members.
     // A group with a rater is its members too, whatever its criteria.
     expect(raw('group_members.json')).toEqual({
       'g-curators': [
@@ -620,6 +624,171 @@ describe('WavesExport', () => {
         { wallet: '0xdd00000000000000000000000000000000000004', key: 'member' }
       ]
     });
+  });
+
+  function groupRun(
+    target: RawDirectory,
+    candidate: FakeSource,
+    bothMetric = false
+  ) {
+    return (stages: (typeof WAVES_EXPORT_STAGES)[number][]) =>
+      new WavesExport(candidate, {
+        raw: target,
+        freezeMs: T_W,
+        exporterRevision: 'a'.repeat(40),
+        stages,
+        waveIds: null,
+        dropPageSize: 2,
+        concurrency: 1,
+        bothMetric,
+        recordsWaveId: RECORDS,
+        retryDelayMs: 0,
+        now: () => T_W,
+        log: () => undefined
+      }).run();
+  }
+
+  it.each([
+    { is_beneficiary_of_grant_id: 'old' },
+    { is_beneficiary_of_grant_id: '' },
+    { is_beneficiary_of_grant: { id: 'old' } },
+    { is_beneficiary_of_grant_match_mode: 'ALL_TOKENS' },
+    { tdh: { min: 0, inclusion_strategy: 'BOTH' } },
+    { tdh: { max: 100, inclusion_strategy: 'XTDH' } },
+    { tdh: { inclusion_strategy: 'UNKNOWN' } },
+    { tdh: { inclusion_strategy: null } },
+    { tdh: { min: 0 } },
+    { tdh: { max: 10, inclusion_strategy: null } },
+    { tdh: { min: 1, inclusion_strategy: '' } },
+    { tdh: { min: 0, inclusion_strategy: false } },
+    { tdh: { max: 10, inclusion_strategy: 'UNKNOWN' } },
+    { tdh: { min: -1, inclusion_strategy: 'TDH' } },
+    { tdh: { min: 10, max: 9, inclusion_strategy: 'TDH' } },
+    { tdh: { min: '9007199254740992', inclusion_strategy: 'TDH' } },
+    { tdh: { min: '00', inclusion_strategy: 'TDH' } },
+    { tdh: [] }
+  ])('stops before reading or freezing an obsolete group %#', async (rule) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-group-'));
+    try {
+      const target = new RawDirectory(dir);
+      const candidate = new FakeSource();
+      const list = jest.spyOn(candidate, 'identityGroupWallets');
+      const members = jest.spyOn(candidate, 'groupMembers');
+      const load = candidate.groups.bind(candidate);
+      jest.spyOn(candidate, 'groups').mockImplementation(async (ids) => {
+        const groups = await load(ids);
+        groups['g-vote'] = {
+          ...groups['g-vote'],
+          group: { identity_group_id: 'listed', ...rule }
+        };
+        return groups;
+      });
+      const run = groupRun(target, candidate, true);
+      await expect(run(['waves', 'decisions', 'groups'])).rejects.toThrow(
+        'retired or unverified'
+      );
+      expect(list).not.toHaveBeenCalled();
+      expect(members).not.toHaveBeenCalled();
+      expect(target.exists('groups.json')).toBe(false);
+      expect(target.exists('group_members.json')).toBe(false);
+      expect(target.exists('export.json')).toBe(false);
+
+      const prior = { old: [{ key: 'previous' }] };
+      await target.save('group_members.json', prior);
+      const resume = () => run(['drops']);
+      await expect(resume()).rejects.toThrow('no group definitions');
+      const row = {
+        id: 'old',
+        created_at: 1,
+        visible: true,
+        is_private: false,
+        group: rule
+      };
+      await target.save('groups.json', {
+        old: { ...row, is_direct_message: true }
+      });
+      await expect(resume()).rejects.toThrow('Unverified group scope');
+      await target.save('groups.json', { old: row });
+      await expect(resume()).rejects.toThrow('retired or unverified');
+      expect(await target.load('group_members.json')).toEqual(prior);
+      expect(target.exists('export.json')).toBe(false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('requires the original complete group files on every resume', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-group-'));
+    try {
+      const target = new RawDirectory(dir);
+      const candidate = new FakeSource();
+      const run = groupRun(target, candidate);
+      await run(['waves', 'decisions', 'groups']);
+      const resume = () => run(['drops']);
+      const reads = jest.spyOn(candidate, 'groupMembers');
+      const lists = jest.spyOn(candidate, 'identityGroupWallets');
+      const log = () => fs.readFileSync(target.path('export_runs.json'));
+      const before = log();
+      for (const name of [
+        'groups.json',
+        'group_lists.json',
+        'group_members.json',
+        'group_users.json',
+        'groups_staying.json'
+      ]) {
+        const pathToFile = target.path(name);
+        const original = fs.readFileSync(pathToFile);
+        fs.unlinkSync(pathToFile);
+        await expect(resume()).rejects.toThrow(WavesExportUsageError);
+        await expect(run(['groups', 'drops'])).rejects.toThrow(
+          WavesExportUsageError
+        );
+        await target.save(name, { 'g-missing': { _error: 404 } });
+        await expect(resume()).rejects.toThrow('changed group export');
+        fs.writeFileSync(pathToFile, original);
+      }
+      const members = await target.load<Json>('group_members.json');
+      await target.save('group_members.json', { ...members, 'g-vote': [] });
+      await expect(resume()).rejects.toThrow('changed group export');
+      await target.save('group_members.json', members);
+      expect(log()).toEqual(before);
+      await resume();
+      expect(reads).not.toHaveBeenCalled();
+      expect(lists).not.toHaveBeenCalled();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('resumes empty groups but refuses an interrupted file set', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'waves-group-'));
+    try {
+      const target = new RawDirectory(dir);
+      const recordsOnly = new FakeSource();
+      recordsOnly.listWaves = async () => [
+        wave(RECORDS, null, {}, [StayReason.RECORDS_WAVE])
+      ];
+      const run = groupRun(target, recordsOnly);
+      await run(['waves', 'groups']);
+      expect(await target.load('groups.json')).toEqual({});
+      await run(['drops']);
+      await run(['drops']);
+      const runs = await target.load<Json[]>('export_runs.json');
+      expect(runs).toHaveLength(3);
+      const interrupted = [...runs, { ...runs[0], group_files_sha256: null }];
+      await target.save('export_runs.json', interrupted);
+      await expect(run(['drops'])).rejects.toThrow('changed group export');
+      await expect(run(['drops'])).rejects.toThrow('changed group export');
+      await expect(run(['groups', 'drops'])).rejects.toThrow(
+        'changed group export'
+      );
+      expect(await target.load('export_runs.json')).toEqual(interrupted);
+      await target.save('export_runs.json', runs);
+      await run(['groups', 'drops']);
+      expect(await target.load('groups.json')).toEqual({});
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('writes wave REP and polls', () => {
@@ -829,7 +998,8 @@ describe('WavesExport', () => {
         exporter_revision: 'a'.repeat(40),
         records_wave_id: RECORDS,
         stages: [...WAVES_EXPORT_STAGES],
-        replica_lag: PERSON_LAG
+        replica_lag: PERSON_LAG,
+        group_files_sha256: expect.stringMatching(/^[a-f0-9]{64}$/)
       };
       expect(file('export_runs.json')).toEqual([first]);
       // The resumed run adds its own record and keeps the person's.

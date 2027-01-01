@@ -1,5 +1,9 @@
 import { reportLaunchEvents } from '@/drop-forge/drop-forge.notifier';
 import {
+  reportActionSkip,
+  reportPhaseCompletion
+} from '@/drop-forge/drop-forge.groups';
+import {
   DropForgeRepository,
   addLaunchEvent
 } from '@/drop-forge/drop-forge.repository';
@@ -64,6 +68,70 @@ beforeEach(() => {
   });
 });
 afterEach(() => jest.restoreAllMocks());
+it('posts a single named summary with actual cards after all Phase 0 work settles', async () => {
+  const claim = records[0];
+  claim.data.events = [];
+  const [setup, subscription] = claim.data.actions;
+  const artist = { ...subscription, id: 'artist', label: 'Airdrop - Artist' };
+  const team = { ...subscription, id: 'team', label: 'Airdrop - Team' };
+  claim.data.actions.splice(1, 0, artist, team);
+  const hashes = ['1', '2', '3', '4'].map((digit) => '0x' + digit.repeat(64));
+  const actions = [setup, artist, team, subscription];
+  actions.forEach((action, index) => {
+    action.state = 'CONFIRMED';
+    action.observed = true;
+    action.hash = hashes[index];
+    action.credited_tokens = [0, 20, 59, 73][index];
+    action.remaining_recipients = [];
+    reportActionSkip(claim, action);
+    reportPhaseCompletion(claim, action);
+  });
+  reportPhaseCompletion(claim, subscription);
+  jest.mocked(createOrUpdateDrop.execute).mockResolvedValue({
+    drop_id: 'summary',
+    dm_unread_recipient_ids: [],
+    pending_push_notification_ids: []
+  });
+  expect(await reportLaunchEvents(testConfig, repository, claim.id)).toBe(true);
+  expect(await reportLaunchEvents(testConfig, repository, claim.id)).toBe(true);
+  expect(createOrUpdateDrop.execute).toHaveBeenCalledTimes(1);
+  const report = jest.mocked(createOrUpdateDrop.execute).mock.calls[0][0]
+    .parts[0].content;
+  expect(report).toContain('Phase 0 setup complete');
+  expect(report).toContain(
+    `[Artist airdrops](https://sepolia.etherscan.io/tx/${hashes[1]}) · 20 cards`
+  );
+  expect(report).toContain('59 cards');
+  expect(report).toContain('73 cards');
+  expect(report).not.toContain('Skipped');
+});
+it('links only verified transfers in an incomplete phase summary', () => {
+  const claim = records[0];
+  const [setup, airdrop] = claim.data.actions;
+  setup.state = 'CONFIRMED';
+  const failedHash = '0x' + '1'.repeat(64);
+  const manualHash = '0x' + '2'.repeat(64);
+  Object.assign(airdrop, {
+    state: 'FAILED',
+    hash: failedHash,
+    manual_hashes: [manualHash],
+    credited_tokens: 3
+  });
+  reportPhaseCompletion(claim, airdrop, true);
+  reportPhaseCompletion(claim, airdrop);
+  expect(
+    claim.data.events.filter(
+      (event) => event.phase_incomplete_summary === airdrop.phase
+    )
+  ).toHaveLength(1);
+  const report = claim.data.events.find(
+    (event) => event.phase_incomplete_summary === airdrop.phase
+  )?.content;
+  expect(report).toContain('verified work so far');
+  expect(report).toContain(`https://sepolia.etherscan.io/tx/${manualHash}`);
+  expect(report).toContain('3 cards');
+  expect(report).not.toContain(failedHash);
+});
 it('posts new preview output only in the operations wave and tags only failures', async () => {
   const previous = process.env.DEPLOYER_ANNOUNCEMENTS_WAVE_IDS;
   process.env.DEPLOYER_ANNOUNCEMENTS_WAVE_IDS = 'unrelated-announcement-wave';

@@ -15,10 +15,28 @@ export interface ProfileNicActivitySearch {
   readonly after: ProfileNicActivityPosition | null;
 }
 
+/**
+ * The profile activity log has no votes. Vote history marks only the votes of
+ * each wave's primary decision for this log, so votes are read per drop or per
+ * decision instead, and stored DROP_VOTE_EDIT rows are left out too.
+ */
+export function withoutVoteLogTypes(
+  types: readonly ProfileActivityLogType[] | undefined
+): ProfileActivityLogType[] {
+  return (types ?? []).filter(
+    (type) => type !== ProfileActivityLogType.DROP_VOTE_EDIT
+  );
+}
+
+/** Null when the search asks only for types the log doesn't have. */
 export function buildProfileNicActivityQuery(
   search: ProfileNicActivitySearch,
   access: { conditions: string[]; params: Record<string, unknown> }
-) {
+): { sql: string; params: Record<string, unknown> } | null {
+  const requested = withoutVoteLogTypes(search.types);
+  if (search.types.length && !requested.length) {
+    return null;
+  }
   const params: Record<string, unknown> = {
     ...access.params,
     nicProfile: search.profileId,
@@ -26,8 +44,8 @@ export function buildProfileNicActivityQuery(
   };
   const boundary = cursorCondition(search.after, params);
   const columns = matchColumns(search.direction);
-  const types = search.types.length
-    ? Array.from(new Set(search.types))
+  const types = requested.length
+    ? Array.from(new Set(requested))
     : [null, ProfileActivityLogType.RATING_EDIT];
   const branches: string[] = [];
   for (const column of columns) {
@@ -39,7 +57,7 @@ export function buildProfileNicActivityQuery(
         ...access.conditions,
         ...boundary,
         type === null
-          ? "pa_logs.type <> 'RATING_EDIT'"
+          ? "pa_logs.type NOT IN ('RATING_EDIT', 'DROP_VOTE_EDIT')"
           : `pa_logs.type = :${typeParam}`
       ];
       for (const matter of matterConditions(type)) {

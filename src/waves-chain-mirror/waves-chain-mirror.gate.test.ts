@@ -53,6 +53,27 @@ describe('ModerationContentGate', () => {
     );
   });
 
+  it("treats an edit as 6529.io's edit path treats an edited drop: UPDATE, with the drop as subject", async () => {
+    const evaluate = jest.fn().mockResolvedValue(undefined);
+    expect(
+      await new ModerationContentGate({ evaluate }).check({
+        ...input,
+        operation: 'UPDATE'
+      })
+    ).toEqual({ kind: 'allowed' });
+    expect(evaluate).toHaveBeenCalledWith(
+      {
+        dropId: moderationSubjectId(input.dropId),
+        authorProfileId: 'author',
+        waveId: 'wave',
+        operation: 'UPDATE',
+        title: 'A title',
+        parts: [{ content: 'one' }, { content: null }]
+      },
+      {}
+    );
+  });
+
   it("keeps a drop's own id where moderation's tables hold it", () => {
     const uuid = '0b1c2d3e-0000-4000-8000-00000000000a';
     expect(moderationSubjectId(uuid)).toBe(uuid);

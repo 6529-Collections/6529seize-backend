@@ -15,6 +15,9 @@ import { ApiMarketKind } from '../models/ApiMarketKind';
 import { HttpFile } from '../http/http';
 
 export class ApiMarketPrepareRequest {
+    /**
+    * In a request, also takes the chain id (0x + 64 hex digits) of the identity.
+    */
     'profile_id': string;
     'wallet': string;
     'recipient': string;

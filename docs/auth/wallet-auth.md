@@ -332,8 +332,7 @@ without device parameters are unchanged.
   drop through the single route. If mapping the drops together fails, they
   are mapped one by one, and no drop is started after three seconds; drops
   that cannot be mapped or are not started in that time are listed in
-  `unavailable`. The drops router hands `GET /drops/signed-events` on to the
-  generated routes so it is not read as a drop id.
+  `unavailable`. The generated batch route serves `GET /drops/signed-events`.
 - Every drop the API serializes (`ApiDrop`, `ApiDropWithoutWave` and
   `ApiDropV2`, including websocket drop updates) carries the optional
   `is_author_signed`: true exactly when that drop has a

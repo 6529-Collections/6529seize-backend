@@ -1,16 +1,20 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
+import {
+  BadRequestException,
+  CustomApiCompliantException,
+  TemporarilyUnavailableException
+} from '@/exceptions';
 import { redisGet, redisSetJson } from '@/redis';
 import { Time } from '@/time';
 
 const SNAPSHOT_TTL = Time.minutes(15);
 // About 2 MB of UUIDs per snapshot. Reject rather than silently omit memberships.
 const MAX_SNAPSHOT_WAVES = 50000;
-const snapshotUnavailable = (collection: string) =>
-  new CustomApiCompliantException(
-    503,
+/** A designed retry: the wave snapshot could not be stored or read. */
+export const snapshotUnavailable = (collection: string) =>
+  new TemporarilyUnavailableException(
     `${collection === 'all' ? 'All' : 'Joined'} waves are temporarily unavailable. Please retry.`,
-    `${collection.toUpperCase()}_WAVE_SNAPSHOT_UNAVAILABLE`
+    { code: `${collection.toUpperCase()}_WAVE_SNAPSHOT_UNAVAILABLE` }
   );
 const CURSOR_PATTERN =
   /^v1\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(\d{1,12})\.(\d{1,3})$/;

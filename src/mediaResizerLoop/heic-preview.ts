@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import type { Metadata } from 'sharp';
 import { UnprocessableResizeInput } from '@/mediaResizerLoop/resize-resource-safety';
 
-export const HEIC_DECODER_POLICY = 'libheif-js-1.23.5-jpeg-v1';
+export const HEIC_DECODER_POLICY = 'libheif-js-1.23.7-jpeg-v1';
 const MAX_HEIC_SOURCE_BYTES = 32 * 1024 * 1024;
 const MAX_HEIC_PIXELS = 32 * 1024 * 1024;
 const MAX_SECONDS = 20;

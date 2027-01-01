@@ -5,10 +5,11 @@ import { HttpError } from './lib/http';
 
 const DELAYS = [5, 15, 60].map((minutes) => minutes * 60_000);
 const CODE = 'REQUIRED_PAGE_HTTP_404';
+const FOUNDATION_CODE = 'FOUNDATION_MEDIA_UNAVAILABLE';
 
 export interface NftLinkPageRetryState {
   version: 1;
-  code: typeof CODE;
+  code: typeof CODE | typeof FOUNDATION_CODE;
   streak: number;
   attemptedAt: number;
   notBefore: number;
@@ -40,9 +41,22 @@ export class RequiredNftPageNotFoundError extends Error {
   }
 }
 
+function retryCode(canonical: CanonicalLink): NftLinkPageRetryState['code'] {
+  // Foundation never requires marketplace HTML; only its typed missing-media
+  // outcome can persist retry state. Upstream faults keep ordinary retries.
+  return canonical.platform === 'FOUNDATION' ? FOUNDATION_CODE : CODE;
+}
+
 export function nftPageRetryScope(canonical: CanonicalLink): string {
   return createHash('sha256')
-    .update(JSON.stringify([1, CODE, canonical.canonicalId, canonical.viewUrl]))
+    .update(
+      JSON.stringify([
+        1,
+        retryCode(canonical),
+        canonical.canonicalId,
+        canonical.viewUrl
+      ])
+    )
     .digest('hex');
 }
 
@@ -79,13 +93,14 @@ function parseState(value: unknown): Partial<NftLinkPageRetryState> | null {
 
 export function readNftPageRetryState(
   row: RetryRow,
-  scopeHash: string
+  scopeHash: string,
+  code: NftLinkPageRetryState['code'] = CODE
 ): NftLinkPageRetryState | null {
   const state = parseState(row.refresh_retry_state);
   const lastSuccess = readRetryTimestamp(row.last_successfully_updated);
   if (
     state?.version !== 1 ||
-    state.code !== CODE ||
+    state.code !== code ||
     state.scopeHash !== scopeHash ||
     !Number.isSafeInteger(state.streak) ||
     state.streak! < 1 ||
@@ -114,7 +129,11 @@ export function isNftLinkRefreshDue(
   const lastAttempt = readRetryTimestamp(row.last_tried_to_update);
   if (lastAttempt !== null && lastAttempt + ordinaryInterval >= now)
     return false;
-  const state = readNftPageRetryState(row, nftPageRetryScope(canonical));
+  const state = readNftPageRetryState(
+    row,
+    nftPageRetryScope(canonical),
+    retryCode(canonical)
+  );
   return !state || state.attemptedAt > now || state.notBefore <= now;
 }
 
@@ -122,9 +141,10 @@ export function nextNftPageRetryState(
   row: RetryRow,
   scopeHash: string,
   now: number,
-  random = randomInt(1_000_000) / 1_000_000
+  random = randomInt(1_000_000) / 1_000_000,
+  code: NftLinkPageRetryState['code'] = CODE
 ): NftLinkPageRetryState {
-  const previous = readNftPageRetryState(row, scopeHash);
+  const previous = readNftPageRetryState(row, scopeHash, code);
   const streak = Math.min((previous?.streak ?? 0) + 1, DELAYS.length);
   // Negative jitter keeps the configured ceiling at one hour.
   const fraction = Number.isFinite(random)
@@ -133,7 +153,7 @@ export function nextNftPageRetryState(
   const delay = Math.ceil(DELAYS[streak - 1] * (0.9 + 0.1 * fraction));
   return {
     version: 1,
-    code: CODE,
+    code,
     streak,
     attemptedAt: now,
     notBefore: now + delay,

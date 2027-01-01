@@ -7,6 +7,10 @@ import { collections } from '@/collections';
 import { readSequentially } from '@/competitions/competition-read-sequence';
 import { recordNativePrimaryVoteActivity } from '@/competitions/competition-vote-activity.writer';
 import {
+  voteActivityColumns,
+  voteActivityValuesSql
+} from '@/competitions/competition-vote-activity-history';
+import {
   nativeScoreSequence,
   NATIVE_SCORE_SEQUENCE_BASE
 } from '@/competitions/competition-score-history';
@@ -621,6 +625,8 @@ export class NativeCompetitionRuntimeRepository extends LazyDbAccessCompatibleSe
     const aggregateValue = safeAggregateRating(aggregate.value);
     const increasedAt =
       params.value > params.previousVote ? params.occurredAt : null;
+    const activityWaveId =
+      Number(entry.legacy_primary) === 1 ? entry.wave_id : null;
     await this.query(
       'recordVoteChange',
       `insert into ${COMPETITION_ENTRY_RUNTIME_TABLE}
@@ -633,14 +639,19 @@ export class NativeCompetitionRuntimeRepository extends LazyDbAccessCompatibleSe
     await this.query(
       'recordVoteChange',
       `insert into ${COMPETITION_VOTE_HISTORY_TABLE}
-      (competition_id, entry_id, voter_profile_id, value, previous_value, aggregate_value, credit_delta, occurred_at, proxy_id, contents, drop_id, submitter_id)
-      values (:competitionId, :entryId, :voterProfileId, :value, :previousVote, :aggregateValue, :creditDelta, :occurredAt, :proxyId, :contents, :dropId, :submitterId)`,
+      (competition_id, entry_id, voter_profile_id, value, previous_value,
+       aggregate_value, credit_delta, occurred_at, proxy_id, contents, drop_id,
+       submitter_id, ${voteActivityColumns})
+      values (:competitionId, :entryId, :voterProfileId, :value, :previousVote,
+       :aggregateValue, :creditDelta, :occurredAt, :proxyId, :contents, :dropId,
+       :submitterId, ${voteActivityValuesSql(':proxyId')})`,
       {
         ...params,
         aggregateValue,
         proxyId: params.proxyId ?? null,
         dropId: entry.drop_id,
         submitterId: entry.submitter_id,
+        activityWaveId,
         contents: JSON.stringify({
           oldVote: params.previousVote,
           newVote: params.value,
@@ -666,7 +677,7 @@ export class NativeCompetitionRuntimeRepository extends LazyDbAccessCompatibleSe
       },
       ctx
     );
-    if (Number(entry.legacy_primary) === 1) {
+    if (activityWaveId !== null) {
       await recordNativePrimaryVoteActivity(this.db, params, sequence, ctx);
     }
     await this.enqueueEvent(
@@ -795,6 +806,54 @@ export class NativeCompetitionRuntimeRepository extends LazyDbAccessCompatibleSe
       ctx
     );
     return changed || this.db.getAffectedRows(removed) > 0;
+  }
+
+  /**
+   * An entry's stored place, read with a locking read under the caller's
+   * competition lock: a transaction whose snapshot predates that lock (a
+   * REPEATABLE READ caller of the drop delete) still reads the place the
+   * latest leaderboard write left. Null without a row or a place.
+   */
+  public async lockLeaderboardRank(
+    competitionId: string,
+    entryId: string,
+    ctx: RequestContext
+  ): Promise<number | null> {
+    this.requireTransaction(ctx);
+    const [row] = await this.query<{ rank: number | string | null }>(
+      'lockLeaderboardRank',
+      `select \`rank\` from ${COMPETITION_LEADERBOARD_ENTRIES_TABLE}
+      where competition_id = :competitionId and entry_id = :entryId for update`,
+      { competitionId, entryId },
+      ctx
+    );
+    return row?.rank == null ? null : Number(row.rank);
+  }
+
+  /**
+   * Closes the gap a removed entry leaves in a stored leaderboard: every
+   * active entry placed below `removedRank` moves up one place, which is the
+   * place a recomputation of the same standings gives it. An entry tied with
+   * the removed one shares its place and keeps it. Rows whose entry is gone
+   * (retained published snapshots) are never ranked by saveLeaderboard and
+   * stay as they are. Returns whether any place moved.
+   */
+  public async closeLeaderboardRankGap(
+    competitionId: string,
+    removedRank: number,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    this.requireTransaction(ctx);
+    const moved = await this.query<unknown>(
+      'closeLeaderboardRankGap',
+      `update ${COMPETITION_LEADERBOARD_ENTRIES_TABLE} lb
+      join ${COMPETITION_ENTRIES_TABLE} e on e.id = lb.entry_id and e.competition_id = lb.competition_id
+      set lb.\`rank\` = lb.\`rank\` - 1
+      where lb.competition_id = :competitionId and e.status = 'ACTIVE' and lb.\`rank\` > :removedRank`,
+      { competitionId, removedRank },
+      ctx
+    );
+    return this.db.getAffectedRows(moved) > 0;
   }
 
   public async listPauses(

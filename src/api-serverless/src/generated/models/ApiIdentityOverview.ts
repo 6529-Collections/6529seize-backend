@@ -22,6 +22,10 @@ export class ApiIdentityOverview {
     */
     'is_anonymous'?: boolean;
     'id': string;
+    /**
+    * The object\'s id on the 6529 chain; null while it is not on the chain.
+    */
+    'chain_id': string | null;
     'handle'?: string;
     'primary_address': string;
     'pfp'?: string;
@@ -45,6 +49,12 @@ export class ApiIdentityOverview {
         {
             "name": "id",
             "baseName": "id",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "chain_id",
+            "baseName": "chain_id",
             "type": "string",
             "format": ""
         },

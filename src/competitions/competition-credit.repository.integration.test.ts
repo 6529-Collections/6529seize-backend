@@ -499,14 +499,17 @@ describeWithSeed(
       ).toMatchObject({ available: 75, spent: 50, remaining: 25 });
     });
 
+    // xTDH is retired: every TDH-based credit type counts TDH alone, so
+    // xTDH no longer covers spending above it.
     it.each([
       [WaveCreditType.TDH, 40, 100, true],
-      [WaveCreditType.XTDH, 100, 49.9, true],
-      [WaveCreditType.XTDH, 100, 50.9, false],
-      [WaveCreditType.TDH_PLUS_XTDH, 40, 9.9, true],
-      [WaveCreditType.TDH_PLUS_XTDH, 40, 10.1, false]
+      [WaveCreditType.TDH, 50, 0, false],
+      [WaveCreditType.XTDH, 40, 100, true],
+      [WaveCreditType.XTDH, 50, 0, false],
+      [WaveCreditType.TDH_PLUS_XTDH, 40, 10.1, true],
+      [WaveCreditType.TDH_PLUS_XTDH, 50, 0, false]
     ])(
-      'discovers only %s spending above the floored credit',
+      'discovers only %s spending above the TDH credit',
       async (credit_type, tdh, xtdh, overlimit) => {
         await sqlExecutor.execute(
           `update ${IDENTITIES_TABLE} set tdh=:tdh,xtdh=:xtdh where profile_id=:profileId`,

@@ -18,6 +18,7 @@ import { HttpFile } from '../http/http';
 */
 export class ApiRememeNftMetadata {
     'token_id': string;
+    'name'?: string | null;
     'raw'?: ApiRememeNftMetadataRaw;
 
     static readonly discriminator: string | undefined = undefined;
@@ -28,6 +29,12 @@ export class ApiRememeNftMetadata {
         {
             "name": "token_id",
             "baseName": "tokenId",
+            "type": "string",
+            "format": ""
+        },
+        {
+            "name": "name",
+            "baseName": "name",
             "type": "string",
             "format": ""
         },

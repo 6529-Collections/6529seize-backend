@@ -82,29 +82,40 @@ describe.each([false, true])(
       expect(await wrapped({}, invocation(), jest.fn())).toBe(response);
     });
 
-    it('preserves callback success', async () => {
-      const result = { accepted: true };
-      const callback = jest.fn();
-      const wrapped = wrapLambdaHandler((_event, _context, done) =>
-        done(null, result)
-      );
-      const response = wrapped({}, invocation(), callback);
-      if (configured) expect(await response).toBe(result);
-      else expect(callback).toHaveBeenCalledWith(null, result);
-      expect(output).not.toHaveBeenCalled();
+    it('refuses callback-style handlers', () => {
+      // Node.js 24 removed callback handlers and the event-loop drain they used.
+      expect(() =>
+        wrapLambdaHandler((_event, _context, done) => done(null, 'result'))
+      ).toThrow(TypeError);
     });
 
-    it('preserves callback error identity', async () => {
-      const original = new Error('original failure');
-      const callback = jest.fn();
-      const wrapped = wrapLambdaHandler((_event, _context, done) =>
-        done(original)
-      );
-      const response = wrapped({}, invocation(), callback);
-      if (configured) await expect(response).rejects.toBe(original);
-      else expect(callback).toHaveBeenCalledWith(original, undefined);
+    it('rejects when a handler calls the callback it was given', async () => {
+      const wrapped = wrapLambdaHandler((async (...args: unknown[]) => {
+        (args[2] as (error: null, value: string) => void)(null, 'result');
+      }) as Handler);
+      await expect(wrapped({}, invocation())).rejects.toThrow(TypeError);
       expect(output).toHaveBeenCalledTimes(1);
     });
+
+    it('settles a synchronous handler without a callback', async () => {
+      const work = jest.fn();
+      const wrapped = wrapLambdaHandler((event) => {
+        work(event);
+      });
+      await expect(wrapped({ id: 1 }, invocation())).resolves.toBeUndefined();
+      expect(work).toHaveBeenCalledWith({ id: 1 });
+    });
+
+    it.each<[string, Handler]>([
+      ['async', async () => undefined],
+      ['synchronous', () => undefined]
+    ])(
+      'exposes no callback parameter for the Node.js 24 runtime (%s handler)',
+      (_kind, handler) => {
+        // nodejs24.x fails every invocation of a handler declaring 3+ parameters.
+        expect(wrapLambdaHandler(handler).length).toBeLessThan(3);
+      }
+    );
 
     it.each(['sync', 'async'])(
       'preserves %s failure when diagnostic output throws',
@@ -122,9 +133,9 @@ describe.each([false, true])(
                 throw original;
               };
         const wrapped = wrapLambdaHandler(handler);
-        const call = () => wrapped({}, invocation(), jest.fn());
-        if (kind === 'sync' && !configured) expect(call).toThrow(original);
-        else await expect(call()).rejects.toBe(original);
+        await expect(wrapped({}, invocation(), jest.fn())).rejects.toBe(
+          original
+        );
       }
     );
 

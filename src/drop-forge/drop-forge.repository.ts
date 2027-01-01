@@ -2,6 +2,8 @@ import { normalizeDistributionAllocations } from '@/api/distributions/api.distri
 import type { AllowlistNormalizedEntry } from '@/entities/IDistribution';
 import {
   DROP_FORGE_LAUNCHES_TABLE,
+  MEMES_RUNS,
+  MEMES_CONTRACT,
   DROP_FORGE_SIGNERS_TABLE,
   DISTRIBUTION_TABLE,
   MINTING_CLAIMS_TABLE,
@@ -11,6 +13,7 @@ import {
 import { fetchRankedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
 import { DbPoolName } from '@/db-query.options';
 import {
+  isPendingLaunchReport,
   LaunchRecord,
   LaunchEvent,
   LaunchData,
@@ -60,6 +63,17 @@ export class DropForgeRepository {
             { id },
             { wrappedConnection: connection }
           );
+          if (
+            id === launchId(1, MEMES_CONTRACT, data.claim_id) &&
+            (await sqlExecutor.oneOrNull(
+              'SELECT token FROM ' +
+                MEMES_RUNS +
+                ' WHERE token=:token FOR UPDATE',
+              { token: data.claim_id },
+              { wrappedConnection: connection }
+            ))
+          )
+            throw new LaunchSafetyError('Extension release already armed');
           const existing = rows[0] ? decodeLaunch(rows[0]) : null;
           if ((existing?.revision ?? 0) !== revision)
             throw new LaunchRevisionConflict(
@@ -128,13 +142,29 @@ export class DropForgeRepository {
         {
           ...record,
           data: JSON.stringify(record.data),
-          report_pending: record.data.events.some((event) => !event.drop_id)
+          report_pending: record.data.events.some(isPendingLaunchReport)
         },
         { wrappedConnection: ctx.connection }
       );
     } finally {
       ctx.timer?.stop(timer);
     }
+  }
+  async saveConfirmationProgress(
+    record: LaunchRecord,
+    ctx: RequestContext
+  ): Promise<void> {
+    if (!ctx.connection)
+      throw new LaunchSafetyError(
+        'Confirmation progress requires a transaction'
+      );
+    // The caller holds the launch row lock. Receipt progress should not
+    // invalidate the revision used by operator controls.
+    await sqlExecutor.execute(
+      `UPDATE ${DROP_FORGE_LAUNCHES_TABLE} SET data = :data WHERE id = :id`,
+      { id: record.id, data: JSON.stringify(record.data) },
+      { wrappedConnection: ctx.connection }
+    );
   }
   async change<T>(
     id: string,
@@ -271,7 +301,7 @@ export class DropForgeRepository {
     }
   }
   async assertPrepared(
-    data: LaunchData,
+    data: Pick<LaunchData, 'contract' | 'claim_id' | 'phases'>,
     rows: DistributionRow[],
     ctx: RequestContext
   ): Promise<void> {
@@ -285,18 +315,31 @@ export class DropForgeRepository {
       const normalized = await sqlExecutor.execute<{
         wallet: string;
         airdrops: number;
+        minted: number;
         allowlist: string | AllowlistNormalizedEntry[] | null;
       }>(
-        `SELECT wallet, airdrops, allowlist FROM ${DISTRIBUTION_NORMALIZED_TABLE} WHERE contract = :contract AND card_id = :claim`,
+        `SELECT wallet, airdrops, minted, allowlist FROM ${DISTRIBUTION_NORMALIZED_TABLE} WHERE contract = :contract AND card_id = :claim`,
         parameters,
         { wrappedConnection: ctx.connection, forcePool: DbPoolName.WRITE }
       );
       const expected = normalizeDistributionAllocations(rows);
+      const allocated = normalized.filter(
+        ({ wallet, airdrops, minted, allowlist }) =>
+          expected.has(wallet.toLowerCase()) ||
+          Number(airdrops) !== 0 ||
+          !Number(minted) ||
+          !(
+            allowlist === '[]' ||
+            (Array.isArray(allowlist) && !allowlist.length)
+          )
+      );
       if (
-        !normalized.length ||
-        normalized.length !== expected.size ||
-        normalized.some(({ wallet, airdrops, allowlist }) => {
-          const allocation = expected.get(wallet.toLowerCase());
+        !allocated.length ||
+        allocated.length !== expected.size ||
+        allocated.some(({ wallet, airdrops, allowlist }) => {
+          const key = wallet.toLowerCase();
+          const allocation = expected.get(key);
+          expected.delete(key);
           const entries =
             typeof allowlist === 'string'
               ? (JSON.parse(allowlist) as AllowlistNormalizedEntry[] | null)
@@ -333,6 +376,20 @@ export class DropForgeRepository {
       ctx.timer?.stop(timer);
     }
   }
+  async lockClaim(
+    contract: string,
+    claim: number,
+    ctx: RequestContext
+  ): Promise<boolean> {
+    if (!ctx.connection) throw new Error('Claim lock requires a transaction');
+    const row = await sqlExecutor.oneOrNull(
+      `SELECT claim_id FROM ${MINTING_CLAIMS_TABLE} WHERE contract = :contract AND claim_id = :claim FOR UPDATE`,
+      { contract: contract.toLowerCase(), claim },
+      { wrappedConnection: ctx.connection }
+    );
+    return row !== null;
+  }
+
   async source(
     contract: string,
     claim: number,
@@ -405,6 +462,10 @@ export function addLaunchEvent(
   error = false,
   details?: Pick<
     LaunchEvent,
+    | 'audit_only'
+    | 'formatted'
+    | 'phase_summary'
+    | 'phase_incomplete_summary'
     | 'fee_wei'
     | 'airdrop_counts'
     | 'planned_airdrop'
@@ -435,5 +496,7 @@ export function setLaunchState(
   }
   record.state = state;
   record.error = state === 'BLOCKED' ? message : null;
-  addLaunchEvent(record, message, state === 'BLOCKED');
+  const last = record.data.events.at(-1);
+  if (last?.content !== message || !last.error)
+    addLaunchEvent(record, message, state === 'BLOCKED');
 }

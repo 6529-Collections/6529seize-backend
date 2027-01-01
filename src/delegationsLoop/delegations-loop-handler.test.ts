@@ -1,15 +1,5 @@
-import {
-  DELEGATION_CONTRACT_DEPLOYMENT_BLOCK,
-  MEMES_CONTRACT,
-  NEVER_DATE,
-  USE_CASE_CONSOLIDATION,
-  USE_CASE_MINTING
-} from '@/constants';
-import { EventType } from '@/entities/IDelegation';
-import { Not } from 'typeorm';
-
 // Every side-effecting dependency of the delegations loop is mocked, so the
-// test can check which ones the backfill path reaches.
+// test can check which ones each path reaches.
 jest.mock('../sentry.context', () => ({
   wrapLambdaHandler: (fn: unknown) => fn
 }));
@@ -17,17 +7,7 @@ jest.mock('../secrets', () => ({
   doInDbContext: jest.fn(async (work: () => Promise<void>) => work())
 }));
 jest.mock('../db', () => ({
-  fetchAllConsolidatedTdh: jest.fn(),
-  fetchLatestNftDelegationBlock: jest.fn(),
-  persistConsolidations: jest.fn(),
-  persistDelegations: jest.fn(),
-  persistNftDelegationBlock: jest.fn(),
-  getDataSource: jest.fn()
-}));
-jest.mock('../delegations', () => ({
-  findDelegationTransactions: jest.fn(),
-  scanDelegationLogs: jest.fn(),
-  fetchDelegationTransaction: jest.fn()
+  fetchAllConsolidatedTdh: jest.fn()
 }));
 jest.mock('../ens', () => ({
   discoverEnsConsolidations: jest.fn(),
@@ -53,7 +33,6 @@ jest.mock('../tdhLoop/tdh_consolidation', () => ({
   consolidateAndPersistTDH: jest.fn()
 }));
 jest.mock('./reconsolidation', () => ({
-  getAffectedWallets: jest.fn(),
   getAffectedWalletsForAddresses: jest.fn()
 }));
 jest.mock('../identity-tdh-sync', () => ({
@@ -62,7 +41,6 @@ jest.mock('../identity-tdh-sync', () => ({
 }));
 
 import * as db from '../db';
-import * as delegations from '../delegations';
 import * as ens from '../ens';
 import { consolidateActivity } from '../aggregatedActivityLoop/aggregated_activity';
 import { identitiesService } from '../api-serverless/src/identities/identities.service';
@@ -77,35 +55,15 @@ import {
   startIdentitySyncBudget
 } from '../identity-tdh-sync';
 import { doInDbContext } from '../secrets';
-import {
-  getAffectedWallets,
-  getAffectedWalletsForAddresses
-} from './reconsolidation';
+import { Logger } from '../logging';
+import { DelegationsLoopHealth } from './delegations-loop-health';
+import { getAffectedWalletsForAddresses } from './reconsolidation';
 import type { ConsolidatedTDH } from '../entities/ITDH';
 
 const COLD = '0xc01d000000000000000000000000000000000c01';
 const HOT = '0x1111111111111111111111111111111111111111';
 
-function storedRow(overrides: Record<string, unknown>) {
-  return {
-    block: 20_000_000,
-    from_address: COLD,
-    to_address: HOT,
-    collection: MEMES_CONTRACT,
-    use_case: USE_CASE_MINTING,
-    expiry: NEVER_DATE,
-    all_tokens: true,
-    token_id: 61,
-    ...overrides
-  };
-}
-
-const consolidationRow = storedRow({
-  block: 20_000_001,
-  use_case: USE_CASE_CONSOLIDATION
-});
-
-describe('delegations loop on-demand reconsolidation', () => {
+describe('delegations loop handler', () => {
   const env = process.env;
   const affected = new Set([COLD, HOT]);
   const originalSnapshot = [{ consolidation_key: COLD }] as ConsolidatedTDH[];
@@ -117,20 +75,21 @@ describe('delegations loop on-demand reconsolidation', () => {
   beforeEach(() => {
     jest.resetAllMocks();
     process.env = { ...env, SENTRY_ENVIRONMENT: 'delegationsLoop_staging' };
-    delete process.env.DELEGATIONS_EXPIRY_TOKEN_SCOPE_BACKFILL;
+    // Before switch-on, unless a test switches identities onto the chain.
+    delete process.env.FEATURE_IDENTITY_ON_CHAIN;
+    delete process.env.FEATURE_IDENTITY_CHAIN_MIRROR;
+    delete process.env.IDENTITY_SWITCH_ON_AT;
+    delete process.env.IDENTITY_FREEZE_AT;
     jest.mocked(doInDbContext).mockImplementation(async (work) => work());
     jest
       .mocked(db.fetchAllConsolidatedTdh)
       .mockResolvedValueOnce(originalSnapshot)
       .mockResolvedValueOnce(replacementSnapshot);
     jest.mocked(getAffectedWalletsForAddresses).mockResolvedValue(affected);
-    jest.mocked(getAffectedWallets).mockResolvedValue(affected);
     jest.mocked(updateTDH).mockResolvedValue({
       block: 26_000_000,
       blockTimestamp,
-      tdh: [],
-      memesTdh: [],
-      tdhEditions: []
+      tdh: []
     });
   });
 
@@ -174,16 +133,9 @@ describe('delegations loop on-demand reconsolidation', () => {
       consolidateSubscriptions,
       identitiesService.updatePrimaryAddresses
     ].forEach((fn) => expect(fn).toHaveBeenCalledWith(affected));
-    [
-      delegations.findDelegationTransactions,
-      delegations.scanDelegationLogs,
-      db.fetchLatestNftDelegationBlock,
-      db.persistConsolidations,
-      db.persistDelegations,
-      db.persistNftDelegationBlock,
-      ens.discoverEnsConsolidations,
-      ens.discoverEnsDelegations
-    ].forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    [ens.discoverEnsConsolidations, ens.discoverEnsDelegations].forEach((fn) =>
+      expect(fn).not.toHaveBeenCalled()
+    );
     expect(result).toEqual({
       action: 'reconsolidate',
       status: 'completed',
@@ -193,123 +145,78 @@ describe('delegations loop on-demand reconsolidation', () => {
     });
   });
 
-  it('runs the within-day TDH rerun as before while the chain is only shadowed', async () => {
-    process.env.FEATURE_TDH_CHAIN_SHADOW = 'true';
-    await invoke({ action: 'reconsolidate', wallets: [COLD] });
-    expect(updateTDH).toHaveBeenCalledTimes(1);
-    expect(consolidateAndPersistTDH).toHaveBeenCalledTimes(1);
-  });
+  describe('a scheduled run', () => {
+    let completed: jest.SpyInstance;
 
-  it('skips the within-day TDH rerun when TDH comes from the 6529 chain', async () => {
-    process.env.FEATURE_TDH_FROM_CHAIN = 'true';
-    const result = await invoke({ action: 'reconsolidate', wallets: [COLD] });
-    expect(updateTDH).not.toHaveBeenCalled();
-    expect(consolidateAndPersistTDH).not.toHaveBeenCalled();
-    [
-      consolidateNftOwners,
-      consolidateOwnerBalances,
-      consolidateActivity,
-      consolidateSubscriptions,
-      identitiesService.updatePrimaryAddresses
-    ].forEach((fn) => expect(fn).toHaveBeenCalledWith(affected));
-    expect(result).toMatchObject({ status: 'completed', block: null });
-  });
-
-  it('keeps the chain-event path on the same reconsolidation pipeline', async () => {
-    jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-      latestBlock: 26_000_001,
-      latestBlockTimestamp: 1,
-      consolidations: [
-        {
-          block: 26_000_001,
-          type: EventType.REGISTER,
-          wallet1: COLD,
-          wallet2: HOT
-        }
-      ],
-      registrations: [],
-      revocation: []
+    beforeEach(() => {
+      completed = jest.spyOn(DelegationsLoopHealth.prototype, 'completed');
     });
-    await invoke({ source: 'aws.events' });
-    expect(getAffectedWallets).toHaveBeenCalledWith(
-      expect.any(Array),
-      originalSnapshot
-    );
-    expect(getAffectedWalletsForAddresses).not.toHaveBeenCalled();
-    [
-      updateTDH,
-      consolidateAndPersistTDH,
-      consolidateNftOwners,
-      consolidateOwnerBalances,
-      consolidateActivity,
-      consolidateSubscriptions
-    ].forEach((fn) => expect(fn).toHaveBeenCalledTimes(1));
-    expect(db.persistNftDelegationBlock).toHaveBeenCalledWith(26_000_001, 1);
-    // A pending identities sync is finished after the delegations work, so
-    // it never delays it, within the invocation's sync budget.
-    expect(startIdentitySyncBudget).toHaveBeenCalledTimes(1);
-    expect(resumePendingIdentityTdhSync).toHaveBeenCalledTimes(1);
-    expect(
-      jest.mocked(startIdentitySyncBudget).mock.invocationCallOrder[0]
-    ).toBeLessThan(
-      jest.mocked(delegations.findDelegationTransactions).mock
-        .invocationCallOrder[0]
-    );
-    expect(
-      jest.mocked(resumePendingIdentityTdhSync).mock.invocationCallOrder[0]
-    ).toBeGreaterThan(
-      jest.mocked(db.persistNftDelegationBlock).mock.invocationCallOrder[0]
-    );
-  });
 
-  it('still resumes the pending identities sync when the delegations work fails, and fails with the work error', async () => {
-    jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-      latestBlock: 26_000_001,
-      latestBlockTimestamp: 1,
-      consolidations: [],
-      registrations: [],
-      revocation: []
+    afterEach(() => {
+      completed.mockRestore();
     });
-    jest
-      .mocked(db.persistNftDelegationBlock)
-      .mockRejectedValue(new Error('checkpoint failure'));
-    jest
-      .mocked(resumePendingIdentityTdhSync)
-      .mockRejectedValue(new Error('resume failure'));
 
-    await expect(invoke({ source: 'aws.events' })).rejects.toThrow(
-      'checkpoint failure'
-    );
-    expect(resumePendingIdentityTdhSync).toHaveBeenCalledTimes(1);
-  });
-
-  it('fails the invocation when only the resume fails', async () => {
-    jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-      latestBlock: 26_000_001,
-      latestBlockTimestamp: 1,
-      consolidations: [],
-      registrations: [],
-      revocation: []
+    it('discovers ENS names, then finishes a pending identities sync, and reconsolidates nothing', async () => {
+      await invoke({ source: 'aws.events' });
+      const steps = [
+        startIdentitySyncBudget,
+        ens.discoverEnsDelegations,
+        ens.discoverEnsConsolidations,
+        resumePendingIdentityTdhSync
+      ];
+      steps.forEach((fn) => expect(fn).toHaveBeenCalledTimes(1));
+      const calls = steps.map(
+        (fn) => jest.mocked(fn).mock.invocationCallOrder[0]
+      );
+      expect(calls).toEqual([...calls].sort((a, b) => a - b));
+      [
+        db.fetchAllConsolidatedTdh,
+        getAffectedWalletsForAddresses,
+        updateTDH,
+        consolidateAndPersistTDH,
+        consolidateNftOwners,
+        consolidateOwnerBalances,
+        consolidateActivity,
+        consolidateSubscriptions,
+        identitiesService.updatePrimaryAddresses
+      ].forEach((fn) => expect(fn).not.toHaveBeenCalled());
+      // Indexing is reported complete once, after the last step.
+      expect(completed).toHaveBeenCalledTimes(1);
+      expect(completed.mock.invocationCallOrder[0]).toBeGreaterThan(
+        jest.mocked(resumePendingIdentityTdhSync).mock.invocationCallOrder[0]
+      );
     });
-    jest
-      .mocked(resumePendingIdentityTdhSync)
-      .mockRejectedValue(new Error('resume failure'));
 
-    await expect(invoke({ source: 'aws.events' })).rejects.toThrow(
-      'resume failure'
-    );
-    expect(db.persistNftDelegationBlock).toHaveBeenCalledWith(26_000_001, 1);
+    it('still resumes the pending identities sync when ENS discovery fails, and fails with that error', async () => {
+      jest
+        .mocked(ens.discoverEnsDelegations)
+        .mockRejectedValue(new Error('ens failure'));
+      jest
+        .mocked(resumePendingIdentityTdhSync)
+        .mockRejectedValue(new Error('resume failure'));
+
+      await expect(invoke({ source: 'aws.events' })).rejects.toThrow(
+        'ens failure'
+      );
+      expect(resumePendingIdentityTdhSync).toHaveBeenCalledTimes(1);
+      expect(completed).not.toHaveBeenCalled();
+    });
+
+    it('fails the invocation when only the resume fails', async () => {
+      jest
+        .mocked(resumePendingIdentityTdhSync)
+        .mockRejectedValue(new Error('resume failure'));
+
+      await expect(invoke({ source: 'aws.events' })).rejects.toThrow(
+        'resume failure'
+      );
+      expect(ens.discoverEnsConsolidations).toHaveBeenCalledTimes(1);
+      expect(completed).not.toHaveBeenCalled();
+    });
   });
 
   describe('the garbage collection that ends a reconsolidation', () => {
     const gc = jest.fn();
-    const noChainEvents = {
-      latestBlock: 26_000_001,
-      latestBlockTimestamp: 1,
-      consolidations: [],
-      registrations: [],
-      revocation: []
-    };
 
     // A test file that ran earlier in the same Jest worker may have turned
     // on --expose-gc, which leaves a gc that can be overwritten but not
@@ -338,25 +245,6 @@ describe('delegations loop on-demand reconsolidation', () => {
       );
     });
 
-    it('runs once, after the pending sync, when chain events reconsolidated', async () => {
-      jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-        ...noChainEvents,
-        consolidations: [
-          {
-            block: 26_000_001,
-            type: EventType.REGISTER,
-            wallet1: COLD,
-            wallet2: HOT
-          }
-        ]
-      });
-      await invoke({ source: 'aws.events' });
-      expect(gc).toHaveBeenCalledTimes(1);
-      expect(gc.mock.invocationCallOrder[0]).toBeGreaterThan(
-        jest.mocked(resumePendingIdentityTdhSync).mock.invocationCallOrder[0]
-      );
-    });
-
     it('still runs when a reconsolidation stage fails', async () => {
       jest
         .mocked(consolidateOwnerBalances)
@@ -368,9 +256,6 @@ describe('delegations loop on-demand reconsolidation', () => {
     });
 
     it('runs once after a minute that resumed an identities sync', async () => {
-      jest
-        .mocked(delegations.findDelegationTransactions)
-        .mockResolvedValue(noChainEvents);
       jest.mocked(resumePendingIdentityTdhSync).mockResolvedValue(true);
       await invoke({ source: 'aws.events' });
       expect(gc).toHaveBeenCalledTimes(1);
@@ -411,9 +296,6 @@ describe('delegations loop on-demand reconsolidation', () => {
     });
 
     it('does not run on a minute that reconsolidates nothing', async () => {
-      jest
-        .mocked(delegations.findDelegationTransactions)
-        .mockResolvedValue(noChainEvents);
       await invoke({ source: 'aws.events' });
       jest.mocked(getAffectedWalletsForAddresses).mockResolvedValue(new Set());
       await invoke({ action: 'reconsolidate', wallets: [COLD] });
@@ -432,7 +314,6 @@ describe('delegations loop on-demand reconsolidation', () => {
     expect(consolidateActivity).not.toHaveBeenCalled();
     expect(consolidateSubscriptions).not.toHaveBeenCalled();
     expect(identitiesService.updatePrimaryAddresses).not.toHaveBeenCalled();
-    expect(db.persistNftDelegationBlock).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -459,13 +340,6 @@ describe('delegations loop on-demand reconsolidation', () => {
         process.env.SENTRY_ENVIRONMENT = environment;
         return work();
       });
-      jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-        latestBlock: 26_000_001,
-        latestBlockTimestamp: 1,
-        consolidations: [],
-        registrations: [],
-        revocation: []
-      });
 
       await invoke({ source: 'aws.events' });
       expect(process.env.SENTRY_ENVIRONMENT).toBe(environment);
@@ -487,13 +361,101 @@ describe('delegations loop on-demand reconsolidation', () => {
     }
   );
 
-  it('rejects an action while the backfill mode is configured', async () => {
-    process.env.DELEGATIONS_EXPIRY_TOKEN_SCOPE_BACKFILL = 'apply';
-    await expect(
-      invoke({ action: 'reconsolidate', wallets: [COLD] })
-    ).rejects.toThrow('backfill flag');
-    loopPaths().forEach((fn) => expect(fn).not.toHaveBeenCalled());
-    expect(getAffectedWalletsForAddresses).not.toHaveBeenCalled();
+  describe('the switch-on gate', () => {
+    let warn: jest.SpyInstance;
+    let healthStart: jest.SpyInstance;
+
+    beforeEach(() => {
+      warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      healthStart = jest.spyOn(DelegationsLoopHealth, 'start');
+    });
+
+    afterEach(() => {
+      warn.mockRestore();
+      healthStart.mockRestore();
+    });
+
+    const expectRefused = (result: unknown, wallets: string[]) => {
+      const refused = {
+        action: 'reconsolidate',
+        status: 'refused',
+        reason: 'identities are on the chain',
+        requested_wallets: wallets
+      };
+      expect(result).toEqual(refused);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith(
+        `[RECONSOLIDATE REFUSED] [IDENTITIES ARE ON THE CHAIN] [${wallets.length} WALLETS NOT RECONSOLIDATED]`,
+        refused
+      );
+      expect(healthStart).not.toHaveBeenCalled();
+      expect(getAffectedWalletsForAddresses).not.toHaveBeenCalled();
+      loopPaths().forEach((fn) => expect(fn).not.toHaveBeenCalled());
+    };
+
+    const switchOns: [string, () => void][] = [
+      [
+        'the on-chain flag',
+        () => {
+          process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
+        }
+      ],
+      [
+        'a switch-on time that has come',
+        () => {
+          // Not before 2026-11-24: an earlier switch-on time is refused.
+          process.env.IDENTITY_SWITCH_ON_AT = '2026-11-25T00:00:00Z';
+        }
+      ]
+    ];
+
+    describe.each(['true', 'false'])('with the mirror flag %s', (mirror) => {
+      it.each(switchOns)(
+        'refuses a requested reconsolidation after switch-on (%s): a log line and no writes',
+        async (_switch, switchOn) => {
+          process.env.FEATURE_IDENTITY_CHAIN_MIRROR = mirror;
+          switchOn();
+          const result = await invoke({
+            action: 'reconsolidate',
+            wallets: [COLD, HOT]
+          });
+          expectRefused(result, [COLD, HOT]);
+        }
+      );
+    });
+
+    it('reads the gate after the database context loads the settings', async () => {
+      // The switch-on settings arrive with the secret doInDbContext loads: a
+      // gate read before it would miss them and run the action.
+      jest.mocked(doInDbContext).mockImplementation(async (work) => {
+        process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
+        return work();
+      });
+      const result = await invoke({ action: 'reconsolidate', wallets: [COLD] });
+      expectRefused(result, [COLD]);
+    });
+
+    it('still runs the reconsolidation while frozen, before the switch-on time comes', async () => {
+      process.env.FEATURE_IDENTITY_CHAIN_MIRROR = 'true';
+      process.env.IDENTITY_FREEZE_AT = '2026-11-24T00:00:00Z';
+      process.env.IDENTITY_SWITCH_ON_AT = '2099-01-01T00:00:00Z';
+      const result = await invoke({ action: 'reconsolidate', wallets: [COLD] });
+      expect(warn).not.toHaveBeenCalledWith(
+        expect.stringContaining('[RECONSOLIDATE REFUSED]'),
+        expect.anything()
+      );
+      expect(healthStart).toHaveBeenCalledWith(true);
+      expect(consolidateAndPersistTDH).toHaveBeenCalledTimes(1);
+      expect(identitiesService.updatePrimaryAddresses).toHaveBeenCalledWith(
+        affected
+      );
+      expect(result).toMatchObject({
+        action: 'reconsolidate',
+        status: 'completed'
+      });
+    });
   });
 
   it('rejects malformed maintenance input before indexing or opening the database', async () => {
@@ -504,34 +466,9 @@ describe('delegations loop on-demand reconsolidation', () => {
     loopPaths().forEach((fn) => expect(fn).not.toHaveBeenCalled());
   });
 });
-const tokenSpecificRow = storedRow({});
-
-function fakeDataSource() {
-  const repo = {
-    // Behaves like the table: honours the use case 999 exclusion.
-    find: jest.fn(async (options: { where: { use_case: unknown } }) =>
-      JSON.stringify(options.where.use_case) ===
-      JSON.stringify(Not(USE_CASE_CONSOLIDATION))
-        ? [tokenSpecificRow]
-        : [tokenSpecificRow, consolidationRow]
-    ),
-    delete: jest.fn(async () => ({ raw: [], affected: 1 })),
-    update: jest.fn(async () => ({ raw: [], affected: 1, generatedMaps: [] })),
-    save: jest.fn(async (rows: unknown) => rows)
-  };
-  const transaction = jest.fn(
-    async (work: (manager: unknown) => Promise<unknown>) =>
-      work({ getRepository: () => repo })
-  );
-  return { dataSource: { transaction, getRepository: () => repo }, repo };
-}
 
 const loopPaths = () => [
-  db.persistConsolidations,
-  db.persistDelegations,
-  db.persistNftDelegationBlock,
   db.fetchAllConsolidatedTdh,
-  delegations.findDelegationTransactions,
   ens.discoverEnsDelegations,
   ens.discoverEnsConsolidations,
   updateTDH,
@@ -542,96 +479,3 @@ const loopPaths = () => [
   consolidateSubscriptions,
   identitiesService.updatePrimaryAddresses
 ];
-
-describe('delegations loop handler with DELEGATIONS_EXPIRY_TOKEN_SCOPE_BACKFILL', () => {
-  const env = process.env;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    process.env = { ...env };
-    jest.mocked(db.fetchLatestNftDelegationBlock).mockResolvedValue(26_000_000);
-    jest.mocked(delegations.scanDelegationLogs).mockResolvedValue({
-      logs: [],
-      consolidations: [],
-      registrations: [
-        {
-          block: 20_000_000,
-          type: EventType.REGISTER,
-          wallet1: COLD,
-          wallet2: HOT,
-          collection: MEMES_CONTRACT,
-          use_case: USE_CASE_MINTING,
-          expiry: NEVER_DATE,
-          all_tokens: false,
-          token_id: 61
-        }
-      ],
-      revocations: []
-    });
-  });
-
-  afterAll(() => {
-    process.env = env;
-  });
-
-  it('applies only the delegation diff, in one transaction', async () => {
-    process.env.DELEGATIONS_EXPIRY_TOKEN_SCOPE_BACKFILL = 'apply';
-    const { dataSource, repo } = fakeDataSource();
-    jest.mocked(db.getDataSource).mockReturnValue(dataSource as never);
-
-    await (handler as unknown as () => Promise<void>)();
-
-    expect(delegations.scanDelegationLogs).toHaveBeenCalledWith(
-      DELEGATION_CONTRACT_DEPLOYMENT_BLOCK,
-      26_000_000
-    );
-    expect(dataSource.transaction).toHaveBeenCalledTimes(1);
-    expect(repo.update).toHaveBeenCalledTimes(1);
-    expect(repo.update).toHaveBeenCalledWith(
-      {
-        block: 20_000_000,
-        from_address: COLD,
-        to_address: HOT,
-        collection: MEMES_CONTRACT,
-        use_case: USE_CASE_MINTING
-      },
-      { expiry: NEVER_DATE, all_tokens: false, token_id: 61 }
-    );
-    expect(repo.delete).not.toHaveBeenCalled();
-    expect(repo.save).not.toHaveBeenCalled();
-    for (const fn of loopPaths()) {
-      expect(fn).not.toHaveBeenCalled();
-    }
-  });
-
-  it('writes nothing in dry-run', async () => {
-    process.env.DELEGATIONS_EXPIRY_TOKEN_SCOPE_BACKFILL = 'dry-run';
-    const { dataSource } = fakeDataSource();
-    jest.mocked(db.getDataSource).mockReturnValue(dataSource as never);
-
-    await (handler as unknown as () => Promise<void>)();
-
-    expect(delegations.scanDelegationLogs).toHaveBeenCalledTimes(1);
-    expect(dataSource.transaction).not.toHaveBeenCalled();
-    for (const fn of loopPaths()) {
-      expect(fn).not.toHaveBeenCalled();
-    }
-  });
-
-  it('runs the normal loop when the flag is not set', async () => {
-    delete process.env.DELEGATIONS_EXPIRY_TOKEN_SCOPE_BACKFILL;
-    jest.mocked(delegations.findDelegationTransactions).mockResolvedValue({
-      latestBlock: 26_000_001,
-      latestBlockTimestamp: 1,
-      consolidations: [],
-      registrations: [],
-      revocation: []
-    });
-
-    await (handler as unknown as () => Promise<void>)();
-
-    expect(delegations.scanDelegationLogs).not.toHaveBeenCalled();
-    expect(delegations.findDelegationTransactions).toHaveBeenCalledTimes(1);
-    expect(db.persistNftDelegationBlock).toHaveBeenCalledWith(26_000_001, 1);
-  });
-});

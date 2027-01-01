@@ -77,3 +77,25 @@ guaranteed reduction or evidence that every computation used identical input
 versions. Monitor 503 rates and p95/p99 API latency alongside catalogue GET
 timings. Redis metrics in that sample did not prove a fixed bandwidth or
 capacity limit.
+
+## 503 outcomes and Sentry
+
+Every 503 from this path writes one `[ELIGIBILITY_COORDINATION]` warning with
+its `outcome`, so the log counts all of them. Sentry gets a warning per
+outcome, at most once per API container an hour, except for the two ordinary
+races:
+
+- `inputs_changed`: the profile-group change time or the wave-group version
+  changed during the computation.
+- `inputs_changed_after_publish`: one of those, or the invalidation marker,
+  changed between publication and the final check.
+
+A computed result is checked for faults first, so a race never hides one. A
+spent request budget is `timeout`, and a lease that could not be renewed is
+`lease_lost`. Both reach Sentry, as do the Redis read, lease and publication
+failures.
+
+Until this split, one outcome, `inputs_changed_or_timeout`, covered a changed
+input, a lost lease and a spent budget during the computation, and
+`inputs_changed_after_publish` also covered a spent budget. Use the old name
+when reading logs from before the split.

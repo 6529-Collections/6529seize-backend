@@ -7,68 +7,86 @@
     {
       "name": "BackendProductionDeployment",
       "file": "BackendProductionDeployment.json",
-      "characters": 6075,
-      "sha256": "bcbeb60b29f9a3387d2059a53649e63e3a52bffd1bb8028b7a56718557b231ec"
+      "characters": 5778,
+      "sha256": "f257326188ee18a8e4a1802b7af48e17c6652898039533c589545dc86203b14f"
     },
     {
       "name": "BackendProductionDeployment02",
       "file": "BackendProductionDeployment02.json",
-      "characters": 6010,
-      "sha256": "b81e154a180802dec870abd3c93adc07bf110b9e1cbcbe56c6eb9b0e0fe87198"
+      "characters": 5705,
+      "sha256": "cc3f75ab07375b19a082a6a50d575a7f3f8e5cea0911d3ea00bbcb0cf07e85db"
     },
     {
       "name": "BackendProductionDeployment03",
       "file": "BackendProductionDeployment03.json",
-      "characters": 6043,
-      "sha256": "c4476d2d6fcbc6ed4506e1cd7a45eabe363f6a8cc55b333d49fb12fb62e0c002"
+      "characters": 5927,
+      "sha256": "1313e9ef66d637e0c79102fa533faebeec8218d21a05d1d6fd7435030f6640af"
     },
     {
       "name": "BackendProductionDeployment04",
       "file": "BackendProductionDeployment04.json",
-      "characters": 6037,
-      "sha256": "72feebae2d7cf4d2dcb116c2f25684416ea57c2867a6c20ea40c5c8e57c1a43b"
+      "characters": 5692,
+      "sha256": "3c10b2f9fe81b472c2c6c6bd7f55b5c26d2cdcd4697229db5ee4d245dda12796"
     },
     {
       "name": "BackendProductionDeployment05",
       "file": "BackendProductionDeployment05.json",
-      "characters": 6075,
-      "sha256": "1bf7ca741dc2625ba177fdf1c2f375556930585c1a581a8344b8febc3bc5fd51"
+      "characters": 5769,
+      "sha256": "959c9d11f6b5bb33a05d3f5cdea0bb4e21cda3f64aee5f709296d099919044a2"
     },
     {
       "name": "BackendProductionDeployment06",
       "file": "BackendProductionDeployment06.json",
-      "characters": 6071,
-      "sha256": "c3aeee1763a69c0aa4a43da9edc95cfb3fd9ad927833218b79d418388839dd3a"
+      "characters": 5568,
+      "sha256": "9a77e45d5bbf73706ba33d15c55a55173b86d5aefca84d005a3390a966dfad9f"
     },
     {
       "name": "BackendProductionDeployment07",
       "file": "BackendProductionDeployment07.json",
-      "characters": 6026,
-      "sha256": "baa786e278298090b0bbef0fe10e5d41fab07fddddc968eadc588da0ad664003"
+      "characters": 5654,
+      "sha256": "7b879ac3c73240965eb26ff22ee30de4df5d90c5e3978935ead771396b6a56b9"
     },
     {
       "name": "BackendProductionDeployment08",
       "file": "BackendProductionDeployment08.json",
-      "characters": 6095,
-      "sha256": "6c95d099000d72d499233b9fe8bdb02c30a3cef142c75fc5566051c2a438996f"
+      "characters": 5985,
+      "sha256": "b3a190c0c09ebd3ea3ce8d8d2b16fa8f568f4d34b42083638ab73a9c336dacad"
     },
     {
       "name": "BackendProductionDeployment09",
       "file": "BackendProductionDeployment09.json",
-      "characters": 6037,
-      "sha256": "ab81332d9b4d2f0141b124645958b040c6354f43547dd41ab90d010513ff533e"
+      "characters": 5616,
+      "sha256": "60086771794337d3462e05c4738678adfbf9749aea2104c3753502197ed29d95"
     },
     {
       "name": "BackendProductionDeployment10",
       "file": "BackendProductionDeployment10.json",
-      "characters": 5558,
-      "sha256": "1fc581cbefde26df9228d9c06f7ef3d4a2339dc50c0deda17854befffb62fd7f"
+      "characters": 5409,
+      "sha256": "97b6fc12e34098e205ba9e3770c5c18f63d9aa8c3a6fa779875a533ecffc500f"
     },
     {
       "name": "SignedRecordLogProductionDeployment",
       "file": "SignedRecordLogProductionDeployment.json",
       "characters": 4853,
       "sha256": "a7b099ac793540e769476ea2227b1881b56fa8700fe9dd420f077ced3bd71fd6"
+    },
+    {
+      "name": "LambdaWarmInstanceDeployment",
+      "file": "LambdaWarmInstanceDeployment.json",
+      "characters": 792,
+      "sha256": "dcf8827254128f80657b0a8a2974c3d01099211bfea1fef67c9299c651a96388"
+    },
+    {
+      "name": "ValidatorRosterProductionDeployment",
+      "file": "ValidatorRosterProductionDeployment.json",
+      "characters": 4460,
+      "sha256": "fbb97c030e05cfbc214fa61422b781d7934b1fb9c865844ec6e0b9ccaa4b122d"
+    },
+    {
+      "name": "WaveFanoutWorkerProductionDeployment",
+      "file": "WaveFanoutWorkerProductionDeployment.json",
+      "characters": 5260,
+      "sha256": "87c90efd1bd5f13fd5eae018258c419cdd83dd5f871e30bcafe40ec1160796c1"
     }
   ]
 }

@@ -1,0 +1,134 @@
+{
+  "description": "Wave 4 quiet batch Q5, anonymous: GET /api/nextgen/proofs/{merkle_root}/{address} and /api/nextgen/burn_proofs/{merkle_root}/{tokenId} (raw JSON with the CORS header set by hand), their 400 answers, trailing slashes and the neighbouring paths the hand-wired allowlist_merkle route answers, and the 401 of the two Subscription Admin airdrop reads (JSON and CSV). Staging has no NextGen allowlist phases, so every proof lookup is unmatched (an empty array or an empty proof record). No request carries a token. Every request names the tool in its user agent. Signed-in requests are in wave4-quiet-q5-signed-in.json.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "nextgen proofs: unknown root",
+      "path": "/api/nextgen/proofs/0xabababababababababababababababababababababababababababababababab/0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen proofs: address in capitals",
+      "path": "/api/nextgen/proofs/0xabababababababababababababababababababababababababababababababab/0xABCDEF0000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen proofs: short root",
+      "path": "/api/nextgen/proofs/abc/xyz",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen proofs: trailing slash",
+      "path": "/api/nextgen/proofs/0xabababababababababababababababababababababababababababababababab/0x0000000000000000000000000000000000000001/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen proofs: allowlist_merkle neighbour",
+      "path": "/api/nextgen/proofs/allowlist_merkle/0x0000000000000000000000000000000000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen burn proof: token 1",
+      "path": "/api/nextgen/burn_proofs/0xabababababababababababababababababababababababababababababababab/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen burn proof: token 10000000001",
+      "path": "/api/nextgen/burn_proofs/0xabababababababababababababababababababababababababababababababab/10000000001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen burn proof: token 0",
+      "path": "/api/nextgen/burn_proofs/0xabababababababababababababababababababababababababababababababab/0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen burn proof: token not a number",
+      "path": "/api/nextgen/burn_proofs/0xabababababababababababababababababababababababababababababababab/abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen burn proof: token 1.5",
+      "path": "/api/nextgen/burn_proofs/0xabababababababababababababababababababababababababababababababab/1.5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen burn proof: token -1",
+      "path": "/api/nextgen/burn_proofs/0xabababababababababababababababababababababababababababababababab/-1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen burn proof: trailing slash",
+      "path": "/api/nextgen/burn_proofs/0xabababababababababababababababababababababababababababababababab/1/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "nextgen burn proof: allowlist_merkle neighbour",
+      "path": "/api/nextgen/burn_proofs/allowlist_merkle/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "artist airdrops: no token",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/1/artist-airdrops",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "artist airdrops: no token, CSV",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/1/artist-airdrops",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5",
+        "accept": "text/csv"
+      }
+    },
+    {
+      "name": "artist airdrops: no token, id not a number",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/seven/artist-airdrops",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "team airdrops: no token",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/1/team-airdrops",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5"
+      }
+    },
+    {
+      "name": "team airdrops: no token, CSV",
+      "path": "/api/distributions/0x33FD426905F149f8376e227d0C9D3340AaD17aF1/1/team-airdrops",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-quiet-q5",
+        "accept": "text/csv"
+      }
+    }
+  ]
+}

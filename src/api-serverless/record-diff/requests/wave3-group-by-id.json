@@ -1,0 +1,49 @@
+{
+  "description": "Wave 3, anonymous: GET /api/groups/{group_id} for listed groups, plus unknown ids and an unknown chain id. An anonymous caller reads public groups only; a private or unknown group is 404.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "groups",
+      "path": "/api/groups",
+      "capture": {
+        "group": "/0/id",
+        "other": "/1/id"
+      }
+    },
+    {
+      "name": "groups with profile groups",
+      "path": "/api/groups?include_profile_groups=true",
+      "capture": {
+        "last": "/19/id"
+      }
+    },
+    {
+      "name": "group",
+      "path": "/api/groups/{group}"
+    },
+    {
+      "name": "group trailing slash",
+      "path": "/api/groups/{group}/"
+    },
+    {
+      "name": "other group",
+      "path": "/api/groups/{other}"
+    },
+    {
+      "name": "last listed group",
+      "path": "/api/groups/{last}"
+    },
+    {
+      "name": "group unknown",
+      "path": "/api/groups/no-such-group-s1"
+    },
+    {
+      "name": "group unknown chain id",
+      "path": "/api/groups/0x0000000000000000000000000000000000000000000000000000000000000001"
+    },
+    {
+      "name": "group upper-case id",
+      "path": "/api/groups/NO-SUCH-GROUP-S1"
+    }
+  ]
+}

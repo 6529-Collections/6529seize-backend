@@ -12,6 +12,7 @@ import {
   COMPETITION_VOTES_TABLE,
   COMPETITION_WINNER_VOTES_TABLE,
   COMPETITIONS_TABLE,
+  DROPS_TABLE,
   WAVES_CHAIN_MIRROR_EVENTS_TABLE
 } from '@/constants';
 import { ConnectionWrapper, SqlExecutor } from '@/sql-executor';
@@ -30,6 +31,10 @@ import { HistoryWrite } from './waves-chain-mirror.history';
 import { DecisionPlan } from './waves-chain-mirror.plan';
 import { nativeScoreSequence } from '@/competitions/competition-score-history';
 import { recordNativePrimaryVoteActivity } from '@/competitions/competition-vote-activity.writer';
+import {
+  voteActivityColumns,
+  voteActivityValuesSql
+} from '@/competitions/competition-vote-activity-history';
 import {
   nativeCompetitionRuntimeRepository,
   NativeCompetitionRuntimeRepository
@@ -430,77 +435,16 @@ export async function applyNativeEntryWrites(
 ): Promise<void> {
   const drops = new DropsDb(() => db);
   for (const write of writes) {
-    const { content } = write;
     const dropId = write.dropId;
     const waveId = write.waveId;
+    if (write.edit) {
+      await applyNativeEntryEdit(db, drops, write, connection);
+      continue;
+    }
     await drops.insertDrop(nativeEntryDrop(write), connection, {
       deferMetrics: !waveMetrics
     });
-    await drops.insertDropParts(
-      content.parts.map((part, index) => ({
-        drop_id: dropId,
-        drop_part_id: index + 1,
-        content: part.content,
-        quoted_drop_id: part.quotedDropId,
-        quoted_drop_part_id: part.quotedDropPartId,
-        wave_id: waveId
-      })),
-      connection
-    );
-    await drops.insertDropMedia(
-      content.parts.flatMap((part, index) =>
-        part.media.map((media) => ({
-          drop_id: dropId,
-          drop_part_id: index + 1,
-          url: media.url,
-          mime_type: media.mimeType,
-          media_upload_id: media.mediaUploadId,
-          wave_id: waveId
-        }))
-      ),
-      connection
-    );
-    await drops.insertDropMetadata(
-      content.metadata.map((m) => ({
-        drop_id: dropId,
-        data_key: m.dataKey,
-        data_value: m.dataValue,
-        wave_id: waveId
-      })),
-      connection
-    );
-    await drops.insertMentions(
-      content.mentionedUsers.map((user) => ({
-        drop_id: dropId,
-        mentioned_profile_id: user.profileId,
-        handle_in_content: user.handle,
-        wave_id: waveId
-      })),
-      connection
-    );
-    await drops.insertReferencedNfts(
-      content.referencedNfts.map((nft) => ({
-        ...nft,
-        drop_id: dropId,
-        wave_id: waveId
-      })),
-      connection
-    );
-    await drops.insertMentionedWaves(
-      content.mentionedWaves.map((wave) => ({
-        drop_id: dropId,
-        wave_id: wave.waveId,
-        wave_name_in_content: wave.name
-      })),
-      { connection }
-    );
-    await drops.insertDropGroupMentions(
-      content.mentionedGroups.map((group) => ({
-        drop_id: dropId,
-        mentioned_group: group as DropGroupMention
-      })),
-      { connection }
-    );
+    await insertNativeEntryContent(drops, write, connection);
     await db.execute(
       `insert into ${COMPETITION_ENTRIES_TABLE}
          (id, competition_id, wave_id, drop_id, submitter_id, status,
@@ -527,6 +471,124 @@ export async function applyNativeEntryWrites(
       competitionId
     );
   }
+}
+
+/** A native entry's content rows (parts, media, metadata, mentions, NFTs). */
+async function insertNativeEntryContent(
+  drops: DropsDb,
+  write: NativeEntryWrite,
+  connection: Conn
+): Promise<void> {
+  const { content } = write;
+  const dropId = write.dropId;
+  const waveId = write.waveId;
+  await drops.insertDropParts(
+    content.parts.map((part, index) => ({
+      drop_id: dropId,
+      drop_part_id: index + 1,
+      content: part.content,
+      quoted_drop_id: part.quotedDropId,
+      quoted_drop_part_id: part.quotedDropPartId,
+      wave_id: waveId
+    })),
+    connection
+  );
+  await drops.insertDropMedia(
+    content.parts.flatMap((part, index) =>
+      part.media.map((media) => ({
+        drop_id: dropId,
+        drop_part_id: index + 1,
+        url: media.url,
+        mime_type: media.mimeType,
+        media_upload_id: media.mediaUploadId,
+        wave_id: waveId
+      }))
+    ),
+    connection
+  );
+  await drops.insertDropMetadata(
+    content.metadata.map((m) => ({
+      drop_id: dropId,
+      data_key: m.dataKey,
+      data_value: m.dataValue,
+      wave_id: waveId
+    })),
+    connection
+  );
+  await drops.insertMentions(
+    content.mentionedUsers.map((user) => ({
+      drop_id: dropId,
+      mentioned_profile_id: user.profileId,
+      handle_in_content: user.handle,
+      wave_id: waveId
+    })),
+    connection
+  );
+  await drops.insertReferencedNfts(
+    content.referencedNfts.map((nft) => ({
+      ...nft,
+      drop_id: dropId,
+      wave_id: waveId
+    })),
+    connection
+  );
+  await drops.insertMentionedWaves(
+    content.mentionedWaves.map((wave) => ({
+      drop_id: dropId,
+      wave_id: wave.waveId,
+      wave_name_in_content: wave.name
+    })),
+    { connection }
+  );
+  await drops.insertDropGroupMentions(
+    content.mentionedGroups.map((group) => ({
+      drop_id: dropId,
+      mentioned_group: group as DropGroupMention
+    })),
+    { connection }
+  );
+}
+
+/**
+ * An edit's new version shown in the drop of the entry's first version: the
+ * drop's content rows replaced by the new version's, as 6529.io's own
+ * content edit replaces them (delete-drop.use-case.ts, its UPDATE purpose),
+ * and its updated_at set to the edit's time. The entry row, its id and its
+ * drop's id stay. A Main Stage artwork's collaboration rows are left as
+ * they are.
+ */
+async function applyNativeEntryEdit(
+  db: SqlExecutor,
+  drops: DropsDb,
+  write: NativeEntryWrite,
+  connection: Conn
+): Promise<void> {
+  const drop = nativeEntryDrop(write);
+  await db.execute(
+    `update ${DROPS_TABLE}
+        set title = :title, parts_count = :partsCount,
+            is_additional_action_promised = :promised,
+            hide_link_preview = :hideLinkPreview, updated_at = :updatedAt
+      where id = :dropId`,
+    {
+      dropId: write.dropId,
+      title: drop.title,
+      partsCount: drop.parts_count,
+      promised: drop.is_additional_action_promised,
+      hideLinkPreview: drop.hide_link_preview,
+      updatedAt: drop.updated_at
+    },
+    { wrappedConnection: connection }
+  );
+  const ctx = { connection };
+  await drops.deleteDropParts(write.dropId, ctx);
+  await drops.deleteDropMedia(write.dropId, ctx);
+  await drops.deleteDropMetadata(write.dropId, ctx);
+  await drops.deleteDropMentions(write.dropId, ctx);
+  await drops.deleteDropReferencedNfts(write.dropId, ctx);
+  await drops.deleteDropMentionedWaves(write.dropId, ctx);
+  await drops.deleteDropGroupMentions(write.dropId, ctx);
+  await insertNativeEntryContent(drops, write, connection);
 }
 
 /** A native entry as the create path's model of a new entry drop. */
@@ -613,10 +675,19 @@ export async function applyHistoryWrites(
     NativeCompetitionRuntimeRepository,
     'enqueueEvent'
   > = nativeCompetitionRuntimeRepository,
-  /** The voter's profile activity log, as the runtime keeps it. */
+  /** Shared profile log side effects are live-only. */
   recordActivity = true
 ): Promise<void> {
   const options = { wrappedConnection: connection };
+  const primary = writes.some((write) => write.voterProfileId !== null)
+    ? await db.oneOrNull(
+        `select 1 from ${COMPETITIONS_TABLE}
+         where id = :id and legacy_wave_id = wave_id`,
+        { id: competition.id },
+        options
+      )
+    : null;
+  const activityWaveId = primary ? competition.waveId : null;
   for (const write of writes) {
     const marked = await db.execute(
       `insert ignore into ${WAVES_CHAIN_MIRROR_EVENTS_TABLE}
@@ -656,10 +727,10 @@ export async function applyHistoryWrites(
       `insert into ${COMPETITION_VOTE_HISTORY_TABLE}
          (competition_id, entry_id, voter_profile_id, value, previous_value,
           aggregate_value, credit_delta, occurred_at, proxy_id, contents,
-          drop_id, submitter_id)
+          drop_id, submitter_id, ${voteActivityColumns})
        values (:competitionId, :entryId, :voterProfileId, :value, :previous,
           :aggregate, :creditDelta, :occurredAt, null, :contents, :dropId,
-          :submitterId)`,
+          :submitterId, ${voteActivityValuesSql('null')})`,
       {
         competitionId: competition.id,
         entryId: write.entryRowId,
@@ -676,7 +747,8 @@ export async function applyHistoryWrites(
           chain: { height: write.height, seq: write.seq }
         }),
         dropId: write.dropId,
-        submitterId: write.submitterId
+        submitterId: write.submitterId,
+        activityWaveId
       },
       options
     );
@@ -707,17 +779,14 @@ export async function applyHistoryWrites(
       },
       options
     );
-    if (recordActivity) {
+    if (recordActivity && activityWaveId !== null) {
       await recordNativePrimaryVoteActivity(
         db,
         {
           competitionId: competition.id,
           entryId: write.entryRowId,
           voterProfileId: write.voterProfileId,
-          previousVote: write.previous,
-          value: write.value,
-          occurredAt: write.occurredAt,
-          ...(write.reason ? { reason: write.reason } : {})
+          occurredAt: write.occurredAt
         },
         sequence,
         { connection }

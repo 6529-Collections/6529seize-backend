@@ -1,3 +1,4 @@
+import fc from 'fast-check';
 import {
   aChainDecisionRow,
   aDecisionConfig,
@@ -54,7 +55,7 @@ describe('waves chain mirror decisions', () => {
           creditor: null,
           timeLock: BigInt(3_600_000),
           gaps: [BigInt(86_400_000)],
-          maxEntriesPerAuthor: 64
+          maxEntriesPerAuthor: 255
         }
       }
     });
@@ -247,6 +248,90 @@ describe('waves chain mirror decisions', () => {
     expect(decisionDraftOf({ ...input, doc: doc('Music') })).toEqual({
       ok: false,
       reason: 'decision_rep_category_unnamed'
+    });
+  });
+
+  describe("an author's entries: the chain's cap; no limit at the uint8 maximum with none in the document, or at 0", () => {
+    const ENTRIES = 'participation.no_of_applications_allowed_per_participant';
+    /** `docEntries` undefined: the document leaves the field out. */
+    const draftOf = (
+      maxEntriesPerAuthor: number,
+      docEntries?: number | null
+    ) => {
+      const participation: Record<string, unknown> = {
+        ...aDecisionDoc().participation
+      };
+      if (docEntries === undefined) {
+        delete participation.no_of_applications_allowed_per_participant;
+      } else {
+        participation.no_of_applications_allowed_per_participant = docEntries;
+      }
+      const read = decisionDraftOf({
+        doc: docOf(aDecisionDoc({ participation })),
+        config: configOf({ maxEntriesPerAuthor }),
+        submitGroupId: null,
+        voteGroupId: null,
+        creditorId: null,
+        outcomes: []
+      });
+      if (!read.ok) throw new Error(read.reason);
+      return {
+        entries:
+          read.value.draft.participation
+            .no_of_applications_allowed_per_participant,
+        differences: read.value.differences
+      };
+    };
+
+    it('shows a cap of 100 the document leaves unset as 100', () => {
+      expect(draftOf(100, null)).toEqual({
+        entries: 100,
+        differences: [ENTRIES]
+      });
+    });
+
+    it('shows a cap of 64 as 64', () => {
+      expect(draftOf(64, null).entries).toBe(64);
+      expect(draftOf(64, 64)).toEqual({ entries: 64, differences: [] });
+    });
+
+    it('shows the caps at either end, 1 and 254, as themselves', () => {
+      expect(draftOf(1, null).entries).toBe(1);
+      expect(draftOf(254, null).entries).toBe(254);
+    });
+
+    it('shows no limit at 255 when the document sets none', () => {
+      expect(draftOf(255, null)).toEqual({ entries: null, differences: [] });
+      expect(draftOf(255)).toEqual({ entries: null, differences: [] });
+    });
+
+    it('takes the chain cap where the document sets a value, 255 too', () => {
+      expect(draftOf(3, 3)).toEqual({ entries: 3, differences: [] });
+      expect(draftOf(100, 3)).toEqual({
+        entries: 100,
+        differences: [ENTRIES]
+      });
+      expect(draftOf(255, 3)).toEqual({
+        entries: 255,
+        differences: [ENTRIES]
+      });
+    });
+
+    it('shows no limit at 0', () => {
+      expect(draftOf(0, null).entries).toBeNull();
+      expect(draftOf(0, 3).entries).toBeNull();
+    });
+
+    it('shows every cap from 1 to 254 as itself, set in the document or not', () => {
+      fc.assert(
+        fc.property(
+          fc.integer({ min: 1, max: 254 }),
+          fc.option(fc.integer({ min: 1, max: 254 })),
+          (cap, docEntries) => {
+            expect(draftOf(cap, docEntries).entries).toBe(cap);
+          }
+        )
+      );
     });
   });
 

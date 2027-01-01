@@ -13,34 +13,30 @@ import { Time } from '../../../time';
 import { sqlExecutor } from '../../../sql-executor';
 import { artistListRegExp } from '@/api/collection-report-query';
 
-export interface GasResponse {
+interface GasRow {
   token_id: number;
   contract: string;
-  name: string;
+  name: string | null;
   artist: string;
-  thumbnail?: string;
+  thumbnail: string | null;
   gas: number;
 }
 
 function getGasSql(
   type: 'memes' | 'memelab',
   isPrimary: boolean,
-  artist: string,
-  fromDate: string,
-  toDate: string,
+  artist: string | undefined,
+  fromDate: string | undefined,
+  toDate: string | undefined,
   fromBlock: number | undefined,
   toBlock: number | undefined
 ) {
   const nftsTable = type === 'memes' ? NFTS_TABLE : NFTS_MEME_LAB_TABLE;
   const contract = type === 'memes' ? MEMES_CONTRACT : MEMELAB_CONTRACT;
 
-  const transactionsAlias = 'distinct_transactions';
-  let filters = constructFilters(
-    '',
-    `${transactionsAlias}.contract = :contract`
-  );
+  let transactionFilters = constructFilters('', 'contract = :contract');
 
-  const params: any = {
+  const params: Record<string, string | number> = {
     contract: contract,
     null_address: NULL_ADDRESS,
     manifold: MANIFOLD,
@@ -48,31 +44,31 @@ function getGasSql(
   };
 
   if (fromDate) {
-    filters = constructFilters(
-      filters,
-      `${transactionsAlias}.transaction_date >= :from_date`
+    transactionFilters = constructFilters(
+      transactionFilters,
+      'transaction_date >= :from_date'
     );
     params.from_date = fromDate;
   }
   if (toDate) {
     const nextDay = Time.fromString(toDate).plusDays(1).toIsoDateString();
-    filters = constructFilters(
-      filters,
-      `${transactionsAlias}.transaction_date < :to_date`
+    transactionFilters = constructFilters(
+      transactionFilters,
+      'transaction_date < :to_date'
     );
     params.to_date = nextDay;
   }
   if (fromBlock) {
-    filters = constructFilters(
-      filters,
-      `${transactionsAlias}.block >= :from_block`
+    transactionFilters = constructFilters(
+      transactionFilters,
+      'block >= :from_block'
     );
     params.from_block = fromBlock;
   }
   if (toBlock) {
-    filters = constructFilters(
-      filters,
-      `${transactionsAlias}.block <= :to_block`
+    transactionFilters = constructFilters(
+      transactionFilters,
+      'block <= :to_block'
     );
     params.to_block = toBlock;
   }
@@ -117,8 +113,9 @@ function getGasSql(
             ELSE 0
             END) AS primary_gas
       FROM
-        (SELECT DISTINCT transaction, token_id, contract, gas, from_address FROM ${TRANSACTIONS_TABLE}) AS ${transactionsAlias}
-      ${filters}
+        (SELECT DISTINCT transaction, token_id, contract, gas, from_address
+         FROM ${TRANSACTIONS_TABLE}
+         ${transactionFilters}) AS distinct_transactions
       GROUP BY token_id) AS primary_gas
       ON ${nftsTable}.id = primary_gas.token_id`;
   } else {
@@ -134,8 +131,9 @@ function getGasSql(
             ELSE 0
             END) AS secondary_gas
       FROM
-        (SELECT DISTINCT transaction, token_id, contract, gas, from_address, transaction_date, block FROM ${TRANSACTIONS_TABLE}) AS ${transactionsAlias}
-      ${filters}
+        (SELECT DISTINCT transaction, token_id, contract, gas, from_address, transaction_date, block
+         FROM ${TRANSACTIONS_TABLE}
+         ${transactionFilters}) AS distinct_transactions
       GROUP BY token_id) AS secondary_gas
       ON ${nftsTable}.id = secondary_gas.token_id`;
   }
@@ -157,12 +155,12 @@ function getGasSql(
 export async function fetchGas(
   type: 'memes' | 'memelab',
   isPrimary: boolean,
-  artist: string,
-  fromDate: string,
-  toDate: string,
+  artist: string | undefined,
+  fromDate: string | undefined,
+  toDate: string | undefined,
   fromBlock: number | undefined,
   toBlock: number | undefined
-): Promise<GasResponse[]> {
+): Promise<GasRow[]> {
   const sql = getGasSql(
     type,
     isPrimary,
@@ -172,5 +170,5 @@ export async function fetchGas(
     fromBlock,
     toBlock
   );
-  return sqlExecutor.execute(sql.sql, sql.params);
+  return sqlExecutor.execute<GasRow>(sql.sql, sql.params);
 }

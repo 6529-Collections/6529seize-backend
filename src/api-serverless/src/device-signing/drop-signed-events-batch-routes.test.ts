@@ -26,17 +26,15 @@ jest.mock('./drop-signed-events.service', () => ({
   }
 }));
 
-import dropsRoutes from '@/api/drops/drops.routes';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { dropSignedEventsService } from './drop-signed-events.service';
 
 const findForDrops = jest.mocked(dropSignedEventsService.findForDrops);
 const findForDrop = jest.mocked(dropSignedEventsService.findForDrop);
 
-/** The API's own mount order: the drops router comes before generated routes. */
+/** Every /drops route is generated now; no hand-wired router sits in front. */
 function createTestApp() {
   const app = express();
-  app.use('/drops', dropsRoutes);
   app.use(generatedOpenApiRoutes);
   app.use((err: Error, _req: Request, res: Response, next: NextFunction) => {
     if (err instanceof ApiCompliantException) {
@@ -78,7 +76,7 @@ describe('GET /drops/signed-events', () => {
     findForDrops.mockResolvedValue(batch);
   });
 
-  it('reaches the batch handler, not the drop-by-id route', async () => {
+  it('routes signed-events to the batch handler', async () => {
     const response = await get('/drops/signed-events?drop_ids=a,b,a');
 
     expect(response).toEqual({ status: 200, body: batch });

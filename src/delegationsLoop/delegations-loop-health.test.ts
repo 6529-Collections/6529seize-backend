@@ -1,57 +1,101 @@
-jest.mock('@/loop-health-read', () => ({ readLoopHealthRows: jest.fn() }));
 jest.mock('@/loop-health', () => ({ reportLoopHealth: jest.fn() }));
-import { readLoopHealthRows } from '@/loop-health-read';
 import { reportLoopHealth } from '@/loop-health';
 import { DelegationsLoopHealth } from './delegations-loop-health';
 
+const reported = () =>
+  jest.mocked(reportLoopHealth).mock.calls.map(([value]) => value);
+
+const RUN_START = 1_900_000_000;
+// Only the clock the health reads is set: the shared test hooks keep their
+// real timers.
+let nowMs = RUN_START * 1000;
+let clock: jest.SpyInstance;
+const at = (seconds: number) => {
+  nowMs = seconds * 1000;
+};
+
 beforeEach(() => {
   jest.clearAllMocks();
-  jest.mocked(readLoopHealthRows).mockResolvedValue([{ timestamp: 100 }]);
+  at(RUN_START);
+  clock = jest.spyOn(Date, 'now').mockImplementation(() => nowMs);
 });
-it('tracks committed stages and releases maintenance without claiming the scheduled scan caught up', async () => {
-  const health = await DelegationsLoopHealth.start(true);
-  expect(reportLoopHealth).toHaveBeenCalledWith(
-    expect.objectContaining({
-      operation: 'indexing',
-      pending: true,
-      progressAt: undefined
-    })
-  );
-  health.committedStage();
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({
-      operation: 'recalculation',
-      pending: true,
-      progressAt: expect.any(Number)
-    })
-  );
+
+afterEach(() => {
+  clock.mockRestore();
+});
+
+it('reports a scheduled run once, complete as of its start, when its steps have finished', () => {
+  const health = DelegationsLoopHealth.start(false);
+  expect(reportLoopHealth).not.toHaveBeenCalled();
+
+  // The steps took four minutes: what is indexed is what the run started on.
+  at(RUN_START + 240);
   health.completed();
-  const calls = jest
-    .mocked(reportLoopHealth)
-    .mock.calls.map(([value]) => value);
-  expect(calls).toContainEqual(
-    expect.objectContaining({ operation: 'recalculation', pending: false })
-  );
-  expect(
-    calls
-      .filter((value) => value.operation === 'indexing')
-      .every((value) => value.pending)
-  ).toBe(true);
+  expect(reported()).toEqual([
+    {
+      operation: 'indexing',
+      pending: false,
+      progressAt: RUN_START + 240,
+      watermarkAt: RUN_START,
+      recovery: 'automatic'
+    }
+  ]);
 });
-it('reports the actual committed scan watermark instead of the handler finish time', async () => {
-  const health = await DelegationsLoopHealth.start(false);
-  health.completed(200);
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
+
+it('reports nothing for scheduled runs that keep failing, so the monitor goes on ageing the last finished run', () => {
+  // A new sandbox, then one failed run after another: none reaches
+  // completed(). A report here would look like new work to the monitor and
+  // reset the age of the watermark it holds.
+  for (let minute = 0; minute < 30; minute++) {
+    at(RUN_START + minute * 60);
+    DelegationsLoopHealth.start(false).failed();
+  }
+  expect(reportLoopHealth).not.toHaveBeenCalled();
+
+  at(RUN_START + 30 * 60);
+  const recovered = DelegationsLoopHealth.start(false);
+  at(RUN_START + 30 * 60 + 20);
+  recovered.completed();
+  expect(reported()).toEqual([
     expect.objectContaining({
       operation: 'indexing',
       pending: false,
-      watermarkAt: 200
+      watermarkAt: RUN_START + 30 * 60
     })
+  ]);
+});
+
+it('tracks the committed stages of maintenance and never reports indexing for it', () => {
+  const health = DelegationsLoopHealth.start(true);
+  expect(reportLoopHealth).toHaveBeenLastCalledWith({
+    operation: 'recalculation',
+    pending: true,
+    progressAt: undefined,
+    recovery: 'automatic'
+  });
+  at(RUN_START + 30);
+  health.committedStage();
+  expect(reportLoopHealth).toHaveBeenLastCalledWith({
+    operation: 'recalculation',
+    pending: true,
+    progressAt: RUN_START + 30,
+    recovery: 'automatic'
+  });
+  at(RUN_START + 45);
+  health.completed();
+  expect(reportLoopHealth).toHaveBeenLastCalledWith({
+    operation: 'recalculation',
+    pending: false,
+    progressAt: RUN_START + 45,
+    recovery: 'automatic'
+  });
+  expect(reported().every((value) => value.operation === 'recalculation')).toBe(
+    true
   );
 });
 
-it('does not promise automatic replay after synchronous maintenance fails', async () => {
-  const health = await DelegationsLoopHealth.start(true);
+it('does not promise automatic replay after synchronous maintenance fails', () => {
+  const health = DelegationsLoopHealth.start(true);
   health.failed();
   expect(reportLoopHealth).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -60,17 +104,7 @@ it('does not promise automatic replay after synchronous maintenance fails', asyn
       recovery: 'unavailable'
     })
   );
-});
-it('keeps missing checkpoint evidence unknown and does not fail business work', async () => {
-  jest.mocked(readLoopHealthRows).mockImplementation(() => {
-    throw new Error('read failed');
-  });
-  const health = await DelegationsLoopHealth.start(false);
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({ pending: true, recovery: 'unknown' })
-  );
-  health.committedStage();
-  expect(reportLoopHealth).toHaveBeenLastCalledWith(
-    expect.objectContaining({ recovery: 'unknown' })
+  expect(reported().every((value) => value.operation === 'recalculation')).toBe(
+    true
   );
 });

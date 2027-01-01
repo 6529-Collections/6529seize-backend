@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { Handler } from 'aws-lambda';
 import sharp from 'sharp';
+import type { LambdaHandler } from '@/sentry.context';
 
 const ACTION = 'verify_media_dependencies_v1';
 
 /** Direct IAM invocation only: fixed in-memory inputs, before DB/queue work. */
-export function withMediaDependencySmoke(handler: Handler): Handler {
-  return async (event, context, callback) => {
+export function withMediaDependencySmoke(
+  handler: LambdaHandler
+): LambdaHandler {
+  // No callback parameter: the Lambda Node.js 24 runtime rejects handlers
+  // that declare one.
+  return async (event, context) => {
     if (
       event &&
       typeof event === 'object' &&
@@ -17,7 +21,7 @@ export function withMediaDependencySmoke(handler: Handler): Handler {
     ) {
       return verifyMediaDependencies();
     }
-    return handler(event, context, callback);
+    return handler(event, context);
   };
 }
 

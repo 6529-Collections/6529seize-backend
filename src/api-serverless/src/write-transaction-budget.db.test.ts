@@ -20,7 +20,8 @@ import { AuthenticationContext } from '@/auth-context';
 import { dropsService } from '@/api/drops/drops.api.service';
 import { reactionsService } from '@/api/drops/reactions.service';
 import { deleteDrop } from '@/drops/delete-drop.use-case';
-import { Timer } from '@/time';
+import { Time, Timer } from '@/time';
+import { legacyDmDeletionCutoffMillis } from '@/legacy-dm/legacy-dm-retention';
 import {
   readCommitted,
   runWriteTransaction,
@@ -264,11 +265,20 @@ describeWithSeed(
       expect(created.drop_id).toBeTruthy();
     });
 
-    it('runs a direct-message post under the budget', async () => {
-      const created = await budgetedPost(
-        chatDrop('dm', { wave_id: dmWave.id })
-      );
-      expect(created.drop_id).toBeTruthy();
+    it('runs a pre-cutoff unencrypted direct-message post under the budget', async () => {
+      // Exercise the historical DM write path independently of today's date.
+      // Transaction deadlines still use the real monotonic performance clock.
+      const clock = jest
+        .spyOn(Time, 'currentMillis')
+        .mockReturnValue(legacyDmDeletionCutoffMillis() - 1);
+      try {
+        const created = await budgetedPost(
+          chatDrop('dm', { wave_id: dmWave.id })
+        );
+        expect(created.drop_id).toBeTruthy();
+      } finally {
+        clock.mockRestore();
+      }
     });
 
     it('runs a competition entry post under the budget', async () => {

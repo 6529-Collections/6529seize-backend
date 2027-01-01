@@ -17,6 +17,42 @@ describe('SubscriptionCoverageReconciliationService reads', () => {
     jest.clearAllMocks();
   });
 
+  it('funds card 3 at 10 and card 4 at 5 with a balance for 15 editions', async () => {
+    const now = () => Date.parse('2027-01-05T12:00:00Z');
+    const source: SubscriptionCoverageSourceData = {
+      consolidationKey: 'profile-key',
+      hasDemonstratedIntent: true,
+      balanceEth: '0.97935',
+      mode: { automatic: true, subscribeAllEditions: true },
+      eligibilityCount: 10,
+      rollover: {
+        firstTokenId: 595,
+        lastTokenId: 633,
+        nextCardPosition: 3,
+        previousSeasonEligibility: 10,
+        currentSeasonEligibility: 5
+      },
+      selections: []
+    };
+    const repository = {
+      loadSourceData: jest.fn(async () => new Map([['profile-key', source]])),
+      resolveCanonicalProfiles: jest.fn(async () => new Map())
+    } as unknown as SubscriptionCoverageRepository;
+    const service = new SubscriptionCoverageReconciliationService(
+      repository,
+      new MemeCalendarScheduleProvider(now),
+      now
+    );
+    const forecast = await service.calculateCoverage('profile-key');
+    expect(forecast.fullyFundedDrops).toBe(2);
+    expect(forecast.fundedThrough?.tokenId).toBe(598);
+    expect(forecast.nextUnfunded).toMatchObject({
+      tokenId: 599,
+      requestedMints: 5,
+      missingMints: 5
+    });
+  });
+
   it('returns UNKNOWN when the projected calendar is unavailable', async () => {
     const source: SubscriptionCoverageSourceData = {
       consolidationKey: 'profile-key',

@@ -15,6 +15,7 @@ import { SubscriptionTopUp } from '@/entities/ISubscription';
 import { env } from '@/env';
 import { identitiesDb } from '@/identities/identities.db';
 import { Logger } from '@/logging';
+import * as sentryContext from '@/sentry.context';
 import { PROFILE_HANDLE_REGEX } from '@/constants';
 import { DEVS_6529_MENTION } from '@/constants/mentions';
 import { RequestContext } from '@/request.context';
@@ -281,6 +282,7 @@ async function postSubscriptionWaveDropBestEffort({
     await sendIdentityPushNotifications(pendingPushNotificationIds);
   } catch (error) {
     logger.error(`[WAVE NOTIFICATION ERROR] [${error}]`);
+    sentryContext.captureException(error);
   }
 }
 

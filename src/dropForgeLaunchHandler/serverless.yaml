@@ -3,7 +3,7 @@ package:
   artifact: dist/index.zip
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   stage: ${opt:stage, 'staging'}
   memorySize: 2048
   timeout: 300
@@ -41,8 +41,8 @@ resources:
       Properties:
         Name: readiness-phase-0
         GroupName: !Ref LaunchScheduleGroup
-        ScheduleExpression: cron(20 17 * * ? *)
-        ScheduleExpressionTimezone: Europe/Athens
+        ScheduleExpression: cron(20 15 * * ? *)
+        ScheduleExpressionTimezone: UTC
         FlexibleTimeWindow: { Mode: 'OFF' }
         Target:
           <<: &readinessTarget
@@ -59,8 +59,8 @@ resources:
       Properties:
         Name: readiness-phase-1
         GroupName: !Ref LaunchScheduleGroup
-        ScheduleExpression: cron(28 18 * * ? *)
-        ScheduleExpressionTimezone: Europe/Athens
+        ScheduleExpression: cron(28 16 * * ? *)
+        ScheduleExpressionTimezone: UTC
         FlexibleTimeWindow: { Mode: 'OFF' }
         Target:
           <<: *readinessTarget
@@ -70,8 +70,8 @@ resources:
       Properties:
         Name: readiness-phase-2
         GroupName: !Ref LaunchScheduleGroup
-        ScheduleExpression: cron(58 18 * * ? *)
-        ScheduleExpressionTimezone: Europe/Athens
+        ScheduleExpression: cron(58 16 * * ? *)
+        ScheduleExpressionTimezone: UTC
         FlexibleTimeWindow: { Mode: 'OFF' }
         Target:
           <<: *readinessTarget
@@ -81,8 +81,8 @@ resources:
       Properties:
         Name: readiness-phase-3
         GroupName: !Ref LaunchScheduleGroup
-        ScheduleExpression: cron(22 19 * * ? *)
-        ScheduleExpressionTimezone: Europe/Athens
+        ScheduleExpression: cron(32 17 * * ? *)
+        ScheduleExpressionTimezone: UTC
         FlexibleTimeWindow: { Mode: 'OFF' }
         Target:
           <<: *readinessTarget

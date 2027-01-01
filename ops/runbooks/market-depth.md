@@ -79,7 +79,36 @@ token activity, token-specific and collection-wide events are selected separatel
 in descending time/ID order, each limited to the requested page size plus one.
 Wallet, action and cursor predicates apply inside both branches before their limits. At most
 two pages of candidate IDs are merged before fetching the selected public
-fields, using `idx_market_depth_events_token_occurred` without a schema change.
+fields. Each branch names its index, because MySQL otherwise reads a token
+branch through the contract/time/kind index and goes through every recent event
+of the collection: a Gradient token page took 12 to 18 seconds in production.
+
+- Without an action filter, both branches force
+  `idx_market_depth_events_token_occurred` (`FORCE INDEX`). Nearly every event
+  matches, so the read stops at the limit.
+- With an action filter, the token's own branch names
+  `idx_market_depth_events_token_occurred_kind` (token index plus `kind`) in an
+  optimizer hint. The kind runs as an index condition, so the branch reads the
+  table only for matching events. Through the token index, each event of the
+  branch in the 30-day window is read from the table to test its kind. On
+  staging, listing, expiration and revalidation token pages timed out at 29
+  seconds.
+- With an action filter, the collection-level events get one branch per kind
+  of the action, each naming `idx_market_depth_events_token_kind_occurred`
+  (`kind` before the time). Each branch reads its kind's newest events and
+  stops at the limit; a kind without collection-level events is one lookup.
+  Some actions never happen at collection level (listings, for one), so
+  through a time-ordered index the branch read every collection offer of the
+  30-day window to find none: Gradient listing token pages took about 10
+  seconds in production.
+- MySQL ignores a hint while its migration-managed index is missing, so deploy
+  the indexes [before the `api`](../../docs/deployment.md#filtered-token-nft-activity).
+  If filtered token pages are slow after an `api` deploy, first check that
+  both indexes are visible on the database serving API reads.
+- With a wallet filter, MySQL chooses for a single collection-level branch,
+  because no token index has the maker or taker. The token's own branch keeps
+  its index.
+
 Request timer reports separate transaction, marketplace-event, history-start
 and activity-partition query timings.
 
@@ -90,6 +119,14 @@ removes duplicate IDs before the final page limit and primary-key lookup. The
 maker/time and taker/time indexes let each scope start at the matching wallet's
 events. Deploy the [wallet activity indexes](../../docs/deployment.md#wallet-filtered-nft-cancellations)
 before the updated `api`.
+
+Collection-level requests for a single collection without a wallet read
+`idx_market_depth_events_contract_occurred_kind` (contract, time, ID, kind) in
+descending order. The action filter runs on the index entries, so only the
+returned page is read from the table. Before this index, a Memes listings page
+read about 8,000 recent events of every collection to find 101 matches (1 to
+13 seconds in production). Requests across several collections still use the
+time index. See [collection-wide NFT activity](../../docs/deployment.md#collection-wide-nft-activity).
 
 ## Snapshot publication coordination and timing
 
@@ -127,6 +164,59 @@ skips unrelated migrations/maintenance. Old collectors remain compatible with
 the additive table but do not coordinate until updated; allow in-flight old
 invocations to settle before evaluating results. No API, stream or frontend
 rollout is needed. Rolling back application code leaves the lock table intact.
+
+## Lock-wait diagnostics
+
+When an event save, an event purge batch or a snapshot publication fails with
+`ER_LOCK_WAIT_TIMEOUT` or `ER_LOCK_DEADLOCK`, `MARKET_DEPTH_LOCKS` logs one
+`[MARKET DEPTH LOCK DIAGNOSTICS]` warning before the error propagates. It reads
+the writer's own lock tables on a fresh connection:
+
+- `transactions`: every open InnoDB transaction (oldest first, at most 20) with
+  its age, wait, rows locked and modified, and the shape of its current or
+  latest statement. Literal values are replaced with `?`, including a value
+  MySQL cut off before its closing quote.
+- `lock_waits`: writers still waiting, with the blocking transaction, table,
+  index and lock modes.
+- `locks`: lock counts per transaction, table, index, type and mode.
+- `unavailable`: the MySQL error code for any of these the database user may not
+  read. `INNODB_TRX` needs `PROCESS`; the others need `SELECT` on
+  `performance_schema`. A denied table is skipped for the rest of the process.
+
+Each process takes at most one snapshot per 30 s, and none when a budgeted
+caller has under 5 s left; those failures log `snapshot_skipped` (`cooldown` or
+`budget`) with only the operation fields. The staging and production grants
+have not been checked, and no grant change is needed before deploying: the
+first warning's `unavailable` field shows which reads the database user lacks.
+Granting them is a separate decision.
+
+The snapshot is taken after the failed write's own wait ended, so a holder that
+committed in that moment is missing; other writers still waiting usually name
+it. A failed event save or purge batch also logs `phase`, the step it was in:
+`connection` (getting a pooled connection and starting the transaction),
+`session`, `cursor` (the partition's cursor row, shared by every writer of
+that partition), `events` (the event insert), `cursor_update` or `commit`
+for saves, and `delete` for purge batches. Use `operation` (`append_events`,
+`purge_events`, `publish_snapshot`), `contract`, `rows` and `elapsed_ms` to
+match a warning to its invocation. The snapshot runs after a publication's
+`[SNAPSHOT PUBLICATION]` record, so its time never counts as lock wait or hold.
+
+Writers also report themselves, which needs no extra grants: every event save
+and purge batch that takes 1 s or more logs `[MARKET DEPTH SLOW WRITE]` with
+`operation`, `contract`, `rows`, `outcome`, `phase`, `started_at`, `total_ms`
+and `phase_ms` per step, whether it committed or not. Match these to failures
+by time: `started_at` plus `total_ms` is when the write ended.
+
+- A likely holder spent its time after taking its locks: mostly in `events`,
+  `cursor_update` or `commit` of a save, and its run overlaps the failure.
+- A purge batch is one autocommit `DELETE`, so its `delete` time also covers
+  its pool wait and any lock wait. A slow purge that committed is a possible
+  holder only when no failure of its own overlaps it; check its rows examined
+  per call in Performance Insights, which should match the rows it deletes.
+- A waiter logs `outcome: error` with its time in the step named by the
+  matching `[MARKET DEPTH LOCK DIAGNOSTICS]` warning, usually about 3 s in
+  `cursor` or `events`.
+- Time in `connection` is pool or transaction start-up, not lock holding.
 
 ## Deployment and verification
 
@@ -171,7 +261,15 @@ batches:
   regardless of age.
 
 Each table is limited to 100,000 deleted rows per run, so a backlog drains over
-several runs. The activity feed hides market events older than 30 days and
+several runs.
+
+An event batch is chosen by a non-locking read and deleted by primary key. The
+`DELETE` names the primary key in an optimizer hint: without it, a full batch of
+1,000 long event ids exceeded MySQL's `range_optimizer_max_mem_size`, and the
+`DELETE` fell back to a full table scan. Under REPEATABLE READ that scan locked
+every row it read for about two minutes per batch, so concurrent event saves
+timed out. In Performance Insights, the `DELETE`'s rows examined per call
+should stay close to the rows it deletes. The activity feed hides market events older than 30 days and
 reports `market_history_started_at` no earlier than that cutoff. On-chain sales
 and transfers come from `transactions` and are unaffected.
 

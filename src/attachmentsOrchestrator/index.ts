@@ -73,6 +73,7 @@ async function handleSqs(
           batchItemFailures.push({ itemIdentifier: record.messageId });
         }
       }
+      await attachmentsOrchestratorService.failOrphanedProcessing();
     },
     { logger }
   );
@@ -95,6 +96,7 @@ async function handleEventBridge(
         originalBucket: bucket,
         originalKey: normalizeS3ObjectKey(key)
       });
+      await attachmentsOrchestratorService.failOrphanedProcessing();
     },
     { logger }
   );

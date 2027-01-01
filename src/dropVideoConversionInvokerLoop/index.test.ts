@@ -286,6 +286,61 @@ describe('dropVideoConversionInvokerLoop', () => {
     }
   );
 
+  it.each(['qt', 'QT', 'mov'])(
+    'converts QuickTime uploads stored as .%s',
+    async (extension) => {
+      const key = `drops/author_owner/12345678-1234-1234-1234-123456789012/clip.${extension}`;
+      await handler({ detail: { object: { key } } }, {} as any, jest.fn());
+      expect(CreateJobCommand).toHaveBeenCalledTimes(1);
+      expect(
+        jest.mocked(CreateJobCommand).mock.calls[0][0].Settings?.Inputs?.[0]
+          .FileInput
+      ).toBe(`s3://6529-test-bucket/${key}`);
+    }
+  );
+
+  describe('MAX_VIDEO_CONVERSION_SECONDS', () => {
+    const original = process.env.MAX_VIDEO_CONVERSION_SECONDS;
+    afterEach(() => {
+      if (original === undefined)
+        delete process.env.MAX_VIDEO_CONVERSION_SECONDS;
+      else process.env.MAX_VIDEO_CONVERSION_SECONDS = original;
+    });
+
+    async function convertedInput() {
+      await handler(
+        { detail: { object: { key: canonicalVideoKey } } },
+        {} as any,
+        jest.fn()
+      );
+      return jest.mocked(CreateJobCommand).mock.calls[0][0].Settings
+        ?.Inputs?.[0];
+    }
+
+    it('converts the whole video while unset', async () => {
+      delete process.env.MAX_VIDEO_CONVERSION_SECONDS;
+      const input = await convertedInput();
+      expect(input).not.toHaveProperty('InputClippings');
+      expect(mockLoggerWarn).not.toHaveBeenCalled();
+    });
+
+    it('converts only the configured number of seconds when set', async () => {
+      process.env.MAX_VIDEO_CONVERSION_SECONDS = '300';
+      expect(await convertedInput()).toMatchObject({
+        TimecodeSource: 'ZEROBASED',
+        InputClippings: [{ EndTimecode: '00:05:00:00' }]
+      });
+    });
+
+    it('warns and converts the whole video when the value is not usable', async () => {
+      process.env.MAX_VIDEO_CONVERSION_SECONDS = 'five minutes';
+      expect(await convertedInput()).not.toHaveProperty('InputClippings');
+      expect(mockLoggerWarn).toHaveBeenCalledWith(
+        expect.stringContaining('[VIDEO_CONVERSION_CAP_IGNORED]')
+      );
+    });
+  });
+
   it('converts NFT link preview videos, whose renditions clients play', async () => {
     const key = 'drops/nftlinkvideos/prod/abc/def.mp4';
     await handler({ detail: { object: { key } } }, {} as any, jest.fn());

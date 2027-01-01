@@ -1,5 +1,7 @@
+import { usesSubscriptionQueues } from '@/drop-forge/drop-forge.subscription-queue';
 import {
   DISTRIBUTION_TABLE,
+  DROP_FORGE_LAUNCHES_TABLE,
   MEMES_EXTENDED_DATA_TABLE,
   MEMES_SEASONS_TABLE,
   MINTING_CLAIMS_TABLE,
@@ -7,6 +9,7 @@ import {
   MINTING_MERKLE_ROOTS_TABLE,
   MEME_COLLABORATIONS_TABLE
 } from '@/constants';
+import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import type { DbQueryOptions } from '@/db-query.options';
 import { sqlExecutor } from '@/sql-executor';
 import { subscriptionTables } from '@/subscriptions-identity/identity/subscription-tables';
@@ -243,6 +246,11 @@ export async function fetchMintingAirdrops(
 
   // The final rows the subscriptions switch names: after it, the identity
   // rows, which hold every subscriber.
+  if (usesSubscriptionQueues(contract, cardId)) {
+    return phaseRows.map((row) =>
+      row.phase === 'Public' ? { ...row, phase: 'Public Phase' } : row
+    );
+  }
   const publicRows = await sqlExecutor.execute<MintingAirdropPhaseRow>(
     `SELECT 'Public Phase' AS phase,
             COUNT(DISTINCT airdrop_address) AS addresses,
@@ -304,6 +312,25 @@ export interface MintingClaimRow {
   animation_details: string | null;
 }
 
+// Only legacy Team writes need to check for a conflicting saved allocation.
+export async function hasSavedMuseumAllocation(
+  contract: string,
+  cardId: number,
+  options: DbQueryOptions
+) {
+  const rows = await sqlExecutor.execute<{ present: number }>(
+    `SELECT 1 AS present FROM ${DISTRIBUTION_TABLE}
+     WHERE contract = :contract AND card_id = :cardId AND phase = :museumPhase LIMIT 1`,
+    {
+      contract: contract.toLowerCase(),
+      cardId,
+      museumPhase: DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM
+    },
+    options
+  );
+  return rows.length > 0;
+}
+
 export async function fetchMintingClaimByDropId(
   contract: string,
   dropId: string,
@@ -315,7 +342,10 @@ export async function fetchMintingClaimByDropId(
      WHERE contract = :contract
        AND drop_id = :dropId
      LIMIT 1`,
-    { contract: contract.toLowerCase(), dropId },
+    {
+      contract: contract.toLowerCase(),
+      dropId
+    },
     options
   );
   return rows.length > 0 ? rows[0] : null;
@@ -332,15 +362,14 @@ export async function fetchMintingClaimByClaimId(
      WHERE contract = :contract
        AND claim_id = :claimId
      LIMIT 1`,
-    { contract: contract.toLowerCase(), claimId },
+    {
+      contract: contract.toLowerCase(),
+      claimId
+    },
     options
   );
   return rows.length > 0 ? rows[0] : null;
 }
-
-const MINTING_CLAIMS_SELECT = `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details, (select credit from ${MEME_COLLABORATIONS_TABLE} collaboration where collaboration.drop_id=${MINTING_CLAIMS_TABLE}.drop_id) as collaboration_credit
-FROM ${MINTING_CLAIMS_TABLE}
-WHERE contract = :contract`;
 
 export async function fetchMintingClaimsTotalCount(
   contract: string
@@ -355,13 +384,29 @@ export async function fetchMintingClaimsTotalCount(
 export async function fetchMintingClaimsPage(
   contract: string,
   limit: number,
-  offset: number
-): Promise<MintingClaimRow[]> {
-  return sqlExecutor.execute<MintingClaimRow>(
-    `${MINTING_CLAIMS_SELECT} ORDER BY claim_id DESC LIMIT :limit OFFSET :offset`,
-    { contract: contract.toLowerCase(), limit, offset }
+  offset: number,
+  launchChainId: number | null
+): Promise<MintingClaimsPageRow[]> {
+  return sqlExecutor.execute<MintingClaimsPageRow>(
+    `SELECT drop_id, contract, claim_id, image_location, animation_location, metadata_location, media_uploading, edition_size, description, name, image_url, external_url, attributes, image_details, animation_url, animation_details,
+      (SELECT credit FROM ${MEME_COLLABORATIONS_TABLE} collaboration WHERE collaboration.drop_id = claim.drop_id) AS collaboration_credit,
+      (:launchChainId IS NOT NULL AND EXISTS (SELECT 1 FROM ${DROP_FORGE_LAUNCHES_TABLE} launch
+        WHERE launch.id = CONCAT(:launchChainId, ':', :contract, ':', claim.claim_id))) AS has_auto_launch_plan
+     FROM ${MINTING_CLAIMS_TABLE} claim
+     WHERE contract = :contract
+     ORDER BY claim_id DESC LIMIT :limit OFFSET :offset`,
+    {
+      contract: contract.toLowerCase(),
+      limit,
+      offset,
+      launchChainId
+    }
   );
 }
+
+type MintingClaimsPageRow = MintingClaimRow & {
+  has_auto_launch_plan: 0 | 1 | '0' | '1' | boolean;
+};
 
 export async function fetchMaxSeasonId(): Promise<number> {
   const rows = await sqlExecutor.execute<{ max_id: number }>(
@@ -418,7 +463,8 @@ export async function updateMintingClaimIfEditable(
   contract: string,
   claimId: number,
   updates: Parameters<typeof updateMintingClaim>[2],
-  expectedAttributes?: string
+  expectedAttributes?: string,
+  connection?: DbQueryOptions['wrappedConnection']
 ): Promise<boolean> {
   const { setClauses, params } = buildMintingClaimUpdateStatement(
     contract,
@@ -435,32 +481,35 @@ export async function updateMintingClaimIfEditable(
     params.expectedAttributes = expectedAttributes;
   }
 
-  return await sqlExecutor.executeNativeQueriesInTransaction(
-    async (connection) => {
-      const matchingRows = await sqlExecutor.execute<{ claim_id: number }>(
-        `SELECT claim_id
+  const update = async (
+    connection: NonNullable<DbQueryOptions['wrappedConnection']>
+  ) => {
+    const matchingRows = await sqlExecutor.execute<{ claim_id: number }>(
+      `SELECT claim_id
          FROM ${MINTING_CLAIMS_TABLE}
          WHERE contract = :contract
            AND claim_id = :claimId
            AND COALESCE(media_uploading, 0) = 0
            ${attributesPredicate}
          FOR UPDATE`,
-        params,
-        { wrappedConnection: connection }
-      );
-      if (matchingRows.length === 0) return false;
+      params,
+      { wrappedConnection: connection }
+    );
+    if (matchingRows.length === 0) return false;
 
-      await sqlExecutor.execute(
-        `UPDATE ${MINTING_CLAIMS_TABLE}
+    await sqlExecutor.execute(
+      `UPDATE ${MINTING_CLAIMS_TABLE}
          SET ${setClauses.join(', ')}
          WHERE contract = :contract
            AND claim_id = :claimId`,
-        params,
-        { wrappedConnection: connection }
-      );
-      return true;
-    }
-  );
+      params,
+      { wrappedConnection: connection }
+    );
+    return true;
+  };
+  return connection
+    ? update(connection)
+    : sqlExecutor.executeNativeQueriesInTransaction(update);
 }
 
 function buildMintingClaimUpdateStatement(
@@ -558,6 +607,17 @@ export async function updateMintingClaimIfNotUploading(
     updates
   );
   if (setClauses.length === 0) return true;
+  if (updates.media_uploading === true) {
+    // An explicit admin retry opens a new recovery budget while retaining the
+    // original signed transactions. NULL deliberately stays NULL: the worker
+    // initializes a complete fresh checkpoint, not a partial JSON envelope.
+    // Automatic SQS continuations never reset these budgets.
+    setClauses.push(`media_upload_state = CASE WHEN media_upload_state IS NULL THEN NULL
+      ELSE JSON_SET(media_upload_state,
+      '$.status', 'uploading', '$.failures', 0, '$.attempts', 0,
+      '$.attemptActive', CAST('false' AS JSON), '$.newRequest', CAST('true' AS JSON),
+      '$.startedAt', CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3)) * 1000 AS UNSIGNED)) END`);
+  }
   const result = await sqlExecutor.execute<{ affectedRows: number }>(
     `UPDATE ${MINTING_CLAIMS_TABLE}
      SET ${setClauses.join(', ')}

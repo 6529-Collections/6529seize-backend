@@ -13,7 +13,7 @@ function providerFor(url: string, chainId: number): JsonRpcProvider {
   return provider;
 }
 
-/** Non-standard trace_block only. This is NOT the ordinary RPC boundary. */
+/** Non-standard trace_transaction only. This is NOT the ordinary RPC boundary. */
 export function getAlchemyTraceProvider(network: Network): JsonRpcProvider {
   const chainId = getRpcChainId(network);
   const key = process.env.ALCHEMY_API_KEY;

@@ -12,8 +12,9 @@ const logger = Logger.get('WAVES_CHAIN_MIRROR_GATE');
 
 /**
  * 6529.io's pre-publication moderation for an entry made on the chain, as
- * its create path runs it for a new drop: the author's suspension, the
- * deterministic screen and, on a signal, the evaluator.
+ * its create path runs it for a new drop, and its edit path for an edit of
+ * one: the author's suspension, the deterministic screen and, on a signal,
+ * the evaluator.
  *
  * - allowed: the content may be shown.
  * - refused: moderation refused the content itself
@@ -33,6 +34,8 @@ export interface ContentGate {
     readonly authorProfileId: string;
     readonly waveId: string;
     readonly content: NativeEntryContent;
+    /** UPDATE for an edit, whose drop exists; CREATE when not given. */
+    readonly operation?: 'CREATE' | 'UPDATE';
   }): Promise<GateVerdict>;
 }
 
@@ -71,6 +74,7 @@ export class ModerationContentGate implements ContentGate {
     readonly authorProfileId: string;
     readonly waveId: string;
     readonly content: NativeEntryContent;
+    readonly operation?: 'CREATE' | 'UPDATE';
   }): Promise<GateVerdict> {
     try {
       await this.moderation.evaluate(
@@ -78,7 +82,7 @@ export class ModerationContentGate implements ContentGate {
           dropId: moderationSubjectId(input.dropId),
           authorProfileId: input.authorProfileId,
           waveId: input.waveId,
-          operation: 'CREATE',
+          operation: input.operation ?? 'CREATE',
           title: input.content.title,
           parts: input.content.parts.map((part) => ({ content: part.content }))
         },

@@ -129,6 +129,16 @@ describe('waves:bot-device-grant', () => {
       readLine: () => Promise.reject(new Error('no input expected')),
       now: () => NOW,
       newSeed: () => TEST_BOT_DEVICE_SEED,
+      kms: () => {
+        throw new Error('no KMS expected');
+      },
+      ssm: () => {
+        throw new Error('no SSM expected');
+      },
+      writeFile: () => {
+        throw new Error('no file expected');
+      },
+      callerAccount: () => Promise.reject(new Error('no AWS expected')),
       ...overrides,
       output,
       messages

@@ -69,6 +69,10 @@ jest.mock('./ws/ws-frame-budget', () => ({
   wsFrameBudget: { take: jest.fn(async () => 'allowed') }
 }));
 
+jest.mock('./ws/ws-origin-verification', () => ({
+  wsOriginVerifier: { check: jest.fn(async () => 'allow') }
+}));
+
 jest.mock('./ws/ws-typing-coalescer', () => ({
   wsTypingCoalescer: {
     claim: jest.fn(async () => true),
@@ -82,6 +86,11 @@ const { wsFrameBudget } =
 const { wsTypingCoalescer } =
   require('./ws/ws-typing-coalescer') as typeof import('./ws/ws-typing-coalescer');
 const { Logger } = require('../../logging') as typeof import('../../logging');
+const { wsOriginVerifier } =
+  require('./ws/ws-origin-verification') as typeof import('./ws/ws-origin-verification');
+const wsOriginCheckMock = wsOriginVerifier.check as jest.MockedFunction<
+  typeof wsOriginVerifier.check
+>;
 const appWebSocketsMock = appWebSockets as jest.Mocked<typeof appWebSockets>;
 const authenticateWebSocketJwtOrGetByConnectionIdMock =
   authenticateWebSocketJwtOrGetByConnectionId as jest.MockedFunction<
@@ -1004,4 +1013,62 @@ describe('handler websocket PING and disconnect', () => {
       });
     }
   );
+});
+
+describe('handler websocket origin verification', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    authenticateWebSocketJwtOrGetByConnectionIdMock.mockResolvedValue({
+      identityId: 'identity-1',
+      jwtExpiry: 100
+    });
+  });
+
+  it('refuses a refused $connect before authentication or registration', async () => {
+    wsOriginCheckMock.mockResolvedValueOnce('refuse');
+    const response = await handler(
+      {
+        httpMethod: 'GET',
+        requestContext: { routeKey: '$connect', connectionId: 'connection-1' }
+      } as unknown as APIGatewayEvent,
+      {} as Context,
+      jest.fn()
+    );
+    expect(response).toEqual({ statusCode: 403, body: 'Forbidden' });
+    expect(
+      authenticateWebSocketJwtOrGetByConnectionIdMock
+    ).not.toHaveBeenCalled();
+    expect(appWebSocketsMock.register).not.toHaveBeenCalled();
+  });
+
+  it('registers an allowed $connect', async () => {
+    wsOriginCheckMock.mockResolvedValueOnce('allow');
+    const response = await handler(
+      {
+        httpMethod: 'GET',
+        requestContext: { routeKey: '$connect', connectionId: 'connection-1' }
+      } as unknown as APIGatewayEvent,
+      {} as Context,
+      jest.fn()
+    );
+    expect(response).toMatchObject({ statusCode: 200 });
+    expect(wsOriginCheckMock).toHaveBeenCalledTimes(1);
+    expect(appWebSocketsMock.register).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not check other routes', async () => {
+    await handler(
+      {
+        httpMethod: 'GET',
+        requestContext: {
+          routeKey: '$disconnect',
+          connectionId: 'connection-1'
+        }
+      } as unknown as APIGatewayEvent,
+      {} as Context,
+      jest.fn()
+    );
+    expect(wsOriginCheckMock).not.toHaveBeenCalled();
+    expect(appWebSocketsMock.deregister).toHaveBeenCalledTimes(1);
+  });
 });

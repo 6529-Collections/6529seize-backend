@@ -12,6 +12,8 @@ import {
   anonymousCompetitionAuthor,
   competitionAnonymityService
 } from '@/competitions/competition-anonymity';
+import { ratingProxyVisibility } from '@/api/notifications/rating-proxy-visibility';
+import { Logger } from '@/logging';
 
 jest.mock('@/api/push-notifications/push-notifications.service', () => ({
   requestDeviceBadgeRefresh: jest.fn().mockResolvedValue(undefined)
@@ -38,6 +40,9 @@ jest.mock('@/api/waves/wave-unread-cache', () => ({
 beforeEach(() => {
   jest
     .spyOn(competitionAnonymityService, 'hiddenDropIds')
+    .mockResolvedValue(new Set());
+  jest
+    .spyOn(ratingProxyVisibility, 'hiddenProxyIds')
     .mockResolvedValue(new Set());
 });
 afterEach(() => jest.restoreAllMocks());
@@ -271,6 +276,73 @@ describe('NotificationsApiService V2 notifications', () => {
     }
   );
 
+  it('leaves out a returned-credit notice with a reason this build does not know', async () => {
+    const { service, notificationsReader, dropsService, identityFetcher } =
+      createService();
+    const data = (reason: string) => ({
+      event_id: `release-${reason}`,
+      reason,
+      wave_id: 'wave',
+      competition_id: 'competition',
+      competition_title: 'Main Stage',
+      entry_id: 'entry',
+      drop_id: 'drop',
+      submission_title: 'Freedom To Transcend',
+      credit_type: 'TDH',
+      amount: 500,
+      released_at: 1000
+    });
+    notificationsReader.getNotificationsForIdentity.mockResolvedValue({
+      notifications: [
+        {
+          id: 1,
+          created_at: 2000,
+          read_at: null,
+          cause: IdentityNotificationCause.VOTING_CREDITS_RETURNED,
+          data: data('A_FUTURE_REASON')
+        },
+        {
+          id: 2,
+          created_at: 2001,
+          read_at: null,
+          cause: IdentityNotificationCause.VOTING_CREDITS_RETURNED,
+          data: data('AUTHOR_EDITED')
+        }
+      ],
+      total_unread: 2
+    });
+    const authenticationContext = AuthenticationContext.fromProfileId('voter');
+    const result = await service.getNotificationsV2(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext,
+      { authenticationContext }
+    );
+    // A rolled-back build skips the newer reason instead of failing the page.
+    expect(result.notifications.map((item) => item.id)).toEqual([2]);
+    // The V1 list does the same.
+    (dropsService as any).findDropsByIds = jest.fn().mockResolvedValue([]);
+    (identityFetcher as any).getOverviewsByIds = jest
+      .fn()
+      .mockResolvedValue({});
+    const v1 = await service.getNotifications(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext
+    );
+    expect(v1.notifications.map((item) => item.id)).toEqual([2]);
+  });
+
   it('maps returned-credit snapshots without loading deleted drops or an actor', async () => {
     const { service, notificationsReader, dropsService, identityFetcher } =
       createService();
@@ -390,6 +462,288 @@ describe('NotificationsApiService V2 notifications', () => {
       ],
       unread_count: 2
     });
+  });
+
+  it('names the proxy who set a REP or NIC rating in V2, when its identity is found', async () => {
+    const { service, notificationsReader, identityFetcher } = createService();
+    const rater = makeIdentity('rater-1', 'bob', 'bob.png');
+    const proxy = makeIdentity('proxy-1', 'carol', 'carol.png');
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'viewer-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50
+    };
+    notificationsReader.getNotificationsForIdentity.mockResolvedValue({
+      notifications: [
+        {
+          id: 1,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_REP,
+          data: { ...change, category: 'Memes', proxy_id: 'proxy-1' }
+        },
+        {
+          id: 2,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: { ...change, proxy_id: 'proxy-1' }
+        },
+        {
+          id: 3,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: change
+        },
+        {
+          id: 4,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: { ...change, proxy_id: 'gone-1' }
+        }
+      ],
+      total_unread: 4
+    });
+    identityFetcher.getApiIdentityOverviewsByIds.mockResolvedValue({
+      'rater-1': rater,
+      'proxy-1': proxy,
+      // The fetcher's overview of an id with no identity found.
+      'gone-1': {
+        id: 'gone-1',
+        primary_address: 'UNKNOWN',
+        level: 0,
+        classification: 'PSEUDONYM',
+        badges: { artist_of_main_stage_submissions: 0, artist_of_memes: 0 }
+      }
+    });
+
+    const authenticationContext =
+      AuthenticationContext.fromProfileId('viewer-1');
+    const result = await service.getNotificationsV2(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext,
+      { authenticationContext }
+    );
+
+    const [ids] = identityFetcher.getApiIdentityOverviewsByIds.mock.calls[0];
+    expect(Array.from(new Set(ids)).sort()).toEqual([
+      'gone-1',
+      'proxy-1',
+      'rater-1'
+    ]);
+    expect(
+      result.notifications.map((it) => [
+        it.id,
+        it.related_identity,
+        it.additional_context
+      ])
+    ).toEqual([
+      [
+        1,
+        rater,
+        { amount: 5, rater_rating: 5, total: 50, category: 'Memes', proxy }
+      ],
+      [2, rater, { amount: 5, rater_rating: 5, total: 50, proxy }],
+      [3, rater, { amount: 5, rater_rating: 5, total: 50 }],
+      // Its profile not found: the rater only.
+      [4, rater, { amount: 5, rater_rating: 5, total: 50 }]
+    ]);
+    // A REP and a NIC notification in full.
+    expect(result.notifications.slice(0, 2)).toEqual([
+      {
+        id: 1,
+        created_at: 1000,
+        read_at: null,
+        cause: ApiNotificationCause.IdentityRep,
+        related_identity: rater,
+        related_drops: [],
+        additional_context: {
+          amount: 5,
+          rater_rating: 5,
+          total: 50,
+          category: 'Memes',
+          proxy
+        }
+      },
+      {
+        id: 2,
+        created_at: 1000,
+        read_at: null,
+        cause: ApiNotificationCause.IdentityNic,
+        related_identity: rater,
+        related_drops: [],
+        additional_context: { amount: 5, rater_rating: 5, total: 50, proxy }
+      }
+    ]);
+    expect(result.notifications[2].additional_context).not.toHaveProperty(
+      'proxy'
+    );
+    expect(result.notifications[3].additional_context).not.toHaveProperty(
+      'proxy'
+    );
+  });
+
+  it('leaves out a proxy the recipient muted or blocked in V2, keeping the rating by its rater', async () => {
+    const { service, notificationsReader, identityFetcher } = createService();
+    const rater = makeIdentity('rater-1', 'bob', 'bob.png');
+    const shown = makeIdentity('proxy-1', 'carol', 'carol.png');
+    const hidden = makeIdentity('muted-1', 'dave', 'dave.png');
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'viewer-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50
+    };
+    notificationsReader.getNotificationsForIdentity.mockResolvedValue({
+      notifications: [
+        {
+          id: 1,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_REP,
+          data: { ...change, category: 'Memes', proxy_id: 'muted-1' }
+        },
+        {
+          id: 2,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: { ...change, proxy_id: 'proxy-1' }
+        },
+        {
+          id: 3,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: { ...change, proxy_id: 'muted-1' }
+        }
+      ],
+      total_unread: 3
+    });
+    identityFetcher.getApiIdentityOverviewsByIds.mockResolvedValue({
+      'rater-1': rater,
+      'proxy-1': shown,
+      'muted-1': hidden
+    });
+    const hiddenProxyIds = jest
+      .mocked(ratingProxyVisibility.hiddenProxyIds)
+      .mockResolvedValue(new Set(['muted-1']));
+
+    const authenticationContext =
+      AuthenticationContext.fromProfileId('viewer-1');
+    const result = await service.getNotificationsV2(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext,
+      { authenticationContext }
+    );
+
+    expect(hiddenProxyIds.mock.calls).toEqual([
+      ['viewer-1', ['muted-1', 'proxy-1']]
+    ]);
+    expect(
+      result.notifications.map((it) => [
+        it.id,
+        it.related_identity,
+        it.additional_context
+      ])
+    ).toEqual([
+      [1, rater, { amount: 5, rater_rating: 5, total: 50, category: 'Memes' }],
+      [2, rater, { amount: 5, rater_rating: 5, total: 50, proxy: shown }],
+      [3, rater, { amount: 5, rater_rating: 5, total: 50 }]
+    ]);
+    expect(result.notifications[0].additional_context).not.toHaveProperty(
+      'proxy'
+    );
+    expect(result.notifications[2].additional_context).not.toHaveProperty(
+      'proxy'
+    );
+  });
+
+  it('names no proxy on a V2 page when it cannot read whether the recipient muted or blocked one, and returns the page', async () => {
+    const { service, notificationsReader, identityFetcher } = createService();
+    const rater = makeIdentity('rater-1', 'bob', 'bob.png');
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'viewer-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50
+    };
+    notificationsReader.getNotificationsForIdentity.mockResolvedValue({
+      notifications: [
+        {
+          id: 1,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_REP,
+          data: { ...change, category: 'Memes', proxy_id: 'proxy-1' }
+        },
+        {
+          id: 2,
+          created_at: 1000,
+          read_at: null,
+          cause: IdentityNotificationCause.IDENTITY_NIC,
+          data: { ...change, proxy_id: 'proxy-2' }
+        }
+      ],
+      total_unread: 2
+    });
+    identityFetcher.getApiIdentityOverviewsByIds.mockResolvedValue({
+      'rater-1': rater,
+      'proxy-1': makeIdentity('proxy-1', 'carol', 'carol.png'),
+      'proxy-2': makeIdentity('proxy-2', 'dave', 'dave.png')
+    });
+    jest
+      .mocked(ratingProxyVisibility.hiddenProxyIds)
+      .mockRejectedValue(new Error('db down'));
+    const warn = jest.spyOn(Logger.get('NotificationsApiService'), 'warn');
+
+    const authenticationContext =
+      AuthenticationContext.fromProfileId('viewer-1');
+    const result = await service.getNotificationsV2(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext,
+      { authenticationContext }
+    );
+
+    expect(
+      result.notifications.map((it) => [
+        it.id,
+        it.related_identity,
+        it.additional_context
+      ])
+    ).toEqual([
+      [1, rater, { amount: 5, rater_rating: 5, total: 50, category: 'Memes' }],
+      [2, rater, { amount: 5, rater_rating: 5, total: 50 }]
+    ]);
+    expect(warn.mock.calls).toEqual([
+      [
+        '[PROXY MUTES NOT READ] [RECIPIENT viewer-1] Leaving out 2 proxies: Error: db down'
+      ]
+    ]);
   });
 
   it('adds related wave overview to V2 notifications with a wave id', async () => {
@@ -544,6 +898,7 @@ describe('NotificationsApiService V2 notifications', () => {
 
     expect(reactionsDb.getReactionProfilesByDropId).toHaveBeenCalledWith(
       'drop-1',
+      'viewer-1',
       expect.objectContaining({ authenticationContext })
     );
     expect(dropsService.findDropsV2ByIds).toHaveBeenCalledWith(
@@ -978,6 +1333,183 @@ describe('NotificationsApiService V1 system notifications', () => {
     expect(dropsService.findDropsByIds).toHaveBeenCalledWith(
       [],
       authenticationContext
+    );
+  });
+
+  it('names the proxy who set a REP or NIC rating in V1', async () => {
+    const rater = { id: 'rater-1', handle: 'bob' };
+    const proxy = { id: 'proxy-1', handle: 'carol' };
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'viewer-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50,
+      proxy_id: 'proxy-1'
+    };
+    const notificationsReader = {
+      getNotificationsForIdentity: jest.fn().mockResolvedValue({
+        notifications: [
+          {
+            id: 22,
+            created_at: 7000,
+            read_at: null,
+            cause: IdentityNotificationCause.IDENTITY_REP,
+            data: { ...change, category: 'Memes' }
+          },
+          {
+            id: 23,
+            created_at: 8000,
+            read_at: 9000,
+            cause: IdentityNotificationCause.IDENTITY_NIC,
+            data: change
+          }
+        ],
+        total_unread: 1
+      })
+    };
+    const identityFetcher = {
+      getOverviewsByIds: jest
+        .fn()
+        .mockResolvedValue({ 'rater-1': rater, 'proxy-1': proxy })
+    };
+    const service = new NotificationsApiService(
+      notificationsReader as any,
+      {
+        getGroupsUserIsEligibleFor: jest.fn().mockResolvedValue([])
+      } as any,
+      identityFetcher as any,
+      { findDropsByIds: jest.fn().mockResolvedValue({}) } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any
+    );
+    const authenticationContext =
+      AuthenticationContext.fromProfileId('viewer-1');
+
+    const result = await service.getNotifications(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext
+    );
+
+    expect(result.notifications).toEqual([
+      {
+        id: 22,
+        created_at: 7000,
+        read_at: null,
+        cause: ApiNotificationCause.IdentityRep,
+        related_identity: rater,
+        related_drops: [],
+        additional_context: {
+          amount: 5,
+          rater_rating: 5,
+          total: 50,
+          category: 'Memes',
+          proxy
+        }
+      },
+      {
+        id: 23,
+        created_at: 8000,
+        read_at: 9000,
+        cause: ApiNotificationCause.IdentityNic,
+        related_identity: rater,
+        related_drops: [],
+        additional_context: { amount: 5, rater_rating: 5, total: 50, proxy }
+      }
+    ]);
+    const [ids] = identityFetcher.getOverviewsByIds.mock.calls[0];
+    expect(ids).toEqual(expect.arrayContaining(['rater-1', 'proxy-1']));
+  });
+
+  it('leaves out a proxy the recipient muted or blocked in V1', async () => {
+    const rater = { id: 'rater-1', handle: 'bob' };
+    const shown = { id: 'proxy-1', handle: 'carol' };
+    const change = {
+      rater_id: 'rater-1',
+      rated_id: 'viewer-1',
+      amount: 5,
+      rater_rating: 5,
+      total: 50
+    };
+    const notificationsReader = {
+      getNotificationsForIdentity: jest.fn().mockResolvedValue({
+        notifications: [
+          {
+            id: 22,
+            created_at: 7000,
+            read_at: null,
+            cause: IdentityNotificationCause.IDENTITY_REP,
+            data: { ...change, category: 'Memes', proxy_id: 'blocked-1' }
+          },
+          {
+            id: 23,
+            created_at: 8000,
+            read_at: null,
+            cause: IdentityNotificationCause.IDENTITY_NIC,
+            data: { ...change, proxy_id: 'proxy-1' }
+          }
+        ],
+        total_unread: 2
+      })
+    };
+    const service = new NotificationsApiService(
+      notificationsReader as any,
+      {
+        getGroupsUserIsEligibleFor: jest.fn().mockResolvedValue([])
+      } as any,
+      {
+        getOverviewsByIds: jest.fn().mockResolvedValue({
+          'rater-1': rater,
+          'proxy-1': shown,
+          'blocked-1': { id: 'blocked-1', handle: 'dave' }
+        })
+      } as any,
+      { findDropsByIds: jest.fn().mockResolvedValue({}) } as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any
+    );
+    const hiddenProxyIds = jest
+      .mocked(ratingProxyVisibility.hiddenProxyIds)
+      .mockResolvedValue(new Set(['blocked-1']));
+    const authenticationContext =
+      AuthenticationContext.fromProfileId('viewer-1');
+
+    const result = await service.getNotifications(
+      {
+        id_less_than: null,
+        limit: 10,
+        cause: null,
+        cause_exclude: null,
+        unread_only: false
+      },
+      authenticationContext
+    );
+
+    expect(hiddenProxyIds.mock.calls).toEqual([
+      ['viewer-1', ['blocked-1', 'proxy-1']]
+    ]);
+    expect(
+      result.notifications.map((it) => [
+        it.id,
+        it.related_identity,
+        it.additional_context
+      ])
+    ).toEqual([
+      [22, rater, { amount: 5, rater_rating: 5, total: 50, category: 'Memes' }],
+      [23, rater, { amount: 5, rater_rating: 5, total: 50, proxy: shown }]
+    ]);
+    expect(result.notifications[0].additional_context).not.toHaveProperty(
+      'proxy'
     );
   });
 });

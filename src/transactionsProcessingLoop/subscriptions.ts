@@ -1,3 +1,4 @@
+import { legacyAirdrops } from '@/drop-forge/memes-extension-origin';
 import { EntityManager } from 'typeorm';
 import { DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES } from '@/airdrop-phases';
 import {
@@ -94,7 +95,7 @@ export const redeemSubscriptions = async (reset?: boolean) => {
   // memes loop commits in a later block after the read above is left
   // to the next run, which starts after that block. Unbounded, it was
   // charged now and again by the next run.
-  const airdrops: Transaction[] = await sqlExecutor.execute(
+  const candidates: Transaction[] = await sqlExecutor.execute(
     `SELECT * FROM ${TRANSACTIONS_TABLE}
     WHERE block > :lastProcessingBlock
     AND block <= :maxBlock
@@ -108,6 +109,7 @@ export const redeemSubscriptions = async (reset?: boolean) => {
       nullAddress: NULL_ADDRESS
     }
   );
+  const airdrops = await legacyAirdrops(candidates);
 
   if (airdrops.length === 0) {
     logger.info(`[NO AIRDROPS TO PROCESS]`);
@@ -202,17 +204,13 @@ export async function validateNonSubscriptionAirdrop(
   const distributionAirdrop = (
     await entityManager.query(
       `SELECT COALESCE(SUM(count), 0) as count FROM ${DISTRIBUTION_TABLE} 
-        WHERE LOWER(wallet) = ?
-        AND LOWER(phase) IN (${DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map(() => '?').join(', ')})
-        AND LOWER(contract) = ?
-        AND card_id = ?;`,
+        WHERE contract = ? AND card_id = ? AND phase IN (${DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map(() => '?').join(', ')})
+        AND wallet = ?;`,
       [
-        transaction.to_address.toLowerCase(),
-        ...DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES.map((phase) =>
-          phase.toLowerCase()
-        ),
         transaction.contract.toLowerCase(),
-        transaction.token_id
+        transaction.token_id,
+        ...DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES,
+        transaction.to_address.toLowerCase()
       ]
     )
   )[0];

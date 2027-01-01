@@ -11,7 +11,7 @@ plugins:
 
 provider:
   name: aws
-  runtime: nodejs22.x
+  runtime: nodejs24.x
   memorySize: 5120
   timeout: 900
   logRetentionInDays: 60
@@ -28,6 +28,7 @@ functions:
           arn:
             Fn::GetAtt: [S3UploaderQueue, Arn]
           batchSize: 1
+          maximumConcurrency: ${self:functions.s3Uploader.reservedConcurrency}
           functionResponseType: ReportBatchItemFailures
     vpc:
       securityGroupIds: ${file(../../serverless-config/${opt:stage, self:provider.stage}/vpc.js):security}

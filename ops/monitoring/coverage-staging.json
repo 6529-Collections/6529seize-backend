@@ -192,30 +192,6 @@
       ]
     },
     {
-      "service": "externalCollectionLiveTailingLoop",
-      "region": "eu-west-1",
-      "functions": [
-        "externalCollectionLiveTailingLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
-      "service": "externalCollectionSnapshottingLoop",
-      "region": "eu-west-1",
-      "functions": [
-        "externalCollectionSnapshottingLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "helpBotReplyLoop",
       "region": "eu-west-1",
       "functions": [
@@ -499,18 +475,6 @@
       ]
     },
     {
-      "service": "xTdhGrantsReviewerLoop",
-      "region": "eu-west-1",
-      "functions": [
-        "xTdhGrantsReviewerLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "tdhHistoryLoop",
       "region": "eu-west-1",
       "functions": [
@@ -586,6 +550,18 @@
       ]
     },
     {
+      "service": "validatorRosterLoop",
+      "region": "eu-west-1",
+      "functions": [
+        "validatorRosterLoop"
+      ],
+      "coverage": [
+        "structured-error-logs",
+        "lambda-errors",
+        "lambda-throttles"
+      ]
+    },
+    {
       "service": "votingCreditReturnNotificationsLoop",
       "region": "eu-west-1",
       "functions": [
@@ -646,18 +622,6 @@
       ]
     },
     {
-      "service": "xTdhLoop",
-      "region": "eu-west-1",
-      "functions": [
-        "xTdhLoop"
-      ],
-      "coverage": [
-        "structured-error-logs",
-        "lambda-errors",
-        "lambda-throttles"
-      ]
-    },
-    {
       "service": "artworkDocumentationStorage",
       "region": "eu-west-1",
       "functions": [],
@@ -706,6 +670,18 @@
       "region": "eu-west-1",
       "functions": [
         "webSocketDeliveryLoop"
+      ],
+      "coverage": [
+        "structured-error-logs",
+        "lambda-errors",
+        "lambda-throttles"
+      ]
+    },
+    {
+      "service": "waveFanoutWorker",
+      "region": "eu-west-1",
+      "functions": [
+        "waveFanoutWorker"
       ],
       "coverage": [
         "structured-error-logs",

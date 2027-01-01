@@ -308,6 +308,30 @@ describe('Alchemy SDK replacement', () => {
         })
       );
     });
+
+    it('sends batch options in the body and the signal with the request', async () => {
+      mockedAxios.post.mockResolvedValue({ status: 200, data: { nfts: [] } });
+      const signal = new AbortController().signal;
+
+      await new Alchemy({
+        network: Network.ETH_MAINNET,
+        apiKey: 'test-key'
+      }).nft.getNftMetadataBatch(
+        [{ contractAddress: '0xabc', tokenId: '1' }],
+        { signal },
+        { refreshCache: true, tokenUriTimeoutInMs: 5000 }
+      );
+
+      expect(mockedAxios.post).toHaveBeenCalledWith(
+        'https://eth-mainnet.g.alchemy.com/nft/v3/test-key/getNFTMetadataBatch',
+        {
+          tokens: [{ contractAddress: '0xabc', tokenId: '1' }],
+          refreshCache: true,
+          tokenUriTimeoutInMs: 5000
+        },
+        expect.objectContaining({ signal })
+      );
+    });
   });
 
   describe('base URL', () => {

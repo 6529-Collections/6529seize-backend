@@ -19,6 +19,7 @@ import {
   RATINGS_TABLE,
   USE_CASE_CONSOLIDATION
 } from '@/constants';
+import { DbPoolName } from '@/db-query.options';
 import { HELP_BOT_CREDIT_CATEGORY } from '@/help-bot/help-bot.config';
 import {
   addressIdentityId,
@@ -39,6 +40,13 @@ import {
   WalletPair
 } from './identity-plan';
 import { ProfileDocStatement } from './profile-doc';
+import {
+  DuplicateProfileRowsError,
+  ParkedIdentity,
+  parkedListOf,
+  ProfileRowKey,
+  profileRowsFingerprint
+} from './duplicate-profile-rows';
 import { WalletBindingRow } from './wallet-bindings';
 import { ledgerKeyOf, totalKeyOf } from './rating-events';
 import type { DelegationRowWrite } from './delegation-rows';
@@ -112,6 +120,12 @@ export interface MirrorRetry {
   readonly principals: readonly string[];
   readonly targets: readonly string[];
   readonly wallets: readonly string[];
+  /**
+   * Identities set aside because their profile id has more than one
+   * profiles row (duplicate-profile-rows.ts): tried again when those rows
+   * change or once a day, not with the lists above. Missing when none.
+   */
+  readonly parked?: readonly ParkedIdentity[];
 }
 
 /** Address-only id candidates read at a time (address-identity-id.ts). */
@@ -123,7 +137,10 @@ export const NO_RETRY: MirrorRetry = {
   wallets: []
 };
 
-/** The retry column's lists; anything unreadable is an empty list. */
+/**
+ * The retry column's lists; anything unreadable is an empty list. A value
+ * saved before the parked list existed reads without one.
+ */
 export function retryOf(json: string | null | undefined): MirrorRetry {
   let parsed: Record<string, unknown> = {};
   try {
@@ -135,10 +152,12 @@ export function retryOf(json: string | null | undefined): MirrorRetry {
     Array.isArray(value)
       ? value.filter((it): it is string => typeof it === 'string')
       : [];
+  const parked = parkedListOf(parsed.parked);
   return {
     principals: list(parsed.principals),
     targets: list(parsed.targets),
-    wallets: list(parsed.wallets)
+    wallets: list(parsed.wallets),
+    ...(parked.length ? { parked } : {})
   };
 }
 
@@ -147,11 +166,27 @@ export function numberOrNull(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
 }
 
-function retryJson(retry: MirrorRetry | undefined): string | null {
-  const { principals = [], targets = [], wallets = [] } = retry ?? NO_RETRY;
-  return principals.length || targets.length || wallets.length
-    ? JSON.stringify({ principals, targets, wallets })
-    : null;
+/** The retry column's value: null when every list is empty. */
+export function retryJson(retry: MirrorRetry | undefined): string | null {
+  const {
+    principals = [],
+    targets = [],
+    wallets = [],
+    parked = []
+  } = retry ?? NO_RETRY;
+  if (
+    !principals.length &&
+    !targets.length &&
+    !wallets.length &&
+    !parked.length
+  ) {
+    return null;
+  }
+  return JSON.stringify(
+    parked.length
+      ? { principals, targets, wallets, parked }
+      : { principals, targets, wallets }
+  );
 }
 
 export interface RatingRowWrite {
@@ -242,8 +277,7 @@ const IDENTITY_COLUMNS = [
 ] as const;
 
 /**
- * Columns other loops own: tdh and basetdh_rate (the TDH loop), the xTDH
- * columns (the xTDH loop). The mirror writes them only into a row it
+ * The daily TDH loop owns basetdh_rate. Historical xTDH values stay intact. The mirror writes them only into a row it
  * creates (a new consolidation key), carrying the profile's previous values;
  * it never updates them in a row that exists.
  */
@@ -259,6 +293,21 @@ const METRIC_COLUMNS: ReadonlySet<string> = new Set([
 function numberOf(value: unknown): number {
   const n = Number(value ?? 0);
   return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * A profiles row's updated_at as text: the identity's read and the parked
+ * identities' read select it alike, so their fingerprints compare.
+ */
+const UPDATED_AT_TEXT = 'cast(updated_at as char) as updated_at';
+/** Profile ids whose rows one statement reads for their fingerprints. */
+const FINGERPRINT_CHUNK = 500;
+
+function withoutUpdatedAt(
+  row: ProfileRowState & { updated_at?: unknown }
+): ProfileRowState {
+  const { updated_at: _updatedAt, ...profile } = row;
+  return profile;
 }
 
 function statementKey(it: {
@@ -296,6 +345,48 @@ function sameDelegation(a: DelegationRowWrite, b: DelegationRowWrite) {
 /** The identity mirror's reads and writes, each inside the caller's transaction. */
 export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
   // ---------------------------------------------------------------- state
+
+  /**
+   * The chain the mirror's tables are of, when its placeholder profiles
+   * were listed (null before) and when its identity sync last saved a page
+   * or ended a run caught up with the feed (ms; null before); null before
+   * the mirror has a state. Only these three columns: the state row's retry
+   * list can be large. The identity reads keep the answer for the gateway's
+   * head time (ChainIdentityReads).
+   */
+  async mirrorChainState(): Promise<{
+    chainId: string | null;
+    placeholdersAt: number | null;
+    identitiesSyncedAt: number | null;
+  } | null> {
+    const row = await this.db.oneOrNull<{
+      chain_id: string | null;
+      placeholders_at: number | string | null;
+      identities_synced_at: number | string | null;
+    }>(
+      `select chain_id, placeholders_at, identities_synced_at from ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} where id = :id`,
+      { id: STATE_ID }
+    );
+    return row
+      ? {
+          chainId: row.chain_id,
+          placeholdersAt: numberOrNull(row.placeholders_at),
+          identitiesSyncedAt: numberOrNull(row.identities_synced_at)
+        }
+      : null;
+  }
+
+  /**
+   * A run's identity sync ended without error, caught up with the feed's
+   * head: that column alone (the identity sync's own saves of the state
+   * write it too, page by page).
+   */
+  async markIdentitiesSynced(now: number) {
+    await this.db.execute(
+      `update ${IDENTITY_CHAIN_MIRROR_STATE_TABLE} set identities_synced_at = :now where id = :id`,
+      { id: STATE_ID, now }
+    );
+  }
 
   async getState(conn?: Conn): Promise<MirrorState | null> {
     const row = await this.db.oneOrNull<
@@ -342,19 +433,36 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     };
   }
 
-  async saveState(state: MirrorState, now: number, conn?: Conn) {
+  /**
+   * Saves the state. `identitiesSyncedAt` is the identity sync's own: only
+   * its saves pass it (the time of a page it saved, or null when it starts
+   * again on another chain), in the same statement as the page's place.
+   * Without it the column is left as it is, so a save of the wallet
+   * bindings never moves it.
+   *
+   * A NULL `last_full_sync_at` (a full sync under way, or one a person
+   * asked for) is set again only by a save with `fullSyncTime` (the end of
+   * a full sync): a run already going, whose state still holds the old
+   * time, doesn't undo a person's NULL.
+   */
+  async saveState(
+    state: MirrorState,
+    now: number,
+    conn?: Conn,
+    options: { identitiesSyncedAt?: number | null; fullSyncTime?: boolean } = {}
+  ) {
     await this.db.execute(
       `insert into ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}
          (id, next_height, sync_from_height, sync_phase, sync_after, last_full_sync_at,
           bindings_next_height, chain_id, placeholders_at, bindings_exact,
           levels_tdh_day, level_sweep_day, level_sweep_after, levels_day_height,
           sync_use_case, sync_wallet_after, pin_floor, off_chain_after,
-          retry_json, updated_at)
+          retry_json, updated_at, identities_synced_at)
        values (:id, :next_height, :sync_from_height, :sync_phase, :sync_after, :last_full_sync_at,
           :bindings_next_height, :chain_id, :placeholders_at, :bindings_exact,
           :levels_tdh_day, :level_sweep_day, :level_sweep_after, :levels_day_height,
           :sync_use_case, :sync_wallet_after, :pin_floor, :off_chain_after,
-          :retry_json, :now)
+          :retry_json, :now, :identitiesSyncedAt)
        on duplicate key update
          off_chain_after = values(off_chain_after),
          next_height = values(next_height),
@@ -373,14 +481,19 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
          sync_from_height = values(sync_from_height),
          sync_phase = values(sync_phase),
          sync_after = values(sync_after),
-         last_full_sync_at = values(last_full_sync_at),
-         updated_at = values(updated_at)`,
+         last_full_sync_at = if(:fullSyncTime = 1 or last_full_sync_at is not null,
+           values(last_full_sync_at), last_full_sync_at),
+         updated_at = values(updated_at),
+         identities_synced_at = if(:marks, values(identities_synced_at), identities_synced_at)`,
       {
         id: STATE_ID,
         ...state,
         bindings_exact: state.bindings_exact ? 1 : 0,
         retry_json: retryJson(state.retry),
-        now
+        now,
+        identitiesSyncedAt: options.identitiesSyncedAt ?? null,
+        marks: options.identitiesSyncedAt === undefined ? 0 : 1,
+        fullSyncTime: options.fullSyncTime ? 1 : 0
       },
       conn ? { wrappedConnection: conn } : undefined
     );
@@ -406,27 +519,37 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
 
   // ---------------------------------------------------------------- mapping
 
+  /**
+   * The profile id a principal is mapped to; null when it has none. A
+   * caller that must see a mapping made a moment ago asks the writer
+   * (`forcePool: DbPoolName.WRITE`): a read replica may not have it yet.
+   */
   async profileIdOfPrincipal(
     principalId: string,
-    conn?: Conn
+    conn?: Conn,
+    options: { forcePool?: DbPoolName } = {}
   ): Promise<string | null> {
     const row = await this.db.oneOrNull<{ profile_id: string }>(
       `select profile_id from ${IDENTITY_CHAIN_PRINCIPALS_TABLE} where principal_id = :principalId`,
       { principalId },
-      conn ? { wrappedConnection: conn } : undefined
+      conn ? { wrappedConnection: conn } : { forcePool: options.forcePool }
     );
     return row?.profile_id ?? null;
   }
 
   /**
    * The chain's levels of mapped identities as of chain height `height`,
-   * as one statement: only level_raw of each profile's identities row
+   * as one statement: the level and its TDH component of each profile's identities row
    * changes, and only where no later level was written (the mapping's
    * level_height, set to `height` with it). A profile without a row is left
    * alone.
    */
   async writeLevels(
-    levels: { readonly profile_id: string; readonly level_raw: number }[],
+    levels: {
+      readonly profile_id: string;
+      readonly level_raw: number;
+      readonly tdh: number;
+    }[],
     height: number
   ): Promise<void> {
     if (!levels.length) return;
@@ -441,10 +564,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
         return `when :p${i} then :l${i}`;
       })
       .join(' ');
+    const tdhCases = levels
+      .map((it, i) => {
+        params[`t${i}`] = it.tdh;
+        return `when :p${i} then :t${i}`;
+      })
+      .join(' ');
     await this.db.execute(
       `update ${IDENTITIES_TABLE} i
        join ${IDENTITY_CHAIN_PRINCIPALS_TABLE} m on m.profile_id = i.profile_id
        set i.level_raw = case i.profile_id ${cases} else i.level_raw end,
+           i.tdh = case i.profile_id ${tdhCases} else i.tdh end,
            m.level_height = :height
        where i.profile_id in (:ids)
          and (m.level_height is null or m.level_height <= :height)`,
@@ -662,14 +792,22 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     return result;
   }
 
+  /**
+   * The principal a profile id is mapped to; null when none. A caller that
+   * must see a mapping made a moment ago asks the writer (`forcePool:
+   * DbPoolName.WRITE`), as with profileIdOfPrincipal.
+   */
   async principalOfProfile(
     profileId: string,
-    conn?: Conn
+    conn?: Conn,
+    options: { forcePool?: DbPoolName } = {}
   ): Promise<string | null> {
     const row = await this.db.oneOrNull<{ principal_id: string }>(
       `select principal_id from ${IDENTITY_CHAIN_PRINCIPALS_TABLE} where profile_id = :profileId`,
       { profileId },
-      conn ? { wrappedConnection: conn } : undefined
+      conn
+        ? { wrappedConnection: conn }
+        : options.forcePool && { forcePool: options.forcePool }
     );
     return row?.principal_id ?? null;
   }
@@ -813,7 +951,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
    * no profiles row, whose id no principal holds. 6529.io made them before
    * switch-on (the TDH sync's step B, a group listing an address) with an
    * id ratings, follows and groups may already name. An identity whose key
-   * equals one of them takes its id (ProfileIds.chooseProfileId).
+   * equals one of them takes its id (ProfileIdChoice.adoptedProfileId).
    */
   async handlelessRowsOf(
     wallets: readonly string[],
@@ -863,17 +1001,32 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
 
   // ---------------------------------------------------------------- identities
 
+  /** Whether any profiles row holds this normalised handle now. */
+  private async handleHeld(normalised: string, conn: Conn): Promise<boolean> {
+    return !!(await this.db.oneOrNull<{ normalised_handle: string }>(
+      `select normalised_handle from ${PROFILES_TABLE}
+       where normalised_handle = :normalised for update`,
+      { normalised },
+      { wrappedConnection: conn }
+    ));
+  }
+
   /** Another profile that holds this normalised handle now. */
   private async holderOf(
     normalised: string,
     exceptProfileId: string,
     conn: Conn
-  ): Promise<{ external_id: string; primary_wallet: string } | null> {
+  ): Promise<{
+    external_id: string;
+    normalised_handle: string;
+    primary_wallet: string;
+  } | null> {
     return await this.db.oneOrNull<{
       external_id: string;
+      normalised_handle: string;
       primary_wallet: string;
     }>(
-      `select external_id, primary_wallet from ${PROFILES_TABLE}
+      `select external_id, normalised_handle, primary_wallet from ${PROFILES_TABLE}
        where normalised_handle = :normalised and external_id <> :exceptProfileId
        for update`,
       { normalised, exceptProfileId },
@@ -919,13 +1072,23 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
         walletsByKey[row.consolidation_key] = list;
       }
     }
-    const profile = await this.db.oneOrNull<ProfileRowState>(
+    // Every row of the profile id: with more than one, nothing is written.
+    const profiles = await this.db.execute<
+      ProfileRowState & { updated_at: string | null }
+    >(
       `select external_id, handle, normalised_handle, primary_wallet, pfp_url,
-              banner_1, banner_2, website, classification, sub_classification
+              banner_1, banner_2, website, classification, sub_classification,
+              ${UPDATED_AT_TEXT}
        from ${PROFILES_TABLE} where external_id = :profileId for update`,
       { profileId },
       { wrappedConnection: conn }
     );
+    if (profiles.length > 1) {
+      throw new DuplicateProfileRowsError(profileId, profiles);
+    }
+    const profile: ProfileRowState | null = profiles.length
+      ? withoutUpdatedAt(profiles[0])
+      : null;
     let handleHolder: CurrentIdentityState['handleHolder'] = null;
     if (chainHandle) {
       const holder = await this.holderOf(
@@ -935,11 +1098,14 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       );
       if (holder) {
         const placeholder = `id-${holder.primary_wallet.toLowerCase()}`;
+        // Held by any row, the holder's own too: a stray second row of the
+        // holder's profile id can hold its placeholder already.
         const placeholderHeld =
           placeholder === chainHandle.toLowerCase() ||
-          !!(await this.holderOf(placeholder, holder.external_id, conn));
+          (await this.handleHeld(placeholder, conn));
         handleHolder = {
           external_id: holder.external_id,
+          normalised_handle: holder.normalised_handle,
           releaseHandle: placeholderHeld
             ? `id-${holder.external_id.toLowerCase()}`
             : placeholder
@@ -972,6 +1138,39 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
   }
 
   /**
+   * Each profile id's rows' fingerprint (profileRowsFingerprint, as
+   * readIdentityState gives in DuplicateProfileRowsError), by the ids as
+   * given; an id with no row gets that of none. One indexed read per
+   * FINGERPRINT_CHUNK ids, without locks: the parked identities' check.
+   */
+  async profileRowsFingerprints(
+    profileIds: readonly string[]
+  ): Promise<Map<string, string>> {
+    const rowsOf = new Map<string, ProfileRowKey[]>();
+    profileIds.forEach((id) => rowsOf.set(id.toLowerCase(), []));
+    const ids = Array.from(rowsOf.keys());
+    for (let i = 0; i < ids.length; i += FINGERPRINT_CHUNK) {
+      const rows = await this.db.execute<
+        ProfileRowKey & { external_id: string }
+      >(
+        `select external_id, normalised_handle, handle, primary_wallet,
+                ${UPDATED_AT_TEXT}
+         from ${PROFILES_TABLE} where external_id in (:ids)`,
+        { ids: ids.slice(i, i + FINGERPRINT_CHUNK) }
+      );
+      rows.forEach((row) =>
+        rowsOf.get(row.external_id.toLowerCase())?.push(row)
+      );
+    }
+    return new Map(
+      profileIds.map((id) => [
+        id,
+        profileRowsFingerprint(rowsOf.get(id.toLowerCase()) ?? [])
+      ])
+    );
+  }
+
+  /**
    * Writes a plan. `eventTimeOf` gives the block time (ms) of the chain
    * event a wallet that left the identity follows: the wallet gets its own
    * row, and if that event is from switch-on the row's id is the address's
@@ -997,11 +1196,14 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       const params = {
         externalId: plan.releaseHandle.external_id,
         handle: plan.releaseHandle.handle,
-        normalised: plan.releaseHandle.handle.toLowerCase()
+        normalised: plan.releaseHandle.handle.toLowerCase(),
+        current_normalised: plan.releaseHandle.current_normalised_handle
       };
+      // The row that holds the handle only: another row of the same
+      // profile id would otherwise get the same handle.
       await this.db.execute(
         `update ${PROFILES_TABLE} set handle = :handle, normalised_handle = :normalised
-         where external_id = :externalId`,
+         where external_id = :externalId and normalised_handle = :current_normalised`,
         params,
         opts
       );
@@ -1025,7 +1227,11 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       );
     }
     for (const row of [plan.identity, ...plan.rekeyedRows, ...soloRows]) {
-      await this.upsertIdentityRow(row, conn);
+      await this.upsertIdentityRow(
+        row,
+        conn,
+        row === plan.identity && plan.writesLevelTdh === true
+      );
     }
     for (const address of plan.addressKeys) {
       await this.db.execute(
@@ -1048,11 +1254,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     await this.replacePairs(plan, block, now, conn);
   }
 
-  private async upsertIdentityRow(row: IdentityRowState, conn: Conn) {
+  private async upsertIdentityRow(
+    row: IdentityRowState,
+    conn: Conn,
+    ownsLevel: boolean
+  ) {
     const columns = IDENTITY_COLUMNS.join(', ');
     const values = IDENTITY_COLUMNS.map((it) => `:${it}`).join(', ');
     const updates = IDENTITY_COLUMNS.filter(
-      (it) => it !== 'consolidation_key' && !METRIC_COLUMNS.has(it)
+      (it) =>
+        it !== 'consolidation_key' &&
+        (!METRIC_COLUMNS.has(it) || (ownsLevel && it === 'tdh'))
     )
       .map((it) => `${it} = values(${it})`)
       .join(', ');
@@ -1077,6 +1289,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       website: p.website,
       classification: p.classification,
       sub_classification: p.sub_classification,
+      current_normalised: p.current_normalised_handle,
       now: new Date(now)
     };
     if (p.insert) {
@@ -1093,6 +1306,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       );
       return;
     }
+    // The row read for the plan only (by its normalised handle as read).
     await this.db.execute(
       `update ${PROFILES_TABLE}
        set handle = :handle, normalised_handle = :normalised_handle,
@@ -1101,6 +1315,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
            classification = :classification,
            sub_classification = :sub_classification, updated_at = :now
        where external_id = :external_id
+         and normalised_handle = :current_normalised
          and not (handle <=> :handle and normalised_handle <=> :normalised_handle
            and primary_wallet <=> :primary_wallet and pfp_url <=> :pfp_url
            and banner_1 <=> :banner_1 and banner_2 <=> :banner_2
@@ -1493,6 +1708,70 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       written += this.db.getAffectedRows(result);
     }
     return written;
+  }
+
+  /**
+   * The indexes in `rows` of the rating event rows the table holds already:
+   * the same key (height, rater, target, matter and category) as the
+   * database compares it for its unique key, in the caller's transaction.
+   */
+  async ratingEventsAlreadyWritten(
+    rows: readonly RatingEventRow[],
+    conn: Conn
+  ): Promise<Set<number>> {
+    const found = new Set<number>();
+    for (let i = 0; i < rows.length; i += 100) {
+      const params: Record<string, unknown> = {};
+      const sql = rows
+        .slice(i, i + 100)
+        .map((it, j) => {
+          params[`h${j}`] = it.height;
+          params[`rp${j}`] = it.rater_principal.toLowerCase();
+          params[`tp${j}`] = it.target_principal.toLowerCase();
+          params[`m${j}`] = it.matter;
+          params[`c${j}`] = it.matter_category;
+          return `select ${i + j} as i from ${IDENTITY_CHAIN_RATING_EVENTS_TABLE}
+             where height = :h${j} and rater_principal = :rp${j}
+               and target_principal = :tp${j} and matter = :m${j}
+               and matter_category = :c${j}`;
+        })
+        .join(' union all ');
+      const result = await this.db.execute<{ i: number | string }>(
+        sql,
+        params,
+        { wrappedConnection: conn }
+      );
+      result.forEach((it) => found.add(Number(it.i)));
+    }
+    return found;
+  }
+
+  /**
+   * `step` in a savepoint of the caller's transaction. A step that throws is
+   * undone to the savepoint and its error returned, the transaction going
+   * on; null when it went through. When the savepoint is gone (a deadlock
+   * ends the transaction whole) the step's error is thrown.
+   */
+  async undoneOnFailure(
+    savepoint: string,
+    conn: Conn,
+    step: () => Promise<void>
+  ): Promise<{ error: unknown } | null> {
+    const execute = (sql: string) =>
+      this.db.execute(sql, undefined, { wrappedConnection: conn });
+    await execute(`SAVEPOINT ${savepoint}`);
+    try {
+      await step();
+      await execute(`RELEASE SAVEPOINT ${savepoint}`);
+      return null;
+    } catch (error) {
+      try {
+        await execute(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+      } catch {
+        throw error;
+      }
+      return { error };
+    }
   }
 
   /**

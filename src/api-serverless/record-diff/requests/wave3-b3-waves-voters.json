@@ -1,0 +1,229 @@
+{
+  "description": "Wave 3 B3: GET /waves and GET /waves/{id}/voters. The wave search requests are the parameter shapes real callers sent in production over 7 days to 14 December (the shapes, with neutral values), plus the error cases. Voters are read for the memes wave from /api/settings and for the winner of its first decision, whose votes no longer move; the wave-wide voter pages move with live voting.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: settings",
+      "path": "/api/settings",
+      "capture": {
+        "memes": "/memes_wave_id",
+        "curation": "/curation_wave_id"
+      }
+    },
+    {
+      "name": "seed: first memes decision",
+      "path": "/api/waves/{memes}/decisions?page_size=1&sort_direction=ASC",
+      "capture": {
+        "winner": "/data/0/winners/0/drop/id"
+      }
+    },
+    {
+      "name": "waves, no parameters",
+      "path": "/api/waves"
+    },
+    {
+      "name": "waves by name, limit 20",
+      "path": "/api/waves?limit=20&name=memes"
+    },
+    {
+      "name": "waves by name, not DMs, limit 5",
+      "path": "/api/waves?direct_message=false&limit=5&name=memes"
+    },
+    {
+      "name": "waves older than a serial number, not DMs",
+      "path": "/api/waves?direct_message=false&limit=20&serial_no_less_than=100"
+    },
+    {
+      "name": "waves by author, not DMs",
+      "path": "/api/waves?author=punk6529&direct_message=false&limit=20"
+    },
+    {
+      "name": "waves by name, not DMs, limit 10",
+      "path": "/api/waves?direct_message=false&limit=10&name=memes"
+    },
+    {
+      "name": "waves by author, limit 50 (above the spec's 20)",
+      "path": "/api/waves?author=punk6529&limit=50"
+    },
+    {
+      "name": "waves, limit 50 (above the spec's 20)",
+      "path": "/api/waves?limit=50"
+    },
+    {
+      "name": "waves by name, limit 10",
+      "path": "/api/waves?limit=10&name=gm"
+    },
+    {
+      "name": "waves by numeric name, limit 50",
+      "path": "/api/waves?limit=50&name=6529"
+    },
+    {
+      "name": "waves, limit 1",
+      "path": "/api/waves?limit=1"
+    },
+    {
+      "name": "waves by numeric name, not DMs, limit 5",
+      "path": "/api/waves?direct_message=false&limit=5&name=1"
+    },
+    {
+      "name": "waves by name only",
+      "path": "/api/waves?name=memes"
+    },
+    {
+      "name": "waves by name, not DMs, limit 20",
+      "path": "/api/waves?direct_message=false&limit=20&name=memes"
+    },
+    {
+      "name": "waves by name, limit 30",
+      "path": "/api/waves?limit=30&name=memes"
+    },
+    {
+      "name": "waves by numeric name, not DMs, limit 10",
+      "path": "/api/waves?direct_message=false&limit=10&name=6529"
+    },
+    {
+      "name": "waves, limit 20",
+      "path": "/api/waves?limit=20"
+    },
+    {
+      "name": "waves by name, limit 5",
+      "path": "/api/waves?limit=5&name=memes"
+    },
+    {
+      "name": "waves by name, limit 15",
+      "path": "/api/waves?limit=15&name=memes"
+    },
+    {
+      "name": "waves by name, limit 2",
+      "path": "/api/waves?limit=2&name=memes"
+    },
+    {
+      "name": "waves, not DMs, limit 10",
+      "path": "/api/waves?direct_message=false&limit=10"
+    },
+    {
+      "name": "waves by author older than a serial number",
+      "path": "/api/waves?author=punk6529&direct_message=false&limit=20&serial_no_less_than=100"
+    },
+    {
+      "name": "waves by author, limit 20",
+      "path": "/api/waves?author=punk6529&limit=20"
+    },
+    {
+      "name": "DM waves, signed out",
+      "path": "/api/waves?direct_message=true"
+    },
+    {
+      "name": "waves by an unknown group",
+      "path": "/api/waves?group_id=no-such-group-b3"
+    },
+    {
+      "name": "waves, unknown parameter search",
+      "path": "/api/waves?search=memes"
+    },
+    {
+      "name": "waves, unknown parameter page_size",
+      "path": "/api/waves?page_size=10"
+    },
+    {
+      "name": "waves, limit 60",
+      "path": "/api/waves?limit=60&name=memes"
+    },
+    {
+      "name": "waves, limit 0",
+      "path": "/api/waves?limit=0"
+    },
+    {
+      "name": "waves, empty name",
+      "path": "/api/waves?limit=50&name="
+    },
+    {
+      "name": "waves, direct_message not a boolean",
+      "path": "/api/waves?direct_message=maybe"
+    },
+    {
+      "name": "waves by an unknown author",
+      "path": "/api/waves?author=no-such-identity-b3"
+    },
+    {
+      "name": "voters of a decided drop, page 1 of 100",
+      "path": "/api/waves/{memes}/voters?drop_id={winner}&page=1&page_size=100"
+    },
+    {
+      "name": "voters of a decided drop, sorted",
+      "path": "/api/waves/{memes}/voters?drop_id={winner}&page=1&page_size=100&sort=ABSOLUTE&sort_direction=DESC"
+    },
+    {
+      "name": "voters of a decided drop, page 2",
+      "path": "/api/waves/{memes}/voters?drop_id={winner}&page=2&page_size=100&sort=ABSOLUTE&sort_direction=DESC"
+    },
+    {
+      "name": "voters of a decided drop, defaults",
+      "path": "/api/waves/{memes}/voters?drop_id={winner}"
+    },
+    {
+      "name": "voters of a decided drop, page 2 of 20",
+      "path": "/api/waves/{memes}/voters?drop_id={winner}&page=2&page_size=20&sort=ABSOLUTE&sort_direction=DESC"
+    },
+    {
+      "name": "voters of a decided drop, 20 sorted",
+      "path": "/api/waves/{memes}/voters?drop_id={winner}&page_size=20&sort=ABSOLUTE&sort_direction=DESC"
+    },
+    {
+      "name": "voters of a decided drop, positive, oldest first",
+      "path": "/api/waves/{memes}/voters?drop_id={winner}&sort=POSITIVE&sort_direction=ASC"
+    },
+    {
+      "name": "voters of the wave, page 1 of 100",
+      "path": "/api/waves/{memes}/voters?page=1&page_size=100"
+    },
+    {
+      "name": "voters of the wave, page 2 of 100",
+      "path": "/api/waves/{memes}/voters?page=2&page_size=100"
+    },
+    {
+      "name": "voters of the wave, page 3 of 100",
+      "path": "/api/waves/{memes}/voters?page=3&page_size=100"
+    },
+    {
+      "name": "voters of the wave, 60 sorted",
+      "path": "/api/waves/{memes}/voters?page_size=60&sort=ABSOLUTE&sort_direction=DESC"
+    },
+    {
+      "name": "voters of the wave, 40 negative",
+      "path": "/api/waves/{memes}/voters?page_size=40&sort=NEGATIVE&sort_direction=DESC"
+    },
+    {
+      "name": "voters of the curation wave",
+      "path": "/api/waves/{curation}/voters?page=1&page_size=100"
+    },
+    {
+      "name": "voters, unknown drop",
+      "path": "/api/waves/{memes}/voters?drop_id=no-such-drop-b3"
+    },
+    {
+      "name": "voters, unknown wave",
+      "path": "/api/waves/no-such-wave-b3/voters"
+    },
+    {
+      "name": "voters, page 0 (the spec allows 0)",
+      "path": "/api/waves/{memes}/voters?page=0"
+    },
+    {
+      "name": "voters, page size 101",
+      "path": "/api/waves/{memes}/voters?page_size=101"
+    },
+    {
+      "name": "voters, unknown sort",
+      "path": "/api/waves/{memes}/voters?sort=LOUDEST"
+    },
+    {
+      "name": "voters, unknown sort direction",
+      "path": "/api/waves/{memes}/voters?sort_direction=UP"
+    },
+    {
+      "name": "voters, unknown parameter",
+      "path": "/api/waves/{memes}/voters?limit=5"
+    }
+  ]
+}

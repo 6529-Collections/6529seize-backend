@@ -2,6 +2,10 @@ import * as os from 'node:os';
 import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import * as mysql from 'mysql';
 import { sqlExecutor } from '@/sql-executor';
+import {
+  profileDatabasePhase,
+  profileResetTables
+} from '@/tests/_setup/test-profiling';
 
 export const TEST_DB_NAME_PREFIX_ENV = 'TEST_DB_NAME_PREFIX';
 
@@ -88,10 +92,18 @@ export async function provisionWorkerDatabases({
   await executeRootQuery(
     `GRANT PROCESS ON *.* TO ${mysql.escape(appUser)}@'%'`
   );
+  // Market-depth lock diagnostics read lock waits and statements from here.
+  await executeRootQuery(
+    `GRANT SELECT ON performance_schema.* TO ${mysql.escape(appUser)}@'%'`
+  );
   await executeRootQuery('FLUSH PRIVILEGES');
 }
 
-export async function resetTestDatabase(): Promise<void> {
+export function resetTestDatabase(): Promise<void> {
+  return profileDatabasePhase('databaseReset', resetDatabase);
+}
+
+async function resetDatabase(): Promise<void> {
   const databaseName = process.env.DB_NAME;
   if (!databaseName) {
     throw new Error(
@@ -123,6 +135,7 @@ export async function resetTestDatabase(): Promise<void> {
     return;
   }
 
+  profileResetTables(tables.length);
   for (const table of tables) {
     await sqlExecutor.execute(`TRUNCATE TABLE ${mysql.escapeId(table)}`);
   }

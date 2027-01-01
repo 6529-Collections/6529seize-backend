@@ -1,5 +1,9 @@
 import { CLOUDFRONT_LINK } from '@/constants';
-import { aWaveDoc } from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
+import {
+  aWaveDoc,
+  SITE_WAVE_DOC_FULL,
+  SITE_WAVE_DOC_PLAIN
+} from '@/tests/fixtures/waves-chain-mirror.objects.fixture';
 import {
   chainWaveOf,
   checkedWaveRequest,
@@ -234,5 +238,134 @@ describe('waves chain mirror waves', () => {
       valid: { ok: 'v' },
       dropped: 2
     });
+  });
+});
+
+describe("waves chain mirror: the documents 6529.io's create form writes", () => {
+  const read = (text: string): WaveDocument => {
+    const result = parseWaveDocument(Buffer.from(text));
+    if (!result.ok) throw new Error(result.reason);
+    return result.doc;
+  };
+
+  it('reads a document with only the keys the form always sets', () => {
+    expect(read(SITE_WAVE_DOC_PLAIN)).toEqual({
+      name: 'Card talk',
+      picture: null,
+      description: [{ content: 'A place to talk about the cards', media: [] }],
+      parentWave: null,
+      chat: {
+        enabled: true,
+        linksDisabled: false,
+        repliesOpen: null,
+        repliesCollapsed: null,
+        slowModeCooldownMs: null
+      },
+      adminDropDeletionEnabled: false,
+      createdAt: 1_765_540_000_000,
+      metadata: null,
+      descriptionDropId: null,
+      descriptionDropIdInvalid: false
+    });
+  });
+
+  it("checks it with 6529.io's create-wave schema, sending no replies or slow mode", () => {
+    for (const groups of [
+      { visibility: null, chat: null, admin: null },
+      GROUPS
+    ]) {
+      const checked = checkedWaveRequest({
+        doc: read(SITE_WAVE_DOC_PLAIN),
+        groups,
+        chatEnabled: true,
+        parentWaveId: null
+      });
+      if (!checked.ok) throw new Error(checked.reason);
+      expect(checked.dropped).toEqual([]);
+      expect(checked.request).toMatchObject({
+        name: 'Card talk',
+        picture: null,
+        parent_wave_id: null,
+        visibility: { scope: { group_id: groups.visibility } },
+        chat: {
+          scope: { group_id: groups.chat },
+          enabled: true,
+          links_disabled: false
+        },
+        wave: {
+          admin_group: { group_id: groups.admin },
+          admin_drop_deletion_enabled: false
+        }
+      });
+      expect(checked.request.chat).not.toHaveProperty('replies');
+      expect(checked.request.chat).not.toHaveProperty('slow_mode_cooldown_ms');
+      expect(checked.request.description_drop.parts).toEqual([
+        expect.objectContaining({
+          content: 'A place to talk about the cards',
+          media: []
+        })
+      ]);
+    }
+  });
+
+  it('reads and checks a document with a picture, a parent, media and display settings', () => {
+    const doc = read(SITE_WAVE_DOC_FULL);
+    expect(doc).toMatchObject({
+      picture: `${CLOUDFRONT_LINK}/waves/card-talk.png`,
+      parentWave: '6f1d2b1e-6a0c-4f43-9e47-0d3f0b4c2a11',
+      description: [
+        {
+          content: 'The rules are below',
+          media: [
+            {
+              url: `${CLOUDFRONT_LINK}/drops/rules.png`,
+              mime_type: 'image/png'
+            }
+          ]
+        },
+        {
+          content: null,
+          media: [
+            {
+              url: `${CLOUDFRONT_LINK}/drops/intro.mp4`,
+              mime_type: 'video/mp4'
+            }
+          ]
+        }
+      ],
+      chat: { linksDisabled: true, repliesOpen: null },
+      adminDropDeletionEnabled: true,
+      metadata: { 'wave_display.rules.custom': 'Be kind' }
+    });
+    expect(validMetadataOf(doc.metadata)).toEqual({
+      valid: { 'wave_display.rules.custom': 'Be kind' },
+      dropped: 0
+    });
+    const checked = checkedWaveRequest({
+      doc,
+      groups: GROUPS,
+      chatEnabled: true,
+      parentWaveId: '6f1d2b1e-6a0c-4f43-9e47-0d3f0b4c2a11'
+    });
+    if (!checked.ok) throw new Error(checked.reason);
+    expect(checked.dropped).toEqual([]);
+    expect(checked.request).toMatchObject({
+      picture: `${CLOUDFRONT_LINK}/waves/card-talk.png`,
+      parent_wave_id: '6f1d2b1e-6a0c-4f43-9e47-0d3f0b4c2a11'
+    });
+    expect(checked.request.description_drop.parts).toHaveLength(2);
+  });
+
+  it('refuses a document without a name or a description list', () => {
+    // The form always writes both; a writer that put null there would lose
+    // the wave, so the frontend's tests hold it to these bytes.
+    const plain = JSON.parse(SITE_WAVE_DOC_PLAIN);
+    for (const key of ['name', 'description']) {
+      expect(
+        parseWaveDocument(
+          Buffer.from(`${JSON.stringify({ ...plain, [key]: null })}\n`)
+        )
+      ).toEqual({ ok: false, reason: 'wave_document_invalid' });
+    }
   });
 });

@@ -65,9 +65,7 @@
         "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveDecisionExecutionLoop",
         "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveDropMetricsRefreshLoop",
         "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveLeaderboardSnapshotterLoop",
-        "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveScoreRefreshLoop",
-        "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/xTdhGrantsReviewerLoop",
-        "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/xTdhLoop"
+        "arn:aws:logs:us-east-1:987989283142:log-group:/aws/lambda/waveScoreRefreshLoop"
       ],
       "Condition": {
         "StringEquals": {
@@ -113,9 +111,7 @@
         "arn:aws:events:us-east-1:987989283142:rule/dbMigrationsLoop-prod-DbMigrationsLoopEventsRuleSch-CxFXH2GjXcgy",
         "arn:aws:events:us-east-1:987989283142:rule/delegationsLoop-prod-DelegationsLoopEventsRuleSched-RHUr8EJtNmVd",
         "arn:aws:events:us-east-1:987989283142:rule/discoverEnsLoop-prod-DiscoverEnsLoopEventsRuleSched-3r9chlXKR7uy",
-        "arn:aws:events:us-east-1:987989283142:rule/ethPriceLoop-prod-EthPriceLoopEventsRuleSchedule1-RhNCyZtXmydk",
-        "arn:aws:events:us-east-1:987989283142:rule/externalCollectionLiveTai-ExternalCollectionLiveTai-OzWzPb2NV6dv",
-        "arn:aws:events:us-east-1:987989283142:rule/externalCollectionSnapsho-ExternalCollectionSnapsho-n2iH0xODVtur"
+        "arn:aws:events:us-east-1:987989283142:rule/ethPriceLoop-prod-EthPriceLoopEventsRuleSchedule1-RhNCyZtXmydk"
       ],
       "Condition": {
         "StringEquals": {

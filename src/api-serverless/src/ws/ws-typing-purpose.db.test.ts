@@ -261,7 +261,8 @@ describeWithSeed(
             );
         }
         const notifier = new WsListenersNotifier(sockets, repo, {
-          getViewerContextsForDrop: async () => ({})
+          getViewerContextsForDrop: async () => ({}),
+          findBlockedProfilePairs: async () => []
         });
         await notifier.notifyAboutDropUpdate(
           Object.assign(new ApiDrop(), {

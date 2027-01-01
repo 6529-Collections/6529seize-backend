@@ -1,4 +1,10 @@
-import { identitiesDb, IdentitiesDb } from '../../../identities/identities.db';
+import { chainWalletTdhs } from '@/identity-chain-mirror/chain-tdh';
+import { formatConsolidationDisplay } from '@/consolidation-display';
+import {
+  identitiesDb,
+  IdentitiesDb,
+  IdentityTextSearchFilters
+} from '../../../identities/identities.db';
 import { UUID_REGEX, WALLET_REGEX } from '@/constants';
 import { cicDb, CicDb } from '@/cic/cic.db';
 import { collections } from '@/collections';
@@ -29,6 +35,26 @@ import { enums } from '../../../enums';
 import { profileWavesDb } from '@/profiles/profile-waves.db';
 import { ApiIdentityOverview } from '@/api/generated/models/ApiIdentityOverview';
 import { isError } from 'ethers';
+import {
+  chainIdentityReads,
+  identityReadsFromChain
+} from '@/identity-chain-mirror/chain-identity-reads';
+import { identityReadsShadow } from '@/identity-chain-mirror/identity-reads-shadow';
+import {
+  chainIdResolver,
+  ChainIdResolver
+} from '@/chain-ids/chain-id.resolver';
+import { chainIdOf } from '@/waves-chain-mirror/waves-chain-mirror.ids';
+import {
+  identityChainIdOf,
+  identityChainIds,
+  IdentityChainIds
+} from '@/identities/identity-chain-ids';
+import {
+  ValidatorBadges,
+  validatorBadges,
+  validatorSinceOf
+} from '@/validators/validator-badges';
 
 export type CommunityMemberMinimalSearchSort = 'level';
 
@@ -42,14 +68,45 @@ const COMMUNITY_MEMBER_SEARCH_MATCH_STRENGTH = {
 
 const COMMUNITY_MEMBER_SEARCH_CANDIDATE_MULTIPLIER = 3;
 
+/**
+ * The primary address of the overview getApiIdentityOverviewsByIds gives
+ * an id with no identity found.
+ */
+export const NOT_FOUND_PRIMARY_ADDRESS = 'UNKNOWN';
+
 export class IdentityFetcher {
   constructor(
     private readonly identitiesDb: IdentitiesDb,
     private readonly identitySubscriptionsDb: IdentitySubscriptionsDb,
     private readonly cicDb: CicDb,
     private readonly ratingsDb: RatingsDb,
-    private readonly supplyRpc: () => Pick<EthereumRpcClient, 'resolveName'>
+    private readonly supplyRpc: () => Pick<EthereumRpcClient, 'resolveName'>,
+    private readonly identityChainIds: Pick<
+      IdentityChainIds,
+      'findByProfileIds'
+    >,
+    private readonly chainIds?: Pick<ChainIdResolver, 'toSiteIds'>,
+    private readonly validators?: Pick<
+      ValidatorBadges,
+      'getValidatorSinceByProfileIds'
+    >
   ) {}
+
+  /** The validator badges given, else the shared ones. */
+  private get validatorBadges(): Pick<
+    ValidatorBadges,
+    'getValidatorSinceByProfileIds'
+  > {
+    return this.validators ?? validatorBadges;
+  }
+
+  /**
+   * The resolver given, else the shared one, read when it is used: an
+   * import cycle could leave the shared one undefined while this is built.
+   */
+  private get chainIdLookup(): Pick<ChainIdResolver, 'toSiteIds'> {
+    return this.chainIds ?? chainIdResolver;
+  }
 
   private resolveApiProfileClassification(
     classification: string | null
@@ -94,6 +151,8 @@ export class IdentityFetcher {
       );
       if (UUID_REGEX.exec(key)) {
         return this.getIdentityAndConsolidationsByProfileId(key, ctx);
+      } else if (chainIdOf(key)) {
+        return await this.getIdentityAndConsolidationsByChainId(key, ctx);
       } else if (key.endsWith('.eth')) {
         return await this.getIdentityAndConsolidationsByEnsName(key, ctx);
       } else if (WALLET_REGEX.exec(key)) {
@@ -105,6 +164,19 @@ export class IdentityFetcher {
         `${this.constructor.name}->getIdentityAndConsolidationsByIdentityKey(${key})`
       );
     }
+  }
+
+  /** An identity by its principal's chain id; null when it isn't known. */
+  private async getIdentityAndConsolidationsByChainId(
+    chainId: string,
+    ctx: RequestContext
+  ): Promise<ApiIdentity | null> {
+    const profileId = (
+      await this.chainIdLookup.toSiteIds('identity', [chainId], ctx)
+    ).get(chainId);
+    return profileId
+      ? this.getIdentityAndConsolidationsByProfileId(profileId, ctx)
+      : null;
   }
 
   public async getApiIdentityOverviewsByIds(
@@ -119,7 +191,9 @@ export class IdentityFetcher {
         mainStageSubmissions,
         mainStageWins,
         artistOfPrevoteCards,
-        profileWaves
+        profileWaves,
+        chainIds,
+        validatorSince
       ] = await Promise.all([
         this.identitiesDb.getIdentitiesForOverviewsByIds(ids, ctx),
         this.getSubscribedActions({
@@ -129,7 +203,9 @@ export class IdentityFetcher {
         this.identitiesDb.getActiveMainStageDropIds(ids, ctx),
         this.identitiesDb.getMainStageWinnerDropIds(ids, ctx),
         this.identitiesDb.getArtistOfPrevoteCards(ids, ctx),
-        profileWavesDb.findProfileWaveMinsByProfileIds(ids, ctx)
+        profileWavesDb.findProfileWaveMinsByProfileIds(ids, ctx),
+        this.identityChainIds.findByProfileIds(ids, ctx),
+        this.validatorBadges.getValidatorSinceByProfileIds(ids)
       ]);
       return ids.reduce(
         (acc, id) => {
@@ -137,7 +213,8 @@ export class IdentityFetcher {
           if (!identity) {
             acc[id] = {
               id,
-              primary_address: 'UNKNOWN',
+              chain_id: identityChainIdOf(chainIds, id),
+              primary_address: NOT_FOUND_PRIMARY_ADDRESS,
               level: 0,
               classification: ApiProfileClassification.Pseudonym,
               badges: {
@@ -148,6 +225,7 @@ export class IdentityFetcher {
           } else {
             acc[id] = {
               id,
+              chain_id: identityChainIdOf(chainIds, id),
               primary_address: identity.primary_address,
               handle: identity.handle,
               pfp: identity.pfp,
@@ -174,7 +252,8 @@ export class IdentityFetcher {
                   (artistOfPrevoteCards[id]?.length ?? 0),
                 profile_wave_id: profileWaves[id]?.id,
                 profile_wave_name: profileWaves[id]?.name,
-                profile_wave_pfp: profileWaves[id]?.pfp
+                profile_wave_pfp: profileWaves[id]?.pfp,
+                ...validatorSinceOf(validatorSince, id)
               }
             };
           }
@@ -198,7 +277,9 @@ export class IdentityFetcher {
       mainStageWins,
       artistOfPrevoteCards,
       waveCreatorIds,
-      profileWaveIds
+      profileWaveIds,
+      chainIds,
+      validatorSince
     ] = await Promise.all([
       this.identitiesDb.getIdentitiesByIds(ids, ctx.connection),
       this.getSubscribedActions({
@@ -209,7 +290,9 @@ export class IdentityFetcher {
       this.identitiesDb.getMainStageWinnerDropIds(ids, ctx),
       this.identitiesDb.getArtistOfPrevoteCards(ids, ctx),
       this.identitiesDb.getWaveCreatorProfileIds(ids, ctx.connection),
-      profileWavesDb.findProfileWaveIdsByProfileIds(ids, ctx)
+      profileWavesDb.findProfileWaveIdsByProfileIds(ids, ctx),
+      this.identityChainIds.findByProfileIds(ids, ctx),
+      this.validatorBadges.getValidatorSinceByProfileIds(ids)
     ]);
     const identitiesWithProfileId = identities.filter(
       (p): p is IdentityEntity & { profile_id: string } => p.profile_id !== null
@@ -220,6 +303,7 @@ export class IdentityFetcher {
     const notArchivedProfiles = identitiesWithProfileId.map<ApiProfileMin>(
       (p) => ({
         id: p.profile_id,
+        chain_id: identityChainIdOf(chainIds, p.profile_id),
         handle: p.handle,
         banner1_color: p.banner1,
         banner2_color: p.banner2,
@@ -243,7 +327,8 @@ export class IdentityFetcher {
           mainStageSubscriptions[p.profile_id] ?? [],
         winner_main_stage_drop_ids: mainStageWins[p.profile_id] ?? [],
         artist_of_prevote_cards: artistOfPrevoteCards[p.profile_id] ?? [],
-        is_wave_creator: waveCreatorIds.has(p.profile_id)
+        is_wave_creator: waveCreatorIds.has(p.profile_id),
+        ...validatorSinceOf(validatorSince, p.profile_id)
       })
     );
     const archivedProfiles = await this.identitiesDb
@@ -254,6 +339,7 @@ export class IdentityFetcher {
       .then((it) =>
         it.map<ApiProfileMin>((p) => ({
           id: p.external_id,
+          chain_id: identityChainIdOf(chainIds, p.external_id),
           handle: p.handle,
           banner1_color: p.banner1,
           banner2_color: p.banner2,
@@ -489,7 +575,10 @@ export class IdentityFetcher {
     handle: string,
     ctx: RequestContext
   ): Promise<ApiIdentity | null> {
-    const identity = await this.identitiesDb.getIdentityByHandle(handle, ctx);
+    identityReadsShadow.note('by_handle', handle);
+    const identity = identityReadsFromChain()
+      ? await chainIdentityReads.byHandle(handle)
+      : await this.identitiesDb.getIdentityByHandle(handle, ctx);
     if (!identity) {
       return null;
     }
@@ -500,10 +589,10 @@ export class IdentityFetcher {
     id: string,
     ctx: RequestContext
   ): Promise<ApiIdentity | null> {
-    const identity = await this.identitiesDb.getIdentityByProfileId(
-      id,
-      ctx.connection
-    );
+    identityReadsShadow.note('by_profile_id', id);
+    const identity = identityReadsFromChain()
+      ? await chainIdentityReads.byProfileId(id)
+      : await this.identitiesDb.getIdentityByProfileId(id, ctx.connection);
     if (!identity) {
       return null;
     }
@@ -548,22 +637,26 @@ export class IdentityFetcher {
     ctx: RequestContext
   ): Promise<ApiIdentity | null> {
     const wallet = query.toLowerCase();
-    const identity = await this.identitiesDb.getIdentityByWallet(
-      wallet,
-      ctx.connection
-    );
+    identityReadsShadow.note('by_wallet', wallet);
+    const identity = identityReadsFromChain()
+      ? await chainIdentityReads.byWallet(wallet)
+      : await this.identitiesDb.getIdentityByWallet(wallet, ctx.connection);
     if (!identity) {
+      const tdh = identityReadsFromChain()
+        ? (await chainWalletTdhs([wallet]))[wallet]
+        : 0;
       return {
         id: null,
+        chain_id: null,
         handle: null,
         normalised_handle: null,
         cic: 0,
         rep: 0,
-        tdh: 0,
+        tdh,
         tdh_rate: 0,
         xtdh: 0,
         xtdh_rate: 0,
-        level: 0,
+        level: getLevelFromScore(tdh),
         display: query,
         primary_wallet: query,
         pfp: null,
@@ -573,7 +666,7 @@ export class IdentityFetcher {
           {
             wallet: query,
             display: query,
-            tdh: 0
+            tdh
           }
         ],
         query: query,
@@ -634,26 +727,28 @@ export class IdentityFetcher {
     query: string,
     ctx: RequestContext
   ): Promise<ApiIdentity> {
-    const { blockNo, consolidation_display } =
-      await this.getWalletTdhBlockNoAndConsolidatedWallets(
-        identity.primary_address,
-        ctx
-      );
-    const consolidatedWallets = identity.consolidation_key.split(`-`);
-    const walletTdhs = await this.identitiesDb.getWalletsTdhs(
-      {
-        wallets: consolidatedWallets,
-        blockNo
-      },
-      ctx
-    );
+    const consolidatedWallets = identity.consolidation_key.split('-');
+    const local = identityReadsFromChain()
+      ? null
+      : await this.getWalletTdhBlockNoAndConsolidatedWallets(
+          identity.primary_address,
+          ctx
+        );
+    const walletTdhs = local
+      ? await this.identitiesDb.getWalletsTdhs(
+          { wallets: consolidatedWallets, blockNo: local.blockNo },
+          ctx
+        )
+      : await chainWalletTdhs(consolidatedWallets, identity.chainTdhDay);
     const [
       wallets,
       mainStageDropIds,
       mainStageWinnerDrops,
       artistOfPrevoteCards,
       waveCreatorIds,
-      profileWaveIds
+      profileWaveIds,
+      chainIds,
+      validatorSince
     ] = await Promise.all([
       this.identitiesDb.getPrediscoveredEnsNames(consolidatedWallets, ctx),
       this.identitiesDb
@@ -687,10 +782,13 @@ export class IdentityFetcher {
       profileWavesDb.findProfileWaveIdsByProfileIds(
         identity.profile_id ? [identity.profile_id] : [],
         ctx
-      )
+      ),
+      this.identityChainIds.findByProfileIds([identity.profile_id], ctx),
+      this.validatorBadges.getValidatorSinceByProfileIds([identity.profile_id])
     ]);
     return {
       id: identity.profile_id,
+      chain_id: identityChainIdOf(chainIds, identity.profile_id),
       handle: identity.handle,
       normalised_handle: identity.normalised_handle,
       cic: identity.cic,
@@ -700,7 +798,14 @@ export class IdentityFetcher {
       xtdh: identity.xtdh,
       xtdh_rate: identity.xtdh_rate,
       level: getLevelFromScore(identity.level_raw),
-      display: consolidation_display,
+      display:
+        local?.consolidation_display ??
+        formatConsolidationDisplay(
+          wallets.map(({ address, ens }) => ({
+            wallet: address,
+            display: ens ?? address
+          }))
+        ),
       primary_wallet: identity.primary_address,
       pfp: identity.pfp,
       banner1: identity.banner1,
@@ -724,20 +829,89 @@ export class IdentityFetcher {
         : null,
       is_wave_creator: identity.profile_id
         ? waveCreatorIds.has(identity.profile_id)
-        : false
+        : false,
+      ...validatorSinceOf(validatorSince, identity.profile_id)
     };
+  }
+
+  /**
+   * The identities whose handle or ENS name contains `param`, best match
+   * first and cut to `limit`. A row found by ENS name carries that name as
+   * `ens`. GET /community-members and GET /identities' `search` share it;
+   * `filters` are the latter's.
+   */
+  async findClosestIdentityMatches({
+    param,
+    onlyProfileOwners,
+    limit,
+    sort,
+    filters
+  }: {
+    param: string;
+    onlyProfileOwners: boolean;
+    limit: number;
+    sort?: CommunityMemberMinimalSearchSort;
+    filters?: IdentityTextSearchFilters;
+  }): Promise<(IdentityEntity & { ens?: string | null })[]> {
+    // Fetch a wider source window because the ENS join can return multiple
+    // rows for one profile and the same profile can occur in both sources.
+    // The final comparator remains authoritative after source deduplication.
+    const candidateLimit = limit * COMMUNITY_MEMBER_SEARCH_CANDIDATE_MULTIPLIER;
+    const [membersByHandles, profilesByEnsNames] = await Promise.all([
+      this.identitiesDb.searchCommunityMembersWhereHandleLike({
+        handle: param,
+        limit: candidateLimit,
+        sortByLevel: sort === 'level',
+        onlyProfileOwners,
+        filters
+      }),
+      this.identitiesDb.searchCommunityMembersWhereEnsLike({
+        ensCandidate: param,
+        onlyProfileOwners,
+        limit: candidateLimit,
+        sortByLevel: sort === 'level',
+        filters
+      })
+    ]);
+    const dedupedMembers: (IdentityEntity & { ens?: string | null })[] = [];
+    const seenProfKeys = new Set<string>();
+    for (const prof of [...membersByHandles, ...profilesByEnsNames]) {
+      const profKey = String(
+        prof.consolidation_key ?? prof.profile_id ?? prof.primary_address
+      );
+      if (seenProfKeys.has(profKey)) {
+        continue;
+      }
+      seenProfKeys.add(profKey);
+      dedupedMembers.push(prof);
+    }
+
+    return dedupedMembers
+      .map((member) => ({
+        member,
+        rank: this.getCommunityMemberSearchRank(member, param)
+      }))
+      .sort((left, right) =>
+        sort === 'level'
+          ? this.compareCommunityMemberLevelMatches(left, right)
+          : this.compareCommunityMemberSearchMatches(left, right)
+      )
+      .slice(0, limit)
+      .map(({ member }) => member);
   }
 
   async searchCommunityMemberMinimalsOfClosestMatches({
     param,
     onlyProfileOwners,
     limit,
-    sort
+    sort,
+    ctx = {}
   }: {
     param: string;
     onlyProfileOwners: boolean;
     limit: number;
     sort?: CommunityMemberMinimalSearchSort;
+    ctx?: RequestContext;
   }): Promise<ApiCommunityMemberMinimal[]> {
     if (param.length < 3 || param.length > 100) {
       return [];
@@ -745,56 +919,25 @@ export class IdentityFetcher {
     if (WALLET_REGEX.exec(param)) {
       const communityMember = await this.searchCommunityMemberByWallet(
         param,
-        onlyProfileOwners
+        onlyProfileOwners,
+        ctx
       );
       return communityMember ? [communityMember] : [];
     } else {
-      // Fetch a wider source window because the ENS join can return multiple
-      // rows for one profile and the same profile can occur in both sources.
-      // The final comparator remains authoritative after source deduplication.
-      const candidateLimit =
-        limit * COMMUNITY_MEMBER_SEARCH_CANDIDATE_MULTIPLIER;
-      const membersByHandles =
-        await this.identitiesDb.searchCommunityMembersWhereHandleLike({
-          handle: param,
-          limit: candidateLimit,
-          sortByLevel: sort === 'level'
-        });
-      const profilesByEnsNames =
-        await this.identitiesDb.searchCommunityMembersWhereEnsLike({
-          ensCandidate: param,
-          onlyProfileOwners,
-          limit: candidateLimit,
-          sortByLevel: sort === 'level'
-        });
-      const dedupedMembers: (IdentityEntity & { ens?: string | null })[] = [];
-      const seenProfKeys = new Set<string>();
-      for (const prof of [...membersByHandles, ...profilesByEnsNames]) {
-        const profKey = String(
-          prof.consolidation_key ?? prof.profile_id ?? prof.primary_address
-        );
-        if (seenProfKeys.has(profKey)) {
-          continue;
-        }
-        seenProfKeys.add(profKey);
-        dedupedMembers.push(prof);
-      }
-
-      const members = dedupedMembers
-        .map((member) => ({
-          member,
-          rank: this.getCommunityMemberSearchRank(member, param)
-        }))
-        .sort((left, right) =>
-          sort === 'level'
-            ? this.compareCommunityMemberLevelMatches(left, right)
-            : this.compareCommunityMemberSearchMatches(left, right)
-        )
-        .slice(0, limit)
-        .map(({ member }) => member);
+      const members = await this.findClosestIdentityMatches({
+        param,
+        onlyProfileOwners,
+        limit,
+        sort
+      });
+      const chainIds = await this.identityChainIds.findByProfileIds(
+        members.map((member) => member.profile_id),
+        ctx
+      );
       return members.map((member) => {
         return {
           profile_id: member.profile_id,
+          chain_id: identityChainIdOf(chainIds, member.profile_id),
           handle: member.handle,
           normalised_handle: member.normalised_handle,
           primary_wallet: member.primary_address,
@@ -989,12 +1132,13 @@ export class IdentityFetcher {
 
   private async searchCommunityMemberByWallet(
     wallet: string,
-    onlyProfileOwners: boolean
+    onlyProfileOwners: boolean,
+    ctx: RequestContext
   ): Promise<ApiCommunityMemberMinimal | null> {
     const identity =
       await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
         { identityKey: wallet },
-        {}
+        ctx
       );
     if (!identity || (onlyProfileOwners && !identity.id)) {
       return null;
@@ -1006,13 +1150,14 @@ export class IdentityFetcher {
     if (!display) {
       const wallets = await this.identitiesDb.getPrediscoveredEnsNames(
         [identity.primary_wallet],
-        {}
+        ctx
       );
       const walletResp = wallets.at(0);
       display = walletResp?.ens ?? wallet;
     }
     return {
       profile_id: identity.id,
+      chain_id: identity.chain_id,
       handle: identity.handle,
       normalised_handle: identity.normalised_handle,
       primary_wallet: identity.primary_wallet,
@@ -1031,5 +1176,6 @@ export const identityFetcher = new IdentityFetcher(
   identitySubscriptionsDb,
   cicDb,
   ratingsDb,
-  getEthereumRpcClient
+  getEthereumRpcClient,
+  identityChainIds
 );

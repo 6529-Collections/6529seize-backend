@@ -1,6 +1,7 @@
 import { handler } from './index';
 import { captureException } from '@/sentry.context';
 import { transactionsDiscoveryService } from '@/transactions/transactions-discovery.service';
+import { publishPendingMintPricingAlerts } from '@/transactions/unverified-mint-pricing-alerts';
 import {
   checkpointTransactionScan,
   needsDropForgeCoverage
@@ -17,7 +18,11 @@ jest.mock('@/ethereum-rpc/ethereum-rpc-provider', () => ({
   getEthereumRpcProvider: jest.fn(() => ({}))
 }));
 jest.mock('@/transactions/transactions-discovery.service', () => ({
+  TRANSACTIONS_DISCOVERY_NETWORK: 'eth-mainnet',
   transactionsDiscoveryService: { getAndSaveTransactionsForContract: jest.fn() }
+}));
+jest.mock('@/transactions/unverified-mint-pricing-alerts', () => ({
+  publishPendingMintPricingAlerts: jest.fn()
 }));
 jest.mock('@/transactions/transaction-scan-checkpoint', () => ({
   checkpointTransactionScan: jest.fn(),
@@ -41,6 +46,10 @@ it('leaves a fresh disabled rollout on ordinary discovery only', async () => {
     transactionsDiscoveryService.getAndSaveTransactionsForContract
   ).toHaveBeenCalledTimes(1);
   expect(checkpointTransactionScan).not.toHaveBeenCalled();
+  expect(publishPendingMintPricingAlerts).toHaveBeenCalledWith({
+    chainId: 1,
+    contract: MEMES_CONTRACT
+  });
 });
 it('scans when Automatic launch or existing work requires coverage', async () => {
   jest.mocked(needsDropForgeCoverage).mockResolvedValueOnce(true);
@@ -77,6 +86,10 @@ it('still fails the invocation when ordinary discovery fails', async () => {
   await expect(handler({}, {} as never, jest.fn())).rejects.toBe(error);
   expect(checkpointTransactionScan).not.toHaveBeenCalled();
   expect(captureException).not.toHaveBeenCalled();
+  expect(publishPendingMintPricingAlerts).toHaveBeenCalledWith({
+    chainId: 1,
+    contract: MEMES_CONTRACT
+  });
 });
 it.each(['staging', 'historical', 'other-creator'])(
   'does not certify unrelated %s indexing',

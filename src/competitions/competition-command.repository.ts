@@ -264,7 +264,7 @@ export class CompetitionCommandRepository extends LazyDbAccessCompatibleService 
         `select 1 as found
          where exists(select 1 from ${COMPETITION_ENTRIES_TABLE} where competition_id=:competitionId)
             or exists(select 1 from ${COMPETITION_VOTES_TABLE} where competition_id=:competitionId)
-            or exists(select 1 from ${COMPETITION_VOTE_HISTORY_TABLE} where competition_id=:competitionId)
+            or exists(select 1 from ${COMPETITION_VOTE_HISTORY_TABLE} where competition_id=:competitionId and activity_only=0)
             or exists(select 1 from ${COMPETITION_SCORE_HISTORY_TABLE} where competition_id=:competitionId and kind='VOTER')`,
         { competitionId },
         { wrappedConnection: ctx.connection }
@@ -280,7 +280,7 @@ export class CompetitionCommandRepository extends LazyDbAccessCompatibleService 
     return this.timed('hasVotes', ctx, async () => {
       const row = await this.db.oneOrNull<{ found: number }>(
         `select 1 as found where exists(select 1 from ${COMPETITION_VOTES_TABLE} where competition_id=:competitionId)
-          or exists(select 1 from ${COMPETITION_VOTE_HISTORY_TABLE} where competition_id=:competitionId)
+          or exists(select 1 from ${COMPETITION_VOTE_HISTORY_TABLE} where competition_id=:competitionId and activity_only=0)
           or exists(select 1 from ${COMPETITION_SCORE_HISTORY_TABLE} where competition_id=:competitionId and kind='VOTER')`,
         { competitionId },
         { wrappedConnection: ctx.connection }

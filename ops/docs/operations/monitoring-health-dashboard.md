@@ -53,6 +53,23 @@ URLs, response bodies, headers, exception text and moderation evidence are not
 published. At most ten configured targets add thirty metric series per
 environment. Metrics and dashboards have AWS usage charges.
 
+## Source-account dashboards
+
+Each environment's source stack (`seize-monitoring-{environment}-source`, in the
+API's account and region) owns two more dashboards:
+
+- `seize-monitoring-{environment}-nft-refresh`: NFT refresh outcomes per
+  provider. See [NFT refresh outcomes](../../monitoring/README.md#nft-refresh-outcomes).
+- `seize-monitoring-{environment}-api-endpoints`: API latency percentiles and
+  requests per minute per route label, status classes and the authenticated
+  split, with saved Logs Insights queries in the folder
+  `seize-monitoring-{environment}/api-endpoints`. See
+  [API endpoint monitoring](../../monitoring/README.md#api-endpoint-monitoring).
+
+The metric broker from `access-source.json` can read their metric widgets.
+Log widgets and saved queries need a session in the source account that can
+run Logs Insights queries.
+
 ## Developer access
 
 An account owner separately deploys `access-monitoring.json` in the monitoring

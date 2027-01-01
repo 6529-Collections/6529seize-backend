@@ -1,22 +1,3 @@
-const mockRoutes: { method: string; path: string; handler: any }[] = [];
-
-jest.mock('@/api/async.router', () => ({
-  asyncRouter: () => {
-    const register =
-      (method: string) =>
-      (path: string, ...handlers: any[]) => {
-        mockRoutes.push({ method, path, handler: handlers.at(-1) });
-      };
-    return {
-      get: register('get'),
-      post: register('post'),
-      put: register('put'),
-      delete: register('delete'),
-      use: jest.fn()
-    };
-  }
-}));
-
 jest.mock('@/api/auth/auth', () => ({
   getAuthenticationContext: jest.fn(),
   needsAuthenticatedUser: () => jest.fn(),
@@ -33,14 +14,15 @@ import { NotFoundException } from '@/exceptions';
 import { dropsDb } from '@/drops/drops.db';
 import { wavesApiDb } from '@/api/waves/waves.api.db';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
-import './drops.routes';
+import { handleMarkDropUnread } from '@/api/drops/drops-writes.handlers';
+import { MarkDropUnreadRequest } from '@/api/generated/routes/operations';
 
 const markUnread = () =>
-  mockRoutes.find(
-    (it) => it.method === 'post' && it.path === '/:drop_id/mark-unread'
-  )!.handler;
+  handleMarkDropUnread({
+    params: { dropId: 'drop-1' }
+  } as unknown as MarkDropUnreadRequest);
 
-describe('POST /drops/:drop_id/mark-unread', () => {
+describe('POST /drops/{dropId}/mark-unread', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
     jest
@@ -91,9 +73,9 @@ describe('POST /drops/:drop_id/mark-unread', () => {
       .spyOn(userGroupsService, 'getGroupsUserIsEligibleFor')
       .mockResolvedValue([]);
 
-    await expect(
-      markUnread()({ params: { drop_id: 'drop-1' } }, { send: jest.fn() })
-    ).rejects.toThrow(new NotFoundException('Wave wave-1 not found.'));
+    await expect(markUnread()).rejects.toThrow(
+      new NotFoundException('Wave wave-1 not found.')
+    );
 
     expect(
       wavesApiDb.setWaveReaderMetricLatestReadTimestamp
@@ -110,14 +92,12 @@ describe('POST /drops/:drop_id/mark-unread', () => {
     jest
       .spyOn(userGroupsService, 'getGroupsUserIsEligibleFor')
       .mockResolvedValue(['group-1']);
-    const res = { send: jest.fn() };
-
-    await markUnread()({ params: { drop_id: 'drop-1' } }, res);
+    const response = await markUnread();
 
     expect(
       wavesApiDb.setWaveReaderMetricLatestReadTimestamp
     ).toHaveBeenCalledWith('wave-1', 'reader', 99, expect.anything());
-    expect(res.send).toHaveBeenCalledWith({
+    expect(response).toEqual({
       your_unread_drops_count: 1,
       first_unread_drop_serial_no: 5,
       dm_unread_state: null
@@ -136,7 +116,7 @@ describe('POST /drops/:drop_id/mark-unread', () => {
       'getGroupsUserIsEligibleFor'
     );
 
-    await markUnread()({ params: { drop_id: 'drop-1' } }, { send: jest.fn() });
+    await markUnread();
 
     expect(eligibility).not.toHaveBeenCalled();
     expect(

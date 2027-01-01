@@ -1,4 +1,6 @@
+import { usesSubscriptionQueues } from './drop-forge.subscription-queue';
 import { createHash } from 'node:crypto';
+import { ensureNetworkMuseumAllocation } from './drop-forge.museum-preparation';
 import {
   populateDistribution,
   populateDistributionNormalized
@@ -7,6 +9,7 @@ import {
   fetchPhaseName,
   fetchPhaseResults,
   getPublicSubscriptions,
+  prepareSubscriptionQueue,
   splitAllowlistResults,
   validateDistribution
 } from '@/api/subscriptions/api.subscriptions.allowlist';
@@ -69,7 +72,13 @@ export async function prepareDistributionPhase(
     contract,
     claim,
     async (cached, txCtx) => {
+      await ensureNetworkMuseumAllocation(contract, claim, txCtx);
+      const queued = usesSubscriptionQueues(contract, claim);
       if (cached[key]) {
+        if (queued && !cached[key].queue)
+          throw new LaunchSafetyError(
+            'Reset legacy preparation before processing'
+          );
         if (sourceHash && cached[key].source_hash !== sourceHash)
           throw new LaunchSafetyError(
             'EMMA inputs changed; reset before processing'
@@ -81,7 +90,22 @@ export async function prepareDistributionPhase(
           'Preparation was reset during result retrieval; retry the request'
         );
       let result: PhasePreparationResult;
-      if (phase === 'public') {
+      if (queued) {
+        const name =
+          phase === 'public'
+            ? 'Public'
+            : canonicalMemePhaseName(phaseInput?.name ?? '');
+        if (!name)
+          throw new LaunchSafetyError('Expected a numbered EMMA phase');
+        result = await prepareSubscriptionQueue(
+          contract,
+          claim,
+          name,
+          phaseInput?.rows ?? [],
+          cached,
+          txCtx
+        );
+      } else if (phase === 'public') {
         const { airdrops } = await getPublicSubscriptions(
           contract,
           claim,
@@ -132,6 +156,22 @@ export async function prepareDistributionPhase(
       path: `/api/distributions/${contract}/${claim}/overview`
     })
   ]);
+  if (result.queue) {
+    const {
+      phase,
+      airdrops,
+      airdrops_unconsolidated,
+      allowlists,
+      source_hash
+    } = result;
+    return {
+      phase,
+      airdrops,
+      airdrops_unconsolidated,
+      allowlists,
+      source_hash
+    };
+  }
   return result;
 }
 export async function finalizeDistribution(
@@ -143,7 +183,10 @@ export async function finalizeDistribution(
   await dropForgePreparationRepository.run(
     contract,
     claim,
-    async (_, txCtx) => populateDistributionNormalized(contract, claim, txCtx),
+    async (_, txCtx) => {
+      await ensureNetworkMuseumAllocation(contract, claim, txCtx);
+      await populateDistributionNormalized(contract, claim, txCtx);
+    },
     ctx,
     false,
     false,

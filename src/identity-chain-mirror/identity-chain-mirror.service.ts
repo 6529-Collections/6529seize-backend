@@ -1,3 +1,4 @@
+import { chainTdh } from './chain-tdh';
 import {
   ChainGatewayClient,
   chainGatewayClient,
@@ -56,15 +57,28 @@ import {
   Sleep
 } from './chain-feed-pages';
 import { ChainReadRetryLater, messageOf } from './mirror-errors';
+import {
+  DuplicateProfileRowsError,
+  duplicateRowsAsValue,
+  ParkedIdentity,
+  parkAgain,
+  parkedDueByTime,
+  parkedIsDue
+} from './duplicate-profile-rows';
 import { covers, isInactive, ProfileIds } from './profile-ids';
 
 export { covers, isInactive };
 import { toDelegationRow } from './delegation-rows';
 import {
   decodeProfileDoc,
+  isImportedProfileDoc,
+  strictInteger,
   ProfileDocFields,
+  ProfileDocTally,
+  toImportExemptions,
   toProfileDocFields
 } from './profile-doc';
+import { ImportExemptions } from './profile-doc-checks';
 
 const logger = Logger.get('IDENTITY_CHAIN_MIRROR');
 
@@ -83,7 +97,6 @@ function compareCodeUnits(a: string, b: string): number {
  * back to this.
  */
 export const MAX_CONSOLIDATION_KEY_LENGTH = 200;
-const FULL_SYNC_EVERY_MS = 6 * 60 * 60 * 1000;
 const FEED_PAGE_BLOCKS = 200;
 /** Past this many keys to try again, a full sync is quicker. */
 const RETRY_LIMIT = 10_000;
@@ -195,6 +208,8 @@ type Gateway = Pick<
   | 'getState'
   | 'getStatus'
   | 'getRatingTotals'
+  | 'getIdentityByWallet'
+  | 'getPtdhGrant'
 >;
 
 export interface MirrorRunReport {
@@ -211,6 +226,12 @@ export interface MirrorRunReport {
   skippedInactive: string[];
   /** Identities that failed, with why; the rest went on. */
   failed: string[];
+  /**
+   * Identities parked this run, with why: their profile id has more than
+   * one profiles row. Not in `failed` and not in the retry list; tried
+   * again when those rows change or once a day.
+   */
+  parked: string[];
   /** Keys left to try again next run (principals, targets, wallets). */
   retryLeft: number;
   /** Wallets whose consolidation key changed: re-keyed by the caller. */
@@ -229,6 +250,11 @@ export interface MirrorRunReport {
   /** Where the wallet bindings stopped: the next feed height they read. */
   bindingsNextHeight: number | null;
   docProblems: string[];
+  /**
+   * Bios left out for being longer than their column (16,000 characters),
+   * each also named in `docProblems` and logged.
+   */
+  biosTooLong: number;
   nextHeight: number | null;
   /** Levels of mapped identities a level sweep gave to write. */
   levelsSwept: number;
@@ -285,6 +311,11 @@ function collectHex(
   }
 }
 
+/** A request the gateway refuses as malformed (trying again won't help). */
+function isBadRequest(error: unknown): boolean {
+  return error instanceof ChainGatewayError && error.code === 'bad_request';
+}
+
 /** An answer from another chain's node than the head names. */
 function isWrongNetwork(error: unknown): boolean {
   return error instanceof ChainGatewayError && error.code === 'wrong_network';
@@ -301,7 +332,8 @@ function isHeightGone(error: unknown): boolean {
   );
 }
 
-export type RetryKind = keyof MirrorRetry;
+/** The retry lists a key goes on (parked identities are kept apart). */
+export type RetryKind = Exclude<keyof MirrorRetry, 'parked'>;
 type RetrySets = { [kind in RetryKind]: Set<string> };
 
 function emptyRetrySets(): RetrySets {
@@ -409,8 +441,9 @@ export function feedEffects(records: readonly ChainFeedRecord[]): FeedEffects {
       ids.forEach((it) => effects.delegationHolders.add(it));
       wallets.forEach((it) => effects.delegationHolders.add(it));
       // An identity's `primary` comes from its use case 997 records at the
-      // read: the identity is read again (a record that only expires is
-      // caught by the next full sync).
+      // read: the identity is read again (a record that only expires, with
+      // no new record, shows at the identity's next change or the next full
+      // sync).
       const useCase = Number(
         record.keyFields?.useCase ?? record.valueFields?.useCase
       );
@@ -446,11 +479,26 @@ function toNumber(value: string | number | null | undefined): number {
  */
 export class IdentityChainMirror {
   private readonly identities = new Map<string, ChainIdentity | null>();
+  /**
+   * Per-principal cache of format-check exemptions derived from each
+   * identity's own import document. The import list and import documents
+   * never change once import completes, so successful lookups are cached
+   * for the mirror's lifetime; failures are never cached.
+   */
+  private readonly importExemptions = new Map<
+    string,
+    ImportExemptions | null
+  >();
   private keyWidth = MAX_CONSOLIDATION_KEY_LENGTH;
   /** Keys a run failed to write, saved with the state. */
   private retry: RetrySets = emptyRetrySets();
   /** The keys earlier runs left, tried again once by this run. */
   private leftByEarlierRuns: MirrorRetry = NO_RETRY;
+  /**
+   * Identities whose profile id has more than one profiles row, by key,
+   * saved with the state (retry.parked). A full sync keeps them.
+   */
+  private parked = new Map<string, ParkedIdentity>();
   /**
    * The finalized height the current page's reads are pinned to, at or past
    * what the page needs (undefined between pages: the client's own).
@@ -462,6 +510,22 @@ export class IdentityChainMirror {
   private seenTdhDay: number | null = null;
   /** The lowest chain height that day was seen at in this run. */
   private seenTdhDayHeight: number | null = null;
+  /**
+   * The identity import's done height, read at the start of each run: which
+   * profile documents are the import's (`isImportedProfileDoc`). Null when
+   * the gateway leaves it out: documents are then not applied that run.
+   */
+  private importDone: number | null = null;
+  /** Whether this run has already reported documents held back. */
+  private docsHeldBack = false;
+  /**
+   * Identities whose profile document read failed this run: they stay on
+   * the retry list, so a later run applies the document without waiting for
+   * their next change. A document not in the store, or held back for an
+   * unknown done height, isn't tried again until the identity's next change
+   * or a full sync (each is reported in docProblems).
+   */
+  private readonly docsNotApplied = new Set<string>();
   /** When the current pin was taken. */
   private pinnedAt = 0;
   /**
@@ -481,6 +545,11 @@ export class IdentityChainMirror {
    * runs one again, cheap by primary key).
    */
   private filledWholeLog = false;
+  /**
+   * This run's identity sync read the feed to its head, and no page of a
+   * full sync was refused after that.
+   */
+  private caughtUp = false;
   private readonly ids: ProfileIds;
   private readonly bindings: WalletBindingsFollower;
   private readonly events: RatingEventsFollower;
@@ -535,6 +604,7 @@ export class IdentityChainMirror {
       feedBlocks: 0,
       skippedTooManyWallets: [],
       docProblems: [],
+      biosTooLong: 0,
       levelsSwept: 0,
       levelSweepDay: null,
       deferred: 0,
@@ -546,6 +616,7 @@ export class IdentityChainMirror {
       ratingEventsFilled: 0,
       skippedInactive: [],
       failed: [],
+      parked: [],
       retryLeft: 0,
       regroupedWallets: [],
       orphanedProfiles: [],
@@ -607,6 +678,7 @@ export class IdentityChainMirror {
     this.highestPin = 0;
     this.seenTdhDay = null;
     this.seenTdhDayHeight = null;
+    this.caughtUp = false;
     const loaded = (await this.db.getState()) ?? this.emptyState();
     this.leftByEarlierRuns = loaded.retry;
     this.retry = {
@@ -614,6 +686,9 @@ export class IdentityChainMirror {
       targets: new Set(loaded.retry.targets),
       wallets: new Set(loaded.retry.wallets)
     };
+    this.parked = new Map(
+      (loaded.retry.parked ?? []).map((it) => [it.key, it])
+    );
     // Before the import gate: a relaunched chain is seen while its import runs.
     const onChain = await this.onThisChain(loaded, report);
     if (!onChain) {
@@ -635,12 +710,21 @@ export class IdentityChainMirror {
       report.skipped = 'import_not_complete';
       return;
     }
+    // Only a whole height counts: anything else (text, "", a negative
+    // number or a float) is unknown, and documents are held back.
+    this.importDone = strictInteger(importState.doneHeight);
+    this.docsHeldBack = false;
+    this.docsNotApplied.clear();
     this.ids.setImportHeights(
       numberOrNull(importState.startHeight),
       numberOrNull(importState.doneHeight)
     );
     try {
       await this.syncInto(state, importState, report, budgetMs, deadline);
+      // The identity reads' freshness for a run whose identity steps all
+      // ended without error and that caught up with the feed's head, also
+      // with no page to save; each page saved marked it already.
+      if (this.caughtUp) await this.db.markIdentitiesSynced(this.now());
     } finally {
       // The rating events after the identity steps, also when one of them
       // threw; their own failures are reported, never thrown. They get
@@ -691,7 +775,8 @@ export class IdentityChainMirror {
       deadline - budgetMs * RATING_EVENTS_SHARE,
       report
     );
-    // Once a first full sync has ended: before, every row waits for it.
+    // Once a full sync has ended, and while none runs: before, every row
+    // waits for it.
     if (state.last_full_sync_at !== null) {
       state = await this.stepLevelsOffTheChain(state);
     }
@@ -756,9 +841,14 @@ export class IdentityChainMirror {
   }
 
   /**
-   * The identity tables: the change feed, and a full sync when one is due
-   * or under way. A full sync takes hours; the feed goes first in every run
-   * with its share of the time, so the site's changes never wait for it.
+   * The identity tables: the change feed, and a full sync while none has
+   * ended. A full sync runs the first time and after a relaunch, when the
+   * retry list overflows or the feed no longer holds its height (each start
+   * clears `last_full_sync_at`), and when a person clears
+   * `last_full_sync_at`. Nothing starts one on a timer, so a restart or a
+   * deploy doesn't: the feed applies every change, and a full sync takes
+   * hours. While one runs, the feed goes first in every run with its share
+   * of the time, so the site's changes never wait for it.
    */
   private async syncIdentities(
     initial: MirrorState,
@@ -766,10 +856,17 @@ export class IdentityChainMirror {
     report: MirrorRunReport
   ): Promise<MirrorState> {
     let state = initial;
-    const fullSyncDue =
-      state.last_full_sync_at === null ||
-      this.now() - Number(state.last_full_sync_at) > FULL_SYNC_EVERY_MS;
-    if (!state.sync_phase && (state.next_height === null || fullSyncDue)) {
+    if (
+      state.sync_phase &&
+      state.last_full_sync_at !== null &&
+      state.next_height !== null
+    ) {
+      state = await this.stopTimedFullSync(state);
+    }
+    if (
+      !state.sync_phase &&
+      (state.next_height === null || state.last_full_sync_at === null)
+    ) {
       state = await this.startFullSync(state);
     }
     if (!state.sync_phase) {
@@ -813,8 +910,21 @@ export class IdentityChainMirror {
     };
   }
 
-  /** Saves the state with the keys left to try again. */
-  private async save(state: MirrorState): Promise<MirrorState> {
+  /**
+   * Saves the state with the keys left to try again. The save of a page the
+   * identity sync wrote (a feed page, a page of a full sync) also marks the
+   * identity reads' freshness, in the same statement; its other saves (the
+   * chain's first note, the placeholder listing, a full sync's start, level
+   * steps, a retry batch) don't, so a run that stops before the feed's head
+   * reads fresh only by the pages it wrote.
+   */
+  private async save(
+    state: MirrorState,
+    {
+      page = false,
+      fullSyncTime = false
+    }: { page?: boolean; fullSyncTime?: boolean } = {}
+  ): Promise<MirrorState> {
     const floor = Math.max(state.pin_floor ?? 0, this.highestPin);
     const saved: MirrorState = {
       ...state,
@@ -822,10 +932,17 @@ export class IdentityChainMirror {
       retry: {
         principals: Array.from(this.retry.principals),
         targets: Array.from(this.retry.targets),
-        wallets: Array.from(this.retry.wallets)
+        wallets: Array.from(this.retry.wallets),
+        ...(this.parked.size
+          ? { parked: Array.from(this.parked.values()) }
+          : {})
       }
     };
-    await this.db.saveState(saved, this.now());
+    const now = this.now();
+    await this.db.saveState(saved, now, undefined, {
+      ...(page ? { identitiesSyncedAt: now } : {}),
+      ...(fullSyncTime ? { fullSyncTime } : {})
+    });
     return saved;
   }
 
@@ -834,7 +951,9 @@ export class IdentityChainMirror {
   /**
    * Starts a full sync at the gateway's finalized height. The feed goes on
    * from where it is, or, the first time or when the feed no longer holds
-   * its place (`feedGone`), from the height after the sync's.
+   * its place (`feedGone`), from the height after the sync's. It clears
+   * `last_full_sync_at` until it ends, which tells it from a full sync an
+   * earlier version started (`stopTimedFullSync`).
    */
   private async startFullSync(
     state: MirrorState,
@@ -853,6 +972,33 @@ export class IdentityChainMirror {
           : state.next_height,
       sync_from_height: head.finalizedHeight,
       sync_phase: 'IDENTITIES',
+      sync_after: null,
+      sync_use_case: null,
+      sync_wallet_after: null,
+      last_full_sync_at: null
+    });
+  }
+
+  /**
+   * A full sync under way while `last_full_sync_at` is set was started by
+   * an earlier version (mostly its six-hourly timer; also its retry
+   * overflow and lost-feed starts, which kept the time): it stops, and the
+   * feed goes on from its place. Each identity, wallet and pair the sync
+   * wrote was written whole in its own transaction, so nothing is left
+   * half-written; the rows it didn't reach stay as the feed keeps them.
+   * Keys left to retry before it started (it cleared them) and not reached
+   * aren't tried again until they change, and for a lost-feed start the
+   * changes in the skipped heights stay unapplied for the rows it didn't
+   * reach: a person starts a full sync for those (last_full_sync_at NULL).
+   */
+  private async stopTimedFullSync(state: MirrorState): Promise<MirrorState> {
+    logger.warn(
+      `[TIMED FULL SYNC STOPPED] [PHASE ${state.sync_phase}] [AFTER ${state.sync_after ?? '-'}] [FEED FROM HEIGHT ${state.next_height}]`
+    );
+    return await this.save({
+      ...state,
+      sync_from_height: null,
+      sync_phase: null,
       sync_after: null,
       sync_use_case: null,
       sync_wallet_after: null
@@ -919,10 +1065,15 @@ export class IdentityChainMirror {
       await this.db.clearChainMadeMappings(conn);
       await this.db.clearLevelHeights(conn);
       await this.db.clearRatingEvents(conn);
-      await this.db.saveState(fresh, this.now(), conn);
+      // Not fresh: the identity tables are the old chain's until the
+      // identity sync runs on the new one.
+      await this.db.saveState(fresh, this.now(), conn, {
+        identitiesSyncedAt: null
+      });
     });
     this.retry = emptyRetrySets();
     this.leftByEarlierRuns = NO_RETRY;
+    this.parked.clear();
     return fresh;
   }
 
@@ -942,6 +1093,16 @@ export class IdentityChainMirror {
       after = await this.db.listPlaceholderProfiles(after, PLACEHOLDER_CHUNK);
     }
     return await this.save({ ...state, placeholders_at: this.now() });
+  }
+
+  /**
+   * A full sync page the node refused (a pinned height it no longer holds,
+   * or reads behind): the run goes on from it next time, and reads fresh by
+   * the pages it saved, not as caught up.
+   */
+  private notCaughtUp(state: MirrorState): MirrorState {
+    this.caughtUp = false;
+    return state;
   }
 
   private async continueFullSync(
@@ -985,23 +1146,31 @@ export class IdentityChainMirror {
             report,
             async () => {
               await this.applyIdentity(identity, report, at);
-              return await this.syncTargetRatings(identity, report, at);
+              const left = await this.syncTargetRatings(identity, report, at);
+              return this.docLeft(identity.principalId) ||
+                (identity.mergedInto && this.docLeft(identity.mergedInto))
+                ? [...left, 'principals' as const]
+                : left;
             }
           );
           read.last = identity.principalId;
         }
       });
-      if (!done) return state;
+      if (!done) return this.notCaughtUp(state);
       if (read.stopped) {
         return read.last === null
           ? state
-          : await this.save({ ...state, sync_after: read.last });
+          : await this.save(
+              { ...state, sync_after: read.last },
+              { page: true }
+            );
       }
       if (!read.next) await this.fixRowsOffTheChain(true);
       state = await this.save(
         read.next
           ? { ...state, sync_after: read.next }
-          : { ...state, sync_phase: 'DELEGATIONS', sync_after: null }
+          : { ...state, sync_phase: 'DELEGATIONS', sync_after: null },
+        { page: true }
       );
     }
     if (state.sync_phase === 'DELEGATIONS' && this.now() < deadline) {
@@ -1009,19 +1178,24 @@ export class IdentityChainMirror {
       if (state.sync_phase === 'DELEGATIONS') return state;
     }
     if (state.sync_phase === 'CONSOLIDATIONS' && this.now() < deadline) {
-      if (!(await pinned(() => this.fullSyncPairs(state)))) return state;
-      state = await this.save({
-        ...state,
-        // The feed went on meanwhile: it is never sent back.
-        next_height: Math.max(
-          Number(state.next_height ?? 0),
-          Number(state.sync_from_height) + 1
-        ),
-        sync_from_height: null,
-        sync_phase: null,
-        sync_after: null,
-        last_full_sync_at: this.now()
-      });
+      if (!(await pinned(() => this.fullSyncPairs(state)))) {
+        return this.notCaughtUp(state);
+      }
+      state = await this.save(
+        {
+          ...state,
+          // The feed went on meanwhile: it is never sent back.
+          next_height: Math.max(
+            Number(state.next_height ?? 0),
+            Number(state.sync_from_height) + 1
+          ),
+          sync_from_height: null,
+          sync_phase: null,
+          sync_after: null,
+          last_full_sync_at: this.now()
+        },
+        { page: true, fullSyncTime: true }
+      );
       logger.info(`[FULL SYNC DONE] [NEXT HEIGHT ${state.next_height}]`);
     }
     return state;
@@ -1044,8 +1218,8 @@ export class IdentityChainMirror {
       );
       return problems;
     }
-    // Once a first full sync has written the identities; a later one runs
-    // beside the feed and holds nothing back.
+    // Once a full sync has written the identities, and while none runs
+    // (each one clears last_full_sync_at until it ends).
     const state = await this.db.getState();
     if (
       !state ||
@@ -1196,7 +1370,7 @@ export class IdentityChainMirror {
     while (index < useCases.length) {
       if (this.now() >= deadline) return state;
       const useCase = useCases[index];
-      if (!(await this.pinReads(from))) return state;
+      if (!(await this.pinReads(from))) return this.notCaughtUp(state);
       const wanted = new Map<string, DelegationRowWrite[]>();
       const read = await this.unlessHeightGone(async () => {
         const records = await allPages((after) =>
@@ -1215,7 +1389,7 @@ export class IdentityChainMirror {
           }
         }
       });
-      if (!read) return state;
+      if (!read) return this.notCaughtUp(state);
       const after = state.sync_wallet_after;
       const wallets = Array.from(
         new Set<string>([
@@ -1230,11 +1404,14 @@ export class IdentityChainMirror {
         if (this.now() >= deadline) {
           return last === null
             ? state
-            : await this.save({
-                ...state,
-                sync_use_case: useCase,
-                sync_wallet_after: last
-              });
+            : await this.save(
+                {
+                  ...state,
+                  sync_use_case: useCase,
+                  sync_wallet_after: last
+                },
+                { page: true }
+              );
         }
         await this.db.executeNativeQueriesInTransaction((conn) =>
           this.db.replaceWalletDelegations(
@@ -1248,19 +1425,25 @@ export class IdentityChainMirror {
         report.delegationWallets++;
       }
       index++;
-      state = await this.save({
-        ...state,
-        sync_use_case: useCases[index] ?? null,
-        sync_wallet_after: null
-      });
+      state = await this.save(
+        {
+          ...state,
+          sync_use_case: useCases[index] ?? null,
+          sync_wallet_after: null
+        },
+        { page: true }
+      );
     }
     await this.db.deleteDelegationsOutside(useCases);
-    return await this.save({
-      ...state,
-      sync_phase: 'CONSOLIDATIONS',
-      sync_use_case: null,
-      sync_wallet_after: null
-    });
+    return await this.save(
+      {
+        ...state,
+        sync_phase: 'CONSOLIDATIONS',
+        sync_use_case: null,
+        sync_wallet_after: null
+      },
+      { page: true }
+    );
   }
 
   private async walletsOfHolder(record: ChainDelegation): Promise<string[]> {
@@ -1391,7 +1574,8 @@ export class IdentityChainMirror {
         const mapped = await this.db.profileIdsOfPrincipals(
           rows.map((it) => it.identity.principalId)
         );
-        const levels: { profile_id: string; level_raw: number }[] = [];
+        const levels: { profile_id: string; level_raw: number; tdh: number }[] =
+          [];
         for (const row of rows) {
           const principal = row.identity.principalId.toLowerCase();
           const profileId = mapped.get(principal);
@@ -1408,8 +1592,9 @@ export class IdentityChainMirror {
             return state;
           }
           const raw = Number(level.raw);
-          if (Number.isFinite(raw)) {
-            levels.push({ profile_id: profileId, level_raw: raw });
+          const tdh = chainTdh(level.tdh);
+          if (Number.isFinite(raw) && Number.isFinite(tdh)) {
+            levels.push({ profile_id: profileId, level_raw: raw, tdh });
           }
         }
         await this.db.writeLevels(levels, readAt);
@@ -1466,7 +1651,19 @@ export class IdentityChainMirror {
         logger.warn(`[FEED GONE AT ${from}] [STARTING A FULL SYNC]`);
         return await this.startFullSync(state, true);
       }
-      if (read.atHead || read.nextHeight <= from) {
+      if (read.atHead) {
+        // Caught up: nothing more to read at the finalized height. The run
+        // marks it at its end if no later step throws. A run that stops
+        // before this (out of time, reads behind the feed, a pin refused, a
+        // page of another chain) marks only the pages it saved; so does one
+        // whose head was read from another chain than the mirror's.
+        if (isOtherChain(state.chain_id, read.network)) return state;
+        this.caughtUp = true;
+        return state;
+      }
+      if (read.nextHeight <= from) {
+        // No block read whole: one the gateway can't give the rest of yet,
+        // read again from its height next run. Not caught up: no mark.
         return state;
       }
       if (!(await this.readsReach(state, read))) return state;
@@ -1487,7 +1684,10 @@ export class IdentityChainMirror {
       );
       if (!applied) return state;
       report.feedBlocks += read.blocks.length;
-      state = await this.save({ ...state, next_height: read.nextHeight });
+      state = await this.save(
+        { ...state, next_height: read.nextHeight },
+        { page: true }
+      );
       if (tooManyToRetry(state)) {
         logger.warn(`[OVER ${RETRY_LIMIT} TO RETRY] [STARTING A FULL SYNC]`);
         return await this.startFullSync(state);
@@ -1499,7 +1699,8 @@ export class IdentityChainMirror {
   /**
    * Tries again, once a run and at most RETRY_BATCH keys, what earlier runs
    * could not write and is still left, read at one finalized height past
-   * the last page read. What fails again, or isn't reached, stays.
+   * the last page read, then the parked identities due a try in the room
+   * left. What fails again, or isn't reached, stays.
    */
   private async retryFailed(
     state: MirrorState,
@@ -1517,6 +1718,9 @@ export class IdentityChainMirror {
     const principals = left('principals');
     const targets = left('targets');
     const wallets = left('wallets');
+    (await this.parkedToTry())
+      .slice(0, room)
+      .forEach((it) => principals.add(it));
     this.leftByEarlierRuns = NO_RETRY;
     if (!principals.size && !targets.size && !wallets.size) return state;
     const last = Number(state.next_height) - 1;
@@ -1601,10 +1805,21 @@ export class IdentityChainMirror {
 
   /**
    * Runs one key's work. A failure is logged and reported, not thrown, and
-   * the key is kept to try again; a success takes it off, but for the kinds
-   * the work says are left (written in part). A pinned read the gateway
-   * refuses (height gone, another chain) is thrown: the whole page is read
-   * again.
+   * the key is kept to try again (an identity whose profile id has more than
+   * one profiles row is parked instead: see failedKinds); a success takes it
+   * off, but for the kinds the work says are left (written in part).
+   *
+   * A success that leaves no identity work takes the identity off the parked
+   * list: one written whole, and one with nothing to write (it reads as no
+   * identity, is inactive with no survivor to write, or has too many wallets
+   * for a key). A parked identity written in part (its rows written, the
+   * read of its own or its survivor's profile document failed) stays parked
+   * and is kept to try again until a try writes it whole; if its profile id
+   * has more than one profiles row again before that, the try parks it again
+   * and takes it off the retry list.
+   *
+   * A pinned read the gateway refuses (height gone, another chain) is thrown:
+   * the whole page is read again.
    */
   private async isolated(
     kinds: RetryKind[],
@@ -1620,18 +1835,112 @@ export class IdentityChainMirror {
           ? this.retry[kind].add(id)
           : this.retry[kind].delete(id)
       );
+      if (kinds.includes('principals') && !left.includes('principals')) {
+        this.unpark(id);
+      }
     } catch (error) {
       if (isHeightGone(error)) throw error;
-      const message = messageOf(error);
-      logger.error(`[${id} NOT MIRRORED] ${message}`);
-      report.failed.push(`${id}: ${message}`);
       // To the back of the list, so keys that keep failing don't hold the
       // others back.
-      kinds.forEach((kind) => {
+      this.failedKinds(kinds, id, error, report).forEach((kind) => {
         this.retry[kind].delete(id);
         this.retry[kind].add(id);
       });
     }
+  }
+
+  /**
+   * Notes a key's failure and returns the kinds kept to try again. An
+   * identity whose profile id has more than one profiles row is parked
+   * rather than kept (no run can write it until a row goes); its other
+   * kinds are kept as for any failure.
+   */
+  private failedKinds(
+    kinds: RetryKind[],
+    id: string,
+    error: unknown,
+    report: MirrorRunReport
+  ): RetryKind[] {
+    if (
+      error instanceof DuplicateProfileRowsError &&
+      kinds.includes('principals')
+    ) {
+      this.park(id, error, report);
+      this.retry.principals.delete(id);
+      return kinds.filter((kind) => kind !== 'principals');
+    }
+    const message = messageOf(error);
+    logger.error(`[${id} NOT MIRRORED] ${message}`);
+    report.failed.push(`${id}: ${message}`);
+    return kinds;
+  }
+
+  /**
+   * Parks an identity, or keeps it parked with its rows' new fingerprint:
+   * an alert the first time and then at most once a day, else a quiet line.
+   * The entry is stored with the run's next save of the state; a run that
+   * stops before that save (rare) alerts on the identity again next run.
+   */
+  private park(
+    id: string,
+    error: DuplicateProfileRowsError,
+    report: MirrorRunReport
+  ) {
+    const { entry, alert } = parkAgain(
+      this.parked.get(id),
+      id,
+      error,
+      this.now()
+    );
+    this.parked.set(id, entry);
+    report.parked.push(`${id}: ${error.message}`);
+    if (alert) {
+      logger.error(
+        `[IDENTITY PARKED: DUPLICATE PROFILE ROWS] [${id}] ${error.message} [PARKED SINCE ${new Date(entry.parkedAt).toISOString()}] [TRIED AGAIN WHEN THE ROWS CHANGE, OR IN A DAY]`
+      );
+    } else {
+      logger.info(`[IDENTITY STILL PARKED] [${id}] [${error.profileId}]`);
+    }
+  }
+
+  /** An identity written: off the parked list, if it was on it. */
+  private unpark(id: string) {
+    const entry = this.parked.get(id);
+    if (!entry) return;
+    this.parked.delete(id);
+    logger.info(`[PARKED IDENTITY MIRRORED] [${id}] [${entry.profileId}]`);
+  }
+
+  /**
+   * The parked identities to try again this run: those last alerted on a
+   * day ago or more, and those whose profile rows' fingerprint changed
+   * (one read for all the others; when it fails, they wait). The rest wait,
+   * in one quiet line.
+   */
+  private async parkedToTry(): Promise<string[]> {
+    if (!this.parked.size) return [];
+    const now = this.now();
+    const entries = Array.from(this.parked.values());
+    const unsure = entries.filter((it) => !parkedDueByTime(it, now));
+    let fingerprints = new Map<string, string>();
+    if (unsure.length) {
+      try {
+        fingerprints = await this.db.profileRowsFingerprints(
+          unsure.map((it) => it.profileId)
+        );
+      } catch (error) {
+        logger.warn(`[PARKED IDENTITIES NOT CHECKED] ${messageOf(error)}`);
+      }
+    }
+    const due = entries.filter((it) =>
+      parkedIsDue(it, fingerprints.get(it.profileId) ?? it.fingerprint, now)
+    );
+    if (due.length < entries.length) {
+      logger.info(
+        `[PARKED IDENTITIES WAITING] [${entries.length - due.length}] [UNTIL THEIR PROFILE ROWS CHANGE, OR A DAY ON]`
+      );
+    }
+    return due.map((it) => it.key);
   }
 
   /** The principals a feed page touches, with the wallets' old and new ones. */
@@ -1707,6 +2016,10 @@ export class IdentityChainMirror {
         (await this.applyIdentity(identity, report, at)).forEach((it) =>
           touched.add(it)
         );
+        return this.docLeft(identity.principalId) ||
+          (identity.mergedInto && this.docLeft(identity.mergedInto))
+          ? ['principals']
+          : [];
       });
     }
     for (const target of Array.from(effects.ratingTargets)) {
@@ -1761,22 +2074,94 @@ export class IdentityChainMirror {
     return this.identities.get(key) ?? null;
   }
 
+  /**
+   * The identity's profile document, checked; null: it has none; undefined:
+   * leave the profile columns and statements as they are (the document
+   * can't be read, or can't be classed this run).
+   */
   private async docOf(
     identity: ChainIdentity,
     report: MirrorRunReport
   ): Promise<ProfileDocFields | null | undefined> {
     const cid = identity.profile?.docCid;
     if (!cid) return null;
-    try {
-      const bytes = await this.gateway.getProfileDoc(cid);
-      if (!bytes) {
-        report.docProblems.push(
-          `${identity.principalId}: ${cid} not in the store`
+    return await this.readDoc(identity, cid, report);
+  }
+
+  /** Whether a run left an identity's profile document to apply later. */
+  private docLeft(principalId: string): boolean {
+    return this.docsNotApplied.has(principalId.toLowerCase());
+  }
+
+  private async readDoc(
+    identity: ChainIdentity,
+    cid: string,
+    report: MirrorRunReport
+  ): Promise<ProfileDocFields | undefined> {
+    if (this.importDone === null) {
+      // Which checks a document gets depends on the import's done height.
+      // Without it no document is applied: the rows stay as they are, and
+      // the identity's next feed change or a full sync applies them.
+      if (!this.docsHeldBack) {
+        this.docsHeldBack = true;
+        logger.error(
+          `[PROFILE DOCUMENTS NOT APPLIED] [THE IMPORT'S DONE HEIGHT IS UNKNOWN]`
         );
+        report.docProblems.push(
+          "profile documents not applied this run: the import's done height is unknown"
+        );
+      }
+      return undefined;
+    }
+    const read = await this.gateway.getProfileDoc(cid).then(
+      (bytes) => ({ bytes, error: null }),
+      (error: unknown) => ({ bytes: null, error: error ?? 'read failed' })
+    );
+    if (read.error !== null) {
+      report.docProblems.push(
+        `${identity.principalId}: ${messageOf(read.error)}`
+      );
+      // A read that failed is tried again; a CID the gateway refuses as a
+      // bad request is the document's own fault, and isn't.
+      if (!isBadRequest(read.error)) {
+        this.docsNotApplied.add(identity.principalId.toLowerCase());
+      }
+      return undefined;
+    }
+    const bytes = read.bytes;
+    if (!bytes) {
+      report.docProblems.push(
+        `${identity.principalId}: ${cid} not in the store`
+      );
+      return undefined;
+    }
+    const imported = isImportedProfileDoc(identity, this.importDone);
+    let exempt: ImportExemptions | null = null;
+    if (!imported) {
+      const lookup = await this.importExemptionsOf(identity.principalId);
+      if (!lookup.ok) {
+        report.docProblems.push(`${identity.principalId}: ${lookup.problem}`);
         return undefined;
       }
+      exempt = lookup.exempt;
+    }
+    // A document that can't be decoded or checked is its own fault: it's
+    // reported, and not tried again until the identity's next change.
+    try {
       const problems: string[] = [];
-      const fields = toProfileDocFields(decodeProfileDoc(bytes), problems);
+      const tally: ProfileDocTally = { biosTooLong: 0 };
+      const fields = toProfileDocFields(
+        decodeProfileDoc(bytes),
+        problems,
+        { imported, exempt },
+        tally
+      );
+      if (tally.biosTooLong) {
+        report.biosTooLong += tally.biosTooLong;
+        logger.warn(
+          `[PROFILE BIO LEFT OUT] [${identity.principalId}] [${tally.biosTooLong} OVER 16000 CHARACTERS]`
+        );
+      }
       problems.forEach((it) =>
         report.docProblems.push(`${identity.principalId}: ${it}`)
       );
@@ -1784,6 +2169,52 @@ export class IdentityChainMirror {
     } catch (error) {
       report.docProblems.push(`${identity.principalId}: ${messageOf(error)}`);
       return undefined;
+    }
+  }
+
+  /**
+   * Format-check exemptions from an identity's own import document, looked
+   * up strictly by the chain identity's principal (never by any value in
+   * the document) and cached per principal. Throws if the import list or
+   * import document cannot be read so the caller holds the identity back
+   * with its rows untouched rather than falling back to format checks.
+   * A permanently undecodable import document is returned as a doc problem
+   * (consistent with undecodable current documents) so the profile rows
+   * stay untouched without retrying forever.
+   *
+   * Known gap: values carried over from an identity that was merged away
+   * are not exempt.
+   */
+  private async importExemptionsOf(
+    principalId: string
+  ): Promise<
+    | { readonly ok: true; readonly exempt: ImportExemptions | null }
+    | { readonly ok: false; readonly problem: string }
+  > {
+    const key = principalId.toLowerCase();
+    if (this.importExemptions.has(key)) {
+      return { ok: true, exempt: this.importExemptions.get(key) ?? null };
+    }
+    const entry = await this.gateway.getImportedIdentity(principalId);
+    if (!entry?.profileDocCid) {
+      this.importExemptions.set(key, null);
+      return { ok: true, exempt: null };
+    }
+    const bytes = await this.gateway.getProfileDoc(entry.profileDocCid);
+    if (!bytes) {
+      throw new Error(
+        `import profile document ${entry.profileDocCid} not in the store`
+      );
+    }
+    try {
+      const exemptions = toImportExemptions(decodeProfileDoc(bytes));
+      this.importExemptions.set(key, exemptions);
+      return { ok: true, exempt: exemptions };
+    } catch (error) {
+      return {
+        ok: false,
+        problem: `import profile document ${entry.profileDocCid}: ${messageOf(error)}`
+      };
     }
   }
 
@@ -1833,24 +2264,29 @@ export class IdentityChainMirror {
       doc,
       rep: toNumber(identity.rep?.total),
       cic: toNumber(identity.nic?.total),
-      levelRaw: identity.level ? toNumber(identity.level.raw) : null
+      levelRaw: identity.level ? toNumber(identity.level.raw) : null,
+      levelTdh: identity.level ? chainTdh(identity.level.tdh) : null
     };
-    const plan = await this.db.executeNativeQueriesInTransaction(
+    const planned = await this.db.executeNativeQueriesInTransaction(
       async (conn) => {
-        const state = await this.db.readIdentityState(
-          wallets,
-          profileId,
-          identity.handle,
-          view.primary,
-          conn
-        );
+        const state = await this.db
+          .readIdentityState(
+            wallets,
+            profileId,
+            identity.handle,
+            view.primary,
+            conn
+          )
+          .catch(duplicateRowsAsValue);
+        // Nothing is written yet: the transaction ends with its reads only.
+        if (state instanceof DuplicateProfileRowsError) return state;
         // A level read below the height of the last one written (a sweep's)
         // isn't written over it: the row keeps its own.
         const readHeight = this.readAt ?? at.height;
         const levelHeight = await this.db.levelHeightOf(view.principalId, conn);
         const levelFresh = levelHeight === null || readHeight >= levelHeight;
         const plan = planIdentity(
-          levelFresh ? view : { ...view, levelRaw: null },
+          levelFresh ? view : { ...view, levelRaw: null, levelTdh: null },
           state
         );
         await this.db.applyIdentityPlan(
@@ -1878,6 +2314,10 @@ export class IdentityChainMirror {
         return plan;
       }
     );
+    // Thrown once the transaction has ended, so the transaction layer
+    // doesn't log each try of a parked identity as a failed transaction.
+    if (planned instanceof DuplicateProfileRowsError) throw planned;
+    const plan = planned;
     report.regroupedWallets = Array.from(
       new Set([...report.regroupedWallets, ...plan.regroupedWallets])
     );

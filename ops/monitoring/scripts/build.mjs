@@ -8,7 +8,7 @@ const result = await build({
   outdir: 'dist',
   bundle: true,
   platform: 'node',
-  target: 'node22',
+  target: 'node24',
   format: 'cjs',
   metafile: true,
   sourcemap: false,

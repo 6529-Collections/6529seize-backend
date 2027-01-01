@@ -1,3 +1,4 @@
+import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { Page } from '../api-serverless/src/page-request';
 import {
   IDENTITIES_TABLE,
@@ -15,7 +16,6 @@ import {
   dbSupplier,
   LazyDbAccessCompatibleService
 } from '../sql-executor';
-import { RatingsSnapshotsPageRequest } from './ratings.service';
 
 const mysql = require('mysql');
 
@@ -478,41 +478,6 @@ from general_stats
     );
   }
 
-  async getRatingsForMatterAndCategoryOnProfileWithRatersInfo(param: {
-    matter_target_id: string;
-    matter_category: string;
-    matter: RateMatter;
-  }): Promise<RatingWithProfileInfo[]> {
-    return this.db.execute(
-      `
-          with grouped_rates as (select r.rater_profile_id as profile_id, sum(r.rating) as rating, max(last_modified) as last_modified
-                                 from ${RATINGS_TABLE} r
-                                 where r.matter_target_id = :matter_target_id
-                                   and r.matter = :matter
-                                   and r.matter_category = :matter_category
-                                   and r.rating <> 0
-                                 group by 1),
-               rater_cic_ratings as (select matter_target_id as profile_id, sum(rating) as cic
-                                     from ${RATINGS_TABLE}
-                                     where matter = 'CIC'
-                                       and rating <> 0
-                                     group by 1)
-          select
-              i.profile_id as profile_id,
-              i.handle                           as handle,
-              i.tdh      as tdh,
-              r.rating,
-              r.last_modified,
-              coalesce(rater_cic_ratings.cic, 0) as cic
-          from grouped_rates r
-                   join ${IDENTITIES_TABLE} i on i.profile_id = r.profile_id
-                   left join rater_cic_ratings on rater_cic_ratings.profile_id = r.profile_id
-          order by 4 desc, 2 desc
-          `,
-      param
-    );
-  }
-
   async getNumberOfRatersForMatterOnProfile(param: {
     matter: RateMatter;
     profile_id: string;
@@ -528,6 +493,11 @@ from general_stats
   }
 
   async getRatingsByRatersForMatter(param: {
+    displayRows?: readonly {
+      profile_id: string;
+      contribution: number;
+      modified: number;
+    }[];
     given: boolean;
     profileId: string;
     page: number;
@@ -545,6 +515,7 @@ from general_stats
         ? 'matter_target_id'
         : 'rater_profile_id';
     const sqlParams = {
+      displayRows: JSON.stringify(param.displayRows ?? []),
       profile_id: param.profileId,
       matter: param.matter,
       category: param.category
@@ -553,7 +524,16 @@ from general_stats
     const order_by = param.order_by;
     const limit = param.page_size;
     const offset = (param.page - 1) * param.page_size;
-    const sql_start = `with grouped_rates as (select r.${profile_id_field} as profile_id, sum(r.rating) as rating, max(last_modified) as last_modified
+    // JSON_TABLE otherwise inherits the connection collation, which may differ
+    // from both indexed profile IDs joined by the page and count queries.
+    const groupedRates = param.displayRows
+      ? `select x.profile_id, x.rating, from_unixtime(x.modified/1000) as last_modified
+       from json_table(:displayRows, '$[*]' columns (
+          profile_id varchar(100) character set utf8mb4 collate ${DB_TEXT_COLLATION} path '$.profile_id',
+          rating bigint path '$.contribution',
+          modified bigint path '$.modified'
+       )) x`
+      : `select r.${profile_id_field} as profile_id, sum(r.rating) as rating, max(last_modified) as last_modified
                                  from ${RATINGS_TABLE} r
                                  where r.${where_profile_id_field} = :profile_id
                                    and r.matter = :matter
@@ -563,7 +543,8 @@ from general_stats
                                        ? `and r.matter_category = :category`
                                        : withoutHelpBotCreditsSql('r')
                                    }
-                                 group by 1),
+                                 group by 1`;
+    const sql_start = `with grouped_rates as (${groupedRates}),
                rater_cic_ratings as (select matter_target_id as profile_id, sum(rating) as cic
                                      from ${RATINGS_TABLE}
                                      where matter = 'CIC'
@@ -717,33 +698,6 @@ from grouped_rates r
       param,
       { wrappedConnection: connection }
     );
-  }
-
-  async getRatingsSnapshots(
-    pageRequest: RatingsSnapshotsPageRequest
-  ): Promise<RatingsSnapshot[]> {
-    const limit = pageRequest.page_size;
-    const offset = (pageRequest.page - 1) * pageRequest.page_size;
-    const params: Record<string, any> = { limit, offset };
-    let sql = `select * from ${RATINGS_SNAPSHOTS_TABLE} `;
-    if (pageRequest.matter) {
-      sql += ` where rating_matter = :matter `;
-      params.matter = pageRequest.matter;
-    }
-    sql += ` order by ${pageRequest.sort} ${pageRequest.sort_direction} limit :limit offset :offset`;
-    return this.db.execute(sql, params);
-  }
-
-  async countRatingsSnapshots(
-    pageRequest: RatingsSnapshotsPageRequest
-  ): Promise<number> {
-    const params: Record<string, any> = {};
-    let sql = `select count(*) as cnt from ${RATINGS_SNAPSHOTS_TABLE} `;
-    if (pageRequest.matter) {
-      sql += ` where rating_matter = :matter `;
-      params.matter = pageRequest.matter;
-    }
-    return this.db.execute(sql, params).then((results) => results[0]?.cnt ?? 0);
   }
 
   async getTotalRatingForMatter(
@@ -1041,6 +995,8 @@ export interface RatingWithCategorySnapshotRow {
 export interface RatingWithProfileInfo {
   profile_id: string;
   handle: string;
+  /** The rater's wallets joined by `-`; `wallets` is split from it. */
+  consolidation_key: string;
   wallets: string[];
   tdh: number;
   xtdh: number;

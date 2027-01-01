@@ -1,9 +1,12 @@
 import { SEAPORT_IFACE } from '@/abis/seaport';
+import { mergeMatchedOrdersForToken } from '@/seaport-matched-orders';
 import {
   ACK_DEPLOYER,
   MANIFOLD,
+  MANIFOLD_LAZY_CLAIM_CONTRACT,
   MEMELAB_CONTRACT,
   MEMELAB_ROYALTIES_ADDRESS,
+  MEMES_CONTRACT,
   MEMES_DEPLOYER,
   NULL_ADDRESS,
   ROYALTIES_ADDRESS,
@@ -14,6 +17,12 @@ import { findTransactionsByHash } from '@/db';
 import { Transaction } from '@/entities/ITransaction';
 import { getClosestEthUsdPrice } from '@/ethPriceLoop/db.eth_price';
 import { Logger } from '@/logging';
+import { sendPriorityAlertIfConfigured } from '@/priority-alerts.context';
+import {
+  extractNftTransferEdgesFromLog,
+  getNftTransferKey,
+  NftTransferEdge
+} from '@/nft-transfer-edges';
 import {
   getNextgenNetwork,
   NEXTGEN_CORE_CONTRACT,
@@ -32,6 +41,16 @@ import pLimit from 'p-limit';
 const DEFAULT_TRANSACTION_VALUES_CONCURRENCY = 20;
 
 const logger = Logger.get('TRANSACTION_VALUES');
+const MANIFOLD_ADMIN_ABI = new ethers.Interface([
+  'function airdrop(address creator, uint256 instanceId, address[] recipients, uint256[] amounts)',
+  'function initializeClaim(address creator, uint256 instanceId, (uint32,uint32,uint48,uint48,uint8,bytes32,string,uint256,address,address,address) parameters)',
+  'event ClaimInitialized(address indexed creator, uint256 indexed instanceId, address initializer)'
+]);
+
+export type ReportUnverifiedMintPricing = (
+  row: Transaction,
+  categories: readonly string[]
+) => void;
 
 const TRANSFER_EVENT =
   '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -70,12 +89,16 @@ type TxRpcContext = {
 };
 
 type ResolveValueContext = {
+  network: SupportedRpcNetwork;
+  onUnverifiedMintPricing?: ReportUnverifiedMintPricing;
+  freeManifoldCalls: Map<string, boolean>;
   provider: RpcProvider;
   traceProvider: () => RpcProvider;
   fallbackTraceProvider: (() => RpcProvider) | null;
   rowsByHash: Map<string, Transaction[]>;
   txRpcCache: Map<string, Promise<TxRpcContext>>;
-  internalTransfersCache: Map<number, Promise<RpcInternalTransfersResponse>>;
+  /** Keyed by transaction hash (getHashKey). */
+  internalTransfersCache: Map<string, Promise<RpcInternalTransfersResponse>>;
 };
 
 type Erc20Transfer = {
@@ -314,58 +337,172 @@ async function getTxRpcContext(
   }
 }
 
-async function getInternalTransfersForBlock(
-  blockNumber: number,
-  traceProvider: () => RpcProvider,
-  fallbackTraceProvider: (() => RpcProvider) | null,
-  internalTransfersCache: Map<number, Promise<RpcInternalTransfersResponse>>
+/**
+ * The internal ETH transfers of one transaction, from its own traces.
+ *
+ * Traces are asked per transaction, not per block: a whole block's traces
+ * can run to tens of megabytes, which ethers decodes at many times their
+ * size, and a mint needs only its own.
+ */
+async function getInternalTransfersForTransaction(
+  t: Pick<Transaction, 'block' | 'transaction'>,
+  context: Pick<
+    ResolveValueContext,
+    'traceProvider' | 'fallbackTraceProvider' | 'internalTransfersCache'
+  >
 ): Promise<RpcInternalTransfersResponse> {
-  const cached = internalTransfersCache.get(blockNumber);
+  const key = getHashKey(t.transaction);
+  const cached = context.internalTransfersCache.get(key);
   if (cached) {
     return cached;
   }
 
-  // Defer the factory to a microtask so the cache.set below runs first. A
-  // synchronous factory throw then evicts the already-stored promise.
+  // Defer the work to a microtask so the cache.set below runs first and the
+  // transaction's other rows share this one request.
   const request = Promise.resolve().then(async () => {
-    const blockHex = ethers.toBeHex(blockNumber);
-    const returnEmptyFailure = (): RpcInternalTransfersResponse => {
-      internalTransfersCache.delete(blockNumber);
-      return { transfers: [] };
-    };
-    // This cache is scoped to one findTransactionValues() invocation, so a
-    // transient trace_block miss here does not persist across future runs.
-    try {
-      const traces = await traceProvider().send('trace_block', [blockHex]);
-      return normalizeTraceInternalTransfers(traces);
-    } catch (e: any) {
-      if (fallbackTraceProvider) {
-        logger.debug(
-          `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [TRYING_FALLBACK=true] [ERROR=${e.message}]`
-        );
-        try {
-          const fallbackTraces = await fallbackTraceProvider().send(
-            'trace_block',
-            [blockHex]
-          );
-          return normalizeTraceInternalTransfers(fallbackTraces);
-        } catch (fallbackError: any) {
-          logger.error(
-            `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FALLBACK_FAILED] [ERROR=${fallbackError.message}]`
-          );
-          return returnEmptyFailure();
-        }
+    const categories: string[] = [];
+    for (const provider of [
+      context.traceProvider,
+      context.fallbackTraceProvider
+    ]) {
+      if (!provider) continue;
+      const traced = await traceTransaction(provider, t.transaction);
+      if ('transfers' in traced) {
+        return traced;
       }
-
-      logger.error(
-        `[INTERNAL_TRANSFERS] [BLOCK=${blockNumber}] [TRACE_BLOCK_FAILED] [ERROR=${e.message}]`
+      categories.push(traced.category);
+      logger.warn(
+        `[INTERNAL_TRANSFERS] [BLOCK=${t.block}] [TRANSACTION=${t.transaction}] [TRACE_TRANSACTION_FAILED] [PROVIDER=${categories.length}] [CATEGORY=${traced.category}]`
       );
-      return returnEmptyFailure();
     }
+    // The failure stays cached for this transaction for the rest of this
+    // findTransactionValues() invocation: its other rows reuse it rather
+    // than asking every provider again (each can take a provider timeout).
+    // Other transactions ask for themselves, as one transaction's failure,
+    // even a timeout, says nothing certain about another's. The next run
+    // asks afresh.
+    throw new TraceUnavailableError(t.block, categories);
   });
 
-  internalTransfersCache.set(blockNumber, request);
+  context.internalTransfersCache.set(key, request);
   return request;
+}
+
+/**
+ * No trace provider returned a transaction's internal transfers. Its message
+ * holds the block and short error categories, not the provider message.
+ */
+export class TraceUnavailableError extends Error {
+  constructor(
+    readonly block: number,
+    readonly categories: readonly string[]
+  ) {
+    super(
+      `Internal transfer traces unavailable for block ${block} [${categories.join(', ')}]`
+    );
+    this.name = 'TraceUnavailableError';
+    // Compiled to ES5, a subclass of Error needs its prototype restored.
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+const TRACE_ERROR_CODES = new Set([
+  'TIMEOUT',
+  'NETWORK_ERROR',
+  'SERVER_ERROR',
+  'UNKNOWN_ERROR',
+  'BAD_DATA',
+  'UNSUPPORTED_OPERATION',
+  'CANCELLED',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN'
+]);
+
+/**
+ * A short category for a trace failure: an ethers or socket error code, or
+ * the JSON-RPC error number. Provider messages are left out: they can
+ * include the provider endpoint.
+ */
+export function traceErrorCategory(error: unknown): string {
+  const record =
+    error !== null && typeof error === 'object'
+      ? (error as Record<string, any>)
+      : undefined;
+  if (typeof record?.code === 'string' && TRACE_ERROR_CODES.has(record.code)) {
+    return record.code;
+  }
+  for (const nested of [record, record?.error, record?.info?.error]) {
+    if (Number.isSafeInteger(nested?.code)) {
+      return `RPC_${nested.code}`;
+    }
+  }
+  return 'UNKNOWN';
+}
+
+async function traceTransaction(
+  provider: () => RpcProvider,
+  transactionHash: string
+): Promise<RpcInternalTransfersResponse | { category: string }> {
+  let traceProvider: RpcProvider;
+  try {
+    traceProvider = provider();
+  } catch {
+    return { category: 'PROVIDER_SETUP' };
+  }
+  try {
+    const traces = await traceProvider.send('trace_transaction', [
+      transactionHash
+    ]);
+    if (!Array.isArray(traces)) {
+      return { category: 'BAD_RESPONSE' };
+    }
+    return normalizeTraceInternalTransfers(traces);
+  } catch (e) {
+    return { category: traceErrorCategory(e) };
+  }
+}
+
+/** Blocks this container alerted as committed without traces. */
+const alertedMissingValueBlocks = new Set<number>();
+const MAX_ALERTED_BLOCKS = 100;
+
+function rememberBlock(block: number): boolean {
+  if (alertedMissingValueBlocks.has(block)) return false;
+  alertedMissingValueBlocks.add(block);
+  if (alertedMissingValueBlocks.size > MAX_ALERTED_BLOCKS) {
+    // A Set keeps insertion order: the first is the oldest.
+    const oldest = alertedMissingValueBlocks.values().next().value;
+    if (oldest !== undefined) alertedMissingValueBlocks.delete(oldest);
+  }
+  return true;
+}
+
+/**
+ * A mint with no ETH value whose block has no traces is committed at value
+ * 0, as before: ownership stays right. If it was paid by internal transfer,
+ * its value and primary proceeds need a manual backfill, so each such row
+ * logs [TRACE VALUE MISSING] with its block, transaction and contract, and
+ * the block raises one priority alert (per container: a block, once
+ * committed, does not come back).
+ */
+async function reportMissingTraceValue(
+  t: Transaction,
+  error: TraceUnavailableError
+): Promise<void> {
+  logger.error(
+    `[TRACE VALUE MISSING] [BLOCK=${error.block}] [TRANSACTION=${t.transaction}] [CONTRACT=${t.contract}] [CATEGORIES=${error.categories.join(
+      ','
+    )}] [COMMITTED WITH VALUE 0] [MANUAL VALUE BACKFILL]`
+  );
+  if (!rememberBlock(error.block)) return;
+  const service = process.env.AWS_LAMBDA_FUNCTION_NAME ?? 'local';
+  await sendPriorityAlertIfConfigured(
+    `${service} committed block ${error.block} without traces: zero-value mints at value 0, backfill by hand`,
+    error
+  );
 }
 
 function normalizeTraceInternalTransfers(
@@ -420,6 +557,7 @@ function sumErc20TransfersWei(
 }
 
 type FindTransactionValuesOptions = {
+  onUnverifiedMintPricing?: ReportUnverifiedMintPricing;
   reconcileTokenCounts?: boolean;
 };
 
@@ -445,13 +583,16 @@ export const findTransactionValues = async (
   );
 
   const context: ResolveValueContext = {
+    network,
+    onUnverifiedMintPricing: options.onUnverifiedMintPricing,
+    freeManifoldCalls: new Map(),
     provider,
     traceProvider,
     fallbackTraceProvider,
     rowsByHash: buildRowsByHash(transactions),
     txRpcCache: new Map<string, Promise<TxRpcContext>>(),
     internalTransfersCache: new Map<
-      number,
+      string,
       Promise<RpcInternalTransfersResponse>
     >()
   };
@@ -500,9 +641,14 @@ export const findTransactionValues = async (
   return transactionsWithValues;
 };
 
-export const findDiscoveredTransactionValues = (transactions: Transaction[]) =>
-  findTransactionValues(transactions, Network.ETH_MAINNET, false, {
-    reconcileTokenCounts: true
+export const findDiscoveredTransactionValues = (
+  transactions: Transaction[],
+  onUnverifiedMintPricing?: ReportUnverifiedMintPricing,
+  network: SupportedRpcNetwork = Network.ETH_MAINNET
+) =>
+  findTransactionValues(transactions, network, false, {
+    reconcileTokenCounts: true,
+    onUnverifiedMintPricing
   });
 
 type TransactionRowGroups = {
@@ -804,15 +950,32 @@ async function applyMintInternalValues(
   t: Transaction,
   context: ResolveValueContext,
   rowUnits: bigint,
-  mintUnits: bigint
+  mintUnits: bigint,
+  transactionValueWei: bigint
 ) {
+  let internalTransfers: RpcInternalTransfersResponse;
   try {
-    const internalTransfers = await getInternalTransfersForBlock(
-      t.block,
-      context.traceProvider,
-      context.fallbackTraceProvider,
-      context.internalTransfersCache
+    internalTransfers = await getInternalTransfersForTransaction(t, context);
+  } catch (e) {
+    const unavailable =
+      e instanceof TraceUnavailableError
+        ? e
+        : new TraceUnavailableError(t.block, ['UNKNOWN']);
+    if (transactionValueWei <= BigInt(0)) {
+      if (context.onUnverifiedMintPricing) {
+        context.onUnverifiedMintPricing(t, unavailable.categories);
+      } else {
+        await reportMissingTraceValue(t, unavailable);
+      }
+      return;
+    }
+    // The transaction's own value stands; primary proceeds fall back to it.
+    logger.warn(
+      `[INTERNAL_TRANSFERS] [BLOCK=${t.block}] [TRANSACTION=${t.transaction}] [NO TRACES] [VALUE FROM THE TRANSACTION]`
     );
+    return;
+  }
+  try {
     const txInternalTransfers = internalTransfers.transfers.filter((transfer) =>
       equalIgnoreCase(transfer.hash, t.transaction)
     );
@@ -875,6 +1038,131 @@ async function applyUsdValues(t: Transaction) {
   t.gas_usd = t.gas * ethPrice;
 }
 
+function matchesManifoldAdminReceipt(
+  transaction: NonNullable<RpcTransaction>,
+  receipt: RpcTransactionReceiptLike
+): boolean {
+  try {
+    const call = MANIFOLD_ADMIN_ABI.parseTransaction(transaction);
+    if (!call || !equalIgnoreCase(call.args[0], MEMES_CONTRACT)) return false;
+
+    const mints = extractNftTransferEdges(receipt).filter(
+      (edge) =>
+        equalIgnoreCase(edge.contract, MEMES_CONTRACT) &&
+        equalIgnoreCase(edge.from, NULL_ADDRESS)
+    );
+    // These admin methods operate on a single claim token. Another mint
+    // token in the receipt keeps the usual trace-based price verification.
+    if (
+      !mints.length ||
+      mints.some(
+        (mint) =>
+          !mint.operator ||
+          !equalIgnoreCase(mint.operator, MANIFOLD_LAZY_CLAIM_CONTRACT) ||
+          mint.tokenId !== mints[0].tokenId
+      )
+    )
+      return false;
+
+    return call.name === 'initializeClaim'
+      ? matchesManifoldClaimInitialization(
+          call.args[1],
+          transaction.from,
+          receipt,
+          mints
+        )
+      : matchesManifoldAirdrop(call.args[2], call.args[3], mints);
+  } catch {
+    return false;
+  }
+}
+
+function matchesManifoldClaimInitialization(
+  instanceId: bigint,
+  initializer: string,
+  receipt: ReceiptLike,
+  mints: NftTransferEdge[]
+): boolean {
+  const event = MANIFOLD_ADMIN_ABI.getEvent('ClaimInitialized')!;
+  return (
+    mints.length === 1 &&
+    mints[0].amount === BigInt(0) &&
+    equalIgnoreCase(mints[0].to, initializer) &&
+    receipt.logs.some((log) => {
+      if (
+        !equalIgnoreCase(log.address, MANIFOLD_LAZY_CLAIM_CONTRACT) ||
+        log.topics[0] !== event.topicHash
+      )
+        return false;
+      const args = MANIFOLD_ADMIN_ABI.decodeEventLog(
+        event,
+        log.data,
+        log.topics
+      );
+      return (
+        equalIgnoreCase(args[0], MEMES_CONTRACT) &&
+        args[1] === instanceId &&
+        equalIgnoreCase(args[2], initializer)
+      );
+    })
+  );
+}
+
+function matchesManifoldAirdrop(
+  recipients: readonly string[],
+  amounts: readonly bigint[],
+  mints: NftTransferEdge[]
+): boolean {
+  // The verified airdrop implementation mints only the token stored for
+  // this instance. Its token ID need not equal the instance ID in calldata.
+  if (
+    recipients.length !== amounts.length ||
+    mints.length !== recipients.length
+  ) {
+    return false;
+  }
+
+  const expected = new Map<string, Map<bigint, number>>();
+  recipients.forEach((recipient, index) => {
+    const address = recipient.toLowerCase();
+    const counts = expected.get(address) ?? new Map<bigint, number>();
+    const amount = amounts[index];
+    counts.set(amount, (counts.get(amount) ?? 0) + 1);
+    expected.set(address, counts);
+  });
+  for (const mint of mints) {
+    const counts = expected.get(mint.to.toLowerCase());
+    const count = counts?.get(mint.amount);
+    if (!counts || !count) return false;
+    counts.set(mint.amount, count - 1);
+  }
+  return true;
+}
+
+function isVerifiedFreeManifoldCall(
+  row: Transaction,
+  context: ResolveValueContext,
+  { transaction, receipt }: TxRpcContext
+): boolean {
+  if (
+    context.network !== Network.ETH_MAINNET ||
+    !equalIgnoreCase(row.contract, MEMES_CONTRACT) ||
+    !equalIgnoreCase(row.from_address, NULL_ADDRESS) ||
+    !transaction?.to ||
+    !equalIgnoreCase(transaction.to, MANIFOLD_LAZY_CLAIM_CONTRACT) ||
+    transaction.value !== BigInt(0) ||
+    receipt?.status !== 1
+  )
+    return false;
+
+  const key = row.transaction.toLowerCase();
+  const cached = context.freeManifoldCalls.get(key);
+  if (cached !== undefined) return cached;
+  const verified = matchesManifoldAdminReceipt(transaction, receipt);
+  context.freeManifoldCalls.set(key, verified);
+  return verified;
+}
+
 async function resolveValue(t: Transaction, context: ResolveValueContext) {
   const groups = buildTransactionRowGroups(t, context.rowsByHash);
   const { transaction, receipt } = await getTxRpcContext(
@@ -912,12 +1200,19 @@ async function resolveValue(t: Transaction, context: ResolveValueContext) {
       t.value = weiToEth(grossMintWei);
     }
 
-    await applyMintInternalValues(
-      t,
-      context,
-      groups.rowUnits,
-      groups.mintUnits
-    );
+    if (
+      t.value ||
+      t.primary_proceeds ||
+      !isVerifiedFreeManifoldCall(t, context, { transaction, receipt })
+    ) {
+      await applyMintInternalValues(
+        t,
+        context,
+        groups.rowUnits,
+        groups.mintUnits,
+        transactionValueWei
+      );
+    }
 
     if (!t.primary_proceeds && t.value) {
       t.primary_proceeds = t.value;
@@ -1119,13 +1414,15 @@ export const debugValues = async () => {
         transactionHash
       ]);
       const context: ResolveValueContext = {
+        network: Network.ETH_MAINNET,
+        freeManifoldCalls: new Map(),
         provider,
         traceProvider,
         fallbackTraceProvider,
         rowsByHash: buildRowsByHash(tr),
         txRpcCache: new Map<string, Promise<TxRpcContext>>(),
         internalTransfersCache: new Map<
-          number,
+          string,
           Promise<RpcInternalTransfersResponse>
         >()
       };
@@ -1183,97 +1480,12 @@ const IFACE = new ethers.Interface([
   'event TransferBatch(address indexed operator,address indexed from,address indexed to,uint256[] ids,uint256[] values)'
 ]);
 
-type NftTransferEdge = {
-  from: string;
-  to: string;
-  contract: string;
-  tokenId: string;
-  amount: bigint;
-};
-
-function extractNftTransferEdgesFromLog(log: ReceiptLog): NftTransferEdge[] {
-  try {
-    if (
-      log.topics.length === 4 &&
-      log.topics[0] === IFACE.getEvent('Transfer')!.topicHash
-    ) {
-      return [
-        {
-          from: ethers.getAddress(`0x${log.topics[1].slice(26)}`),
-          to: ethers.getAddress(`0x${log.topics[2].slice(26)}`),
-          contract: log.address,
-          tokenId: BigInt(log.topics[3]).toString(),
-          amount: BigInt(1)
-        }
-      ];
-    }
-
-    if (log.topics[0] === IFACE.getEvent('TransferSingle')!.topicHash) {
-      const decoded = IFACE.decodeEventLog(
-        'TransferSingle',
-        log.data,
-        log.topics
-      );
-      return [
-        {
-          from: decoded.from as string,
-          to: decoded.to as string,
-          contract: log.address,
-          tokenId: BigInt(decoded.id).toString(),
-          amount: BigInt(decoded.value)
-        }
-      ];
-    }
-
-    if (log.topics[0] === IFACE.getEvent('TransferBatch')!.topicHash) {
-      const decoded = IFACE.decodeEventLog(
-        'TransferBatch',
-        log.data,
-        log.topics
-      );
-      const ids = decoded.ids as bigint[];
-      // Ethers Result.values is an iterator method, so use the event's
-      // positional values argument rather than decoded.values.
-      const batchAmounts = decoded[4] as bigint[];
-      return ids.map((id, index) => ({
-        from: decoded.from as string,
-        to: decoded.to as string,
-        contract: log.address,
-        tokenId: BigInt(id).toString(),
-        amount: BigInt(batchAmounts[index] ?? 0)
-      }));
-    }
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Unknown decoding error';
-    logger.debug(
-      `[NFT_TRANSFER_LOG_PARSE_FAILED] [CONTRACT=${log.address}] [ERROR=${message}]`
-    );
-  }
-
-  return [];
-}
-
 function extractNftTransferEdges(receipt: ReceiptLike): NftTransferEdge[] {
   const nftEdges: NftTransferEdge[] = [];
   for (const log of receipt.logs) {
     nftEdges.push(...extractNftTransferEdgesFromLog(log));
   }
   return nftEdges;
-}
-
-function getNftTransferKey(
-  from: string,
-  to: string,
-  contract: string,
-  tokenId: string | number
-): string {
-  return [
-    from.toLowerCase(),
-    to.toLowerCase(),
-    contract.toLowerCase(),
-    BigInt(tokenId).toString()
-  ].join(':');
 }
 
 export function reconcileTransactionTokenCounts(
@@ -1624,6 +1836,7 @@ function attributeRowFromSeaportTx(
   let mergedConsiderationCurrencyTotal: bigint =
     chosen.considerationCurrencyTotal;
   let matchedGroupDistinctTokenCount = 0;
+  let matchedGroupLeftOutOrders = false;
 
   try {
     // find OrdersMatched logs and parse their orderHashes
@@ -1678,20 +1891,20 @@ function attributeRowFromSeaportTx(
           ) {
             relevant.push(chosen);
           }
-          mergedCurrencySplits = [];
-          mergedOfferNfts = [];
-          mergedConsiderationNfts = [];
-          mergedCurrency = chosen.currency; // keep first seen
-          mergedOfferCurrencyTotal = BigInt(0);
-          mergedConsiderationCurrencyTotal = BigInt(0);
-          for (const ev of relevant) {
-            mergedOfferNfts.push(...ev.offerNfts);
-            mergedConsiderationNfts.push(...ev.considerationNfts);
-            if (!mergedCurrency && ev.currency) mergedCurrency = ev.currency;
-            mergedCurrencySplits.push(...ev.currencySplits);
-            mergedOfferCurrencyTotal += ev.offerCurrencyTotal;
-            mergedConsiderationCurrencyTotal += ev.considerationCurrencyTotal;
-          }
+          const merged = mergeMatchedOrdersForToken({
+            chosen,
+            orders: relevant,
+            isThisToken: (i) =>
+              equalIgnoreCase(i.contract, tok) && i.tokenId === idStr,
+            parties: [edgeFrom, edgeTo]
+          });
+          mergedCurrencySplits = merged.currencySplits;
+          mergedOfferNfts = merged.offerNfts;
+          mergedConsiderationNfts = merged.considerationNfts;
+          mergedCurrency = merged.currency;
+          mergedOfferCurrencyTotal = merged.offerCurrencyTotal;
+          mergedConsiderationCurrencyTotal = merged.considerationCurrencyTotal;
+          matchedGroupLeftOutOrders = merged.leftOutOrders;
           // Save group-level counts for fallback decision later
           matchedGroupDistinctTokenCount = siblingsAllDistinctTokens.size;
         }
@@ -1782,8 +1995,11 @@ function attributeRowFromSeaportTx(
         }
       }
       // Only apply buyer-outflow fallback when the matched group effectively involved ONE token total (no sweep/bundle).
+      // Not when the group also paid other rows of this card (other sellers).
       const safeToOverride =
-        matchedGroupDistinctTokenCount === 1 && buyerOut > 0;
+        matchedGroupDistinctTokenCount === 1 &&
+        !matchedGroupLeftOutOrders &&
+        buyerOut > 0;
       if (safeToOverride && buyerOut > groupTotalCurrency) {
         // override groupTotalCurrency with on-chain ERC20 outflow from the buyer (single-token group only)
         groupTotalCurrency = buyerOut;

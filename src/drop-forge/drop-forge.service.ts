@@ -1,4 +1,13 @@
+import {
+  awaitsManualResearchSupply,
+  isResearchAirdrop
+} from '@/drop-forge/drop-forge.research';
 import { launchGroup } from '@/drop-forge/drop-forge.groups';
+import {
+  ApiDropForgeManualProgress,
+  ApiDropForgeManualProgressStateEnum as ManualState
+} from '@/api/generated/models/ApiDropForgeManualProgress';
+import { matchesManualAction } from '@/drop-forge/drop-forge.manual';
 import { ApiDropForgeRecovery } from '@/api/generated/models/ApiDropForgeRecovery';
 import { ApiDropForgeRecoveryAttempt } from '@/api/generated/models/ApiDropForgeRecoveryAttempt';
 import { originalRecovery } from '@/drop-forge/drop-forge.recovery';
@@ -11,9 +20,16 @@ import {
   EthereumLaunchChain,
   creatorAdmin
 } from '@/drop-forge/drop-forge.chain';
-import { getDropForgePolicy } from '@/drop-forge/drop-forge.policy';
+import {
+  DROP_FORGE_CONFIRMATIONS,
+  findDropForgePolicy,
+  launchActionConfirmations,
+  manualClaimConfirmations,
+  getDropForgePolicy
+} from '@/drop-forge/drop-forge.policy';
 import { getEthereumRpcProvider } from '@/ethereum-rpc/ethereum-rpc-provider';
 import { getDropForgeConfig } from '@/drop-forge/drop-forge.config';
+import { redactStoredText } from '@/provider-secret-redaction';
 import {
   buildLaunchPlan,
   sourceMatchesLaunch
@@ -24,6 +40,7 @@ import {
   setLaunchState
 } from '@/drop-forge/drop-forge.repository';
 import {
+  LaunchAction,
   LaunchRecord,
   LaunchSafetyError,
   LaunchRevisionConflict,
@@ -37,20 +54,128 @@ import { validateForgeReporting } from '@/drop-forge/drop-forge.reporting-access
 import { readForgeSettings } from '@/drop-forge/drop-forge.settings';
 import { canRetryWalletBlock } from '@/drop-forge/drop-forge.wallet-retry';
 
+function manualProgress(
+  record: LaunchRecord,
+  action: LaunchAction,
+  confirmations: number
+): ApiDropForgeManualProgress | undefined {
+  const proofs = [...(record.data.manual_transactions ?? [])].reverse();
+  const configuration =
+    action.kind === 'INITIALIZE' || action.kind === 'UPDATE';
+  const attributed = proofs.find(
+    (it) => it.hash === action.hash || action.manual_hashes?.includes(it.hash)
+  );
+  const fallback = () =>
+    proofs.find((it) => {
+      const phase = it.phase ?? it.display_phase;
+      if (action.kind === 'INITIALIZE') return it.method === 'initializeClaim';
+      if (action.kind === 'UPDATE')
+        return it.method === 'updateClaim' && phase === action.phase;
+      if (action.kind === 'PAY_ARTIST') return it.action === 'PAY_ARTIST';
+      if (
+        action.kind !== 'AIRDROP' ||
+        action.state === 'CONFIRMED' ||
+        it.state === 'CONFIRMED' ||
+        !it.action ||
+        (it.method && it.method !== 'airdrop')
+      )
+        return false;
+      if (isResearchAirdrop(action)) return it.action === 'RESEARCH_AIRDROP';
+      return matchesManualAction(
+        action.label,
+        action.phase,
+        it.action,
+        !!record.data.separate_public_airdrops
+      );
+    });
+  const pendingConfiguration =
+    configuration && !isLaunchActionSettled(action) ? fallback() : undefined;
+  const proof =
+    pendingConfiguration ??
+    attributed ??
+    (configuration ? undefined : fallback());
+  if (!proof) return undefined;
+  let state = ManualState.Submitted;
+  if (proof.reverted) state = ManualState.Reverted;
+  else if (proof.verification_error) state = ManualState.NeedsReview;
+  else if (proof.state === 'FAILED') state = ManualState.Reverted;
+  else if (proof.state === 'CONFIRMED' && proof === attributed)
+    state = ManualState.Confirmed;
+  else if (
+    proof.state === 'CONFIRMED' &&
+    configuration &&
+    proof.phase === undefined &&
+    proof.display_phase !== undefined
+  )
+    state = ManualState.NeedsReview;
+  else if (proof.mined || proof.state === 'CONFIRMED')
+    state = ManualState.Mined;
+  return {
+    hash: proof.hash,
+    state,
+    confirmations: proof.confirmations,
+    required_confirmations:
+      proof.confirmations === undefined
+        ? undefined
+        : manualClaimConfirmations(proof.method, confirmations),
+    error: redactStoredText(proof.verification_error) ?? undefined
+  };
+}
+
+function automatedReceiptProgress(action: LaunchAction, confirmations: number) {
+  if (
+    action.state !== 'SIGNED' ||
+    action.recovery ||
+    action.confirmations === undefined
+  )
+    return {};
+  return {
+    confirmations: action.confirmations,
+    required_confirmations: launchActionConfirmations(
+      action.kind,
+      confirmations
+    )
+  };
+}
+
+function supplyProgress(record: LaunchRecord, action: LaunchAction) {
+  const manualWait = awaitsManualResearchSupply(record.data, action);
+  const evidence = action.supply_evidence;
+  if (!evidence) return { waitingForSupply: manualWait, supply: undefined };
+  const { wait_for, ...fields } = evidence;
+  return {
+    waitingForSupply:
+      manualWait ||
+      (!!wait_for &&
+        ['PENDING', 'SIGNED'].includes(action.state) &&
+        !action.attempt_error &&
+        !action.settlement_error),
+    supply: {
+      ...fields,
+      status: fields.status as ApiDropForgeSupplyEvidence['status']
+    }
+  };
+}
+
 export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
-  const policy = Object.keys(record.data.wallet_blocks ?? {}).length
-    ? getDropForgePolicy()
-    : undefined;
+  const policy = findDropForgePolicy();
+  const confirmations = policy?.confirmations ?? DROP_FORGE_CONFIRMATIONS;
   const now = Math.floor(Date.now() / 1000);
   return {
     metadata_location: record.data.metadata,
     manual_pending:
       !!record.data.manual_lease ||
       !!record.data.manual_transactions?.some((it) => it.state === 'PENDING'),
+    manual_wallet_hold: !!record.data.manual_lease,
+    recoverable_manual_transaction_hashes: (
+      record.data.manual_transactions ?? []
+    )
+      .filter((proof) => proof.state === 'PENDING' && proof.verification_error)
+      .map((proof) => proof.hash),
     id: record.id,
     revision: record.revision,
     state: record.state as ApiDropForgeLaunch['state'],
-    error: record.error,
+    error: redactStoredText(record.error),
     chain_id: record.data.chain_id,
     contract: record.data.contract,
     claim_id: record.data.claim_id,
@@ -79,8 +204,7 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
         disabled_reason,
         unfilled_tokens,
         payment,
-        observed,
-        supply_evidence
+        observed
       }) => {
         const inspection =
           recovery ??
@@ -93,9 +217,27 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
           (action) => action.id === id
         )!;
         const group = launchGroup(original);
-        const walletBlock = ['PENDING', 'SIGNED'].includes(state)
-          ? record.data.wallet_blocks?.[group]
-          : undefined;
+        const { waitingForSupply, supply } = supplyProgress(record, original);
+        const walletBlock =
+          ['PENDING', 'SIGNED'].includes(state) &&
+          !waitingForSupply &&
+          !original.research_review_block
+            ? record.data.wallet_blocks?.[group]
+            : undefined;
+        const proposedRetry = walletBlock ? walletBlock.retry_at : retry_at;
+        // A due retry can still be outstanding until the worker handles it.
+        const outstandingRetry =
+          ['PENDING', 'SIGNED'].includes(state) &&
+          !disabled_reason &&
+          !original.window_reported &&
+          !waitingForSupply &&
+          !original.research_review_block &&
+          proposedRetry != null &&
+          (state === 'SIGNED' ||
+            original.late_delivery ||
+            (now < deadline && proposedRetry < deadline))
+            ? proposedRetry
+            : null;
         return {
           recovery: inspection
             ? {
@@ -121,14 +263,11 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
               }
             : undefined,
           id,
-          supply_evidence: supply_evidence
-            ? {
-                ...supply_evidence,
-                status:
-                  supply_evidence.status as ApiDropForgeSupplyEvidence['status']
-              }
-            : undefined,
-          disabled_reason: disabled_reason ?? null,
+          supply_evidence: supply,
+          disabled_reason:
+            isLaunchActionSettled(original) || waitingForSupply
+              ? null
+              : (disabled_reason ?? null),
           unfilled_tokens: ['CONFIRMED', 'SKIPPED'].includes(state)
             ? unfilled_tokens
             : undefined,
@@ -136,13 +275,20 @@ export function mapLaunch(record: LaunchRecord): ApiDropForgeLaunch {
           payment_amount_wei: payment?.amount_wei ?? null,
           group,
           wallet_blocked: walletBlock !== undefined,
-          wallet_retry_available: policy
-            ? canRetryWalletBlock(record, original, policy, now)
-            : false,
+          wallet_retry_available:
+            policy && walletBlock
+              ? canRetryWalletBlock(record, original, policy, now)
+              : false,
           attempt_count: attempt_count ?? 0,
-          attempt_error: attempt_error ?? null,
-          retry_at: walletBlock ? walletBlock.retry_at : (retry_at ?? null),
+          attempt_error:
+            isLaunchActionSettled(original) || waitingForSupply
+              ? null
+              : redactStoredText(attempt_error),
+          retry_at: outstandingRetry,
+          waiting_for_finalized_supply: waitingForSupply || undefined,
           observed: observed ?? false,
+          manual_transaction: manualProgress(record, original, confirmations),
+          ...automatedReceiptProgress(original, confirmations),
           label,
           kind: kind as ApiDropForgeLaunch['actions'][number]['kind'],
           state: state as ApiDropForgeLaunch['actions'][number]['state'],

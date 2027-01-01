@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { BadRequestException } from '@/exceptions';
 import { MAX_REMEME_MEME_ID_DIGITS } from '@/rememe-meme-id';
-import { MAX_REMEMES_MEME_IDS, RememesQuerySchema } from './rememes.routes';
+import { MAX_REMEMES_MEME_IDS, RememesQuerySchema } from './rememes.handlers';
 
 function validate(query: Record<string, unknown>) {
   return getValidatedByJoiOrThrow(query, RememesQuerySchema);

@@ -47,10 +47,12 @@ const GroupTdhFilterSchema: Joi.ObjectSchema<ApiGroupTdhFilter> =
       .default(ApiGroupTdhInclusionStrategy.Tdh)
   });
 
+// Levels have no cap at 100, so level bounds have none either. Joi keeps
+// them to safe integers (up to 2^53 - 1).
 const GroupLevelFilterSchema: Joi.ObjectSchema<ApiGroupLevelFilter> =
   Joi.object<ApiGroupLevelFilter>({
-    min: NullableIntegerSchema.min(-100).max(100),
-    max: NullableIntegerSchema.min(-100).max(100)
+    min: NullableIntegerSchema.min(-100),
+    max: NullableIntegerSchema.min(-100)
   });
 
 const GroupRepFilterSchema: Joi.ObjectSchema<ApiGroupRepFilter> =
@@ -107,7 +109,7 @@ export const GroupDescriptionSchema: Joi.ObjectSchema<ApiCreateGroupDescription>
       .allow(null)
       .default([])
       .max(20000),
-    is_beneficiary_of_grant_id: Joi.string().optional(),
+    is_beneficiary_of_grant_id: Joi.string().optional().allow(null),
     is_beneficiary_of_grant_match_mode: GroupBeneficiaryGrantMatchModeSchema
   });
 
@@ -126,6 +128,5 @@ export const PreviewGroupDescriptionSchema = GroupDescriptionSchema.fork(
     .required()
     .items(Joi.string().regex(WALLET_REGEX).lowercase())
     .allow(null)
-    .max(20000),
-  is_beneficiary_of_grant_id: Joi.string().optional().allow(null)
+    .max(20000)
 });

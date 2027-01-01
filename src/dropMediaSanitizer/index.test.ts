@@ -1,5 +1,6 @@
 import type { Context, SQSHandler, SQSRecord } from 'aws-lambda';
-import { handler } from './index';
+import Sharp from 'sharp';
+import { handler, SANITIZER_BLOCKED_LIBVIPS_OPERATIONS } from './index';
 import { dropMediaSanitizerService } from '@/drops/drop-media-sanitizer.service';
 
 jest.mock('@/media/media-dependency-smoke', () => ({
@@ -84,6 +85,50 @@ describe('drop media sanitizer retry messages', () => {
     expect(dropMediaSanitizerService.processUpload).not.toHaveBeenCalled();
     expect(result).toEqual({
       batchItemFailures: [{ itemIdentifier: 'local-message' }]
+    });
+  });
+});
+
+describe('drop media sanitizer native loaders', () => {
+  const svg = Buffer.from(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4"/></svg>'
+  );
+
+  // libvips keeps the block for the whole process; the last test restores it
+  // for the other test files this worker runs, and this repeats that (it is
+  // idempotent) when a filter skips that test.
+  afterAll(() => {
+    Sharp.unblock({ operation: [...SANITIZER_BLOCKED_LIBVIPS_OPERATIONS] });
+  });
+
+  it('blocks the SVG and PDF loaders once the entry point is loaded', async () => {
+    expect(SANITIZER_BLOCKED_LIBVIPS_OPERATIONS).toEqual([
+      'VipsForeignLoadSvg',
+      'VipsForeignLoadPdf'
+    ]);
+    await expect(Sharp(svg).metadata()).rejects.toThrow(
+      'Input buffer contains unsupported image format'
+    );
+    await expect(Sharp(svg).png().toBuffer()).rejects.toThrow(
+      'Input buffer contains unsupported image format'
+    );
+  });
+
+  it('still decodes the formats the sanitizer accepts', async () => {
+    const webp = await Sharp({
+      create: { width: 4, height: 4, channels: 3, background: '#336699' }
+    })
+      .webp()
+      .toBuffer();
+    await expect(Sharp(webp).metadata()).resolves.toMatchObject({
+      format: 'webp'
+    });
+  });
+
+  it('restores SVG for the other test files this worker runs', async () => {
+    Sharp.unblock({ operation: [...SANITIZER_BLOCKED_LIBVIPS_OPERATIONS] });
+    await expect(Sharp(svg).metadata()).resolves.toMatchObject({
+      format: 'svg'
     });
   });
 });

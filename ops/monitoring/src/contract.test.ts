@@ -210,6 +210,21 @@ test('demand-driven retry eligibility is red and never promises scheduling', () 
   assert.match(rendered, /Affected NFT/);
   assert.match(rendered, /no attempt scheduled/);
 });
+test('unverified mint pricing describes the saved data and where to find the affected transactions', () => {
+  const alert = parseAlert({
+    ...fixture,
+    diagnostic: {
+      category: 'UNKNOWN',
+      operation: 'MINT_PRICING_UNVERIFIED',
+      resource: 'block:26542872:2-transactions:27-rows'
+    }
+  });
+  const rendered = JSON.stringify(renderAlert(alert));
+  assert.match(rendered, /Mint pricing unverified after trace failure/);
+  assert.match(rendered, /priority wave post or correlated logs/);
+  assert.match(rendered, /block:26542872:2-transactions:27-rows/);
+  assert.doesNotMatch(rendered, /backfill|retry/i);
+});
 test('recovery alerts keep the green embed color without a color name in the title', () => {
   const alert = parseAlert({
     ...fixture,

@@ -40,6 +40,8 @@ export function aChainGroupRow(
     legacyId?: string | null;
     controller?: string;
     activeFrom?: number;
+    /** The chain height the index wrote the row at. */
+    height?: number;
   } = {}
 ): ChainGroupRow {
   const version = fields.version ?? 1;
@@ -48,6 +50,7 @@ export function aChainGroupRow(
     legacy_id: fields.legacyId ?? null,
     version,
     origin: fields.origin ?? 'native',
+    height: fields.height ?? 20,
     data: {
       groupId,
       version,
@@ -127,6 +130,20 @@ export class FakeObjectsStore implements ObjectsStore {
   }[] = [];
   descriptions: { dropId: string; parts: readonly WaveDocumentPart[] }[] = [];
   addedIdentities: string[] = [];
+  /** The block time each address-only identity was given at. */
+  identityTimes = new Map<string, number>();
+  /**
+   * The chain height the identity mirror stands at; null (the default):
+   * at every height.
+   */
+  identityHeight: number | null = null;
+  /** The groups_held state row, as the store keeps it. */
+  held: {
+    since: number;
+    height: number | null;
+    count: number;
+    reported: boolean;
+  } | null = null;
   transactions = 0;
 
   async chainGroupsToMirror() {
@@ -255,11 +272,70 @@ export class FakeObjectsStore implements ObjectsStore {
         .map((a) => [a, this.addressProfiles.get(a)!])
     );
   }
-  async addAddressIdentities(addresses: readonly string[]) {
+  async addAddressIdentities(
+    addresses: readonly string[],
+    _connection?: unknown,
+    idTimeMillis?: number
+  ) {
+    const out = new Map<string, string>();
     for (const address of addresses) {
-      this.addedIdentities.push(address);
-      this.addressProfiles.set(address, `profile-of-${address.slice(2, 8)}`);
+      // Left as it is, and without a profile id.
+      if (this.mappedElsewhere.has(address)) continue;
+      if (!this.addressProfiles.has(address)) {
+        this.addedIdentities.push(address);
+        this.addressProfiles.set(address, `profile-of-${address.slice(2, 8)}`);
+        if (idTimeMillis !== undefined) {
+          this.identityTimes.set(address, idTimeMillis);
+        }
+      }
+      out.set(address, this.addressProfiles.get(address)!);
     }
+    return out;
+  }
+  /** Addresses whose own row has no profile id. */
+  rowsWithoutProfile = new Set<string>();
+  async ownRowsWithoutProfile(addresses: readonly string[]) {
+    return new Set(addresses.filter((a) => this.rowsWithoutProfile.has(a)));
+  }
+  /**
+   * Addresses mapped to an identity of several wallets that has no profile
+   * id: never given one.
+   */
+  mappedElsewhere = new Set<string>();
+  async addressesMappedElsewhere(addresses: readonly string[]) {
+    return new Set(addresses.filter((a) => this.mappedElsewhere.has(a)));
+  }
+  async identityRowsReached(height: number) {
+    return this.identityHeight === null || this.identityHeight >= height;
+  }
+  async groupsHeld(
+    held: {
+      readonly count: number;
+      readonly oldestHeight: number | null;
+      readonly complete: boolean;
+    },
+    now: number
+  ) {
+    if (!held.count) {
+      this.held = null;
+      return null;
+    }
+    const kept = held.complete ? null : this.held;
+    this.held = {
+      since: this.held?.since ?? now,
+      height: kept ? kept.height : held.oldestHeight,
+      count: kept ? kept.count : held.count,
+      reported: this.held?.reported ?? false
+    };
+    return {
+      since: this.held.since,
+      reported: this.held.reported,
+      count: this.held.count,
+      oldestHeight: this.held.height
+    };
+  }
+  async groupsHeldReported() {
+    if (this.held) this.held = { ...this.held, reported: true };
   }
   async groupRow(id: string) {
     return this.groups.get(id) ?? null;
@@ -279,7 +355,79 @@ export class FakeObjectsStore implements ObjectsStore {
       ...write.row,
       is_pure_profile_group: false
     });
+    for (const [listId, profiles] of [
+      [write.row.profile_group_id, write.includes],
+      [write.row.excluded_profile_group_id, write.excludes]
+    ] as const) {
+      if (listId) this.lists.set(listId, new Set(profiles));
+    }
+    // As the store: an old list goes once no group names it.
+    const named = (listId: string) =>
+      Array.from(this.groups.values()).some(
+        (g) =>
+          g.profile_group_id === listId ||
+          g.excluded_profile_group_id === listId
+      );
+    for (const listId of write.oldListIds) {
+      if (!named(listId)) this.lists.delete(listId);
+    }
     return [...write.includes, ...write.excludes];
+  }
+  /** profile_groups: each list's profiles, by list id. */
+  lists = new Map<string, Set<string>>();
+  /** The member lists' rewrites, with whether a transaction was open. */
+  listRewrites: {
+    lists: { listId: string; added: string[]; removed: string[] }[];
+    profiles: string[];
+    inTransaction: boolean;
+  }[] = [];
+  /** profile_group_changes, as the store writes it (a rebuild writes none). */
+  groupChanges: string[] = [];
+  /**
+   * Every imported row (the store narrows them to those listing an address
+   * at version 1; the pass checks each again).
+   */
+  async chainImportedGroupsListingAddresses() {
+    return this.chainGroups.filter((g) => g.origin !== 'native');
+  }
+  async groupRows(ids: readonly string[]) {
+    return new Map(
+      ids
+        .filter((id) => this.groups.has(id))
+        .map((id) => [id, this.groups.get(id)!])
+    );
+  }
+  async groupListMembers(ids: readonly string[]) {
+    return new Map(
+      ids
+        .filter((id) => this.lists.has(id))
+        .map((id) => [id, new Set(this.lists.get(id))])
+    );
+  }
+  async rewriteGroupLists(
+    lists: readonly {
+      listId: string;
+      added: readonly string[];
+      removed: readonly string[];
+    }[],
+    profiles: readonly string[]
+  ) {
+    this.listRewrites.push({
+      lists: lists.map(({ listId, added, removed }) => ({
+        listId,
+        added: [...added],
+        removed: [...removed]
+      })),
+      profiles: [...profiles],
+      inTransaction: this.open > 0
+    });
+    for (const { listId, added, removed } of lists) {
+      const members = this.lists.get(listId) ?? new Set<string>();
+      removed.forEach((p) => members.delete(p));
+      added.forEach((p) => members.add(p));
+      this.lists.set(listId, members);
+    }
+    if (this.mode !== 'rebuild') this.groupChanges.push(...profiles);
   }
   async createWave(write: WaveCreate) {
     this.waveCreates.push(write);
@@ -329,8 +477,15 @@ export class FakeObjectsStore implements ObjectsStore {
   }
   async inTransaction<T>(fn: (connection: any) => Promise<T>): Promise<T> {
     this.transactions++;
-    return fn({ connection: 'fake' });
+    this.open++;
+    try {
+      return await fn({ connection: 'fake' });
+    } finally {
+      this.open--;
+    }
   }
+  /** Transactions open now. */
+  private open = 0;
 
   chainDecisions: ChainDecisionRowRead[] = [];
   /** chain_waves' legacy ids: an imported wave's 6529.io id. */
@@ -386,7 +541,8 @@ export class FakeObjectsStore implements ObjectsStore {
       this.waveCreates.length +
       this.waveEdits.length +
       this.descriptions.length +
-      this.competitionWrites.length
+      this.competitionWrites.length +
+      this.listRewrites.length
     );
   }
 }
@@ -498,6 +654,24 @@ export const aWaveDoc = (fields: Record<string, unknown> = {}) => ({
   ...fields
 });
 
+/**
+ * The documents 6529.io's create-wave form writes for a new wave: canonical
+ * JSON and a newline, with no key it doesn't set (never null), and never
+ * replies, slow mode, a legacy id or a description drop id. The frontend's
+ * tests write these same bytes.
+ */
+export const SITE_WAVE_DOC_PLAIN =
+  '{"admin_drop_deletion_enabled":false,"chat":{"enabled":true,"links_disabled":false},' +
+  '"created_at":1765540000000,"description":[{"content":"A place to talk about the cards","media":[]}],' +
+  '"kind":"wave","name":"Card talk","v":1}\n';
+export const SITE_WAVE_DOC_FULL =
+  '{"admin_drop_deletion_enabled":true,"chat":{"enabled":true,"links_disabled":true},' +
+  '"created_at":1765540000000,"description":[{"content":"The rules are below",' +
+  `"media":[{"mime_type":"image/png","url":"${CLOUDFRONT_LINK}/drops/rules.png"}]},` +
+  `{"media":[{"mime_type":"video/mp4","url":"${CLOUDFRONT_LINK}/drops/intro.mp4"}]}],` +
+  '"kind":"wave","metadata":{"wave_display.rules.custom":"Be kind"},"name":"Card talk",' +
+  `"parent_wave":"6f1d2b1e-6a0c-4f43-9e47-0d3f0b4c2a11","picture":"${CLOUDFRONT_LINK}/waves/card-talk.png","v":1}\n`;
+
 /** A decision's result time in the fixtures' future. */
 export const FIRST_RESULT = 1_766_000_000_000;
 
@@ -575,7 +749,8 @@ export const aDecisionConfig = (fields: Record<string, unknown> = {}) => ({
   scheduleEnd: '0',
   timeLock: '3600000',
   winnersPerResult: 1,
-  maxEntriesPerAuthor: 64,
+  // The uint8 maximum, which the mirror shows as no limit when the document sets none.
+  maxEntriesPerAuthor: 255,
   outcomeTemplateHash: `0x${'00'.repeat(32)}`,
   ballots: 1,
   threshold: '0',
@@ -595,6 +770,7 @@ export function aChainDecisionRow(
     voteGroup?: string | null;
     status?: string;
     height?: number;
+    kind?: string;
     config?: Record<string, unknown>;
   } = {}
 ) {
@@ -610,7 +786,7 @@ export function aChainDecisionRow(
       legacyId: null,
       origin: 'native',
       status: fields.status ?? 'published',
-      kind: 'rank',
+      kind: fields.kind ?? 'rank',
       configVersion: fields.configVersion ?? 1,
       metadataCid: fields.metadataCid === undefined ? null : fields.metadataCid,
       submitGroup: { groupId: fields.submitGroup ?? zero, version: 1 },

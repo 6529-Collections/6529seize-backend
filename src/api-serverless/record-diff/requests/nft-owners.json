@@ -1,0 +1,61 @@
+{
+  "description": "GET /api/nft-owners: all owners and by consolidation, with filters, paging and repeated values.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: top consolidation",
+      "path": "/api/owners-balances?page_size=1",
+      "capture": {
+        "consolidation_key": "/data/0/consolidation_key"
+      }
+    },
+    {
+      "name": "list",
+      "path": "/api/nft-owners?page_size=3"
+    },
+    {
+      "name": "list trailing slash",
+      "path": "/api/nft-owners/?page_size=2"
+    },
+    {
+      "name": "list one Memes token",
+      "path": "/api/nft-owners?contract=0x33fd426905f149f8376e227d0c9d3340aad17af1&token_id=1&page_size=5"
+    },
+    {
+      "name": "list ascending, page 2",
+      "path": "/api/nft-owners?sort_direction=asc&page=2&page_size=3"
+    },
+    {
+      "name": "list unknown sort direction",
+      "path": "/api/nft-owners?sort_direction=sideways&page_size=2"
+    },
+    {
+      "name": "list repeated contract",
+      "path": "/api/nft-owners?contract=0x33fd426905f149f8376e227d0c9d3340aad17af1&contract=0x33fd426905f149f8376e227d0c9d3340aad17af1"
+    },
+    {
+      "name": "list nested token id",
+      "path": "/api/nft-owners?token_id[a]=1"
+    },
+    {
+      "name": "consolidation",
+      "path": "/api/nft-owners/consolidation/{consolidation_key}?page_size=5"
+    },
+    {
+      "name": "consolidation trailing slash",
+      "path": "/api/nft-owners/consolidation/{consolidation_key}/?page_size=2"
+    },
+    {
+      "name": "consolidation Memes only, page 2",
+      "path": "/api/nft-owners/consolidation/{consolidation_key}?contract=0x33fd426905f149f8376e227d0c9d3340aad17af1&page=2&page_size=2"
+    },
+    {
+      "name": "consolidation repeated token id",
+      "path": "/api/nft-owners/consolidation/{consolidation_key}?token_id=1&token_id=2"
+    },
+    {
+      "name": "consolidation unknown",
+      "path": "/api/nft-owners/consolidation/0x0000000000000000000000000000000000000001"
+    }
+  ]
+}

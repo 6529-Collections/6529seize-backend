@@ -12,14 +12,18 @@ export async function getWalletFromEns(
   }
   const key = `ens2wallet-${normalisedIdentity}`;
 
-  const cacheHit = mcache.get(key);
-  if (cacheHit) {
-    return cacheHit;
-  } else {
-    const rpcResponse = await getEthereumRpcClient()
-      .resolveName(identity)
-      .then((response) => response?.toLowerCase() ?? ``);
-    mcache.put(key, rpcResponse, Time.minutes(1).toMillis());
-    return ethTools.isEthAddress(rpcResponse) ? rpcResponse : null;
+  // An unresolved name is cached as '', so only a missing entry is a miss.
+  const cacheHit: unknown = mcache.get(key);
+  if (typeof cacheHit === 'string') {
+    return toWallet(cacheHit);
   }
+  const rpcResponse = await getEthereumRpcClient()
+    .resolveName(identity)
+    .then((response) => response?.toLowerCase() ?? ``);
+  mcache.put(key, rpcResponse, Time.minutes(1).toMillis());
+  return toWallet(rpcResponse);
+}
+
+function toWallet(resolved: string): string | null {
+  return ethTools.isEthAddress(resolved) ? resolved : null;
 }

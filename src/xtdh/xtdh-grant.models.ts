@@ -5,16 +5,6 @@ import {
   XTdhGrantTokenMode
 } from '../entities/IXTdhGrant';
 
-export interface CreateXTdhGrantCommand {
-  target_chain: number;
-  target_contract: string;
-  target_tokens: string[];
-  valid_to: Time | null;
-  rate: number;
-  is_irrevocable: boolean;
-  grantor_id: string;
-}
-
 export interface XTdhGrantModel {
   id: string;
   target_chain: number;

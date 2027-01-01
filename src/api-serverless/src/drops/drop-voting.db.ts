@@ -1,7 +1,9 @@
 import {
+  LEGACY_NATIVE_PRIMARY_SQL,
   legacyGetView,
   withoutLegacyCompetitionGetFacade
 } from '@/competitions/legacy-competition-get-facade';
+import { chainEntryTotalsSql } from '@/competitions/competition-chain-entry-totals';
 import { legacyParticipantCandidatesCte } from '@/competitions/legacy-typed-drops';
 import { CompetitionRepository } from '@/competitions/competition.repository';
 import {
@@ -40,6 +42,27 @@ const ONGOING_LEGACY_LEADERBOARD_WAVE_SQL = `(
   or w.participation_period_end > :now
   or w.voting_period_end > :now
 )`;
+
+// The chain totals of the drops in `:dropIds`, from the entries of each
+// wave's own competition: the entries the vote views below read. One row
+// per drop, summed as the vote views' tallies are.
+const CHAIN_TOTALS_OF_DROPS_SQL = `select drop_id, sum(total) as total
+  from (${chainEntryTotalsSql(`e.drop_id in (:dropIds) and ${LEGACY_NATIVE_PRIMARY_SQL}`)}) entry_totals
+  group by drop_id`;
+
+// The rating of a submission with no board row, over the wave `w`, vote
+// counts `vc` and chain totals `ct`: the entry's total, but a time-locked
+// rating keeps the vote rows' sum. The drop tally and the submission
+// summaries both use it, so the time lock is tested in one place.
+const UNBOARDED_RATING_SQL = `if(coalesce(w.time_lock_ms, 0) > 0, vc.tally, coalesce(ct.total, vc.tally))`;
+
+export interface DropTally {
+  /** The entry's total: the chain's for a decision it counts, else the vote rows' sum. */
+  readonly tally: number;
+  readonly total_number_of_voters: number;
+  /** The rating shown with no board row: the total, or the vote rows' sum when time-locked. */
+  readonly unboarded_rating: number;
+}
 
 export interface DropVoteSummaryVoter {
   readonly drop_id: string;
@@ -318,43 +341,52 @@ export class DropVotingDb extends LazyDbAccessCompatibleService {
   public async getTallyForDrops(
     { dropIds }: { dropIds: string[] },
     ctx: RequestContext
-  ): Promise<
-    Record<string, { tally: number; total_number_of_voters: number }>
-  > {
+  ): Promise<Record<string, DropTally>> {
     if (dropIds.length === 0) {
       return {};
     }
     ctx.timer?.start(`${this.constructor.name}->getTallyForDrops`);
+    // A drop with a chain total and no vote rows still gets a row.
     const sql = `
-      select drop_id, sum(votes) as tally, count(distinct voter_id) as total_number_of_voters
-      from ${legacyGetView(DROP_VOTER_STATE_TABLE)}
-      where drop_id in (:dropIds)
-        and votes <> 0
-        group by 1
+      with vote_counts as (
+        select drop_id, sum(votes) as tally, count(distinct voter_id) as total_number_of_voters
+        from ${legacyGetView(DROP_VOTER_STATE_TABLE)}
+        where drop_id in (:dropIds)
+          and votes <> 0
+          group by 1
+      ),
+      chain_totals as (${CHAIN_TOTALS_OF_DROPS_SQL}),
+      tallied as (
+        select drop_id from vote_counts
+        union
+        select drop_id from chain_totals
+      )
+      select t.drop_id, coalesce(ct.total, vc.tally) as tally,
+        coalesce(vc.total_number_of_voters, 0) as total_number_of_voters,
+        ${UNBOARDED_RATING_SQL} as unboarded_rating
+      from tallied t
+      left join vote_counts vc on vc.drop_id = t.drop_id
+      left join chain_totals ct on ct.drop_id = t.drop_id
+      left join ${legacyGetView(DROPS_TABLE)} d on d.id = t.drop_id
+      left join ${legacyGetView(WAVES_TABLE)} w on w.id = d.wave_id
     `;
-    const result = await this.db
-      .execute<{
-        drop_id: string;
-        tally: number;
-        total_number_of_voters: number;
-      }>(sql, { dropIds }, { wrappedConnection: ctx.connection })
-      .then((result) =>
-        dropIds.reduce(
-          (acc, drop_id) => ({
-            ...acc,
-            [drop_id]: {
-              tally: result.find((it) => it.drop_id === drop_id)?.tally ?? 0,
-              total_number_of_voters:
-                result.find((it) => it.drop_id === drop_id)
-                  ?.total_number_of_voters ?? 0
-            }
-          }),
-          {} as Record<
-            string,
-            { tally: number; total_number_of_voters: number }
-          >
-        )
-      );
+    const rows = await this.db.execute<{ drop_id: string } & DropTally>(
+      sql,
+      { dropIds },
+      { wrappedConnection: ctx.connection }
+    );
+    const result = dropIds.reduce(
+      (acc, drop_id) => {
+        const row = rows.find((it) => it.drop_id === drop_id);
+        acc[drop_id] = {
+          tally: row?.tally ?? 0,
+          total_number_of_voters: row?.total_number_of_voters ?? 0,
+          unboarded_rating: row?.unboarded_rating ?? 0
+        };
+        return acc;
+      },
+      {} as Record<string, DropTally>
+    );
     ctx.timer?.stop(`${this.constructor.name}->getTallyForDrops`);
     return result;
   }
@@ -420,6 +452,7 @@ export class DropVotingDb extends LazyDbAccessCompatibleService {
             and votes <> 0
           group by 1
         ),
+        chain_totals as (${CHAIN_TOTALS_OF_DROPS_SQL}),
         winner_voter_counts as (
           select drop_id, count(nullif(votes, 0)) as voters_count
           from ${legacyGetView(WINNER_DROP_VOTER_VOTES_TABLE)}
@@ -501,15 +534,15 @@ export class DropVotingDb extends LazyDbAccessCompatibleService {
           end as won_at,
           case
             when t.drop_type = '${DropType.WINNER}' then coalesce(wd.final_vote, 0)
-            else coalesce(vc.tally, 0)
+            else coalesce(ct.total, vc.tally, 0)
           end as total_votes_given,
           case
             when t.drop_type = '${DropType.WINNER}' then coalesce(wd.final_vote, 0)
-            else coalesce(lb.vote, vc.tally, 0)
+            else coalesce(lb.vote, ${UNBOARDED_RATING_SQL}, 0)
           end as current_calculated_vote,
           case
             when t.drop_type = '${DropType.WINNER}' then coalesce(wd.final_vote, 0)
-            else coalesce(lb.vote_on_decision_time, vc.tally, 0)
+            else coalesce(lb.vote_on_decision_time, ${UNBOARDED_RATING_SQL}, 0)
           end as predicted_final_vote,
           case
             when t.drop_type = '${DropType.WINNER}' then coalesce(wvc.voters_count, 0)
@@ -524,6 +557,7 @@ export class DropVotingDb extends LazyDbAccessCompatibleService {
         from target_submissions t
         join ${legacyGetView(WAVES_TABLE)} w on w.id = t.wave_id
         left join vote_counts vc on vc.drop_id = t.id
+        left join chain_totals ct on ct.drop_id = t.id
         left join scoped_leaderboard lb on lb.drop_id = t.id
         left join realtime_ranks rr on rr.drop_id = t.id
         left join weighted_ranks wr on wr.drop_id = t.id

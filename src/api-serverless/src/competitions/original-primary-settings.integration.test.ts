@@ -7,7 +7,6 @@ import {
   DROPS_TABLE,
   DROPS_PARTS_TABLE,
   DROP_REAL_VOTER_VOTE_IN_TIME_TABLE,
-  PROFILES_ACTIVITY_LOGS_TABLE,
   COMPETITION_ENTRIES_TABLE,
   COMPETITIONS_TABLE,
   COMPETITION_ENTRY_RUNTIME_TABLE,
@@ -16,6 +15,7 @@ import {
 import { WaveType } from '@/entities/IWave';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
+import { archivedVoteActivity } from '@/tests/fixtures/archived-vote-activity.fixture';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import { anIdentity, withIdentities } from '@/tests/fixtures/identity.fixture';
 import { userGroupsService } from '@/api/community-members/user-groups.service';
@@ -491,14 +491,21 @@ describeWithSeed(
         `INSERT INTO ${COMPETITION_VOTE_HISTORY_TABLE} (competition_id,entry_id,voter_profile_id,value,previous_value,aggregate_value,credit_delta,occurred_at) VALUES (:competitionId,:entryId,:actor,5,0,5,5,1000)`,
         { competitionId: native.id, entryId, actor: identity.profile_id }
       );
-      await sqlExecutor.execute(
-        `INSERT INTO ${PROFILES_ACTIVITY_LOGS_TABLE} (id, profile_id, target_id, contents, type, additional_data_1, additional_data_2, competition_id, created_at) VALUES ('legacy-vote-log',:actor,'legacy-entry',:contents,'DROP_VOTE_EDIT',:actor,:waveId,:competitionId,NOW())`,
-        {
-          actor: identity.profile_id,
-          competitionId: legacy.id,
-          contents: JSON.stringify({ oldVote: 0, newVote: 3 }),
-          waveId: wave.id
-        }
+      const retainedVote = archivedVoteActivity({
+        id: 'legacy-vote-log',
+        profile_id: identity.profile_id!,
+        target_id: 'legacy-entry',
+        contents: { oldVote: 0, newVote: 3 },
+        additional_data_1: identity.profile_id,
+        additional_data_2: wave.id,
+        competition_id: legacy.id,
+        created_at: new Date()
+      });
+      await sqlExecutor.bulkInsert(
+        COMPETITION_VOTE_HISTORY_TABLE,
+        [retainedVote],
+        Object.keys(retainedVote),
+        {}
       );
       jest.spyOn(identityFetcher, 'getOverviewsByIds').mockResolvedValue({});
       expect(

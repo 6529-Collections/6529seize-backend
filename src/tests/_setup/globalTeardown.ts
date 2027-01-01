@@ -1,10 +1,17 @@
 import 'tsconfig-paths/register';
 import { disconnect } from '../../db-api';
 import { Logger } from '../../logging';
+import { removeSpecValidatorsRoot } from '@/api/openapi-validation/spec-validators-directory-for-tests';
 
 const logger = Logger.get('GLOBAL_TEARDOWN');
 
 module.exports = async () => {
+  try {
+    removeSpecValidatorsRoot();
+  } catch (error) {
+    logger.error(`Error removing the OpenAPI validators folder: ${error}`);
+  }
+
   // Close database connection pools first
   try {
     await disconnect();

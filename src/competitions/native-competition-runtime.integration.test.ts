@@ -1,7 +1,6 @@
 import { CompetitionEntrySummaryDb } from '@/competitions/competition-entry-summary.db';
 import { CompetitionDropVotesDb } from '@/competitions/competition-drop-votes.db';
 import { randomUUID } from 'node:crypto';
-import { NewsletterDb } from '@/newsletter/newsletter.db';
 import { aWave, withWaves } from '@/tests/fixtures/wave.fixture';
 import {
   COMPETITIONS_TABLE,
@@ -2062,14 +2061,6 @@ describeWithSeed(
             identitiesDb.getMainStageWinnerDropIds(['artist'], {})
           )
         ).toEqual({ artist: ['rank-drop'] });
-        const newsletter = new NewsletterDb(() => sqlExecutor);
-        const newsletterWindow = { start: 0, end: 2000, scheduled: false };
-        expect(
-          (await newsletter.winners(newsletterWindow, {})).map((winner) => [
-            winner.competition_id,
-            winner.entry_id
-          ])
-        ).toEqual([[rankId, rankEntry]]);
         const decisions = await sqlExecutor.execute<{
           id: string;
           competition_id: string;
@@ -2187,7 +2178,6 @@ describeWithSeed(
             identitiesDb.getMainStageWinnerDropIds(['artist'], {})
           )
         ).toEqual({});
-        expect(await newsletter.winners(newsletterWindow, {})).toEqual([]);
         await sqlExecutor.execute(
           `update ${WAVES_TABLE} set visibility_group_id = null where id = 'parent-hub'`
         );

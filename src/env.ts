@@ -6,6 +6,7 @@ import {
 import { NodeHttpHandler } from '@smithy/node-http-handler';
 import { numbers, Numbers } from './numbers';
 import { Time } from './time';
+import { reloadProviderSecrets } from './provider-secret-redaction';
 
 const SECRET = 'prod/lambdas';
 const LOAD_SECRETS_MAX_ATTEMPTS = 5;
@@ -190,52 +191,22 @@ export async function loadSecrets() {
     Object.keys(secretValue).forEach(function (key) {
       process.env[key] = secretValue[key];
     });
+    reloadProviderSecrets(); // Redact the provider keys just loaded at once.
   }
 
+  // Thrown, not process.exit(): exit code 0 hid the misconfiguration, and
+  // on Lambda the invocation must fail (and be retried) instead.
   if (!process.env.NODE_ENV) {
-    logger.info('[ENVIRONMENT]', `[NODE_ENV MISSING]`, '[EXITING]');
-    process.exit();
+    logger.error('[ENVIRONMENT]', `[NODE_ENV MISSING]`);
+    throw new Error('NODE_ENV missing from the loaded secrets');
   }
 
   if (!envs.includes(process.env.NODE_ENV)) {
-    logger.info(
-      '[ENVIRONMENT]',
-      `[INVALID ENV '${process.env.NODE_ENV}']`,
-      '[EXITING]'
-    );
-    process.exit();
+    logger.error('[ENVIRONMENT]', `[INVALID ENV '${process.env.NODE_ENV}']`);
+    throw new Error(`Invalid NODE_ENV '${process.env.NODE_ENV}'`);
   }
 
   logger.info('[SECRETS LOADED]');
-}
-
-/**
- * Reads `keys` from the secret again and applies them to the environment:
- * a key the secret no longer holds is removed. For the few flags that must
- * take effect without a redeploy, though a warm container loaded the secret
- * long ago. Outside Lambda (local config) there is nothing to read again.
- */
-export async function reloadSecretKeys(keys: readonly string[]): Promise<void> {
-  if (!process.env.AWS_LAMBDA_FUNCTION_NAME) {
-    return;
-  }
-  const secretsManager = new SecretsManager({
-    region: process.env.AWS_REGION ?? process.env.AWS_DEFAULT_REGION,
-    maxAttempts: 2,
-    requestHandler: new NodeHttpHandler({
-      connectionTimeout: SECRETS_MANAGER_CONNECTION_TIMEOUT_MS,
-      socketTimeout: SECRETS_MANAGER_SOCKET_TIMEOUT_MS
-    })
-  });
-  const secret = await secretsManager.getSecretValue({ SecretId: SECRET });
-  const values = secret.SecretString ? JSON.parse(secret.SecretString) : {};
-  for (const key of keys) {
-    if (Object.prototype.hasOwnProperty.call(values, key)) {
-      process.env[key] = String(values[key]);
-    } else {
-      delete process.env[key];
-    }
-  }
 }
 
 export async function loadLocalConfig() {

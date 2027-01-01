@@ -136,20 +136,47 @@ it('gives a phase wallet block one scheduled retry, then waits for the operator'
     updated_at: 0
   };
   const init = data.actions[0];
-  const retry = recordWalletBlock(
+  const first = recordWalletBlock(
     record,
     init,
     testConfig,
     'INSUFFICIENT_ETH',
     1100
   );
-  expect(retry).toBeGreaterThan(1160);
+  expect(first).toMatchObject({ report: true });
+  expect(first.retryAt).toBeGreaterThan(1160);
   expect(
-    recordWalletBlock(record, init, testConfig, 'ADMIN_REQUIRED', retry!)
-  ).toBeNull();
+    recordWalletBlock(
+      record,
+      init,
+      testConfig,
+      'INSUFFICIENT_ETH',
+      first.retryAt!
+    )
+  ).toEqual({ retryAt: null, report: true });
   expect(record.data.wallet_blocks?.['phase-0']).toEqual({
-    reason: 'ADMIN_REQUIRED',
+    reason: 'INSUFFICIENT_ETH',
     attempts: 2,
-    retry_at: null
+    retry_at: null,
+    exhaustion_reported: true
   });
+  record.data.wallet_blocks!['phase-0'].retry_at = first.retryAt;
+  expect(
+    recordWalletBlock(
+      record,
+      init,
+      testConfig,
+      'INSUFFICIENT_ETH',
+      first.retryAt!
+    )
+  ).toEqual({ retryAt: null, report: false });
+  expect(
+    recordWalletBlock(
+      record,
+      init,
+      testConfig,
+      'ADMIN_REQUIRED',
+      first.retryAt!
+    )
+  ).toEqual({ retryAt: null, report: true });
 });

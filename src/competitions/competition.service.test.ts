@@ -681,6 +681,70 @@ describe('CompetitionService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('decodes and advances the authorized voter cursor on a projected page and uses durable fallback on uncertainty', async () => {
+    const request = { limit: 1, direction: 'DESC' as const };
+    const projected = {
+      data: [{ profile_id: 'voter', votes: -2, credit_spent: 6 }],
+      has_more: true,
+      next_cursor: null
+    };
+    const display = jest
+      .fn()
+      .mockResolvedValueOnce(projected)
+      .mockResolvedValueOnce(null);
+    const result = await service.listVoters(
+      wave.id,
+      first.id,
+      request,
+      undefined,
+      {},
+      display
+    );
+    expect(result.data).toEqual(projected.data);
+    expect(repository.listNativeVoters).not.toHaveBeenCalled();
+    expect(result.next_cursor).toBeTruthy();
+    await service.listVoters(
+      wave.id,
+      first.id,
+      { ...request, cursor: result.next_cursor! },
+      undefined,
+      {},
+      display
+    );
+    expect(display.mock.calls[1][1]).toMatchObject({ offset: 1, limit: 1 });
+    expect(repository.listNativeVoters).toHaveBeenCalledTimes(1);
+    await expect(
+      service.listVoters(
+        wave.id,
+        first.id,
+        { ...request, direction: 'ASC', cursor: result.next_cursor! },
+        undefined,
+        {},
+        display
+      )
+    ).rejects.toThrow();
+    expect(display).toHaveBeenCalledTimes(2);
+  });
+
+  it('never projects a private wave before the authorized read', async () => {
+    wavesDb.findWaveById.mockResolvedValue({
+      ...wave,
+      visibility_group_id: 'private-group'
+    });
+    const display = jest.fn();
+    await expect(
+      service.listVoters(
+        wave.id,
+        first.id,
+        { limit: 1, direction: 'DESC' },
+        undefined,
+        {},
+        display
+      )
+    ).rejects.toBeInstanceOf(NotFoundException);
+    expect(display).not.toHaveBeenCalled();
+  });
+
   it('masks voter filters for entries outside the requested competition', async () => {
     const otherCompetitionEntryId = '20000000-0000-4000-8000-000000000001';
 

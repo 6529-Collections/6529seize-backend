@@ -1,0 +1,54 @@
+{
+  "description": "GET /api/memes-mint-stats (whole prefix): list, totals, yearly and by id, with invalid values. /total and /yearly must not be caught by /:id.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "list",
+      "path": "/api/memes-mint-stats"
+    },
+    {
+      "name": "list trailing slash",
+      "path": "/api/memes-mint-stats/"
+    },
+    {
+      "name": "list page 2 desc",
+      "path": "/api/memes-mint-stats?page=2&page_size=5&sort_direction=DESC"
+    },
+    {
+      "name": "list page size zero",
+      "path": "/api/memes-mint-stats?page_size=0"
+    },
+    {
+      "name": "list unknown sort direction",
+      "path": "/api/memes-mint-stats?sort_direction=sideways"
+    },
+    {
+      "name": "total",
+      "path": "/api/memes-mint-stats/total"
+    },
+    {
+      "name": "total trailing slash",
+      "path": "/api/memes-mint-stats/total/"
+    },
+    {
+      "name": "yearly",
+      "path": "/api/memes-mint-stats/yearly"
+    },
+    {
+      "name": "by id",
+      "path": "/api/memes-mint-stats/1"
+    },
+    {
+      "name": "by id unknown",
+      "path": "/api/memes-mint-stats/999999"
+    },
+    {
+      "name": "by id not a number",
+      "path": "/api/memes-mint-stats/abc"
+    },
+    {
+      "name": "by id zero",
+      "path": "/api/memes-mint-stats/0"
+    }
+  ]
+}

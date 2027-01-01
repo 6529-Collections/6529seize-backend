@@ -27,13 +27,15 @@ Three of those records were for routes already retired in
 The source revision identifies the original Phase 0 capture. The counts reflect
 the amended inventory.
 
-The census also excludes five other retired GET routes.
+The census also excludes seven other retired GET routes.
 
 - `/oracle/prenodes` (backend PR #2487)
 - `/rpc/test` (RPC proxy restriction)
 - `/api/groups_im_eligible_for` (backend PR #2626)
 - `/api/wave/:id/undiscovered-drop` (the undocumented Quick Vote alias)
 - `/api/delegations/minting/:wallet` (the former profile Mints tab lookup)
+- `/api/profile-subclassifications` (the standalone profile subtype catalog)
+- `/api/ratings/snapshots` (the ratings snapshot listing)
 
 The NextGen retirement removes four legacy GET routes.
 
@@ -42,8 +44,27 @@ The NextGen retirement removes four legacy GET routes.
 - `/api/nextgen/proofs`
 - `/api/nextgen/tokens/:id/transactions`
 
-The runtime census checks 275 route declarations after excluding thirteen
-retirement records from the 288 retained route shapes.
+The profile REP category-raters retirement removes
+`/api/profiles/:identity/rep/ratings/received/category-raters`. Profile REP
+category details use the paginated contributors endpoint.
+
+The unified `/api/meme-labs` endpoint serves Meme Lab cards. The former
+`/api/nfts_memelab` and `/api/memelab_lite` routes are retired.
+
+Meme Lab clients fetch extended stats using `/api/meme-labs?include_stats=true`.
+The former `/api/lab_extended_data` route is retired.
+
+The former wallet TDH listing `/api/tdh/gradients` is retired.
+`/api/nfts/gradients` continues to provide per-token TDH.
+
+The standalone wallet TDH route `/api/tdh/wallet/:wallet` is retired.
+Use `/api/tdh/consolidation/:identity` for standalone wallets and groups.
+
+The public wave aliases `/api/public/waves` and `/api/public/waves/:id` are
+retired. The corresponding anonymous reads are `/api/waves` and `/api/waves/:id`.
+
+The runtime census starts with the 288 route shapes in the accepted baseline.
+It excludes each recorded retirement and verifies the remaining declarations.
 
 ## Accepted Alchemy search retirement
 
@@ -53,6 +74,31 @@ an uncached HTTP 410 with the legacy `{ error }` payload. The runtime census
 accepts only this route's cache change; its mount/auth checks and all other
 routes remain enforced. The immutable baseline files are unchanged. The Alchemy
 route tests cover the terminal error and absence of upstream/cache middleware.
+
+## Accepted xTDH read retirement
+
+xTDH is retired (December 2026). Four xTDH reads that the web app no longer
+calls stay mounted and in the OpenAPI spec, deprecated. They refuse every
+request with HTTP 423 and code `XTDH_DISABLED` (`ApiXTdhDisabledError`),
+before authentication.
+
+- `/api/xtdh/stats`
+- `/api/xtdh/grants/:id/tokens`
+- `/api/xtdh/tokens/:contract/:token/contributors`
+- `/api/xtdh/grantees`
+
+The OpenAPI compatibility test accepts only this for the four operations: the
+same `operationId`, `deprecated: true`, the same path parameters and a 423
+response as the only response. Their response schemas stay in the spec and
+stay checked. The runtime census still checks that the four routes are
+mounted, and accepts the global stats route's change from cached to uncached.
+The immutable baseline files are unchanged. The xTDH read route tests cover
+the 423 answer and that neither authentication nor a service runs.
+
+The five other xTDH reads (`/api/xtdh/stats/:identity`, `/api/xtdh/grants`,
+`/api/xtdh/grants/:id`, `/api/xtdh/collections`, `/api/xtdh/tokens`) are still
+served and still checked against their baseline contract. The spec marks them
+deprecated.
 
 ## Accepted additive enum extensions
 

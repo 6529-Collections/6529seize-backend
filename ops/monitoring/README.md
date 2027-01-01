@@ -28,9 +28,11 @@ handled errors require their owning service's telemetry integration. The active
 to that service's deploy verification targets and structured-log coverage.
 
 Production source coverage for `signedRecordLogLoop` is deferred until its
-production rollout creates both Lambdas and log groups. Remove the production
-exclusion in `scripts/templates.mjs` and regenerate the templates when that
-happens. Staging source coverage remains enabled. The production source
+production rollout creates both Lambdas and log groups, and for
+`validatorRosterLoop` until its first production deploy (which waits for the
+`ValidatorRosterProductionDeployment` policy) creates its log group. Remove a
+service from `PROD_SOURCE_DEFERRED` in `scripts/templates.mjs` and regenerate
+the templates when that happens. Staging source coverage remains enabled. The production source
 inventory no longer includes `rpcProxy` because the Lambda is absent from that
 account and region. The public `rpc1.6529.io` hostname points to CloudFront.
 
@@ -54,6 +56,7 @@ rebuilding the exact commit and uploading a fresh verified artifact.
 | Crashes, init failures, OOM and timeouts    | `AWS/Lambda Errors` alarms for every catalog function, including functions without the logging wrapper                                              |
 | Invocation throttling                       | `AWS/Lambda Throttles` alarms for every catalog function                                                                                            |
 | Existing source CloudWatch alarms           | Cross-account EventBridge rule, protected collector and critical queue                                                                              |
+| Slow API endpoints (production)             | One CloudWatch alarm per busy route from the latency policy; the same cross-account rule, then the normal collector and normal queue               |
 | Frontend, SSR or other Sentry errors        | Signed `/sentry` ingress, explicit project allowlist and environment match                                                                          |
 | Application endpoint failures               | Monitoring-owned HTTPS probes; two consecutive failures and explicit recovery                                                                       |
 | Broken alert pipeline                       | Fresh canaries through both queues, webhook credential health, CloudWatch/SNS fallback, independent `/health` and optional external dead-man switch |
@@ -114,7 +117,8 @@ correct. The scheduled fallback remains responsible for missed wakeups.
 
 Unclassified CloudWatch alarm/recovery transitions still use the protected
 delivery lane immediately. Enrolled worker throttles use the processing-health
-incident lifecycle below.
+incident lifecycle below. Alarms of the API latency policy use the normal lane
+as warnings (see "Latency policy for every endpoint").
 An alarm that repeatedly crosses its sustained threshold can still notify more
 than once. Notifications include bounded alarm identity, metric namespace/name,
 statistic, period and numeric datapoint threshold when AWS supplies them. The
@@ -123,6 +127,11 @@ periods; a threshold of one on a three-of-five alarm does not mean one spike
 immediately pages. Metric-math and
 composite alarms omit single-metric labels. Free-form reasons, descriptions,
 dimension values and expressions are never copied into that diagnostic metadata.
+The one exception is an alarm whose metrics are all `6529/Api` `Latency` of a
+single route: its notification also names that route, when the value matches
+the route label grammar, and gives the one evaluated datapoint from the
+event's reason data. A route label is a route template or a fixed fallback
+label, never a request path.
 An application endpoint probe checks status and optional bounded JSON assertions.
 Configure API health with `jsonEquals: {"db":"ok","redis.healthy":true}`: its
 HTTP 200 alone also covers degraded dependencies. Assertions use exact scalar
@@ -474,6 +483,347 @@ periods; select 15 minutes when reconciling a `NewUnavailableSurge` alarm. No AP
 Rollback the worker first to restore individual reporting; retained counters and
 additive source alarms can remain while investigation continues.
 
+## API endpoint monitoring
+
+The API writes one request record (`_type` `6529.api.request.v1`) per HTTP
+request to its log group, as an EMF line. CloudWatch extracts one metric from
+it: `6529/Api` `Latency` in milliseconds (high resolution), with only the
+`Environment` (`prod` or `staging`) and `Route` dimensions. Its sample count is
+the request count, but it can run slightly high: CloudWatch can count a short
+batch of records twice (seen on staging: 0.1% over 17 hours, 6% within one
+minute). For an exact count, count the records with Logs Insights once the
+window is about five minutes old. Every other field (`Method`, `Path`, `Status`,
+`StatusClass`, `Authenticated`, `Level`, the `Sql*` totals, `RequestId`,
+`Timings` on slow requests, and the caller fields `Ip`, `UserAgent`, `Origin`,
+`Referer` and `Country`) exists only in the log record. The caller fields are
+the caller's network data, never a wallet or account; they are not
+dimensions, so they add no metric series and no metric cost.
+
+`Route` is the route label. A route registered with a string path on an
+`asyncRouter()` router is `<METHOD> <template>`: the mount paths from the root
+router down plus the route's own path, joined as written (parameters and
+modifiers kept), repeated slashes collapsed, a trailing slash dropped, empty
+written as `/`. `HEAD` requests carry the `GET` label. Requests without a
+template label get `OPTIONS (preflight)`, `(rate limited)` (status 429) or
+`(unmatched)`; that includes routes with an array or RegExp path, routes
+registered on the Express app and routes of a router mounted in more than one
+place.
+
+`node scripts/api-routes.mjs --list` prints the template labels of today's API,
+sorted, one per line. It parses `src/api-serverless/src` with the TypeScript
+compiler and never guesses. Like Express, it takes a function before a router
+in `use()` as middleware, and it follows a router into a function it can read
+that registers routes on it. Each registration without a label is printed on
+stderr with its file, line and reason: `unresolved:` when the scan cannot
+resolve it exactly, `excluded:` when the contract gives it no template label
+(its requests are `(unmatched)`). A router mounted on the Express app under a
+path other than `/` is unresolved, because labels start at the root router.
+The PR check of this package runs when API sources change.
+
+#### Routes that wait by design
+
+Three routes hold the request while an uploaded image is processed, up to
+`MEDIA_READY_WAIT` (3 seconds), and answer as soon as the image is ready or
+failed (since the media upload speed-up, December 2026):
+
+- `POST /api/drop-media/multipart-upload/completion`
+- `POST /api/wave-media/multipart-upload/completion`
+- `GET /api/drop-media/uploads/:media_upload_id`
+
+Their `Latency` is mostly that wait, so they are often `warn` (slow) records,
+they lead the latency rankings, and their percentiles jumped at the deploy
+without a regression. Their `Timings` show the wait as the step
+`mediaReadyWait`. Leave them out of slowest-endpoint rankings, compare them
+only with themselves after the deploy, and do not give them a latency alarm
+below about 4 seconds. The latency policy holds them in the bucket
+`media-ready-wait` at 4,000 ms. A completion or status request well over
+3 seconds plus its usual time is a real slowdown.
+
+### Dashboard
+
+`seize-monitoring-{environment}-api-endpoints` is in the source account and
+region and opens on the last three hours. Its variables:
+
+| Variable                        | Drives                                                                                                                                                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Endpoint                        | The lower half for one route label: latency percentiles, requests per minute, requests per status class, authenticated and unauthenticated requests and latency, its slowest requests with their timings, and its top user agents and source addresses (`Ip`). |
+| Ranking percentile, Order, Top  | The latency ranking (slowest or fastest first) and the requests-per-minute ranking (busiest or least used); Top also sets the rows of the two caller tables.                                                                                                     |
+| Table sort, Order               | The table of all endpoints: requests, p50, p90, p95, p99 and max latency.                                                                                                                                       |
+| Log chart bucket                | The bin of the log charts.                                                                                                                                                                                      |
+
+Metric widgets follow the dashboard period (Auto or a period picked in the
+console). Limits:
+
+- Only `Environment` and `Route` are dimensions. Slicing by `Status`,
+  `StatusClass`, `Authenticated`, `Method`, `Path` or a caller field uses Logs
+  Insights: the log widgets and the saved queries.
+- Metrics Insights has no percentiles. The requests ranking uses it and ranks
+  every route by its requests in the range (`ORDER BY SUM()`; `COUNT()` there
+  would count the periods with requests). The latency ranking uses
+  `SORT(REMOVE_EMPTY(SEARCH(...)))`: SEARCH returns at most 500 series and
+  finds only routes with data in the last two weeks, REMOVE_EMPTY drops the
+  ones without requests in the range (an ascending sort lists them first, and
+  a descending one fills the top N with them when fewer routes had requests),
+  and the ranking orders routes by the average of the per-period
+  percentile, not by the percentile of the whole range. The Endpoint list has
+  the same two-week horizon.
+- A route without requests in the range has no data, so both rankings, in
+  either order, and the table list only routes that were called.
+- Log widgets compute exact percentiles from the records but run a Logs Insights
+  query, billed per GB scanned, on every load and refresh. Keep prod ranges short.
+- Variables work only in the CloudWatch console, which applies their defaults
+  on load. The dashboard source holds placeholders such as `__ENDPOINT__` that
+  the variables replace. Viewers of a shared dashboard cannot change variables.
+- Through the monitoring account's metric broker (`access-source.json`) only
+  metric widgets render; log widgets need Logs read access in the source account.
+
+### Saved queries
+
+Logs Insights, Saved queries, folder `seize-monitoring-{environment}/api-endpoints`,
+on the API log group. Comment lines at the top of each query say what to edit.
+
+- **All endpoints - requests and latency**: requests and p50/p90/p95/p99/max
+  per route; change the `sort` line to rank by another column or direction.
+- **One endpoint - latency over time**: one route label per `bin()`.
+- **One endpoint - authenticated vs unauthenticated**: requests and latency
+  split by a valid access token.
+- **All endpoints - status classes**: requests per status class and route.
+- **Slow requests with timings**: requests over `SLOW_API_REQUEST_THRESHOLD`
+  (`Level` `warn`), slowest first, with `Timings`.
+- **Find requests by path**: replaces searching for `[API_REQUEST]` lines;
+  shows the caller fields too.
+- **One endpoint - callers by user agent**: requests to one route label per
+  user agent, with source addresses, countries and authenticated requests.
+- **One endpoint - callers by IP**: requests to one route label per source
+  address, with its user agents, country and rate-limited requests.
+- **One IP - requests over time**: what one source address called, per route
+  label and 15-minute bin.
+
+A record without a caller field, because the request had none or the record
+is older than the caller fields, counts as `(none)` in the caller widgets and
+queries. Many people can share one address (NAT, VPN, mobile networks), and
+server-side rendering calls the API from its own servers.
+
+### Latency policy for every endpoint
+
+In production, every busy endpoint has a latency alarm without being listed
+anywhere. Staging has none. One file sets the rule,
+[`api-latency-policy.json`](api-latency-policy.json):
+
+| Field                  | Shipped value | Meaning                                                                                                                                             |
+| ---------------------- | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `environments`         | `["prod"]`    | The environments that keep these alarms: `prod`, `staging` or both. Only their source stack has the job below.                                      |
+| `statistic`            | `p95`         | The `Latency` percentile every alarm watches, `p1` to `p99.99`.                                                                                     |
+| `window_seconds`       | `3600`        | The window the percentile and the request count are taken over: a multiple of 60, at most 86400.                                                    |
+| `min_requests`         | `100`         | A window with fewer requests is not evaluated, and a route gets its alarm once a window reaches this count.                                         |
+| `default_threshold_ms` | `1500`        | The threshold of every route that is in no bucket. A new endpoint falls under it with no change to the file.                                        |
+| `buckets`              | one bucket    | Routes with a reason to be slower: each bucket has a `name`, a `threshold_ms` and `routes`, and each route a `route` label and a `reason`.          |
+| `excluded`             | three labels  | Route labels that get no alarm, each with a `reason`: `OPTIONS (preflight)`, `(rate limited)` and `(unmatched)`, which are not endpoints.           |
+
+The alarm of a route is `seize-monitoring-{environment}-api-latency/<route>`,
+for example `seize-monitoring-prod-api-latency/POST /api/drops`. It goes into
+ALARM when the route's p95 over the last hour is at or above its threshold and
+the route had at least 100 requests in that hour. CloudWatch evaluates it
+every minute over a sliding hour, so it does not wait for the top of the hour.
+An hour with fewer than 100 requests keeps the current state. The alarm's
+description states the route, the threshold, its bucket and where to change
+it.
+
+#### Give an endpoint a higher threshold
+
+When an endpoint is slower than the default for a good reason:
+
+1. Add its route label to a bucket in `api-latency-policy.json`, with the
+   reason, or add a bucket with the threshold it needs:
+
+   ```json
+   {
+     "name": "media-ready-wait",
+     "threshold_ms": 4000,
+     "routes": [
+       {
+         "route": "POST /api/drop-media/multipart-upload/completion",
+         "reason": "Waits up to 3 s for the uploaded image (MEDIA_READY_WAIT)."
+       }
+     ]
+   }
+   ```
+
+2. From this directory run `../../bin/6529 run generate` and
+   `../../bin/6529 run check`, then open a PR with the policy and the
+   regenerated `src/api-latency-policy.generated.json`.
+3. After merge, deploy the source stack of each environment the policy lists
+   (production) through the `deploy:source` path of the
+   [operational runbook](../docs/operations/isolated-operational-monitoring.md).
+   The next run of the job, within 15 minutes, updates the alarm. The update
+   keeps the alarm's state; CloudWatch re-evaluates it within a minute.
+
+Change `default_threshold_ms`, or any other value of the policy, with the same
+three steps: the next run rewrites every alarm. Two tests pin the shipped
+values (`scripts/api-latency-policy.test.mjs` and
+`src/api-latency-alarms.test.ts`): update them and the table above in the same
+PR.
+
+Validation is strict: unknown keys, a route listed twice, a bucket named
+`default` and out-of-range values fail generation, and so does a route label
+the API no longer has. Removing a route from its bucket returns it to the
+default threshold.
+
+#### How the alarms are kept
+
+The Lambda `seize-monitoring-{environment}-api-latency-sync` carries the
+policy in its bundle. It exists only in the source stack of an environment the
+policy lists, and it refuses to run anywhere else. Every 15 minutes it:
+
+- lists the route labels with recent `Latency` data and reads each one's
+  request count for the last hour;
+- creates the alarm of every route that reached `min_requests`;
+- rewrites an alarm whose threshold, description or actions no longer match
+  the policy, whether or not the route was busy in that hour;
+- removes the alarm of a route the policy now excludes.
+
+Once a day (03:07 UTC) it also removes the alarm of any route that had no
+hour with `min_requests` in the last 14 days. A route that is busy again gets
+a new alarm at the next run. A removed route of the API stops sending data,
+so its alarm goes the same way.
+
+The job's role can write and delete alarms under the
+`seize-monitoring-{environment}-api-latency/` name prefix only. It leaves an
+alarm under that prefix alone when the alarm does not watch one API route.
+Catalog names may not start with `latency/` for the same reason. A failed run
+raises `seize-monitoring-{environment}-api-latency-sync-Errors`; the next run
+is the retry.
+
+Adding an environment to `environments` adds the job to that source stack at
+its next deploy; where the deploying identity may only manage roles with a
+permissions boundary, the runbook's `SOURCE_SERVICE_ROLE_BOUNDARY_ARN` applies.
+Removing an environment removes the job at the next deploy and leaves its
+alarms behind: delete the alarms under its name prefix by hand.
+
+Each run logs one `6529.ops.api-latency-sync.v1` record with its counts
+(`routes`, `busy`, `created`, `updated`, `removed`, `current`, `foreign`,
+`deferred`) and `failed`. `foreign` counts alarms under the name prefix whose
+route the job cannot read from the alarm; it leaves them alone. `failed`
+counts, by error name, the alarms CloudWatch refused in this run. A run
+writes at most 400 alarms and leaves the rest (`deferred`) to the next one. To see what a run would do without changing anything, invoke the function
+with `{"dryRun":true}`; the result lists the alarms it would write and remove.
+Add `"retire":true` to include the daily removal.
+
+#### What an alert says
+
+ALARM goes to the source alarm email topic when the stack has
+`ExistingAlarmTopicArn`; the email from CloudWatch carries the alarm's name,
+description and reason. There is no email for OK: a new alarm's first state
+is OK, so the job would send one for every alarm it creates. ALARM and the OK
+after it reach Discord as `API_LATENCY_ALARM` (warning) and
+`API_LATENCY_RECOVERY` for service `api`:
+
+> POST /api/drops: p95 latency over a 1-hour window is 2,483 ms, at or over
+> its 1,500 ms alarm threshold.
+
+The post's fields repeat the endpoint, the statistic, the period, the
+threshold and the evaluated value.
+
+These alarms use the normal lane, not the protected one. The normal lane's
+rule takes every alarm under the name prefix, its collector refuses any
+other alarm, and its dispatcher posts these two codes beside application
+errors; the protected lane refuses them. Each alert is its own post, paced
+like every post of the normal lane (one every two seconds).
+
+The normal collector admits at most `LATENCY_ALERTS_PER_MINUTE` (10) of them
+a minute. When more endpoints change state together, as in a slowdown of the
+whole API, the rest are archived with reason `SOURCE_ADMISSION_BUDGET` and
+counted in `AdmissionOverflow`, like application events over their budget.
+They do not post, so Discord can miss an endpoint or the recovery of one;
+CloudWatch still emails every ALARM and keeps every state. The bound exists
+because a queued post is given up after 40 receives, which a longer burst of
+single posts would exhaust.
+
+Catalog alarms on `6529/Api` `Latency` carry the same endpoint and value and
+stay on the protected lane as `PLATFORM_ALARM`.
+
+#### Limits and cost
+
+- A route gets its alarm up to 15 minutes after its first hour with
+  `min_requests`.
+- With missing data ignored, an alarm stays in ALARM through quiet hours. It
+  recovers after an hour with at least `min_requests` and a p95 under the
+  threshold.
+- There is no margin between raising and recovering: an endpoint whose p95
+  sits at its threshold changes state repeatedly. Fix it or move it to a
+  bucket.
+- The request count comes from the metric's sample count, which can run
+  slightly high (see above).
+- `Latency` is the time inside the API. A caller sees more.
+- An alarm removed while in ALARM (its route had no busy hour for 14 days, or
+  was excluded) sends no recovery, so its last Discord post stays a warning.
+- An alarm CloudWatch refuses is counted under `failed` in the job's
+  `6529.ops.api-latency-sync.v1` record, the other routes still get theirs,
+  and the run fails, which raises the job's Errors alarm.
+- Each alarm is a metric math alarm on two metrics, billed as two standard
+  alarm metrics a month. The job's metric reads are billed per metric
+  requested: one per route with recent data on every run.
+
+### Add an API endpoint alarm
+
+The latency policy above covers every endpoint. Use this catalog for an alarm
+the policy cannot express, such as another percentile or a shorter window for
+one route. `api-endpoint-alarms.json` ships without alarms. Each entry creates
+the alarm `seize-monitoring-{environment}-api-{name}` in the source stack of
+every environment it lists; removing an entry deletes the alarm on the next
+deploy.
+
+1. Pick the route label from the dashboard's Endpoint list or from
+   `node scripts/api-routes.mjs --list`. Start with a few busy routes in `prod`.
+   Read their normal percentiles on the dashboard over at least a week and set
+   the threshold clearly above them.
+2. Add an entry to `alarms`:
+
+   ```json
+   {
+     "name": "identity-get-p95",
+     "environments": ["prod"],
+     "route": "GET /api/identities/:identity_key",
+     "statistic": "p95",
+     "threshold_ms": 2000,
+     "period_seconds": 60,
+     "evaluation_periods": 10,
+     "datapoints_to_alarm": 10,
+     "min_samples": 50
+   }
+   ```
+
+3. From this directory run `../../bin/6529 run generate` and
+   `../../bin/6529 run check`, then open a PR with the catalog and the
+   regenerated `source-{env}.json` files.
+4. After merge, deploy the source stack of each listed environment through the
+   `deploy:source` path of the
+   [operational runbook](../docs/operations/isolated-operational-monitoring.md).
+   Nothing else is deployed.
+
+| Field                 | Meaning                                                                                                                                                                                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`                | Required, unique. 1-100 letters, digits, `_`, `.`, `/` or `-`, starting with a letter or digit, and not starting with `latency/`. Alerts show the alarm name and the route.                                                                                        |
+| `environments`        | Required. `["prod"]`, `["staging"]` or both.                                                                                                                                                                                                                         |
+| `route`               | Required. A route label exactly as the API writes it: a template label from the inventory, `OPTIONS (preflight)`, `(rate limited)` or `(unmatched)`. Generation fails for any other value and lists the registrations the inventory could not resolve.              |
+| `statistic`           | Required. The `Latency` percentile to watch, `p1` to `p99.99`, for example `p95`.                                                                                                                                                                                     |
+| `threshold_ms`        | Required. A period breaches when the percentile is at or above this many milliseconds (whole number, 1 to 900000).                                                                                                                                                   |
+| `period_seconds`      | Required. The length of one evaluated period: a multiple of 60, at most 86400.                                                                                                                                                                                        |
+| `evaluation_periods`  | Required. How many recent periods are evaluated; `period_seconds` x `evaluation_periods` is at most one day.                                                                                                                                                         |
+| `datapoints_to_alarm` | Optional, defaults to `evaluation_periods`. How many of those periods must breach (M out of N).                                                                                                                                                                      |
+| `min_samples`         | Optional. Periods with fewer requests are ignored instead of evaluated, through the metric math `IF(requests >= min_samples, latency)`. Without it the alarm watches the percentile directly. Use it so a few slow requests on a quiet route cannot alarm.       |
+
+Validation is strict: unknown keys, duplicate names, unknown environments and
+out-of-range values fail generation. Periods without requests, or with fewer
+than `min_samples`, keep the alarm's current state (`TreatMissingData` is
+`ignore`), so recovery needs a period with enough requests below the threshold.
+ALARM and the OK after it go to the source alarm email topic when the stack has
+`ExistingAlarmTopicArn`, and through the source alarm forwarding rule to the
+monitoring account's critical lane, which posts them to Discord as
+`PLATFORM_ALARM` and `PLATFORM_RECOVERY` for service `platform`, with the
+route and the evaluated value. Each alarm is a standard-resolution CloudWatch
+alarm with its own monthly charge.
+
 ## Background processing health
 
 `scripts/loop-policies.mjs` derives the worker inventory from the deploy catalog
@@ -628,14 +978,20 @@ monitoring artifact; new operation labels require the matching receiver inventor
 No execution settings change. A late scheduled start retains the overdue baseline:
 starting a run is not business progress or recovery.
 
-- `delegationsLoop`: reads the saved block timestamp best effort, records completed
-  persistence/recalculation stages, and reports the actual scanned block timestamp
-  only after saving its checkpoint. A scan that took minutes still exposes its
-  older watermark. Maintenance completion clears its optional recalculation
-  operation, while indexing remains pending until a scheduled scan commits.
+- `delegationsLoop`: a scheduled run reports `indexing` once, complete, after all
+  its steps finished (ENS discovery, the pending identities sync and, when it is
+  on, the identity mirror). The watermark is the run's start time, so a run that
+  took minutes still exposes its older watermark. A run reports nothing when it
+  starts or fails, and keeps nothing between runs: the monitor ages the last
+  finished run's watermark. When runs stop finishing, `indexing` is delayed
+  once that watermark is older than the delay budget and stalled once the last
+  finish is older than the stall budget, from a new sandbox as from a warm one.
+  It no longer reads the NFTDelegation block checkpoint. In an environment
+  whose loop has never finished a run, the monitor has no `indexing` report to
+  age; the Lambda's error alarm covers that case. Maintenance reports only its
+  optional recalculation operation and never `indexing`.
   A failed synchronous maintenance action reports recovery unavailable: scheduled
-  scans do not replay that explicit action. Backfill mode does not claim ordinary
-  indexing recovery. Intermediate phases
+  runs do not replay that explicit action. Intermediate phases
   are progress, not proof that the whole non-transactional pipeline is complete.
 - `waveDecisionExecutionLoop`: surveys persisted active native scheduled RANK decisions
   (including transferred original-primary competitions) and the durable native

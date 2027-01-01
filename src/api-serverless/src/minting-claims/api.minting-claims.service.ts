@@ -1,14 +1,21 @@
+import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import {
   fetchMaxSeasonId,
   fetchMintingClaimByClaimId,
+  hasSavedMuseumAllocation,
   updateMintingClaimIfEditable,
   updateMintingClaim,
   type MintingClaimRow
 } from '@/api/minting-claims/api.minting-claims.db';
 import { upsertAutomaticAirdropsForPhase } from '@/api/distributions/api.distributions.service';
+import {
+  fetchDistributionReserveWallets,
+  refreshNormalizedAirdrops
+} from '@/api/distributions/normalized-airdrops';
 import { DISTRIBUTION_PHASE_AIRDROP_TEAM } from '@/airdrop-phases';
-import { MEMES_CONTRACT, TEAM_TABLE } from '@/constants';
-import { DbPoolName } from '@/db-query.options';
+import { MEMES_CONTRACT } from '@/constants';
+import { DbPoolName, DbQueryOptions } from '@/db-query.options';
+import { RequestContext } from '@/request.context';
 import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import type { MintingClaimUpdateRequest } from '@/api/generated/models/MintingClaimUpdateRequest';
 import { Logger } from '@/logging';
@@ -18,9 +25,7 @@ import {
   computeAnimationDetailsGlb,
   animationDetailsHtml
 } from '@/minting-claims/media-inspector';
-import { sqlExecutor } from '@/sql-executor';
 import { getMintingClaimSeasonWindow } from '@/minting-claims/minting-claim-season';
-import { ethers } from 'ethers';
 import { isDeepStrictEqual } from 'node:util';
 
 const MIN_EDITION_SIZE = 300;
@@ -29,8 +34,6 @@ const CLAIM_PATCH_READ_OPTIONS = { forcePool: DbPoolName.WRITE } as const;
 const logger = Logger.get('api.minting-claims.service');
 
 export type MintingClaimUpdates = Parameters<typeof updateMintingClaim>[2];
-
-const TEAM_COLLECTION_RESERVE = 'Reserve';
 
 function parseExistingAnimationFormat(
   animationDetails: string | null
@@ -441,15 +444,12 @@ async function didConditionalClaimUpdateSucceed(
   contract: string,
   claimId: number,
   expectedAttributes: string | undefined,
-  updates: MintingClaimUpdates
+  updates: MintingClaimUpdates,
+  options: DbQueryOptions
 ): Promise<boolean> {
   if (didUpdate) return true;
 
-  const current = await fetchMintingClaimByClaimId(
-    contract,
-    claimId,
-    CLAIM_PATCH_READ_OPTIONS
-  );
+  const current = await fetchMintingClaimByClaimId(contract, claimId, options);
   if (current === null) return false;
   if (current.media_uploading) {
     throw new CustomApiCompliantException(
@@ -479,13 +479,13 @@ export async function patchMintingClaim(
   contract: string,
   claimId: number,
   body: MintingClaimUpdateRequest,
-  isMemesContract: boolean
+  isMemesContract: boolean,
+  ctx: RequestContext = {}
 ): Promise<MintingClaimRow | null> {
-  const existing = await fetchMintingClaimByClaimId(
-    contract,
-    claimId,
-    CLAIM_PATCH_READ_OPTIONS
-  );
+  const options = ctx.connection
+    ? { ...CLAIM_PATCH_READ_OPTIONS, wrappedConnection: ctx.connection }
+    : CLAIM_PATCH_READ_OPTIONS;
+  const existing = await fetchMintingClaimByClaimId(contract, claimId, options);
   if (existing === null) return null;
 
   if (existing.media_uploading) {
@@ -506,7 +506,8 @@ export async function patchMintingClaim(
     contract,
     claimId,
     updates,
-    expectedAttributes
+    expectedAttributes,
+    ctx.connection
   );
   if (
     !(await didConditionalClaimUpdateSucceed(
@@ -514,48 +515,41 @@ export async function patchMintingClaim(
       contract,
       claimId,
       expectedAttributes,
-      updates
+      updates,
+      options
     ))
   )
     return null;
 
-  const updated = await fetchMintingClaimByClaimId(
-    contract,
-    claimId,
-    CLAIM_PATCH_READ_OPTIONS
-  );
+  const updated = await fetchMintingClaimByClaimId(contract, claimId, options);
   if (updated === null) {
     return null;
   }
 
-  if (isMemesContract && body.edition_size !== undefined) {
+  if (
+    isMemesContract &&
+    body.edition_size !== undefined &&
+    !usesNetworkMuseumPolicy(Number(claimId)) &&
+    !(await hasSavedMuseumAllocation(contract, claimId, options))
+  ) {
     logger.info(
       `[MINTING_CLAIM_EDITION_SIZE_CHANGED] [CONTRACT ${contract}] [CLAIM_ID ${claimId}] [PREVIOUS ${existing.edition_size}] [UPDATED ${updated.edition_size}]`
     );
-    await syncReserveTeamAirdrops(claimId, updated.edition_size);
+    await syncReserveTeamAirdrops(claimId, updated.edition_size, ctx);
   }
 
   return updated;
 }
 
-async function fetchReserveTeamWallets(): Promise<string[]> {
-  const rows = await sqlExecutor.execute<{ wallet: string }>(
-    `SELECT wallet FROM ${TEAM_TABLE} WHERE collection = :collection`,
-    { collection: TEAM_COLLECTION_RESERVE }
-  );
-  return rows
-    .map((row) => row.wallet?.trim().toLowerCase())
-    .filter((wallet): wallet is string => !!wallet && ethers.isAddress(wallet));
-}
-
 async function syncReserveTeamAirdrops(
   claimId: number,
-  editionSize: number | null
+  editionSize: number | null,
+  ctx: RequestContext
 ): Promise<void> {
   if (editionSize == null) {
     return;
   }
-  const reserveWallets = await fetchReserveTeamWallets();
+  const reserveWallets = await fetchDistributionReserveWallets(ctx);
   if (reserveWallets.length === 0) {
     return;
   }
@@ -571,7 +565,8 @@ async function syncReserveTeamAirdrops(
     claimId,
     DISTRIBUTION_PHASE_AIRDROP_TEAM,
     reserveWallets.map((address) => ({ address, count: reserveCount })),
-    undefined,
+    ctx.connection,
     false
   );
+  await refreshNormalizedAirdrops(MEMES_CONTRACT, claimId, reserveWallets, ctx);
 }

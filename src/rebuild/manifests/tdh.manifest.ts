@@ -18,11 +18,6 @@ const PROBES: Probe[] = [
     each: { key: PROBE_CONSOLIDATION_KEYS }
   },
   {
-    id: 'tdh.wallet',
-    path: '/api/tdh/wallet/{wallet}',
-    each: { wallet: PROBE_WALLETS }
-  },
-  {
     id: 'tdh.nft',
     path: `/api/tdh/nft/${PROBE_MEMES_CONTRACT}/{id}`,
     each: { id: PROBE_MEME_IDS }
@@ -71,7 +66,6 @@ const PROBES: Probe[] = [
     path: '/oracle/address/{wallet}',
     each: { wallet: PROBE_WALLETS }
   },
-  { id: 'tdh.xtdh.stats', path: '/api/xtdh/stats' },
   {
     id: 'tdh.xtdh.stats-identity',
     path: '/api/xtdh/stats/{wallet}',
@@ -79,9 +73,11 @@ const PROBES: Probe[] = [
   },
   { id: 'tdh.xtdh.grants', path: '/api/xtdh/grants?page_size=20' },
   { id: 'tdh.xtdh.collections', path: '/api/xtdh/collections?page_size=20' },
-  { id: 'tdh.xtdh.tokens', path: '/api/xtdh/tokens?page_size=20' },
-  { id: 'tdh.xtdh.grantees', path: '/api/xtdh/grantees?page_size=20' }
+  { id: 'tdh.xtdh.tokens', path: '/api/xtdh/tokens?page_size=20' }
 ];
+
+const RETIRED_XTDH_READ =
+  'A retired xTDH read: it answers 423 XTDH_DISABLED and reads no table.';
 
 /**
  * TDH, its history and files, xTDH and community metrics.
@@ -121,11 +117,6 @@ export const tdhManifest: AreaManifest = {
     external_indexed_transfers: { class: 'INDEX' },
     xtdh_grant_tokens: { class: 'INDEX' },
     xtdh_grants: { class: 'INDEX' },
-    xtdh_identity_work: {
-      class: 'EPHEMERAL',
-      why: 'Temporary table of one session.',
-      origin: 'runtime'
-    },
     xtdh_stats_meta: { class: 'INDEX' },
     xtdh_token_grant_stats_a: { class: 'INDEX' },
     xtdh_token_grant_stats_b: { class: 'INDEX' },
@@ -136,5 +127,16 @@ export const tdhManifest: AreaManifest = {
   },
   seeds: [],
   rebuilders: [],
-  probes: PROBES
+  probes: PROBES,
+  waivers: {
+    routes: [
+      { target: 'GET /api/xtdh/stats', reason: RETIRED_XTDH_READ },
+      { target: 'GET /api/xtdh/grants/{id}/tokens', reason: RETIRED_XTDH_READ },
+      {
+        target: 'GET /api/xtdh/tokens/{contract}/{token}/contributors',
+        reason: RETIRED_XTDH_READ
+      },
+      { target: 'GET /api/xtdh/grantees', reason: RETIRED_XTDH_READ }
+    ]
+  }
 };

@@ -120,7 +120,21 @@ ${indent(yamlList(serviceNames))}
           - nft-link-page-retry
           - market-depth-publication-lock
           - market-depth-wallet-activity-indexes
+          - market-depth-collection-activity-index
+          - market-depth-token-kind-activity-index
+          - market-depth-kind-first-activity-index
+          - profile-rating-rater-index
+          - competition-outbox-created-entry-index
+          - transactions-address-date-indexes
+          - competition-vote-history-retained-indexes
+          - distribution-normalized-phases-index
           - voting-credit-returns
+          - validator-wallets
+          - validator-accounts
+          - identity-content
+          - wave-peer-pilot-schema
+          - wave-id-columns
+          - wave-creator-follows
           - wave-score-input-index
           - profile-groups-collation
           - profile-groups-collation-revert
@@ -131,6 +145,7 @@ ${indent(yamlList(serviceNames))}
           - competition-score-resets
           - pinned-wave-order-schema
           - pinned-wave-order-backfill
+          - group-chain-legacy-uuid-backfill
       release_pull_request:
         type: string
         description: 'Merged PR represented by this production release'
@@ -176,8 +191,19 @@ env:
   ARTWORK_DOCUMENTATION_ENABLED_STAGING: \${{ vars.ARTWORK_DOCUMENTATION_ENABLED_STAGING }}
   ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_PROD: \${{ vars.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_PROD }}
   ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_STAGING: \${{ vars.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_STAGING }}
-  API_GATEWAY_WS_ENDPOINT_PROD: https://ws.6529.io
-  API_GATEWAY_WS_ENDPOINT_STAGING: https://ws.staging.6529.io
+  OPENAPI_REQUEST_VALIDATION_PROD: \${{ vars.OPENAPI_REQUEST_VALIDATION_PROD }}
+  OPENAPI_REQUEST_VALIDATION_STAGING: \${{ vars.OPENAPI_REQUEST_VALIDATION_STAGING }}
+  OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD: \${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD }}
+  OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING: \${{ vars.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING }}
+  OPENAPI_DRIFT_SENTRY_PROD: \${{ vars.OPENAPI_DRIFT_SENTRY_PROD }}
+  OPENAPI_DRIFT_SENTRY_STAGING: \${{ vars.OPENAPI_DRIFT_SENTRY_STAGING }}
+  # @connections calls are SigV4-signed for this host, so it must reach API
+  # Gateway directly. The public ws.* hostname is moving behind CloudFront
+  # (hybrid post-quantum TLS), which forwards a different Host header.
+  # Lambdas that load the regional prod/lambdas secret take the secret's value
+  # instead; keep its API_GATEWAY_WS_ENDPOINT key equal to these.
+  API_GATEWAY_WS_ENDPOINT_PROD: https://u1q6hgewpe.execute-api.us-east-1.amazonaws.com/production
+  API_GATEWAY_WS_ENDPOINT_STAGING: https://qlpafsl00m.execute-api.eu-west-1.amazonaws.com/staging
 
 run-name: Deploy \${{ github.event.inputs.service }} to \${{ github.event.inputs.environment }}
 
@@ -185,6 +211,12 @@ jobs:
   build-and-deploy:
     name: Build and deploy \${{ github.event.inputs.service }} to \${{ github.event.inputs.environment }}
     runs-on: ubuntu-latest
+    # Observed deployments finish in about 2-12 minutes. The bound covers the
+    # bounded steps before it (two 15-minute verification steps plus the
+    # deploy itself) and then the 20-minute dbMigrationsLoop invocation or the
+    # 40-minute Lambda@Edge verification, while stopping a hung run from
+    # holding the environment queue.
+    timeout-minutes: 90
     environment: \${{ github.event.inputs.environment == 'staging' && 'staging' || 'production' }}
     permissions:
       actions: read
@@ -205,7 +237,7 @@ jobs:
           set -euo pipefail
           [[ "$INPUT_ENVIRONMENT" =~ ^(staging|prod)$ ]] || exit 1
           [[ "$INPUT_SERVICE" =~ ^(${serviceCasePattern})$ ]] || exit 1
-          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|voting-credit-returns|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill)$ ]] || exit 1
+          [[ "$DB_SCHEMA_SCOPE" =~ ^(full|maintenance|wallet-transfer-analysis|claims-media-upload|nft-link-page-retry|market-depth-publication-lock|market-depth-wallet-activity-indexes|market-depth-collection-activity-index|market-depth-token-kind-activity-index|market-depth-kind-first-activity-index|profile-rating-rater-index|competition-outbox-created-entry-index|transactions-address-date-indexes|competition-vote-history-retained-indexes|distribution-normalized-phases-index|voting-credit-returns|validator-wallets|validator-accounts|identity-content|wave-peer-pilot-schema|wave-id-columns|wave-creator-follows|wave-score-input-index|profile-groups-collation|profile-groups-collation-revert|profile-activity-log-wave-index|nft-history-events|nft-history-replay|competition-lifecycle-events|competition-score-resets|pinned-wave-order-schema|pinned-wave-order-backfill|group-chain-legacy-uuid-backfill)$ ]] || exit 1
           if [ "$DB_SCHEMA_SCOPE" != full ] && [ "$INPUT_SERVICE" != dbMigrationsLoop ]; then
             echo "db_schema_scope is only supported for dbMigrationsLoop" >&2
             exit 1
@@ -328,7 +360,7 @@ jobs:
       - name: Install Node.js with cached deploy-tool downloads
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '22.17.1'
+          node-version: '24.24.0'
           cache: npm
           cache-dependency-path: package-lock.json
       - name: Verify pinned npm through the 6529 wrapper
@@ -342,6 +374,60 @@ jobs:
       - name: Install api dependencies
         if: github.event.inputs.service == 'api'
         run: pushd src/api-serverless && ../../bin/6529 ci && popd
+      # Before any generator command, openapi-jar.cjs checks the OpenAPI
+      # generator jar's size and SHA-256, and downloads and checks it when it
+      # is missing. Keep the checked jar between runs, and retry the download
+      # with growing waits when Maven Central rate-limits the runner or times
+      # out. The cache key follows openapi-jar.cjs, which holds the pin.
+      - name: Locate the OpenAPI generator jar
+        id: openapi_generator_jar
+        if: github.event.inputs.service == 'api'
+        working-directory: src/api-serverless
+        env:
+          JAR_CHECK_HASH: \${{ hashFiles('src/api-serverless/openapi-jar.cjs') }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./openapitools.json")["generator-cli"].version')"
+          [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]]
+          [[ "$JAR_CHECK_HASH" =~ ^[0-9a-f]{64}$ ]]
+          echo "jar=src/api-serverless/node_modules/.openapi-generator/$version.jar" >> "$GITHUB_OUTPUT"
+          echo "key=$RUNNER_OS-openapi-generator-cli-$version-$JAR_CHECK_HASH" >> "$GITHUB_OUTPUT"
+      - name: Cache the OpenAPI generator jar
+        if: github.event.inputs.service == 'api'
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: \${{ steps.openapi_generator_jar.outputs.jar }}
+          key: \${{ steps.openapi_generator_jar.outputs.key }}
+      - name: Verify or fetch the OpenAPI generator jar
+        if: github.event.inputs.service == 'api'
+        working-directory: src/api-serverless
+        env:
+          JAR: \${{ steps.openapi_generator_jar.outputs.jar }}
+          CACHE_KEY: \${{ steps.openapi_generator_jar.outputs.key }}
+        run: |
+          set -euo pipefail
+          jar="$GITHUB_WORKSPACE/$JAR"
+          if [ -f "$jar" ]; then
+            echo "Checking the OpenAPI generator jar restored from the cache."
+          else
+            echo "No OpenAPI generator jar yet. Downloading it from Maven Central."
+          fi
+          attempt=1
+          until timeout 120 node openapi-jar.cjs; do
+            if [ -f "$jar" ]; then
+              echo "::error::openapi-jar.cjs rejected the jar on disk (see its error above). That is not a download failure, so it is not retried. If the jar came from the Actions cache, delete the cache entry $CACHE_KEY (Settings, Actions, Caches) and rerun."
+              exit 1
+            fi
+            if [ "$attempt" -ge 5 ]; then
+              echo "::error::Could not download the OpenAPI generator jar after $attempt attempts."
+              exit 1
+            fi
+            delay=$((attempt * 30))
+            echo "::warning::OpenAPI generator jar download failed on attempt $attempt of 5. Retrying in $delay seconds."
+            sleep "$delay"
+            attempt=$((attempt + 1))
+          done
+          echo "OpenAPI generator jar $JAR passed its size and SHA-256 check."
       - name: Build service
         if: github.event.inputs.service != 'api'
         run: pushd src/\${{ github.event.inputs.service }} && ../../bin/6529 run build && popd
@@ -390,6 +476,9 @@ jobs:
             API_GATEWAY_WS_ENDPOINT="$API_GATEWAY_WS_ENDPOINT_PROD"
             ARTWORK_DOCUMENTATION_ENABLED_VALUE="$ARTWORK_DOCUMENTATION_ENABLED_PROD"
             ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE="$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_PROD"
+            OPENAPI_REQUEST_VALIDATION_VALUE="$OPENAPI_REQUEST_VALIDATION_PROD"
+            OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE="$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_PROD"
+            OPENAPI_DRIFT_SENTRY_VALUE="$OPENAPI_DRIFT_SENTRY_PROD"
           else
             ATTACHMENTS_BUCKET="$ATTACHMENTS_INGEST_S3_BUCKET_STAGING"
             DROP_MEDIA_SANITIZE_IMAGES_VALUE="\${DROP_MEDIA_SANITIZE_IMAGES_STAGING:-false}"
@@ -397,12 +486,23 @@ jobs:
             API_GATEWAY_WS_ENDPOINT="$API_GATEWAY_WS_ENDPOINT_STAGING"
             ARTWORK_DOCUMENTATION_ENABLED_VALUE="$ARTWORK_DOCUMENTATION_ENABLED_STAGING"
             ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE="$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_STAGING"
+            OPENAPI_REQUEST_VALIDATION_VALUE="$OPENAPI_REQUEST_VALIDATION_STAGING"
+            OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE="$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_STAGING"
+            OPENAPI_DRIFT_SENTRY_VALUE="$OPENAPI_DRIFT_SENTRY_STAGING"
           fi
           DROP_MEDIA_INGEST_REGION="$DROP_MEDIA_INGEST_S3_REGION"
           DROP_MEDIA_SANITIZER_QUEUE="$DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME"
           for feature_value in "$ARTWORK_DOCUMENTATION_ENABLED_VALUE" "$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE"; do
             case "$feature_value" in ''|true|false) ;; *) echo "Invalid artwork documentation feature flag"; exit 1 ;; esac
           done
+          # OpenAPI contract checks (log-only). Empty keeps the live value.
+          case "$OPENAPI_REQUEST_VALIDATION_VALUE" in ''|off|log) ;; *) echo "Invalid OPENAPI_REQUEST_VALIDATION value"; exit 1 ;; esac
+          case "$OPENAPI_DRIFT_SENTRY_VALUE" in ''|off|on) ;; *) echo "Invalid OPENAPI_DRIFT_SENTRY value"; exit 1 ;; esac
+          openapi_sample_rate_pattern='^(0([.][0-9]{1,6})?|1([.]0{1,6})?)$'
+          if [ -n "$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE" ] && ! [[ "$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE" =~ $openapi_sample_rate_pattern ]]; then
+            echo "Invalid OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE value (0 to 1)"
+            exit 1
+          fi
 
           if [ -z "$ATTACHMENTS_BUCKET" ]; then
             echo "ATTACHMENTS_INGEST_S3_BUCKET is not configured for \${{ github.event.inputs.environment }}"
@@ -445,6 +545,9 @@ jobs:
             echo "API_GATEWAY_WS_ENDPOINT=$API_GATEWAY_WS_ENDPOINT"
             echo "ARTWORK_DOCUMENTATION_ENABLED_VALUE=$ARTWORK_DOCUMENTATION_ENABLED_VALUE"
             echo "ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE=$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE"
+            echo "OPENAPI_REQUEST_VALIDATION_VALUE=$OPENAPI_REQUEST_VALIDATION_VALUE"
+            echo "OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE=$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE"
+            echo "OPENAPI_DRIFT_SENTRY_VALUE=$OPENAPI_DRIFT_SENTRY_VALUE"
           } >> "$GITHUB_ENV"
       - name: Verify production Lambda secret exists
         if: github.event.inputs.environment == 'prod' && github.event.inputs.service == 'api'
@@ -470,26 +573,34 @@ jobs:
           # every exit path, including failures of later commands.
           env_workdir="$(mktemp -d "\${RUNNER_TEMP:-/tmp}/seize-api-env.XXXXXX")"
           trap 'rm -rf "$env_workdir"' EXIT
+          current_config="$env_workdir/current_config.json"
           current_env="$env_workdir/current_env.json"
           app_env="$env_workdir/app_env.json"
           artwork_env="$env_workdir/artwork_env.json"
+          openapi_env="$env_workdir/openapi_env.json"
           env_config="$env_workdir/env_config.json"
           # Key names written by every API deployment. Only names are checked
           # and reported; values never reach the log.
           REQUIRED_API_ENV_KEYS='["GIT_COMMIT","CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL","ATTACHMENTS_INGEST_S3_BUCKET","API_GATEWAY_WS_ENDPOINT"]'
+          aws_error="$env_workdir/aws_error.txt"
           # The environment update below replaces the whole variable set, so
-          # fail the deploy unless the current set was read completely.
+          # fail the deploy unless the current set was read completely. The
+          # revision and code digest from the same read make that update
+          # conditional on it and on the code being this deployment's package.
           read_current_api_env() {
-            if ! aws lambda get-function-configuration --function-name seizeAPI --query 'Environment.Variables' --output json --no-cli-pager > "$current_env" 2>/dev/null; then
+            if ! aws lambda get-function-configuration --function-name seizeAPI --query '{Variables: Environment.Variables, RevisionId: RevisionId, CodeSha256: CodeSha256}' --output json --no-cli-pager > "$current_config" 2>/dev/null; then
               echo "::error::Could not read the current seizeAPI environment; refusing to replace it" >&2
               exit 1
             fi
             # jq accepts empty input without error, so check for a value first.
-            if ! grep -q '[^[:space:]]' "$current_env"; then
+            if ! grep -q '[^[:space:]]' "$current_config"; then
               echo "::error::The current seizeAPI environment read back empty; refusing to replace it" >&2
               exit 1
             fi
-            if ! missing_keys="$(jq -r --argjson required "$REQUIRED_API_ENV_KEYS" 'if type == "object" then ($required - keys) else $required end | join(",")' "$current_env" 2>/dev/null)"; then
+            if ! jq 'if type == "object" then .Variables else null end' "$current_config" > "$current_env" 2>/dev/null ||
+              ! current_revision="$(jq -r 'if type == "object" then .RevisionId // "" else "" end' "$current_config" 2>/dev/null)" ||
+              ! current_code_sha="$(jq -r 'if type == "object" then .CodeSha256 // "" else "" end' "$current_config" 2>/dev/null)" ||
+              ! missing_keys="$(jq -r --argjson required "$REQUIRED_API_ENV_KEYS" 'if type == "object" then ($required - keys) else $required end | join(",")' "$current_env" 2>/dev/null)"; then
               echo "::error::The current seizeAPI environment is not valid JSON; refusing to replace it" >&2
               exit 1
             fi
@@ -497,6 +608,92 @@ jobs:
               echo "::error::The current seizeAPI environment is missing required keys ($missing_keys); refusing to replace it" >&2
               exit 1
             fi
+            if ! [[ "$current_revision" =~ ^[A-Za-z0-9-]{1,128}$ ]]; then
+              echo "::error::The current seizeAPI revision could not be read; refusing to replace the environment" >&2
+              exit 1
+            fi
+          }
+          # Update responses contain the function environment, and a rejected
+          # update can repeat the submitted values in its error message. Discard
+          # responses and log only the AWS error code or waiter outcome.
+          aws_error_summary() {
+            local error_text pattern='An error occurred \\(([A-Za-z0-9]+)\\)'
+            error_text="$(cat "$aws_error" 2>/dev/null || true)"
+            if [[ "$error_text" =~ $pattern ]]; then
+              printf '%s' "\${BASH_REMATCH[1]}"
+            elif [[ "$error_text" == *'Max attempts exceeded'* ]]; then
+              printf 'waiter timed out'
+            elif [[ "$error_text" == *'terminal failure state'* ]]; then
+              printf 'function update failed'
+            fi
+          }
+          fail_api_deploy() {
+            local step="$1" summary
+            summary="$(aws_error_summary)"
+            echo "::error::seizeAPI $step failed (\${summary:-details withheld because they can contain environment values})" >&2
+            exit 1
+          }
+          wait_for_api_update() {
+            local updated_by="$1"
+            if ! aws lambda wait function-updated-v2 --function-name seizeAPI --no-cli-pager 2> "$aws_error"; then
+              fail_api_deploy "wait after $updated_by"
+            fi
+          }
+          # An update that met a concurrent change (another update in progress,
+          # or a revision that changed after the read) is retried after that
+          # change settles, at most three attempts in all. Anything else stops.
+          retry_api_update() {
+            local step="$1" attempt="$2" summary
+            summary="$(aws_error_summary)"
+            case "$summary" in
+              ResourceConflictException|PreconditionFailedException) ;;
+              *) fail_api_deploy "$step" ;;
+            esac
+            if [ "$attempt" -ge 3 ]; then
+              fail_api_deploy "$step"
+            fi
+            echo "seizeAPI $step met a concurrent change ($summary); waiting for it to settle" >&2
+            # A competing update that ends in Failed also stops this deployment
+            # (fail closed); an operator re-runs it once the function is healthy.
+            wait_for_api_update "concurrent change"
+            echo "seizeAPI $step: concurrent change settled; starting attempt $((attempt + 1)) of 3" >&2
+            sleep $((attempt * 10))
+          }
+          update_api_code() {
+            local attempt
+            for attempt in 1 2 3; do
+              if aws lambda update-function-code --function-name seizeAPI --zip-file fileb://src/api-serverless/dist/index.zip --no-cli-pager > /dev/null 2> "$aws_error"; then
+                return 0
+              fi
+              retry_api_update "code update" "$attempt"
+            done
+          }
+          # Merge the deploy-managed keys into the environment just read.
+          build_api_env_config() {
+            jq --arg dropForgeStage "$INPUT_ENVIRONMENT" --arg commit "$GIT_COMMIT" --arg claimsMediaArweaveUploadSqsUrl "$CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL" --arg attachmentsIngestS3Bucket "$ATTACHMENTS_INGEST_S3_BUCKET" --arg dropMediaSanitizeImages "$DROP_MEDIA_SANITIZE_IMAGES" --arg dropMediaIngestS3Bucket "$DROP_MEDIA_INGEST_S3_BUCKET" --arg dropMediaIngestS3Region "$DROP_MEDIA_INGEST_S3_REGION" --arg dropMediaIngestStage "$DROP_MEDIA_INGEST_STAGE" --arg dropMediaSanitizerSqsQueueName "$DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME" --arg apiGatewayWsEndpoint "$API_GATEWAY_WS_ENDPOINT" 'del(.MEMBERSHIP_SOURCE_TRACKING_MODE, .MEMBERSHIP_SOURCE_TRACKING_STAGE, .MEMBERSHIP_READ_MODE, .MEMBERSHIP_SHADOW_MODE, .MEMBERSHIP_READER_PROFILE_IDS, .MEMBERSHIP_READER_COVERAGE_REVISION, .MEMBERSHIP_READER_STAGE) + {DROP_FORGE_STAGE: $dropForgeStage, GIT_COMMIT: $commit, CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL: $claimsMediaArweaveUploadSqsUrl, ATTACHMENTS_INGEST_S3_BUCKET: $attachmentsIngestS3Bucket, DROP_MEDIA_SANITIZE_IMAGES: $dropMediaSanitizeImages, DROP_MEDIA_INGEST_S3_BUCKET: $dropMediaIngestS3Bucket, DROP_MEDIA_INGEST_S3_REGION: $dropMediaIngestS3Region, DROP_MEDIA_INGEST_STAGE: $dropMediaIngestStage, DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME: $dropMediaSanitizerSqsQueueName, API_GATEWAY_WS_ENDPOINT: $apiGatewayWsEndpoint}' "$current_env" > "$app_env"
+            jq --arg enabled "$ARTWORK_DOCUMENTATION_ENABLED_VALUE" --arg selfService "$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE" --arg archiveRegion "$DEPLOY_REGION" --arg archiveBucket "6529-artwork-documentation-$DEPLOY_ACCOUNT_ID-$DEPLOY_REGION" '. + {ARTWORK_DOCUMENTATION_ENABLED: (if $enabled == "" then (.ARTWORK_DOCUMENTATION_ENABLED // "false") else $enabled end), ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED: (if $selfService == "" then (.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED // "false") else $selfService end), ARTWORK_DOCUMENTATION_S3_REGION: $archiveRegion, ARTWORK_DOCUMENTATION_S3_BUCKET: $archiveBucket}' "$app_env" > "$artwork_env"
+            jq --arg requestValidation "$OPENAPI_REQUEST_VALIDATION_VALUE" --arg sampleRate "$OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE_VALUE" --arg driftSentry "$OPENAPI_DRIFT_SENTRY_VALUE" '. + {OPENAPI_REQUEST_VALIDATION: (if $requestValidation == "" then (.OPENAPI_REQUEST_VALIDATION // "off") else $requestValidation end), OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE: (if $sampleRate == "" then (.OPENAPI_RESPONSE_VALIDATION_SAMPLE_RATE // "0") else $sampleRate end), OPENAPI_DRIFT_SENTRY: (if $driftSentry == "" then (.OPENAPI_DRIFT_SENTRY // "off") else $driftSentry end)}' "$artwork_env" > "$openapi_env"
+            jq '{Variables: .}' "$openapi_env" > "$env_config"
+          }
+          # Every attempt re-reads the environment and its revision, merges into
+          # that read, and updates only that revision, so a concurrent change
+          # to keys this deployment does not manage is kept, not overwritten.
+          # It stops instead when another writer replaced this deployment's
+          # code, so these settings and this commit label never reach that build.
+          update_api_configuration() {
+            local attempt
+            for attempt in 1 2 3; do
+              read_current_api_env
+              if [ "$current_code_sha" != "$api_package_sha" ]; then
+                echo "::error::Another writer changed the seizeAPI code after this deployment uploaded it; refusing to apply this deployment's configuration" >&2
+                exit 1
+              fi
+              build_api_env_config
+              if aws lambda update-function-configuration --function-name seizeAPI --revision-id "$current_revision" --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --runtime "$API_RUNTIME" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2> "$aws_error"; then
+                return 0
+              fi
+              retry_api_update "configuration update" "$attempt"
+            done
           }
           GIT_COMMIT=$(git rev-parse HEAD)
           VERSION_DESCRIPTION="$(git rev-parse --short HEAD) - $(date) - $(git rev-parse --abbrev-ref HEAD) - $(git show -s --format=%s)"
@@ -505,6 +702,7 @@ jobs:
           else
             DEPLOY_REGION=eu-west-1
           fi
+          API_RUNTIME=nodejs24.x
           API_MEMORY_SIZE=2048
           API_TIMEOUT=30
           # Resources are named after the account being deployed to, so the
@@ -515,16 +713,19 @@ jobs:
             exit 1
           fi
           CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL="https://sqs.\${DEPLOY_REGION}.amazonaws.com/$DEPLOY_ACCOUNT_ID/claims-media-arweave-upload"
+          # Lambda reports CodeSha256 as the base64 SHA-256 of the package.
+          if ! api_package_sha="$(openssl dgst -sha256 -binary src/api-serverless/dist/index.zip | base64 | tr -d '\\n')" ||
+            ! [[ "$api_package_sha" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+            echo "::error::Could not compute the seizeAPI package digest" >&2
+            exit 1
+          fi
           # Check the environment before changing any code.
           read_current_api_env
-          aws lambda update-function-code --function-name seizeAPI --zip-file fileb://src/api-serverless/dist/index.zip --no-cli-pager > /dev/null 2>&1
-          sleep 10
-          # Re-read after the code update so the merge uses the latest values.
-          read_current_api_env
-          jq --arg dropForgeStage "$INPUT_ENVIRONMENT" --arg commit "$GIT_COMMIT" --arg claimsMediaArweaveUploadSqsUrl "$CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL" --arg attachmentsIngestS3Bucket "$ATTACHMENTS_INGEST_S3_BUCKET" --arg dropMediaSanitizeImages "$DROP_MEDIA_SANITIZE_IMAGES" --arg dropMediaIngestS3Bucket "$DROP_MEDIA_INGEST_S3_BUCKET" --arg dropMediaIngestS3Region "$DROP_MEDIA_INGEST_S3_REGION" --arg dropMediaIngestStage "$DROP_MEDIA_INGEST_STAGE" --arg dropMediaSanitizerSqsQueueName "$DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME" --arg apiGatewayWsEndpoint "$API_GATEWAY_WS_ENDPOINT" 'del(.MEMBERSHIP_SOURCE_TRACKING_MODE, .MEMBERSHIP_SOURCE_TRACKING_STAGE, .MEMBERSHIP_READ_MODE, .MEMBERSHIP_SHADOW_MODE, .MEMBERSHIP_READER_PROFILE_IDS, .MEMBERSHIP_READER_COVERAGE_REVISION, .MEMBERSHIP_READER_STAGE) + {DROP_FORGE_STAGE: $dropForgeStage, GIT_COMMIT: $commit, CLAIMS_MEDIA_ARWEAVE_UPLOAD_SQS_URL: $claimsMediaArweaveUploadSqsUrl, ATTACHMENTS_INGEST_S3_BUCKET: $attachmentsIngestS3Bucket, DROP_MEDIA_SANITIZE_IMAGES: $dropMediaSanitizeImages, DROP_MEDIA_INGEST_S3_BUCKET: $dropMediaIngestS3Bucket, DROP_MEDIA_INGEST_S3_REGION: $dropMediaIngestS3Region, DROP_MEDIA_INGEST_STAGE: $dropMediaIngestStage, DROP_MEDIA_SANITIZER_SQS_QUEUE_NAME: $dropMediaSanitizerSqsQueueName, API_GATEWAY_WS_ENDPOINT: $apiGatewayWsEndpoint}' "$current_env" > "$app_env"
-          jq --arg enabled "$ARTWORK_DOCUMENTATION_ENABLED_VALUE" --arg selfService "$ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED_VALUE" --arg archiveRegion "$DEPLOY_REGION" --arg archiveBucket "6529-artwork-documentation-$DEPLOY_ACCOUNT_ID-$DEPLOY_REGION" '. + {ARTWORK_DOCUMENTATION_ENABLED: (if $enabled == "" then (.ARTWORK_DOCUMENTATION_ENABLED // "false") else $enabled end), ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED: (if $selfService == "" then (.ARTWORK_DOCUMENTATION_SELF_SERVICE_ENABLED // "false") else $selfService end), ARTWORK_DOCUMENTATION_S3_REGION: $archiveRegion, ARTWORK_DOCUMENTATION_S3_BUCKET: $archiveBucket}' "$app_env" > "$artwork_env"
-          jq '{Variables: .}' "$artwork_env" > "$env_config"
-          aws lambda update-function-configuration --function-name seizeAPI --description "$VERSION_DESCRIPTION" --environment "file://$env_config" --memory-size "$API_MEMORY_SIZE" --timeout "$API_TIMEOUT" --no-cli-pager > /dev/null 2>&1
+          update_api_code
+          wait_for_api_update "code update"
+          # The configuration update reads again, so it merges the latest values.
+          update_api_configuration
+          wait_for_api_update "configuration update"
       - name: Deploy mediaResizerLoop
         if: github.event.inputs.service == 'mediaResizerLoop'
         run: |
@@ -533,7 +734,7 @@ jobs:
           # Update commands return the full function configuration; keep it out of the log.
           aws lambda update-function-code --function-name  mediaResizerLoop --zip-file fileb://src/mediaResizerLoop/dist/index.zip > /dev/null
           aws lambda wait function-updated-v2 --function-name mediaResizerLoop
-          aws lambda update-function-configuration --function-name mediaResizerLoop --runtime nodejs22.x --memory-size ${mediaResizerMemorySize} --description "$VERSION_DESCRIPTION" > /dev/null
+          aws lambda update-function-configuration --function-name mediaResizerLoop --runtime nodejs24.x --memory-size ${mediaResizerMemorySize} --description "$VERSION_DESCRIPTION" > /dev/null
           aws lambda wait function-updated-v2 --function-name mediaResizerLoop
           ACTUAL_MEMORY_SIZE="$(aws lambda get-function-configuration --function-name mediaResizerLoop --query MemorySize --output text)"
           if [ "$ACTUAL_MEMORY_SIZE" != "${mediaResizerMemorySize}" ]; then
@@ -548,6 +749,7 @@ jobs:
           popd
       - name: Verify immutable Lambda code
         if: \${{ !(${cloudFormationStackCondition}) && !(${lambdaEdgeCondition}) }}
+        timeout-minutes: 15
         shell: bash
         env:
           VERIFICATION_TARGETS_BY_SERVICE: '${JSON.stringify(verificationTargetsByService)}'
@@ -580,6 +782,8 @@ jobs:
           done < <(jq -r '.[]' <<< "$targets")
       - name: Run lambda and validate result
         if: github.event.inputs.service == 'dbMigrationsLoop'
+        # The invocation itself may wait 960 seconds for the 900-second Lambda.
+        timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
@@ -606,8 +810,16 @@ jobs:
             echo "Pinned wave backfill paused. Rerun this scope before deploying the frontend."
             exit 1
           fi
+          if [ "$DB_SCHEMA_SCOPE" = group-chain-legacy-uuid-backfill ]; then
+            printf 'Group chain legacy UUIDs: %s\\n' "$(jq -c '{completed, filled, remaining, shared_uuid_groups}' response.json)"
+            if ! jq -e '.completed == true and .remaining == 0' response.json > /dev/null; then
+              echo "Groups without chain_legacy_uuid remain. Rerun this scope."
+              exit 1
+            fi
+          fi
       - name: Verify resources-only CloudFormation stack
         if: (${cloudFormationStackCondition})
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
@@ -624,6 +836,8 @@ jobs:
           esac
       - name: Verify Lambda at Edge association
         if: (${lambdaEdgeCondition})
+        # Longer than the CloudFront deployment waiter's own 35-minute limit.
+        timeout-minutes: 40
         shell: bash
         run: |
           set -euo pipefail
@@ -639,6 +853,7 @@ jobs:
             | grep -Fx "$latest_arn"
       - name: Verify API health and exact version
         if: github.event.inputs.service == 'api'
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
@@ -660,7 +875,7 @@ jobs:
           echo "API did not report healthy exact commit $expected_sha" >&2
           exit 1
       - name: Checkout CI wave notifier after early failure
-        if: failure() && hashFiles('scripts/notify-ci-wave.mjs') == ''
+        if: (failure() || cancelled()) && hashFiles('scripts/notify-ci-wave.mjs') == ''
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: \${{ github.workflow_sha }}
@@ -669,7 +884,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Notify about failure
         uses: sarisia/actions-status-discord@eb045afee445dc055c18d3d90bd0f244fd062708 # v1
-        if: failure()
+        if: failure() || cancelled()
         env:
           DISCORD_WEBHOOK: \${{ secrets.DISCORD_WEBHOOK }}
         with:
@@ -678,7 +893,7 @@ jobs:
           color: 0xff0000
 
       - name: Notify CI wave about failure
-        if: failure()
+        if: failure() || cancelled()
         continue-on-error: true
         env:
           CI_PIPELINES_ALERT_URL: \${{ vars.CI_PIPELINES_ALERT_URL }}

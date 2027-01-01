@@ -499,6 +499,7 @@ async function postCiPipelineAlert(
   }
 }
 
+// This CI webhook is intentionally omitted from the public OpenAPI spec.
 router.post(
   '/',
   async (

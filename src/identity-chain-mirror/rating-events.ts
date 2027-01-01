@@ -21,6 +21,11 @@ export const RATING_EVENT_FAMILIES = [
 ];
 /** RATING_SET's opType: the operation a rater sets a rating with. */
 export const RATING_SET_OP = 0x0701;
+/**
+ * PTDH_RATE's opType: a proxy TDH grantee sets a rating through the grant,
+ * which the chain writes as the grantor's (the record's rater).
+ */
+export const PTDH_RATE_OP = 0x0804;
 /** The chain's matters: REP 1, NIC 2 (6529.io's CIC). */
 const MATTERS: Record<string, 'REP' | 'CIC'> = {
   '1': 'REP',
@@ -39,7 +44,8 @@ export type RatingEventOrigin = 'OPERATION' | 'CAP_CUT' | 'IMPORT' | 'UNKNOWN';
  * Why a rating record changed, from the record's last writer in its block
  * (the gateway's change feed gives it with each record, for the rating
  * event rows notifications read) and the import's marker:
- * - OPERATION: a RATING_SET transaction;
+ * - OPERATION: a RATING_SET transaction, or a PTDH_RATE (a proxy TDH
+ *   grantee rating as the grantor);
  * - CAP_CUT: the daily rating reduction (system step RATING_SCAN);
  * - IMPORT: the identity import (system step IMPORT), or no writer known
  *   on a record the import wrote (`byImport`);
@@ -53,15 +59,42 @@ export function ratingEventOrigin(
 ): RatingEventOrigin {
   if (!writer) return byImport === true ? 'IMPORT' : 'UNKNOWN';
   if (writer.kind === 'tx') {
-    const isRatingSet =
-      writer.opName === 'RATING_SET' || Number(writer.opType) === RATING_SET_OP;
-    return isRatingSet ? 'OPERATION' : 'UNKNOWN';
+    const rated =
+      isTxOf(writer, 'RATING_SET', RATING_SET_OP) ||
+      isTxOf(writer, 'PTDH_RATE', PTDH_RATE_OP);
+    return rated ? 'OPERATION' : 'UNKNOWN';
   }
   if (writer.kind === 'system') {
     if (writer.step === 'RATING_SCAN') return 'CAP_CUT';
     if (writer.step === 'IMPORT') return 'IMPORT';
   }
   return 'UNKNOWN';
+}
+
+/** Whether a writer is a transaction of the operation, by name or opType. */
+function isTxOf(
+  writer: ChainFeedWriter | null | undefined,
+  opName: string,
+  opType: number
+): boolean {
+  return (
+    writer?.kind === 'tx' &&
+    (writer.opName === opName || Number(writer.opType) === opType)
+  );
+}
+
+/**
+ * The proxy TDH grant a change was rated through: the record's viaGrant
+ * when its writer is a PTDH_RATE. A session key's RATING_SET writes its
+ * capability grant there, which names no proxy, so any other writer gives
+ * null. A removal's record has no value, so it names no grant either.
+ */
+export function proxyGrantOf(
+  change: Pick<ChainRatingChange, 'writer' | 'viaGrant'>
+): string | null {
+  return isTxOf(change.writer, 'PTDH_RATE', PTDH_RATE_OP)
+    ? change.viaGrant
+    : null;
 }
 
 /**
@@ -107,6 +140,12 @@ export interface ChainRatingChange {
   readonly writer: ChainFeedWriter | null;
   /** The record's import marker as given (null: not known). */
   readonly byImport: boolean | null;
+  /**
+   * The record's viaGrant: the grant a session key's rating or a PTDH_RATE
+   * went through (proxyGrantOf tells which); null when it is zero or not
+   * given.
+   */
+  readonly viaGrant: string | null;
 }
 
 /** The ledger's key of a rating: the record's own key fields. */
@@ -164,6 +203,7 @@ function toRatingChange(
       value = null;
     }
   }
+  const viaGrant = hex32(record.valueFields?.viaGrant);
   return {
     height: Number(block.height),
     blockTimeMs: Number(block.time),
@@ -177,7 +217,8 @@ function toRatingChange(
     stateKey: record.key,
     value,
     writer: record.writer ?? null,
-    byImport: record.byImport ?? null
+    byImport: record.byImport ?? null,
+    viaGrant: viaGrant === ZERO32 ? null : viaGrant
   };
 }
 

@@ -94,6 +94,7 @@ function makeDropWithWave(id: string, serialNo: number): ApiDropWithWave {
   return {
     drop: {
       id,
+      chain_id: null,
       serial_no: serialNo,
       created_at: 1,
       is_signed: false,
@@ -137,6 +138,7 @@ function makeDropWithWave(id: string, serialNo: number): ApiDropWithWave {
       ],
       author: {
         id: 'author-1',
+        chain_id: null,
         handle: 'artist',
         primary_address: '0xartist',
         pfp: `ipfs://${IPFS_CID}/artist.jpg`,
@@ -165,6 +167,7 @@ function makeDropWithWave(id: string, serialNo: number): ApiDropWithWave {
     },
     wave: {
       id: 'wave-1',
+      chain_id: null,
       name: 'Wave',
       creator: makeApiProfileMin({
         id: 'creator-1',
@@ -183,7 +186,8 @@ function makeDropWithWave(id: string, serialNo: number): ApiDropWithWave {
         media: []
       },
       total_drops_count: 34,
-      is_private: false
+      is_private: false,
+      stays_on_site: false
     }
   };
 }
@@ -191,6 +195,7 @@ function makeDropWithWave(id: string, serialNo: number): ApiDropWithWave {
 function makeApiIdentity(overrides: Partial<ApiIdentity>): ApiIdentity {
   return {
     id: 'profile-1',
+    chain_id: null,
     handle: null,
     normalised_handle: null,
     pfp: null,
@@ -220,6 +225,7 @@ function makeApiIdentity(overrides: Partial<ApiIdentity>): ApiIdentity {
 function makeApiProfileMin(overrides: Partial<ApiProfileMin>): ApiProfileMin {
   return {
     id: 'author-1',
+    chain_id: null,
     handle: null,
     pfp: null,
     banner1_color: null,

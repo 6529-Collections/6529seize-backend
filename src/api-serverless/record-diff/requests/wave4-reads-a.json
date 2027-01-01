@@ -1,0 +1,546 @@
+{
+  "description": "Wave 4 reads, PR A: the 13 anonymous reads moved to the generator (aggregated activity by consolidation and by wallet, with and without memes; TDH of an NFT and of an identity; royalties uploads; a profile's proxies, received and granted; one identity statement; the profile wave; collected cards). Shapes from production request records, 24 hours to 17 December: collected is 57% `page=1&page_size=24&seized=SEIZED&sort=token_id&sort_direction=DESC`, NFT TDH is 77% `page=1&page_size=2000`, the other routes take no query. Includes every 400 and 404 the routes send, case variants of handles, wallets and contracts, trailing slashes and paths next to the moved ones that no route answers. The top NextGen holder, found through the leaderboard, shows NextGen ids and decimal activity values. No request carries a token. Every request names the tool in its user agent.",
+  "ignore": [],
+  "requests": [
+    {
+      "name": "seed: punk6529 identity",
+      "path": "/api/identities/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      },
+      "capture": {
+        "wallet": "/primary_wallet"
+      }
+    },
+    {
+      "name": "tdh consolidation: handle (seeds the consolidation key)",
+      "path": "/api/tdh/consolidation/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      },
+      "capture": {
+        "ck": "/consolidation_key"
+      }
+    },
+    {
+      "name": "seed: punk6529 statements",
+      "path": "/api/profiles/punk6529/cic/statements",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      },
+      "capture": {
+        "statement": "/0/id"
+      }
+    },
+    {
+      "name": "proxies received: handle (seeds a grantor)",
+      "path": "/api/profiles/punk6529/proxies/received",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      },
+      "capture": {
+        "grantor": "/0/created_by/handle"
+      }
+    },
+    {
+      "name": "seed: top NextGen holder",
+      "path": "/api/tdh/consolidated_metrics?content=nextgen&sort=balance&sort_direction=DESC&page_size=1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      },
+      "capture": {
+        "ngck": "/data/0/consolidation_key"
+      }
+    },
+    {
+      "name": "activity by consolidation",
+      "path": "/api/aggregated-activity/consolidation/{ck}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by consolidation: unknown key (404)",
+      "path": "/api/aggregated-activity/consolidation/0x0-unknown",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by consolidation: memes",
+      "path": "/api/aggregated-activity/consolidation/{ck}/memes",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by consolidation: memes, unknown key (empty list)",
+      "path": "/api/aggregated-activity/consolidation/0x0-unknown/memes",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by consolidation: top NextGen holder (decimal values)",
+      "path": "/api/aggregated-activity/consolidation/{ngck}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by wallet",
+      "path": "/api/aggregated-activity/wallet/{wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by wallet: burn address",
+      "path": "/api/aggregated-activity/wallet/0x000000000000000000000000000000000000dead",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by wallet: not a wallet (404)",
+      "path": "/api/aggregated-activity/wallet/punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by wallet: memes",
+      "path": "/api/aggregated-activity/wallet/{wallet}/memes",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity by wallet: memes, burn address",
+      "path": "/api/aggregated-activity/wallet/0x000000000000000000000000000000000000dead/memes",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "activity: wallet segment without a wallet (unmatched)",
+      "path": "/api/aggregated-activity/wallet/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh consolidation: wallet",
+      "path": "/api/tdh/consolidation/{wallet}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh consolidation: consolidation key",
+      "path": "/api/tdh/consolidation/{ck}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh consolidation: handle with capitals",
+      "path": "/api/tdh/consolidation/Punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh consolidation: unknown handle (404)",
+      "path": "/api/tdh/consolidation/nobody-w4-probe",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh consolidation: wallet with no TDH (404)",
+      "path": "/api/tdh/consolidation/0x1111111111111111111111111111111111111111",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh consolidation: top NextGen holder (NextGen ids are strings)",
+      "path": "/api/tdh/consolidation/{ngck}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: page 1 of 2000 (77% of calls)",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1?page=1&page_size=2000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: no query (20% of calls)",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: page of 25 by balance",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1?page=1&page_size=25&sort=balance&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: page 4 of 25 by raw tdh (next link)",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1?page=4&page_size=25&sort=tdh__raw&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: sort in capitals, ascending",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1?page_size=25&sort=Boosted_TDH&sort_direction=asc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: unknown sort and direction",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1?page_size=25&sort=nope&sort_direction=sideways",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: page size above the cap",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1?page_size=5000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: search",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1?search=punk6529",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: 51 search terms (400)",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1?search=t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18,t19,t20,t21,t22,t23,t24,t25,t26,t27,t28,t29,t30,t31,t32,t33,t34,t35,t36,t37,t38,t39,t40,t41,t42,t43,t44,t45,t46,t47,t48,t49,t50",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: contract in capitals",
+      "path": "/api/tdh/nft/0x33FD426905F149F8376E227D0C9D3340AAD17AF1/1?page_size=3",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: id that is not a number",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/abc",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: unknown token",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/999999",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "tdh nft: extra segment (unmatched)",
+      "path": "/api/tdh/nft/0x33fd426905f149f8376e227d0c9d3340aad17af1/1/extra",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "royalties uploads: no query",
+      "path": "/api/royalties/uploads",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "royalties uploads: page 2 of 5 (next link)",
+      "path": "/api/royalties/uploads?page=2&page_size=5",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "royalties uploads: page size above 50",
+      "path": "/api/royalties/uploads?page_size=500",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "royalties uploads: zero and negative values",
+      "path": "/api/royalties/uploads?page_size=0&page=-1",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies: handle (98% of proxies calls)",
+      "path": "/api/profiles/punk6529/proxies",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies: handle with capitals",
+      "path": "/api/profiles/Punk6529/proxies",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies: wallet",
+      "path": "/api/profiles/{wallet}/proxies",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies: trailing slash",
+      "path": "/api/profiles/punk6529/proxies/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies: unknown identity (404)",
+      "path": "/api/profiles/nobody-w4-probe/proxies",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies granted: grantor",
+      "path": "/api/profiles/{grantor}/proxies/granted",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies granted: handle",
+      "path": "/api/profiles/punk6529/proxies/granted",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies granted: unknown identity (404)",
+      "path": "/api/profiles/nobody-w4-probe/proxies/granted",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies received: wallet",
+      "path": "/api/profiles/{wallet}/proxies/received",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies received: unknown identity (404)",
+      "path": "/api/profiles/nobody-w4-probe/proxies/received",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "proxies: unknown sub-path (unmatched)",
+      "path": "/api/profiles/punk6529/proxies/other",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "statement: by id",
+      "path": "/api/profiles/punk6529/cic/statements/{statement}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "statement: handle with capitals",
+      "path": "/api/profiles/Punk6529/cic/statements/{statement}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "statement: wallet",
+      "path": "/api/profiles/{wallet}/cic/statements/{statement}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "statement: unknown id (404)",
+      "path": "/api/profiles/punk6529/cic/statements/00000000-0000-4000-8000-000000000000",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "statement: unknown identity (404)",
+      "path": "/api/profiles/nobody-w4-probe/cic/statements/{statement}",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "statement: extra segment (unmatched)",
+      "path": "/api/profiles/punk6529/cic/statements/{statement}/extra",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "profile wave: handle",
+      "path": "/api/profiles/punk6529/wave",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "profile wave: wallet",
+      "path": "/api/profiles/{wallet}/wave",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "profile wave: handle with capitals",
+      "path": "/api/profiles/Punk6529/wave",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "profile wave: unknown identity (404)",
+      "path": "/api/profiles/nobody-w4-probe/wave",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: seized, page of 24 (57% of calls)",
+      "path": "/api/profiles/punk6529/collected?page=1&page_size=24&seized=SEIZED&sort=token_id&sort_direction=DESC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: memes, page of 500",
+      "path": "/api/profiles/punk6529/collected?collection=MEMES&page=1&page_size=500&seized=SEIZED&sort=token_id&sort_direction=ASC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: nextgen, page of 500",
+      "path": "/api/profiles/punk6529/collected?collection=NEXTGEN&page=1&page_size=500&seized=SEIZED&sort=token_id&sort_direction=ASC",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: seized, page of 1000",
+      "path": "/api/profiles/punk6529/collected?page=1&page_size=1000&seized=SEIZED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: meme lab not seized, page of 4",
+      "path": "/api/profiles/punk6529/collected?collection=MEMELAB&page=1&page_size=4&seized=NOT_SEIZED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: page 2 of 100",
+      "path": "/api/profiles/punk6529/collected?page=2&page_size=100&seized=SEIZED",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: no query",
+      "path": "/api/profiles/punk6529/collected",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: wallet, without consolidations, by tdh",
+      "path": "/api/profiles/{wallet}/collected?account_for_consolidations=false&sort=tdh&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: season filter",
+      "path": "/api/profiles/punk6529/collected?collection=MEMES&szn=3&page_size=10",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: unknown identity (empty page)",
+      "path": "/api/profiles/nobody-w4-probe/collected",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: unknown sort (400)",
+      "path": "/api/profiles/punk6529/collected?sort=balance",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: page size above 2000 (400)",
+      "path": "/api/profiles/punk6529/collected?page_size=2001",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: page 0 (400)",
+      "path": "/api/profiles/punk6529/collected?page=0",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: unknown collection (400)",
+      "path": "/api/profiles/punk6529/collected?collection=PUNKS",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    },
+    {
+      "name": "collected: trailing slash",
+      "path": "/api/profiles/punk6529/collected/",
+      "headers": {
+        "user-agent": "6529-openapi-record-diff/wave4-reads-a"
+      }
+    }
+  ]
+}

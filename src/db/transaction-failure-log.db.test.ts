@@ -1,12 +1,22 @@
 import * as loopDb from '@/db';
 import { Logger } from '@/logging';
 import { setSqlExecutor, SqlExecutor, sqlExecutor } from '@/sql-executor';
-import { XTdhIdentitySnapshotChangedError } from '@/xtdh/xtdh-identity-snapshot-changed-error';
+import type { RetriedConflict } from '@/db/transaction-failure-log';
 import {
   createSqlTransactionFixture,
   SQL_TRANSACTION_FIXTURE_TABLE,
   SqlTransactionFixtureEntity
 } from './sql-transaction-fixture';
+
+/** A sample retried conflict: no production code throws one at present. */
+class SampleRetriedConflict extends Error implements RetriedConflict {
+  public readonly retriedConflict = true as const;
+
+  public constructor() {
+    super('Sample conflict; the caller retries the work');
+    this.name = 'SampleRetriedConflict';
+  }
+}
 
 const id = 'transaction-failure-log';
 const read = `SELECT CAST(version AS CHAR) AS version FROM ${SQL_TRANSACTION_FIXTURE_TABLE} WHERE id=:id`;
@@ -59,8 +69,8 @@ describe('loop (db.ts) transaction failure logging', () => {
     }
   });
 
-  it('rolls back and rethrows an xTDH snapshot conflict, logged as a warning', async () => {
-    const conflict = new XTdhIdentitySnapshotChangedError();
+  it('rolls back and rethrows a retried conflict, logged as a warning', async () => {
+    const conflict = new SampleRetriedConflict();
     await expect(
       db.executeNativeQueriesInTransaction(async (connection) => {
         await db.execute(update, { id }, { wrappedConnection: connection });
