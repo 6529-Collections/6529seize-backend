@@ -16,6 +16,7 @@ import {
   NFT_SCALED60_IMAGE_LINK,
   NULL_ADDRESS
 } from '@/constants';
+import { verifiedClaimMetadata } from './verified-claim';
 import type { NftsLoopHealth } from '@/nftsLoop/loop-health';
 import { getAnimationPaths } from '@/nftsLoop/nft-animation-paths';
 import { deployerDropper } from '@/deployer-dropper';
@@ -604,7 +605,13 @@ async function discoverForContract(
       );
       validateUri(uri, contract, nextId);
 
-      const metadata = await fetchMetadata(uri, contract, nextId);
+      const cached = await verifiedClaimMetadata(contract, nextId, uri)
+        .then((value) => (value ? normalizeMetadataPayload(value) : null))
+        .catch(() => {
+          logWarn('Could not verify Craft publication for card ' + nextId);
+          return null;
+        });
+      const metadata = cached ?? (await fetchMetadata(uri, contract, nextId));
       validateMetadata(metadata);
 
       const baseNft = await buildBaseNft(

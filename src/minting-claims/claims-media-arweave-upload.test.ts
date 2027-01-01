@@ -37,6 +37,7 @@ jest.mock('@/api/minting-claims/api.minting-claims.db', () => ({
   fetchMemeIdByMemeName: jest.fn()
 }));
 
+jest.mock('./claim-publication', () => ({ verifyClaimFile: jest.fn() }));
 jest.mock('@/arweave', () => ({
   arweaveFileUploader: {
     uploadFile: jest.fn(),
