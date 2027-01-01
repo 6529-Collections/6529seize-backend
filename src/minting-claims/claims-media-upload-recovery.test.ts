@@ -174,6 +174,34 @@ describe('claim upload durable recovery', () => {
     expect(verifyClaimFile).toHaveBeenCalledTimes(3);
   });
 
+  it('isolates file delays and keeps the retry after a notification failure', async () => {
+    const { controller, persist } = fixture();
+    const notify = jest
+      .fn()
+      .mockRejectedValue(new Error('notification unavailable'));
+    const worker = new ClaimMediaUploadRecovery(
+      restoreClaimUploadState(null, inputHash),
+      persist,
+      controller.signal,
+      notify
+    );
+    jest.mocked(verifyClaimFile).mockRejectedValue(new Error('pending'));
+    const bytes = Buffer.from('art');
+    for (const kind of ['image', 'animation'] as const) {
+      await expect(worker.verifyReuse(kind, tx, bytes)).rejects.toMatchObject({
+        delaySeconds: 10
+      });
+    }
+    expect(notify).toHaveBeenCalledTimes(2);
+    await expect(
+      worker.verifyReuse('image', 'https://arweave.net/broken', bytes)
+    ).rejects.toThrow('Invalid reused');
+    await expect(worker.verifyReuse('image', 'invalid', bytes)).rejects.toThrow(
+      'Invalid reused'
+    );
+    expect(verifyClaimFile).toHaveBeenCalledTimes(2);
+  });
+
   it('stops before submission if the first durable checkpoint fails', async () => {
     const f = fixture();
     f.persist.mockRejectedValueOnce(new Error('database unavailable'));

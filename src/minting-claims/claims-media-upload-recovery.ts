@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto';
+import {
+  ARWEAVE_INPUT_GATEWAYS,
+  isArweaveSandboxHost
+} from '@/arweave/gateways';
 import { verifyClaimFile } from './claim-publication';
 import { z } from 'zod';
 import { arweaveFileUploader, type ArweaveUploadState } from '@/arweave';
@@ -45,7 +49,13 @@ const recoverySchema = z.object({
   verifiedFor: z
     .object({ contract: z.string(), claimId: z.number().int() })
     .optional(),
-  readMisses: z.number().int().min(0).optional(),
+  readMisses: z
+    .object({
+      image: z.number().int().nonnegative().optional(),
+      animation: z.number().int().nonnegative().optional(),
+      metadata: z.number().int().nonnegative().optional()
+    })
+    .optional(),
   checkedMedia: z
     .object({ image: digest.optional(), animation: digest.optional() })
     .optional(),
@@ -224,7 +234,18 @@ export class ClaimMediaUploadRecovery {
     id: string,
     bytes: Buffer
   ) => {
-    if (/^[\w-]{43}$/.test(id)) await this.verify(kind, id, bytes);
+    if (/^[\w-]{43}$/.test(id)) return this.verify(kind, id, bytes);
+    if (URL.canParse(id)) {
+      const { protocol, hostname } = new URL(id);
+      if (protocol === 'ipfs:' && hostname) return;
+      if (
+        protocol === 'https:' &&
+        !ARWEAVE_INPUT_GATEWAYS.some((host) => host === hostname) &&
+        !isArweaveSandboxHost(hostname)
+      )
+        return;
+    }
+    throw new BadRequestException('Invalid reused claim file reference');
   };
 
   private async verify(kind: ClaimMediaUploadKind, id: string, bytes: Buffer) {
@@ -251,16 +272,23 @@ export class ClaimMediaUploadRecovery {
         artifact.upload.chunkIndex = 0;
         artifact.repairScheduled = true;
       }
-      const misses = (this.state.readMisses ?? 0) + 1;
-      this.state.readMisses = misses;
+      const misses = (this.state.readMisses?.[kind] ?? 0) + 1;
+      this.state.readMisses = { ...this.state.readMisses, [kind]: misses };
       const error = new ClaimReadbackPendingError(
         'Claim ' + kind + ' readback failed for ' + id,
         Math.min(300, 10 * 2 ** Math.min(misses - 1, 5))
       );
       await this.save();
-      if (misses === 1) await this.notify?.(error);
+      if (misses === 1) {
+        try {
+          await this.notify?.(error);
+        } catch {
+          // Alert delivery is best effort. Preserve the readback retry below.
+        }
+      }
       throw error;
     }
+    if (this.state.readMisses) delete this.state.readMisses[kind];
     if (kind !== 'metadata') {
       this.state.checkedMedia = {
         ...this.state.checkedMedia,

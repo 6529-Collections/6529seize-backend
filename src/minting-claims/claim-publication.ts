@@ -19,7 +19,8 @@ export async function verifyClaimFile(
         httpsOnly: true,
         maxBytes: expected.length,
         maxRedirects: 3,
-        requestTimeoutMs: attemptTimeoutMs
+        // Limit time to response headers separately from the full download.
+        requestTimeoutMs: large ? 15000 : attemptTimeoutMs
       });
       if (response.status !== 200 || !response.body.equals(expected))
         throw new Error('Claim file unavailable or bytes differ');

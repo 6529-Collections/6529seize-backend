@@ -231,7 +231,10 @@ export async function processMintingClaimUpload(
       (size) => {
         const budget = size > 5_000_000 ? 120000 : 24000;
         if (getRemainingTimeInMillis() <= budget + HANDOFF_RESERVE_MS)
-          throw new ClaimUploadYieldError('Readback needs a fresh invocation');
+          throw new ClaimReadbackPendingError(
+            'Readback needs a fresh invocation',
+            2
+          );
       }
     );
     await recovery.begin();

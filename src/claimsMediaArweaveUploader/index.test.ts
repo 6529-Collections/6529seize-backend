@@ -353,7 +353,7 @@ describe('claims worker retry and ownership', () => {
       expect(durable).toMatchObject({
         failures: 0,
         attempts: attempt,
-        readMisses: attempt,
+        readMisses: { image: attempt },
         status: 'uploading'
       });
     }
