@@ -21,7 +21,7 @@ type Allocation = { wallet: string; amount: number };
 export interface SubscriptionQueue {
   snapshot: string;
   payers: string[];
-  // Only the shadow needs the pre-delegation inputs for its own replay.
+  // Preserve gross inputs even if shadow comparison starts mid-preparation.
   shadowGross?: Allocation[];
 }
 

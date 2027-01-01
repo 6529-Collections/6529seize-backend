@@ -564,7 +564,7 @@ export async function prepareSubscriptionQueue(
       shadow ? shadowPrior(rows, prior) : prior,
       delegations
     );
-    if (mode === 'SHADOW' && !shadow && phase !== 'Public')
+    if (!shadow && phase !== 'Public')
       queue.shadowGross = gross.map(({ wallet, amount }) => ({
         wallet,
         amount

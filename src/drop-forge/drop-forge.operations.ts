@@ -1,3 +1,4 @@
+import { CustomApiCompliantException } from '@/exceptions';
 import { airdropAttempts } from './drop-forge.airdrops.repository';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import {
@@ -112,10 +113,10 @@ export async function readyLaunch(
         );
         try {
           verifyCompletedQueues(rows, prepared);
-        } catch {
-          throw new LaunchSafetyError(
-            'Subscription queues incomplete or changed. Reset and prepare all four phases before launching.'
-          );
+        } catch (error) {
+          if (error instanceof CustomApiCompliantException)
+            throw new LaunchSafetyError(error.message);
+          throw error;
         }
       } else if (
         await hasUnassignedFinalSubscriptions(config.creator, claim, txCtx)
@@ -630,7 +631,7 @@ async function finishManualOperation(
         )
       : false;
   // Commit an already broadcast Museum transaction for reconciliation before
-  // reporting the stale lease. Leave the other operatorâ€™s hold untouched.
+  // reporting the stale lease. Leave the other operator’s hold untouched.
   if (ownershipChanged)
     return new LaunchSafetyError('Manual operation ownership changed');
   if (!held) return;
