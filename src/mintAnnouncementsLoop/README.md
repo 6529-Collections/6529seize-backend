@@ -60,7 +60,7 @@ GG @[artist_handle] and all the minters :sgt_pinched_fingers:
 
 After this posts, the same transaction records the sellout marker. Further phases, the reminder and the scheduled close are skipped.
 
-### 3) Public Phase Ends in 1 Hour (Tue/Thu/Sat 16:00 Athens)
+### 3) Public Phase Ends in 1 Hour (Tue/Thu/Sat 14:40 UTC)
 
 If not sold out:
 
@@ -73,12 +73,12 @@ Public Phase ends in 1 hour!
 Edition Size: 328
 Remaining: 174
 
-Minting closes at 15:00 UTC
+Minting closes at 15:40 UTC
 ```
 
 A confirmed sellout replaces the reminder.
 
-### 4) Mint End (Tue/Thu/Sat 17:00 Athens)
+### 4) Mint End (Tue/Thu/Sat 15:40 UTC)
 
 ```text
 Meme #467 - Liberate Art
@@ -96,8 +96,8 @@ After this posts, mint-end done marker is written and later mint-end runs for th
 ### Case A: Not sold out early
 
 1. Mon/Wed/Fri phase starts post live messages.
-2. Tue/Thu/Sat 16:00 reminder posts "ends in 1 hour" (once).
-3. Tue/Thu/Sat 17:00 mint-end posts closing edition size (once).
+2. Tue/Thu/Sat 14:40 UTC reminder posts "ends in 1 hour" (once).
+3. Tue/Thu/Sat 15:40 UTC mint-end posts closing edition size (once).
 
 ### Case B: Sold out during minting
 

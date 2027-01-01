@@ -23,7 +23,7 @@ Sync prunes only unchanged obsolete files owned by the previous manifest, preser
 
 ## Existing-service rollout
 
-Redeploy `dropForgeLaunchHandler` for transitions and readiness checks, `memesDistributionHandler` for preparation, `mintAnnouncementsLoop` for public notices, `claimsBuilder` for claim season resolution, `api` (the `seizeAPI` Lambda) for coverage reads, `subscriptionsDaily` for coverage reconciliation, and `helpBotReplyLoop` for calendar answers. These existing services are independent consumers; deploy them before the frontend if rolling out the paired change. There are no new Lambdas or schema changes in the calendar foundation.
+Redeploy `dropForgeLaunchHandler` for transitions and readiness checks, `memesDistributionHandler` for preparation, `mintAnnouncementsLoop` for public notices, `claimsBuilder` for claim season resolution, `api` (the `seizeAPI` Lambda) for coverage reads, `subscriptionsDaily` for coverage reconciliation, and `helpBotReplyLoop` for calendar answers. Follow the [ordered cutover](drop-forge-auto-launch-setup.md) for the launch worker, distribution worker and API. Complete all backend services before the frontend. There are no new Lambdas or schema changes in the calendar foundation.
 
 `SUBSCRIPTION_COVERAGE_CALENDAR_BASE_URL`, `SUBSCRIPTION_COVERAGE_ENVIRONMENT`, `SUBSCRIPTION_COVERAGE_SCHEDULE_TIMEOUT_MS`, and `SUBSCRIPTION_COVERAGE_SCHEDULE_FAILURE_TTL_MS` are retired and may be removed from environment configuration. Horizon (default 24, maximum 60) and cache TTL (default five minutes, capped at the next mint start) remain supported. Help Bot calendar fetch timeout code is removed; its help-index and model settings are unchanged.
 

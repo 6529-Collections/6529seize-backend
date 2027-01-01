@@ -3368,31 +3368,7 @@ service catalog declares schema sync as an owners-loop dependency. Skipping that
 step causes retry reads/writes to fail and emit red bookkeeping diagnostics;
 balance processing continues, but durable invalidation recovery is unavailable.
 
-Subscription coverage uses a DB-backed scheduled reconciliation pattern without
-a cross-service dirty-event queue. Top-up, redemption, subscription
-preference/selection, daily finalization, and consolidated eligibility writes
-make a best-effort upsert into `subscription_coverage_refresh_requests`; this
-bookkeeping never runs forecasts or creates notifications in those critical
-paths. Notification delivery still uses the existing post-commit SQS-backed
-push pipeline.
-`subscriptionCoverageReconciliationLoop` is a separate Lambda function in the
-existing allowlisted `subscriptionsDaily` Serverless stack. Deploying that unit
-updates both handlers and verifies both Lambda versions; its service-catalog
-dependencies place the stack after schema, API, push, top-up, transaction, and
-owner-balance prerequisites. The function drains versioned dirty rows every
-minute and performs an hourly bounded full sweep to cover projected calendar
-changes, clock boundaries, and missed dirty writes. It reads subscription
-balances as decimal strings, derives demonstrated intent only from normalized
-balance, mode, top-up, intended-subscription, final-subscription, and redeemed
-rows, and uses a coverage-specific eligibility read where zero is meaningful.
-The shared schedule provider calculates a bounded future horizon from the bundled,
-versioned Memes calendar. Mint dates use Europe/Athens timezone rules including
-DST; only strictly future drops enter the forecast. The in-memory cache expires
-at the earlier of its TTL or the first projected mint start, so a cached drop
-cannot remain upcoming after opening. The horizon remains projected and bounded,
-and mint start is never an operational top-up deadline. Calendar HTTP host,
-environment, timeout and failure-cache settings are no longer used. The horizon
-and successful cache TTL settings remain supported.
+Subscription coverage uses a DB-backed scheduled reconciliation pattern without a cross-service dirty-event queue. Top-up, redemption, subscription preference/selection, daily finalization, and consolidated eligibility writes make a best-effort upsert into `subscription_coverage_refresh_requests`; this bookkeeping never runs forecasts or creates notifications in those critical paths. Notification delivery still uses the existing post-commit SQS-backed push pipeline. `subscriptionCoverageReconciliationLoop` is a separate Lambda function in the existing allowlisted `subscriptionsDaily` Serverless stack. Deploying that unit updates both handlers and verifies both Lambda versions; its service-catalog dependencies place the stack after schema, API, push, top-up, transaction, and owner-balance prerequisites. The function drains versioned dirty rows every minute and performs an hourly bounded full sweep to cover projected calendar changes, clock boundaries, and missed dirty writes. It reads subscription balances as decimal strings, derives demonstrated intent only from normalized balance, mode, top-up, intended-subscription, final-subscription, and redeemed rows, and uses a coverage-specific eligibility read where zero is meaningful. The shared schedule provider calculates a bounded future horizon from the bundled, versioned Memes calendar. From 1 January 2027 the calendar uses UTC. Only strictly future drops enter the forecast. The in-memory cache expires at the earlier of its TTL or the first projected mint start, so a cached drop cannot remain upcoming after opening. The horizon remains projected and bounded, and mint start is never an operational top-up deadline. Calendar HTTP host, environment, timeout and failure-cache settings are no longer used. The horizon and successful cache TTL settings remain supported.
 
 Alert transitions are serialized through a row lock in
 `subscription_coverage_alert_states`. The current alert state and actorless
@@ -3718,51 +3694,16 @@ The [Memes V2 rehearsal](drop-forge-memes-extension.md) adds three MySQL tables 
 
 **Schema first on any future rollout.** Run `dbMigrationsLoop` and verify the runs, holds and operations tables in that environment before updating `transactionsProcessingLoop`, `memesDistributionHandler`, `dropForgeLaunchHandler` or `api`. Existing redemption, draft and preparation queries require these tables even with the extension disabled. Check staging separately before considering production. Retain the tables during rollback until every dependent reader has been replaced.
 
-Four readiness schedules feed the Launch queue at 17:20, 18:28, 18:58 and
-19:22 Athens time, independently of any launch plan. The consumer resolves the
-claim through the shared mint calendar, reads Ethereum and completion evidence,
-and records the checkpoint together with its signed Mint Watch post in the Ops
-wave. The delivery ledger deduplicates queue retries.
+Four readiness schedules feed the Launch queue at 15:20, 16:28, 16:58 and 17:32 UTC, independently of any launch plan. The consumer resolves the claim through the shared mint calendar, reads Ethereum and completion evidence, and records the checkpoint together with its signed Mint Watch post in the Ops wave. The delivery ledger deduplicates queue retries.
 
-`dropForgeLaunchHandler` and `memesDistributionHandler` consume dedicated SQS
-queues and have default-disabled execution flags. API mutations
-publish under their SQL lock before committing a dispatch revision; consumers retry
-if the revision is not yet committed. This closes the commit-before-publish crash
-gap. Launch installs independent, per-drop one-time Scheduler events for future
-phase/Research groups before opening work. Each active invocation establishes a
-two-minute one-time watchdog before processing and removes it on normal exit;
-hard crashes leave it intact. Outstanding checkpoints/receipts/report backlogs queue
-continuations before acknowledgement. The readiness schedules handle calendar
-checks while execution is idle. One-time Scheduler events delete themselves after delivery;
-stale deliveries check current pause/cancel/action state before any write. Queue
-redelivery uses the existing SQL and signer locks. Each queue has a DLQ and alarm;
-no uncertain nonce or mint allocation is reset during redrive. The API returns a
-single PROCESS_ALL job for EMMA, immediately wakes preparation, and exposes
-read-only completed list pages. The operator's Authorization header is encrypted
-for its specific preparation job using a key derived from the existing JWT secret,
-then cleared when upstream inputs commit or the job fails. Expired or denied
-EMMA access pauses for authenticated resumption of the same job and checkpoints;
-no preconfigured EMMA token is required. Preparation snapshots upstream phase inputs,
-commits ordered phase checkpoints and finalizes. Craft Launch derives the fixed
-mint calendar and arms execution immediately; Craft Update Claim queues a
-metadata-only action without reopening completed allocations.
-The launch stays active through Research, eligible one hour after the
-final mint close (18:00 Europe/Athens the following day). Version 4 plans derive
-the top-up from fresh on-chain total toward `min(310, frozen Craft edition)`,
-verify the on-chain maximum, and reconcile manual Research evidence separately.
-Research shares the launch handler, signer ledger, wave reports and completion
-flags, with its own one-time scheduled wake. Optional artist payment shares its 18:00 eligibility group and the same transaction/recovery ledger.
+`dropForgeLaunchHandler` and `memesDistributionHandler` consume dedicated SQS queues and have default-disabled execution flags. API mutations publish under their SQL lock before committing a dispatch revision; consumers retry if the revision is not yet committed. This closes the commit-before-publish crash gap. Launch installs independent, per-drop one-time Scheduler events for future phase/Research groups before opening work. Each active invocation establishes a two-minute one-time watchdog before processing and removes it on normal exit; hard crashes leave it intact. Outstanding checkpoints/receipts/report backlogs queue continuations before acknowledgement. The readiness schedules handle calendar checks while execution is idle. One-time Scheduler events delete themselves after delivery; stale deliveries check current pause/cancel/action state before any write. Queue redelivery uses the existing SQL and signer locks. Each queue has a DLQ and alarm; no uncertain nonce or mint allocation is reset during redrive. The API returns a single PROCESS_ALL job for EMMA, immediately wakes preparation, and exposes read-only completed list pages. The operator's Authorization header is encrypted for its specific preparation job using a key derived from the existing JWT secret, then cleared when upstream inputs commit or the job fails. Expired or denied EMMA access pauses for authenticated resumption of the same job and checkpoints; no preconfigured EMMA token is required. Preparation snapshots upstream phase inputs, commits ordered phase checkpoints and finalizes. Craft Launch derives the fixed mint calendar and arms execution immediately; Craft Update Claim queues a metadata-only action without reopening completed allocations. The launch stays active through Research, eligible one hour after the final mint close (16:40 UTC the following day). Version 4 plans derive the top-up from fresh on-chain total toward `min(310, frozen Craft edition)`, verify the on-chain maximum, and reconcile manual Research evidence separately. Research shares the launch handler, signer ledger, wave reports and completion flags, with its own one-time scheduled wake. Optional artist payment shares its 16:40 UTC eligibility group and the same transaction/recovery ledger.
 
 The comparison uses a covered finalized block no more than five minutes behind
 the finalized tip, so normal indexer cadence does not chase a moving block. Missing,
 older or pre-close coverage defers execution. Recovery winners use the same
 post-mint settlement gate before releasing their reservation.
 
-A separate one-time **17:15 Europe/Athens** wake records a readonly preview once.
-It reports expected Research quantity and optional artist payment without signing;
-normal previews are untagged, while discrepancies alert once without recalculation.
-All new reports use `DROP_FORGE_OPERATIONS_WAVE_ID`; the preexisting
-`DEPLOYER_ANNOUNCEMENTS_WAVE_IDS` destinations are never used by this feature.
+A separate one-time **15:55 UTC** wake records a readonly preview once. It reports expected Research quantity and optional artist payment without signing; normal previews are untagged, while discrepancies alert once without recalculation. All new reports use `DROP_FORGE_OPERATIONS_WAVE_ID`; the preexisting `DEPLOYER_ANNOUNCEMENTS_WAVE_IDS` destinations are never used by this feature.
 
 Research/payment share `drop-forge.supply.ts`: the configured RPC reads a finalized
 post-close claim at an explicit canonical block hash; DB cumulative mints through
@@ -3809,19 +3750,15 @@ flowchart LR
 
 ### Drop Forge scheduled groups
 
-Craft Launch derives the standard plan from the configured Memes calendar.
-The times below use `Europe/Athens`, including daylight saving time. Phase 1
-and Phase 2 become eligible one minute after the preceding phase closes.
-Public becomes eligible one second after Phase 2 closes. See `buildPhaseActions` in
-[`drop-forge.plan.ts`](../src/drop-forge/drop-forge.plan.ts).
+Craft Launch derives the standard plan from the configured Memes calendar. These UTC times apply from 1 January 2027. Phase 1 and Phase 2 become eligible one minute after the preceding phase closes. Public becomes eligible one second after Phase 2 closes. See `buildPhaseActions` in [`drop-forge.plan.ts`](../src/drop-forge/drop-forge.plan.ts).
 
 | Group | Eligible time | Actions |
 | -------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Opening | Immediately after accepted Launch, before Phase 0 opens at 17:40 | Initialize, then general/artist/team and Phase 0 subscriber batches |
-| Phase 1 | 18:21; Phase 1 opens at 18:30 | Update claim, then Phase 1 subscriber batches |
-| Phase 2 | 18:51; Phase 2 opens at 19:00 | Update claim, then Phase 2 and Public subscriber batches |
-| Public | 19:20:01; public is scheduled from 19:20 | Update claim after Phase 2 closes; actual public availability follows transaction inclusion |
-| Research and optional Pay Artist | 18:00 the next day, after public closes at 17:00                 | Research tops up toward `min(310, frozen Craft edition)`; artist payment independently sends the final 50% share to the designated payee |
+| Opening | Immediately after accepted Launch, before Phase 0 opens at 15:40 | Initialize, then general/artist/team and Phase 0 subscriber batches |
+| Phase 1 | 16:21 for a 16:30 opening | Update claim, then Phase 1 subscriber batches |
+| Phase 2 | 16:51 for a 17:00 opening | Update claim, then Phase 2 subscriber batches |
+| Public | 17:20:01 for a 17:30 opening | Update claim after Phase 2 closes, then send Public subscriber batches |
+| Research and optional Pay Artist | 16:40 the next day, after Public closes at 15:40                 | Research tops up toward `min(310, frozen Craft edition)`; artist payment independently sends the final 50% share to the designated payee |
 | Metadata | Immediately after an accepted Craft Update Claim request | Synchronize republished metadata while preserving active phase configuration and completed allocations |
 
 Eligibility does not guarantee block inclusion or finality. Admission budgets serial
@@ -3862,13 +3799,7 @@ permission, nonce availability, and gas budgets. Confirmation is distinct from a
 scheduled mint window becoming active. Already-signed transactions cannot be
 revoked or guaranteed to mine before a deadline.
 
-Phase-scoped plans initialize and execute only Phase 0 allocations before its
-window, then update and airdrop each later phase inside its own closed transition
-gap. Gapless public subscriptions share the preceding Phase 2 transition, matching
-the existing launch UI; the public update waits until Phase 2 closes. Updates
-persist a minted-supply checkpoint so legitimate prior-phase mints do not block
-later airdrops. Legacy flattened plans fail closed while outstanding receipts
-remain reconcilable. Late confirmations credit completed work without reopening expired submission windows or stopping later groups.
+Phase-scoped plans initialize and execute only Phase 0 allocations before its window, then update and airdrop each later phase inside its own closed transition gap. Only historical gapless plans group Public subscriptions with Phase 2. Updates persist a minted-supply checkpoint so legitimate prior-phase mints do not block later airdrops. Legacy flattened plans fail closed while outstanding receipts remain reconcilable. Late confirmations credit completed work without reopening expired submission windows or stopping later groups.
 
 EMMA phase results, subscription assignments, distribution rows and Merkle
 proofs commit with replayable checkpoints under the preparation lock. The
@@ -4977,7 +4908,7 @@ ready. See `ops/runbooks/voting-credit-returns.md` for activation and rollback.
 
 ## Local Memes calendar
 
-Craft, subscription coverage and Help Bot calendar answers use the bundled, versioned Memes calendar instead of frontend HTTP calls. See [shared calendar maintenance](shared-memes-calendar.md) for canonical-source synchronization, rollout services and Athens/DST policy. Shared next/current/status queries also back the existing frontend API, preserving its routes and response shapes.
+Craft, subscription coverage and Help Bot calendar answers use the bundled, versioned Memes calendar instead of frontend HTTP calls. See [shared calendar maintenance](shared-memes-calendar.md) for canonical-source synchronization, rollout services and the UTC cutover. Shared next/current/status queries also back the existing frontend API, preserving its routes and response shapes.
 
 ### Drop Forge calendar and environment policy
 
