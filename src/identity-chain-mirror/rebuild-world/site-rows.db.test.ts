@@ -51,7 +51,7 @@ describeWithSeed(
       else process.env.FEATURE_IDENTITY_ON_CHAIN = flag;
     });
 
-    it('reach identities.tdh through the scoped sync, as their credit', async () => {
+    it('keeps the recorded identity TDH through the scoped sync', async () => {
       expect(await writeWavesPeopleTdh()).toBe(WAVES_PEOPLE_TDH.length);
       const rows = await sqlExecutor.execute<{
         profile_id: string;

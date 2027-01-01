@@ -31,6 +31,7 @@ export interface ChainIdentityView {
   readonly rep: number;
   readonly cic: number;
   readonly levelRaw: number | null;
+  readonly levelTdh?: number | null;
 }
 
 export interface IdentityRowState {
@@ -103,6 +104,7 @@ export interface IdentityPlan {
   /** Identity rows (and their address keys) removed first. */
   readonly deleteKeys: string[];
   readonly identity: IdentityRowState;
+  readonly writesLevelTdh?: boolean;
   /** Rows for wallets that left the identity: each alone, no profile. */
   readonly soloRows: IdentityRowState[];
   /**
@@ -259,7 +261,7 @@ export function profileHandle(
     : placeholderHandle(chain.primary);
 }
 
-/** TDH and xTDH stay with the profile until the TDH loops recompute them. */
+/** Keep the last observation when a gateway has not copied the new day yet. */
 function carriedMetrics(
   chain: ChainIdentityView,
   rows: readonly IdentityRowState[]
@@ -403,7 +405,8 @@ export function planIdentity(
       (it) => it.subClassification,
       ownRow?.sub_classification ?? null
     ),
-    ...metrics
+    ...metrics,
+    tdh: chain.levelTdh ?? metrics.tdh
   };
   const profile: ProfileWrite = {
     insert: !current,
@@ -434,6 +437,7 @@ export function planIdentity(
   return {
     deleteKeys,
     identity,
+    writesLevelTdh: chain.levelTdh != null,
     soloRows: leavers.map(soloRow),
     rekeyedRows: rekeyed.rows,
     addressKeys: [

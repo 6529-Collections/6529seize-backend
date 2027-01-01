@@ -233,7 +233,8 @@ export async function writeSiteRowsAfterSwitchOn(): Promise<void> {
  * After switch-on: TDH on the waves world's people (WAVES_PEOPLE_TDH), the
  * same way, so their votes and wave ratings have credit: a consolidated
  * TDH row on each one's consolidation key, with that key's wallets, then
- * the scoped metrics sync. The people come from the chain, so a recording
+ * their recorded identity TDH. The scoped sync must preserve the latter.
+ * The people come from the chain, so a recording
  * without the waves world holds none of them: then nothing is written and
  * 0 returned. One holding only some is not a recording this seed knows,
  * and is refused.
@@ -279,6 +280,16 @@ export async function writeWavesPeopleTdh(): Promise<number> {
     return consolidatedTdhRowOf(keys[i], wallets, person.tdh);
   });
   await insertConsolidatedTdh(tdhRows);
+  // Only the synthetic recording owns these rows. The live mirror writes
+  // the same column from the finalized level, never from consolidation data.
+  for (let i = 0; i < people.length; i++) {
+    const person = people[i];
+    await db.execute(
+      `update ${IDENTITIES_TABLE} set tdh = :tdh
+       where profile_id = :profileId and consolidation_key = :key`,
+      { tdh: person.tdh, profileId: person.profileId, key: keys[i] }
+    );
+  }
   const result = await identityMetricsSync.syncScoped({
     consolidationKeys: keys,
     profileIds: []

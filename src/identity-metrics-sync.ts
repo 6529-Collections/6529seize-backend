@@ -237,9 +237,9 @@ function partitionScopedRows(
  * all-rows reset and recompute produced, without a long transaction.
  *
  * From switch-on (isIdentityOnChain) the identity mirror is the one writer of
- * rep, cic and level_raw, all from the chain (the ratings table keeps the help
+ * rep, cic, tdh and level_raw, all from the chain (the ratings table keeps the help
  * bot's credits, which are not REP), and keeps levels current after each TDH
- * day. A chunk then writes tdh and basetdh_rate only, reads no ratings and
+ * day. A chunk leaves all TDH amounts alone, reads no ratings and
  * takes no ratings locks: it locks the TDH rows, then its identities rows in
  * key order. No transaction may lock identities rows and then TDH rows (the
  * mirror reads no TDH rows; the chain TDH writer writes no identities). A
@@ -444,11 +444,9 @@ export class IdentityMetricsSync extends LazyDbAccessCompatibleService {
           `update ${IDENTITIES_TABLE} i
        left join ${CONSOLIDATED_WALLETS_TDH_TABLE} c
          on c.consolidation_key = i.consolidation_key
-       set i.tdh = coalesce(c.boosted_tdh, 0),
-           i.basetdh_rate = coalesce(c.boosted_tdh_rate, 0)
+       set i.basetdh_rate = coalesce(c.boosted_tdh_rate, 0)
        where ${identityRows.sql}
-         and (i.tdh <> coalesce(c.boosted_tdh, 0)
-           or i.basetdh_rate <> coalesce(c.boosted_tdh_rate, 0))`,
+         and i.basetdh_rate <> coalesce(c.boosted_tdh_rate, 0)`,
           identityRows.params,
           { wrappedConnection: connection }
         )

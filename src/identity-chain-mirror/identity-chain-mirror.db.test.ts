@@ -575,7 +575,7 @@ describeWithSeed(
       });
     });
 
-    it('never updates tdh, basetdh_rate or xTDH in a row that exists', async () => {
+    it('preserves stored metrics when no fresh chain TDH accompanies a level', async () => {
       expect(await db.consolidationKeyWidth()).toBeGreaterThanOrEqual(200);
       await inTx(async (conn) => {
         const state = await db.readIdentityState([A, B], ALICE, null, A, conn);
@@ -1120,7 +1120,7 @@ describeWithSeed(
       ).toEqual([{ wallet1: A, wallet2: B }]);
     });
 
-    it("writes only level_raw of mapped profiles' rows, never over a later level", async () => {
+    it('writes TDH and level together on mapped profiles, never over a later level', async () => {
       await inTx((conn) => db.insertMapping(P, ALICE, 'LEGACY', 1, conn));
       // PLACE's row isn't mapped: left alone.
       const before = await sqlExecutor.execute<any>(
@@ -1129,8 +1129,8 @@ describeWithSeed(
       const alice = before.find((it: any) => it.profile_id === ALICE);
       await db.writeLevels(
         [
-          { profile_id: ALICE, level_raw: 4321 },
-          { profile_id: PLACE, level_raw: 9 }
+          { profile_id: ALICE, level_raw: 4321, tdh: 1234 },
+          { profile_id: PLACE, level_raw: 9, tdh: 5 }
         ],
         100
       );
@@ -1140,16 +1140,27 @@ describeWithSeed(
         );
       expect(await levels()).toEqual(
         before.map((it: any) =>
-          it.profile_id === ALICE ? { ...alice, level_raw: 4321 } : it
+          it.profile_id === ALICE
+            ? { ...alice, level_raw: 4321, tdh: 1234 }
+            : it
         )
       );
       expect(await db.levelHeightOf(P)).toBe(100);
       // An older level isn't written; one as late is.
-      await db.writeLevels([{ profile_id: ALICE, level_raw: 1 }], 99);
+      await db.writeLevels([{ profile_id: ALICE, level_raw: 1, tdh: 0 }], 99);
       expect(
         (await levels()).find((it: any) => it.profile_id === ALICE).level_raw
       ).toBe(4321);
-      await db.writeLevels([{ profile_id: ALICE, level_raw: 5000 }], 100);
+      expect(
+        (await levels()).find((it: any) => it.profile_id === ALICE).tdh
+      ).toBe(1234);
+      await db.writeLevels(
+        [{ profile_id: ALICE, level_raw: 5000, tdh: 0 }],
+        100
+      );
+      expect(
+        (await levels()).find((it: any) => it.profile_id === ALICE).tdh
+      ).toBe(0);
       expect(
         (await levels()).find((it: any) => it.profile_id === ALICE).level_raw
       ).toBe(5000);

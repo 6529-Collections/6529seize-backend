@@ -1,3 +1,6 @@
+import { isIdentityOnChain } from '@/identity-freeze/identity-freeze';
+import { chainWalletTdhs } from '@/identity-chain-mirror/chain-tdh';
+import { formatConsolidationDisplay } from '@/consolidation-display';
 import {
   identitiesDb,
   IdentitiesDb,
@@ -72,6 +75,17 @@ const COMMUNITY_MEMBER_SEARCH_CANDIDATE_MULTIPLIER = 3;
  */
 export const NOT_FOUND_PRIMARY_ADDRESS = 'UNKNOWN';
 
+// The public profile must follow the chain after cutover. The separate
+// rollout of login and permission reads remains under its own flag.
+type IdentityLookup = RequestContext & { readonly profileDisplay?: boolean };
+
+function readsChainIdentity(ctx: IdentityLookup): boolean {
+  return (
+    identityReadsFromChain() ||
+    (ctx.profileDisplay === true && isIdentityOnChain())
+  );
+}
+
 export class IdentityFetcher {
   constructor(
     private readonly identitiesDb: IdentitiesDb,
@@ -140,7 +154,7 @@ export class IdentityFetcher {
 
   public async getIdentityAndConsolidationsByIdentityKey(
     { identityKey }: { identityKey: string },
-    ctx: RequestContext
+    ctx: IdentityLookup
   ): Promise<ApiIdentity | null> {
     const key = identityKey.toLowerCase();
     try {
@@ -573,8 +587,8 @@ export class IdentityFetcher {
     handle: string,
     ctx: RequestContext
   ): Promise<ApiIdentity | null> {
-    identityReadsShadow.note('by_handle', handle);
-    const identity = identityReadsFromChain()
+    if (!readsChainIdentity(ctx)) identityReadsShadow.note('by_handle', handle);
+    const identity = readsChainIdentity(ctx)
       ? await chainIdentityReads.byHandle(handle)
       : await this.identitiesDb.getIdentityByHandle(handle, ctx);
     if (!identity) {
@@ -587,8 +601,8 @@ export class IdentityFetcher {
     id: string,
     ctx: RequestContext
   ): Promise<ApiIdentity | null> {
-    identityReadsShadow.note('by_profile_id', id);
-    const identity = identityReadsFromChain()
+    if (!readsChainIdentity(ctx)) identityReadsShadow.note('by_profile_id', id);
+    const identity = readsChainIdentity(ctx)
       ? await chainIdentityReads.byProfileId(id)
       : await this.identitiesDb.getIdentityByProfileId(id, ctx.connection);
     if (!identity) {
@@ -635,11 +649,14 @@ export class IdentityFetcher {
     ctx: RequestContext
   ): Promise<ApiIdentity | null> {
     const wallet = query.toLowerCase();
-    identityReadsShadow.note('by_wallet', wallet);
-    const identity = identityReadsFromChain()
+    if (!readsChainIdentity(ctx)) identityReadsShadow.note('by_wallet', wallet);
+    const identity = readsChainIdentity(ctx)
       ? await chainIdentityReads.byWallet(wallet)
       : await this.identitiesDb.getIdentityByWallet(wallet, ctx.connection);
-    if (!identity) {
+    if (!identity || (!identity.profile_id && readsChainIdentity(ctx))) {
+      const tdh = readsChainIdentity(ctx)
+        ? (await chainWalletTdhs([wallet]))[wallet]
+        : 0;
       return {
         id: null,
         chain_id: null,
@@ -647,11 +664,11 @@ export class IdentityFetcher {
         normalised_handle: null,
         cic: 0,
         rep: 0,
-        tdh: 0,
+        tdh,
         tdh_rate: 0,
         xtdh: 0,
         xtdh_rate: 0,
-        level: 0,
+        level: getLevelFromScore(tdh),
         display: query,
         primary_wallet: query,
         pfp: null,
@@ -661,7 +678,7 @@ export class IdentityFetcher {
           {
             wallet: query,
             display: query,
-            tdh: 0
+            tdh
           }
         ],
         query: query,
@@ -722,19 +739,19 @@ export class IdentityFetcher {
     query: string,
     ctx: RequestContext
   ): Promise<ApiIdentity> {
-    const { blockNo, consolidation_display } =
-      await this.getWalletTdhBlockNoAndConsolidatedWallets(
-        identity.primary_address,
-        ctx
-      );
-    const consolidatedWallets = identity.consolidation_key.split(`-`);
-    const walletTdhs = await this.identitiesDb.getWalletsTdhs(
-      {
-        wallets: consolidatedWallets,
-        blockNo
-      },
-      ctx
-    );
+    const consolidatedWallets = identity.consolidation_key.split('-');
+    const local = readsChainIdentity(ctx)
+      ? null
+      : await this.getWalletTdhBlockNoAndConsolidatedWallets(
+          identity.primary_address,
+          ctx
+        );
+    const walletTdhs = local
+      ? await this.identitiesDb.getWalletsTdhs(
+          { wallets: consolidatedWallets, blockNo: local.blockNo },
+          ctx
+        )
+      : await chainWalletTdhs(consolidatedWallets, identity.chainTdhDay);
     const [
       wallets,
       mainStageDropIds,
@@ -793,7 +810,14 @@ export class IdentityFetcher {
       xtdh: identity.xtdh,
       xtdh_rate: identity.xtdh_rate,
       level: getLevelFromScore(identity.level_raw),
-      display: consolidation_display,
+      display:
+        local?.consolidation_display ??
+        formatConsolidationDisplay(
+          wallets.map(({ address, ens }) => ({
+            wallet: address,
+            display: ens ?? address
+          }))
+        ),
       primary_wallet: identity.primary_address,
       pfp: identity.pfp,
       banner1: identity.banner1,
@@ -1126,7 +1150,7 @@ export class IdentityFetcher {
     const identity =
       await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
         { identityKey: wallet },
-        ctx
+        { ...ctx, profileDisplay: true }
       );
     if (!identity || (onlyProfileOwners && !identity.id)) {
       return null;

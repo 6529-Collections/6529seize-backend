@@ -9,6 +9,7 @@ import {
   ChainHandleRules,
   ChainIdentity
 } from '@/chain-gateway/chain-gateway.types';
+import { chainTdh } from './chain-tdh';
 import { appFeatures } from '@/app-features';
 import { IdentityEntity } from '@/entities/IIdentity';
 import { ProfileClassification } from '@/entities/IProfile';
@@ -173,8 +174,8 @@ function toNumber(value: string | number | null | undefined): number {
  * 6529 chain through the gateway and shaped as 6529.io's identity rows, so
  * the identity fetcher and login keep their answers' shape. The chain gives
  * the wallets, handle, primary wallet, profile document, REP, NIC and level;
- * TDH and xTDH (the TDH loops') and the profile id mapping come from
- * 6529.io's index tables, which the identity mirror rebuilds from the chain.
+ * the level includes the current identity TDH. The mirror keeps the latest
+ * finalized level together with its TDH for reads during gateway delays.
  * A profile or wallet the chain does not hold (a profile that was never
  * imported) is answered from those tables as before. While the gateway
  * can't answer, a lookup is answered from those tables too, as with the
@@ -425,7 +426,15 @@ export class ChainIdentityReads {
       handle = placeholderHandle(primary);
     }
     const rep = toNumber(identity.rep?.total);
-    const tdh = toNumber(indexRow?.tdh);
+    // A regrouped profile can have no matching midnight consolidation.
+    // Use the finalized level's TDH, including an explicit zero.
+    const tdh = identity.level
+      ? chainTdh(identity.level.tdh)
+      : indexRow?.tdh == null
+        ? null
+        : chainTdh(String(indexRow.tdh));
+    if (tdh == null)
+      throw identitiesUnavailable('Waiting for the first TDH update.');
     const xtdh = toNumber(indexRow?.xtdh);
     return {
       consolidation_key: consolidationKeyOf(wallets),
@@ -434,6 +443,7 @@ export class ChainIdentityReads {
       handle,
       normalised_handle: handle.toLowerCase(),
       tdh,
+      ...(identity.level && { chainTdhDay: identity.level.tdhDay }),
       rep,
       cic: toNumber(identity.nic?.total),
       // The chain's level is REP plus TDH; xTDH is not part of it. Without

@@ -223,7 +223,7 @@ describeWithSeed(
       }
     );
 
-    it('from switch-on merges no identities and writes only tdh and basetdh_rate', async () => {
+    it('leaves chain TDH intact after switch-on, including missing and conflicting local consolidations', async () => {
       const original = process.env.FEATURE_IDENTITY_ON_CHAIN;
       process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
       try {
@@ -241,6 +241,7 @@ describeWithSeed(
             row.profile_id,
             Number(row.rep),
             Number(row.cic),
+            Number(row.tdh),
             Number(row.level_raw)
           ]);
         // No merge or split, and the mirror's columns stay as they were.
@@ -259,20 +260,12 @@ describeWithSeed(
            order by i.consolidation_key asc`
         );
         expect(
-          after.map((row) => [
-            row.consolidation_key,
-            Number(row.tdh),
-            Number(row.basetdh_rate)
-          ])
+          after.map((row) => [row.consolidation_key, Number(row.basetdh_rate)])
         ).toEqual(
-          tdh.map((row) => [
-            row.consolidation_key,
-            Number(row.tdh),
-            Number(row.basetdh_rate)
-          ])
+          tdh.map((row) => [row.consolidation_key, Number(row.basetdh_rate)])
         );
         expect(
-          after.some((row, i) => Number(row.tdh) !== Number(seeded[i].tdh))
+          tdh.some((row, i) => Number(row.tdh) !== Number(seeded[i].tdh))
         ).toBe(true);
       } finally {
         if (original === undefined)

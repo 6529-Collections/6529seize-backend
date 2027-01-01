@@ -5931,7 +5931,33 @@ describe('IdentityChainMirror', () => {
     expect(db.identitiesSyncedAt).toBe(synced);
   });
 
-  it('sweeps the levels after a TDH day, writing only level_raw of mapped identities', async () => {
+  it('preserves a malformed row and sweeps the other levels', async () => {
+    const { mirror, db, chain, alice, bob } = world();
+    await mirror.run({ budgetMs: 60_000 });
+    db.levelWrites = [];
+    const invalid = leveled(alice, 2000, 26);
+    chain.identities.set(alice.principalId, {
+      ...invalid,
+      level: { ...invalid.level!, tdh: 'invalid' }
+    });
+    chain.identities.set(bob.principalId, leveled(bob, 700, 26));
+    db.state = {
+      ...db.state!,
+      retry: { principals: [], targets: [bob.principalId], wallets: [] }
+    };
+    await mirror.run({ budgetMs: 60_000 });
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.mapping.has(alice.principalId)).toBe(true);
+    expect(db.levelWrites.flat()).toEqual([
+      {
+        profile_id: db.mapping.get(bob.principalId)!.profile,
+        level_raw: 700,
+        tdh: 700
+      }
+    ]);
+  });
+
+  it('sweeps the levels after a TDH day, writing level and TDH of mapped identities', async () => {
     const { mirror, db, chain, alice, bob, gateway } = world();
     await mirror.run({ budgetMs: 60_000 });
     // The chain's day 25, read first, was swept in the first run.
@@ -5959,8 +5985,8 @@ describe('IdentityChainMirror', () => {
     const bobProfile = db.mapping.get(bob.principalId)!.profile;
     expect(db.levelWrites).toEqual([
       [
-        { profile_id: ALICE_PROFILE, level_raw: 2000 },
-        { profile_id: bobProfile, level_raw: 700 }
+        { profile_id: ALICE_PROFILE, level_raw: 2000, tdh: 2000 },
+        { profile_id: bobProfile, level_raw: 700, tdh: 700 }
       ]
     ]);
     expect(

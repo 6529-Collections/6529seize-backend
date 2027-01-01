@@ -387,6 +387,7 @@ describe('ChainIdentityReads', () => {
       handle: 'Alice',
       normalised_handle: 'alice',
       tdh: 3000,
+      chainTdhDay: 25,
       rep: 500,
       cic: -20,
       level_raw: 4734,
@@ -403,19 +404,41 @@ describe('ChainIdentityReads', () => {
     });
   });
 
+  it.each([
+    ['1413017', 0],
+    ['0', 3000]
+  ] as const)(
+    'reads finalized TDH %s even if the local grouping has %d',
+    async (tdh, cached) => {
+      const identity = chainIdentity();
+      const { reads } = setup({
+        identities: new Map([
+          [P, { ...identity, level: { ...identity.level!, tdh } }]
+        ]),
+        rows: [row({ tdh: cached })]
+      });
+      expect((await reads.byWallet(W(2)))?.tdh).toBe(Number(tdh));
+    }
+  );
+
   it('keeps the level the row has when the chain gives none, as the mirror does', async () => {
     const { reads } = setup({
       identities: new Map([[P, chainIdentity({ level: null as never })]]),
-      rows: [row({ level_raw: 2000 })]
+      rows: [row({ level_raw: 2000, tdh: '3000' as never })]
     });
     // Neither REP 500 plus TDH 3000 (3500) nor anything with xTDH.
-    expect((await reads.byWallet(W(2)))?.level_raw).toBe(2000);
-    // No row: 0, as the mirror writes it.
+    expect(await reads.byWallet(W(2))).toMatchObject({
+      level_raw: 2000,
+      tdh: 3000
+    });
+    // With neither source a zero would be invented.
     const unrowed = setup({
       identities: new Map([[P, chainIdentity({ level: null as never })]]),
       rows: []
     });
-    expect((await unrowed.reads.byWallet(W(2)))?.level_raw).toBe(0);
+    await expect(unrowed.reads.byWallet(W(2))).rejects.toThrow(
+      'Waiting for the first TDH update'
+    );
   });
 
   it('answers a wallet the chain holds no identity for from the index, if unmapped', async () => {

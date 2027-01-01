@@ -97,7 +97,7 @@ export class ProfilesService {
     const apiIdentity =
       await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
         { identityKey: identity },
-        { connection }
+        { connection, profileDisplay: true }
       );
     if (!apiIdentity) {
       return null;

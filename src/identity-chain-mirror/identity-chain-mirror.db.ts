@@ -277,8 +277,7 @@ const IDENTITY_COLUMNS = [
 ] as const;
 
 /**
- * Columns other loops own: tdh and basetdh_rate (the TDH loop), the xTDH
- * columns (the xTDH loop). The mirror writes them only into a row it
+ * The daily TDH loop owns basetdh_rate. Historical xTDH values stay intact. The mirror writes them only into a row it
  * creates (a new consolidation key), carrying the profile's previous values;
  * it never updates them in a row that exists.
  */
@@ -540,13 +539,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
 
   /**
    * The chain's levels of mapped identities as of chain height `height`,
-   * as one statement: only level_raw of each profile's identities row
+   * as one statement: the level and its TDH component of each profile's identities row
    * changes, and only where no later level was written (the mapping's
    * level_height, set to `height` with it). A profile without a row is left
    * alone.
    */
   async writeLevels(
-    levels: { readonly profile_id: string; readonly level_raw: number }[],
+    levels: {
+      readonly profile_id: string;
+      readonly level_raw: number;
+      readonly tdh: number;
+    }[],
     height: number
   ): Promise<void> {
     if (!levels.length) return;
@@ -561,10 +564,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
         return `when :p${i} then :l${i}`;
       })
       .join(' ');
+    const tdhCases = levels
+      .map((it, i) => {
+        params[`t${i}`] = it.tdh;
+        return `when :p${i} then :t${i}`;
+      })
+      .join(' ');
     await this.db.execute(
       `update ${IDENTITIES_TABLE} i
        join ${IDENTITY_CHAIN_PRINCIPALS_TABLE} m on m.profile_id = i.profile_id
        set i.level_raw = case i.profile_id ${cases} else i.level_raw end,
+           i.tdh = case i.profile_id ${tdhCases} else i.tdh end,
            m.level_height = :height
        where i.profile_id in (:ids)
          and (m.level_height is null or m.level_height <= :height)`,
@@ -1217,7 +1227,11 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       );
     }
     for (const row of [plan.identity, ...plan.rekeyedRows, ...soloRows]) {
-      await this.upsertIdentityRow(row, conn);
+      await this.upsertIdentityRow(
+        row,
+        conn,
+        row === plan.identity && plan.writesLevelTdh === true
+      );
     }
     for (const address of plan.addressKeys) {
       await this.db.execute(
@@ -1240,11 +1254,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
     await this.replacePairs(plan, block, now, conn);
   }
 
-  private async upsertIdentityRow(row: IdentityRowState, conn: Conn) {
+  private async upsertIdentityRow(
+    row: IdentityRowState,
+    conn: Conn,
+    ownsLevel: boolean
+  ) {
     const columns = IDENTITY_COLUMNS.join(', ');
     const values = IDENTITY_COLUMNS.map((it) => `:${it}`).join(', ');
     const updates = IDENTITY_COLUMNS.filter(
-      (it) => it !== 'consolidation_key' && !METRIC_COLUMNS.has(it)
+      (it) =>
+        it !== 'consolidation_key' &&
+        (!METRIC_COLUMNS.has(it) || (ownsLevel && it === 'tdh'))
     )
       .map((it) => `${it} = values(${it})`)
       .join(', ');
