@@ -2,6 +2,8 @@ import type { NFTFinalSubscription } from '@/api/generated/models/NFTFinalSubscr
 import { MEMES_CONTRACT } from '@/constants';
 import {
   allocateSubscriptions,
+  verifyCompletedQueues,
+  shadowPrior,
   rankedQueue,
   queuePhases,
   usesSubscriptionQueues
@@ -126,4 +128,49 @@ it('keeps historical mints and other collections on their original path', () => 
   expect(usesSubscriptionQueues(MEMES_CONTRACT, 594)).toBe(false);
   expect(usesSubscriptionQueues(MEMES_CONTRACT, 595)).toBe(true);
   expect(usesSubscriptionQueues(address(1), 595)).toBe(false);
+});
+
+it('revalidates the last slice, snapshot, and positions at freeze', () => {
+  const payer = row(5, 4);
+  const { next, cache } = rehearsal([payer]);
+  next(0, [gross(5, 1)]);
+  next(1, []);
+  next(2, []);
+  expect(() => verifyCompletedQueues([payer], cache)).toThrow('in order');
+  next(3, []);
+  verifyCompletedQueues([payer], cache);
+  expect(rankedQueue(cache, 'phase 0')).toEqual(rankedQueue(cache, 'P0'));
+  expect(rankedQueue(cache, 'public')).toEqual(rankedQueue(cache, 'Public'));
+  expect(() => rankedQueue(cache, 'Phase 5')).toThrow('Unknown');
+  for (const edit of [
+    { airdrop_address: address(8) },
+    { subscribed_count: 5 },
+    { phase_position: 9 }
+  ]) {
+    expect(() =>
+      verifyCompletedQueues([{ ...payer, ...edit }], cache)
+    ).toThrow();
+  }
+  cache.Public!.airdrops_unconsolidated[0]!.amount--;
+  expect(() => verifyCompletedQueues([payer], cache)).toThrow('Incomplete');
+});
+
+it('replays a different shadow roster without comparing legacy payer hashes', () => {
+  const legacy = rehearsal([row(1, 3)]);
+  const shadow = row(2, 5);
+  const independent = rehearsal([shadow]);
+  for (const [i, g] of Array.from(
+    [[gross(1, 1), gross(2, 2)], [gross(2, 1)], [], []].entries()
+  )) {
+    const prior = shadowPrior([shadow], legacy.cache);
+    const phase = queuePhases[i]!;
+    const actual = allocateSubscriptions([shadow], phase, g, prior, [
+      { from_address: address(1), to_address: address(99) }
+    ]);
+    const expected = independent.next(i, g);
+    expect(actual).toEqual(expected);
+    legacy.next(i, g).queue.shadowGross = g;
+  }
+  expect(rankedQueue(independent.cache, 'Public')[0]?.amount).toBe(2);
+  expect(rankedQueue(legacy.cache, 'Public')[0]?.wallet).toBe(address(101));
 });

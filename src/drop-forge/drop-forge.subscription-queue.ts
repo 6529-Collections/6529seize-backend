@@ -2,11 +2,16 @@ import { createHash } from 'node:crypto';
 import { AbiCoder, id, isAddress, keccak256, ZeroAddress } from 'ethers';
 import type { NFTFinalSubscription } from '@/api/generated/models/NFTFinalSubscription';
 import { MEMES_CONTRACT } from '@/constants';
-import { BadRequestException } from '@/exceptions';
+import { BadRequestException, CustomApiCompliantException } from '@/exceptions';
 import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
-import { MEME_EMMA_PHASES } from './drop-forge.emma-phases';
+import {
+  canonicalMemePhaseName,
+  MEME_EMMA_PHASES
+} from './drop-forge.emma-phases';
 import type { PreparationResults } from './drop-forge.preparation.repository';
 
+export const preparationKey = (contract: string, claim: number) =>
+  `${contract.toLowerCase()}:${claim}`;
 export const queuePhases: readonly string[] = [...MEME_EMMA_PHASES, 'Public'];
 export const usesSubscriptionQueues = (contract: string, claim: number) =>
   contract.toLowerCase() === MEMES_CONTRACT.toLowerCase() &&
@@ -16,10 +21,12 @@ type Allocation = { wallet: string; amount: number };
 export interface SubscriptionQueue {
   snapshot: string;
   payers: string[];
+  // Only the shadow needs the pre-delegation inputs for its own replay.
+  shadowGross?: Allocation[];
 }
 
 function requireQueue(ok: unknown, message: string): asserts ok {
-  if (!ok) throw new BadRequestException(message);
+  if (!ok) throw new CustomApiCompliantException(409, message);
 }
 
 const hash = (data: unknown) =>
@@ -59,8 +66,15 @@ function subscriber(row: NFTFinalSubscription) {
 }
 
 export function rankedQueue(results: PreparationResults, phase?: string) {
+  const filter =
+    phase === undefined
+      ? undefined
+      : (canonicalMemePhaseName(phase) ??
+        (/^public( phase)?$/i.test(phase.trim()) ? 'Public' : null));
+  if (filter === null)
+    throw new BadRequestException('Unknown subscription phase');
   return queuePhases.flatMap((name) => {
-    if (phase !== undefined && name !== phase) return [];
+    if (filter !== undefined && name !== filter) return [];
     const matches = Object.values(results).filter((r) => r.phase === name);
     if (!matches.length) return [];
     const [entry] = matches;
@@ -83,10 +97,11 @@ type Delegations = readonly { from_address: string; to_address: string }[];
 
 function buildRoster(
   rows: NFTFinalSubscription[],
-  phase: string,
+  phase: string | null,
   results: PreparationResults
 ) {
-  const index = queuePhases.indexOf(phase);
+  const index =
+    phase === null ? queuePhases.length : queuePhases.indexOf(phase);
   const previous = Object.values(results);
   requireQueue(
     index === previous.length &&
@@ -164,6 +179,20 @@ function replayPrior({
   return { record, seen };
 }
 
+// Recheck all slices against the active final table under the preparation
+// lock. Any new payer, reassignment, changed address or underfill blocks Ready.
+export function verifyCompletedQueues(
+  rows: NFTFinalSubscription[],
+  results: PreparationResults
+) {
+  const roster = buildRoster(rows, null, results);
+  replayPrior(roster);
+  requireQueue(
+    roster.ordered.every((s) => s.remaining === 0),
+    'Incomplete subscription allocation'
+  );
+}
+
 function assignGross(
   phase: string,
   gross: Allocation[],
@@ -236,4 +265,47 @@ export function allocateSubscriptions(
     deliveries.push({ wallet: row.airdrop_address, amount });
   }
   return { queue, deliveries, direct, first };
+}
+
+// The shadow can have different payers and order. Rebuild its own prior
+// slices from the gross inputs without touching the live cache or balances.
+export function shadowPrior(
+  rows: NFTFinalSubscription[],
+  prior: PreparationResults
+): PreparationResults {
+  const simulated = rows.map(
+    (row) =>
+      ({
+        ...row,
+        phase: undefined,
+        phase_position: undefined
+      }) as NFTFinalSubscription
+  );
+  const history: PreparationResults = {};
+  for (const phase of queuePhases.slice(0, Object.keys(prior).length)) {
+    const gross = Object.values(prior).find((r) => r.phase === phase)?.queue
+      ?.shadowGross;
+    requireQueue(gross, 'Missing shadow inputs');
+    const { queue, deliveries, first } = allocateSubscriptions(
+      simulated,
+      phase,
+      gross,
+      history,
+      []
+    );
+    for (const { id, rank } of first) {
+      Object.assign(simulated.find((r) => r.id === id)!, {
+        phase,
+        phase_position: rank
+      });
+    }
+    history[phase] = {
+      phase,
+      queue,
+      airdrops: [],
+      airdrops_unconsolidated: deliveries,
+      allowlists: []
+    };
+  }
+  return history;
 }

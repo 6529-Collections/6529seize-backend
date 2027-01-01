@@ -1,4 +1,8 @@
-import { allocateSubscriptions } from '@/drop-forge/drop-forge.subscription-queue';
+import {
+  preparationKey,
+  allocateSubscriptions,
+  shadowPrior
+} from '@/drop-forge/drop-forge.subscription-queue';
 import type {
   PreparationResults,
   PhasePreparationResult
@@ -500,7 +504,7 @@ async function shadowSplit(
       async (connection) => {
         await sqlExecutor.execute(
           `SELECT id FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id FOR UPDATE`,
-          { id: `${contract.toLowerCase()}:${tokenId}` },
+          { id: preparationKey(contract, tokenId) },
           { wrappedConnection: connection }
         );
         return split({ connection });
@@ -544,7 +548,8 @@ export async function prepareSubscriptionQueue(
   const split = async (
     tables: SubscriptionTables,
     writes: string[],
-    tx: RequestContext
+    tx: RequestContext,
+    shadow = false
   ) => {
     const rows = await fetchAllNftFinalSubscriptionsForContractAndToken(
       contract,
@@ -556,9 +561,14 @@ export async function prepareSubscriptionQueue(
       rows,
       phase,
       gross,
-      prior,
+      shadow ? shadowPrior(rows, prior) : prior,
       delegations
     );
+    if (mode === 'SHADOW' && !shadow && phase !== 'Public')
+      queue.shadowGross = gross.map(({ wallet, amount }) => ({
+        wallet,
+        amount
+      }));
     await writePhases(
       { contract, tokenId },
       phase,
@@ -588,7 +598,8 @@ export async function prepareSubscriptionQueue(
             await split(
               IDENTITY_SUBSCRIPTION_TABLES,
               [IDENTITY_SUBSCRIPTION_TABLES.final],
-              tx
+              tx,
+              true
             )
           ).airdrops
       )
@@ -836,7 +847,7 @@ async function shadowResetIdentityRows(
       async (wrappedConnection) => {
         await sqlExecutor.execute(
           `SELECT id FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id FOR UPDATE`,
-          { id: `${contract.toLowerCase()}:${tokenId}` },
+          { id: preparationKey(contract, tokenId) },
           { wrappedConnection }
         );
         const resetBefore = await phaseResetBefore(contract, tokenId, {

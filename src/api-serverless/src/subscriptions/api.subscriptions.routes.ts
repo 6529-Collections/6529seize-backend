@@ -6,6 +6,7 @@ import { Request, Response } from 'express';
 import * as Joi from 'joi';
 import {
   BadRequestException,
+  CustomApiCompliantException,
   ForbiddenException,
   UnauthorisedException
 } from '@/exceptions';
@@ -425,7 +426,10 @@ router.get(
               ctx
             ));
           if (!entry.queue || entry.phase !== 'Public')
-            throw new BadRequestException('Reset legacy preparation first');
+            throw new CustomApiCompliantException(
+              409,
+              'Reset legacy preparation first'
+            );
           if (!cache[key])
             await populateDistribution(contract, tokenId, 'Public', entry, ctx);
           cache[key] = entry;
@@ -490,7 +494,8 @@ router.get(
               .digest('hex');
             const cached = cache[key];
             if (cached && (!cached.queue || cached.source_hash !== sourceHash))
-              throw new BadRequestException(
+              throw new CustomApiCompliantException(
+                409,
                 'Phase inputs changed. Reset before processing.'
               );
             const entry =

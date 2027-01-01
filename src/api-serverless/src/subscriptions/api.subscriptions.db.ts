@@ -1,4 +1,5 @@
 import {
+  preparationKey,
   rankedQueue,
   usesSubscriptionQueues
 } from '@/drop-forge/drop-forge.subscription-queue';
@@ -887,7 +888,7 @@ export async function fetchRankedFinalSubscriptions(
       results: string | PreparationResults;
     }>(
       `SELECT results FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id`,
-      { id: `${contract.toLowerCase()}:${tokenId}` },
+      { id: preparationKey(contract, tokenId) },
       { wrappedConnection: ctx.connection, forcePool: DbPoolName.WRITE }
     );
     return rankedQueue(

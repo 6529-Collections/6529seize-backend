@@ -2,9 +2,12 @@ import { airdropAttempts } from './drop-forge.airdrops.repository';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
 import {
   usesSubscriptionQueues,
-  queuePhases
+  verifyCompletedQueues
 } from './drop-forge.subscription-queue';
-import { hasUnassignedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
+import {
+  fetchAllNftFinalSubscriptionsForContractAndToken,
+  hasUnassignedFinalSubscriptions
+} from '@/api/subscriptions/api.subscriptions.db';
 import {
   fetchDistributionReserveWallets,
   refreshNormalizedAirdrops
@@ -100,17 +103,23 @@ export async function readyLaunch(
         currentSource.rows,
         txCtx
       );
-      if (
-        usesSubscriptionQueues(config.creator, claim) &&
-        !queuePhases.every((name) =>
-          Object.values(prepared).some((r) => r.phase === name && r.queue)
-        )
-      ) {
-        throw new LaunchSafetyError(
-          'Complete all four subscription queues before launching'
+      if (usesSubscriptionQueues(config.creator, claim)) {
+        const rows = await fetchAllNftFinalSubscriptionsForContractAndToken(
+          config.creator,
+          claim,
+          undefined,
+          txCtx
         );
-      }
-      if (await hasUnassignedFinalSubscriptions(config.creator, claim, txCtx))
+        try {
+          verifyCompletedQueues(rows, prepared);
+        } catch {
+          throw new LaunchSafetyError(
+            'Subscription queues incomplete or changed. Reset and prepare all four phases before launching.'
+          );
+        }
+      } else if (
+        await hasUnassignedFinalSubscriptions(config.creator, claim, txCtx)
+      )
         throw new LaunchSafetyError(
           'Process Public subscriptions before launching'
         );
@@ -621,7 +630,7 @@ async function finishManualOperation(
         )
       : false;
   // Commit an already broadcast Museum transaction for reconciliation before
-  // reporting the stale lease. Leave the other operator’s hold untouched.
+  // reporting the stale lease. Leave the other operatorâ€™s hold untouched.
   if (ownershipChanged)
     return new LaunchSafetyError('Manual operation ownership changed');
   if (!held) return;
