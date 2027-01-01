@@ -380,7 +380,7 @@ describe('identity routes on the generated router', () => {
       ).resolves.toEqual({ status: 200, body: identity('member') });
       expect(lookup).toHaveBeenCalledWith(
         { identityKey: '0xabcdef0123456789abcdef0123456789abcdef01' },
-        { timer: undefined }
+        { timer: undefined, profileDisplay: true }
       );
     });
 
@@ -443,7 +443,7 @@ describe('identity routes on the generated router', () => {
       });
       expect(lookup).toHaveBeenCalledWith(
         { identityKey },
-        { timer: undefined }
+        { timer: undefined, profileDisplay: true }
       );
     });
 

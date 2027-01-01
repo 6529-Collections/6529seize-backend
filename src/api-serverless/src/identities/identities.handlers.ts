@@ -153,7 +153,7 @@ export async function handleGetIdentityByKey(
   const identity =
     await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
       { identityKey },
-      { timer }
+      { timer, profileDisplay: true }
     );
   if (!identity) {
     throw new NotFoundException(`Identity ${identityKey} not found`);
@@ -176,7 +176,7 @@ export async function handleGetIdentityByWallet(
   const identity =
     await identityFetcher.getIdentityAndConsolidationsByIdentityKey(
       { identityKey: wallet },
-      { timer: Timer.getFromRequest(req) }
+      { timer: Timer.getFromRequest(req), profileDisplay: true }
     );
   if (!identity) {
     throw new NotFoundException(`Identity ${wallet} not found`);
