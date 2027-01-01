@@ -424,7 +424,7 @@ describe('ChainIdentityReads', () => {
   it('keeps the level the row has when the chain gives none, as the mirror does', async () => {
     const { reads } = setup({
       identities: new Map([[P, chainIdentity({ level: null as never })]]),
-      rows: [row({ level_raw: 2000 })]
+      rows: [row({ level_raw: 2000, tdh: '3000' as never })]
     });
     // Neither REP 500 plus TDH 3000 (3500) nor anything with xTDH.
     expect(await reads.byWallet(W(2))).toMatchObject({

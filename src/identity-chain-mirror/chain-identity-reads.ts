@@ -428,7 +428,11 @@ export class ChainIdentityReads {
     const rep = toNumber(identity.rep?.total);
     // A regrouped profile can have no matching midnight consolidation.
     // Use the finalized level's TDH, including an explicit zero.
-    const tdh = identity.level ? chainTdh(identity.level.tdh) : indexRow?.tdh;
+    const tdh = identity.level
+      ? chainTdh(identity.level.tdh)
+      : indexRow?.tdh == null
+        ? null
+        : chainTdh(String(indexRow.tdh));
     if (tdh == null)
       throw identitiesUnavailable('Waiting for the first TDH update.');
     const xtdh = toNumber(indexRow?.xtdh);

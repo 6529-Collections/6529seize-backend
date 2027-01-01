@@ -1,4 +1,4 @@
-import { chainTdh } from './chain-tdh';
+import { chainTdhOrNull } from './chain-tdh';
 import {
   ChainGatewayClient,
   chainGatewayClient,
@@ -1592,8 +1592,12 @@ export class IdentityChainMirror {
             return state;
           }
           const raw = Number(level.raw);
-          const tdh = chainTdh(level.tdh);
-          if (Number.isFinite(raw) && Number.isFinite(tdh)) {
+          const tdh = chainTdhOrNull(level.tdh);
+          if (tdh === null) {
+            logger.warn('[SKIPPING LEVEL WITH INVALID TDH]');
+            continue;
+          }
+          if (Number.isFinite(raw)) {
             levels.push({ profile_id: profileId, level_raw: raw, tdh });
           }
         }
@@ -2251,6 +2255,12 @@ export class IdentityChainMirror {
     }
     const doc = await this.docOf(identity, report);
     const profileId = await this.profileIdOf(identity);
+    // A malformed observation must not stall unrelated membership events.
+    // Keep the previous pair and its height until both figures are available.
+    const levelTdh = chainTdhOrNull(identity.level?.tdh);
+    if (identity.level && levelTdh === null) {
+      logger.warn('[KEEPING PRIOR LEVEL AFTER INVALID TDH]');
+    }
     const view: ChainIdentityView = {
       principalId: identity.principalId.toLowerCase(),
       profileId,
@@ -2264,8 +2274,8 @@ export class IdentityChainMirror {
       doc,
       rep: toNumber(identity.rep?.total),
       cic: toNumber(identity.nic?.total),
-      levelRaw: identity.level ? toNumber(identity.level.raw) : null,
-      levelTdh: identity.level ? chainTdh(identity.level.tdh) : null
+      levelRaw: levelTdh === null ? null : toNumber(identity.level?.raw),
+      levelTdh
     };
     const planned = await this.db.executeNativeQueriesInTransaction(
       async (conn) => {

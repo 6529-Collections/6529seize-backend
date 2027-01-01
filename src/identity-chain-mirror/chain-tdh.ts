@@ -10,15 +10,21 @@ function unavailable() {
 }
 
 /** The gateway returns unsigned whole TDH as decimal strings. */
-export function chainTdh(value: unknown): number {
+export function chainTdhOrNull(value: unknown): number | null {
   if (
     typeof value !== 'string' ||
     !/^\d+$/.test(value) ||
     !Number.isSafeInteger(Number(value))
   ) {
-    throw unavailable();
+    return null;
   }
   return Number(value);
+}
+
+export function chainTdh(value: unknown): number {
+  const tdh = chainTdhOrNull(value);
+  if (tdh === null) throw unavailable();
+  return tdh;
 }
 
 interface WalletTdh {
