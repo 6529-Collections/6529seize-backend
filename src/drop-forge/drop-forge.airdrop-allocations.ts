@@ -75,7 +75,12 @@ export function assertReservedTransfer(batches: Batch[], calldata: string) {
 
 function planned(claim: number, source: LaunchSource, action: string) {
   const phase = subscriptionPhases[action];
-  if (phase) return subscriptionRecipients(source, phase);
+  if (phase)
+    return subscriptionRecipients(
+      source,
+      phase,
+      usesNetworkMuseumPolicy(claim)
+    );
   const rows = deriveAirdropRecipients(source.rows, [fixed[action]]);
   if (
     action === 'NETWORK_MUSEUM_AIRDROP' &&
@@ -173,6 +178,48 @@ function assertRankedSplit(
   if (included !== requested.size) throw allocationMismatch();
 }
 
+// Check the exact prefix in payer order, then compare address totals. A shared
+// wallet may occur on both sides of the cutoff. Neither a pending send nor an
+// omitted earlier wallet may advance it.
+function checkQueuePrefix(
+  action: string,
+  allocations: ReturnType<typeof planned>,
+  requested: Map<string, number>,
+  attempts: AirdropAttempt[],
+  remaining: Map<string, number>,
+  available: Map<string, number>
+) {
+  const confirmed = totals(
+    attempts
+      .filter((a) => a.confirmed)
+      .flatMap((a) => a.batches)
+      .filter((b) => b.action === action)
+      .flatMap((b) => b.recipients)
+  );
+  const outstanding = new Map(requested);
+  let partial = false;
+  for (const { address, amount } of allocations) {
+    const wallet = address.toLowerCase();
+    const full = available.get(wallet)!;
+    if (confirmed.get(wallet) === full || !remaining.has(wallet)) continue;
+    if (remaining.get(wallet) !== full || confirmed.has(wallet))
+      throw allocationMismatch();
+    const count = outstanding.get(wallet) ?? 0;
+    if (count < amount) {
+      partial = count > 0 || requested.has(wallet);
+      outstanding.delete(wallet);
+      break;
+    }
+    if (count === amount) outstanding.delete(wallet);
+    else outstanding.set(wallet, count - amount);
+  }
+  if (outstanding.size || !requested.size) throw allocationMismatch();
+  return (
+    partial ||
+    Array.from(requested).some(([wallet, n]) => n !== remaining.get(wallet))
+  );
+}
+
 function requiresSupplyCap(
   batch: Batch,
   requested: Map<string, number>,
@@ -250,18 +297,35 @@ export async function assertAvailableBatches(
           }))
         )
       : available;
+    const queued =
+      usesNetworkMuseumPolicy(claim) &&
+      source.subscriptions &&
+      subscriptionPhases[action];
     if (
-      requiresSupplyCap(
-        batch,
-        requested,
-        remaining,
-        available,
-        batches.length === 1,
-        attempts
-      )
+      queued
+        ? checkQueuePrefix(
+            action,
+            allocations,
+            requested,
+            attempts,
+            remaining,
+            available
+          )
+        : requiresSupplyCap(
+            batch,
+            requested,
+            remaining,
+            available,
+            batches.length === 1,
+            attempts
+          )
     ) {
       const total = recipients.reduce((sum, row) => sum + row.amount, 0);
-      if (!remainingSupply || total !== (await remainingSupply()))
+      if (
+        batches.length !== 1 ||
+        !remainingSupply ||
+        total !== (await remainingSupply())
+      )
         throw allocationMismatch();
     }
   }

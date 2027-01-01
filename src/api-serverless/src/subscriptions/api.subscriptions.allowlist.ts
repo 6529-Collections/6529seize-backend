@@ -1,3 +1,8 @@
+import { allocateSubscriptions } from '@/drop-forge/drop-forge.subscription-queue';
+import type {
+  PreparationResults,
+  PhasePreparationResult
+} from '@/drop-forge/drop-forge.preparation.repository';
 import { clearNetworkMuseumAllocation } from '@/drop-forge/drop-forge.museum-preparation';
 import { RequestContext } from '@/request.context';
 import { resetDistributionPreparation } from '@/drop-forge/drop-forge.preparation.repository';
@@ -510,6 +515,86 @@ async function shadowSplit(
         shadowLogger.error('[FAILED REPORT NOT SAVED]', reportError)
     );
   }
+}
+
+export async function prepareSubscriptionQueue(
+  contract: string,
+  tokenId: number,
+  phase: string,
+  gross: ResultsResponse[],
+  previous: PreparationResults,
+  ctx: RequestContext
+): Promise<PhasePreparationResult> {
+  if (!ctx.connection)
+    throw new Error('Subscription queues require the preparation transaction');
+  const { mode, source, targets } = await phaseTargets();
+  const delegations =
+    phase === 'Public'
+      ? []
+      : await fetchProcessedDelegations(
+          MEMES_CONTRACT,
+          USE_CASE_MINTING,
+          undefined,
+          tokenId,
+          ctx
+        );
+  // The cache receives this phase after the split. Shadow must see only the
+  // prior phases even though its comparison runs after commit.
+  const prior = { ...previous };
+  const split = async (
+    tables: SubscriptionTables,
+    writes: string[],
+    tx: RequestContext
+  ) => {
+    const rows = await fetchAllNftFinalSubscriptionsForContractAndToken(
+      contract,
+      tokenId,
+      tables,
+      tx
+    );
+    const { queue, deliveries, direct, first } = allocateSubscriptions(
+      rows,
+      phase,
+      gross,
+      prior,
+      delegations
+    );
+    await writePhases(
+      { contract, tokenId },
+      phase,
+      deliveries.length,
+      first,
+      writes,
+      tx
+    );
+    return {
+      phase,
+      queue,
+      airdrops: mergeDuplicateWallets(deliveries),
+      airdrops_unconsolidated: deliveries,
+      allowlists: mergeDuplicateWallets(direct)
+    };
+  };
+  const result = await split(source, targets, ctx);
+  if (mode === 'SHADOW') {
+    await afterCommitAwaited(ctx.connection, () =>
+      shadowSplit(
+        contract,
+        tokenId,
+        phase,
+        result.airdrops,
+        async (tx) =>
+          (
+            await split(
+              IDENTITY_SUBSCRIPTION_TABLES,
+              [IDENTITY_SUBSCRIPTION_TABLES.final],
+              tx
+            )
+          ).airdrops
+      )
+    );
+  }
+  return result;
 }
 
 export async function splitAllowlistResults(

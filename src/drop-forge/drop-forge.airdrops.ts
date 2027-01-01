@@ -6,6 +6,8 @@ import {
   rememberSubmission,
   resolveReplacement
 } from './drop-forge.airdrop-recovery';
+import { getMintSchedule } from '@/memes-calendar';
+import { usesSubscriptionQueues } from './drop-forge.subscription-queue';
 import { randomUUID } from 'node:crypto';
 import type { RequestContext } from '@/request.context';
 import type { ApiDropForgeManualRequest as Request } from '@/api/generated/models/ApiDropForgeManualRequest';
@@ -291,6 +293,20 @@ async function reserve(
   const current = await dropForgeRepository.find(id, ctx);
   if (current?.data.manual_lease)
     throw new LaunchSafetyError('A wallet action is in progress');
+  if (
+    batches.some((b) => b.action === 'PUBLIC_PHASE_AIRDROP') &&
+    usesSubscriptionQueues(policy.creator, claim)
+  ) {
+    const saved = current?.data.phases;
+    const priorEnd =
+      saved?.length === 4
+        ? saved[2].end * 1000
+        : +getMintSchedule(claim).phases[2].end;
+    if (Date.now() < priorEnd)
+      throw new LaunchSafetyError(
+        'Wait for Phase 2 to close before sending Public subscriptions'
+      );
+  }
   const source = await dropForgeRepository.source(policy.creator, claim, ctx);
   await assertAvailableBatches(
     claim,

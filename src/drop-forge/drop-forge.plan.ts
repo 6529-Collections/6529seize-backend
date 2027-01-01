@@ -289,6 +289,23 @@ export function buildLaunchPlan(
   // A gapless Public phase shares the preceding transition's time window.
   // Keep its allocations in their own batches, even for overlapping wallets.
   const ranked = source.subscriptions !== undefined;
+  if (
+    ranked &&
+    networkMuseum &&
+    phases.some(
+      (phase, i) =>
+        i > 0 &&
+        input.phases[i].is_public &&
+        phases[i - 1].end === phase.start &&
+        source.subscriptions?.some(
+          (row) => row.phase === 'Public' && row.amount > 0
+        )
+    )
+  ) {
+    throw new LaunchSafetyError(
+      'Public subscriptions require their own transition window'
+    );
+  }
   const phaseGroups = phases.map((phase, index): AirdropGroup[] => {
     if (input.phases[index].is_public && phases[index - 1]?.end === phase.start)
       return [];
@@ -298,7 +315,11 @@ export function buildLaunchPlan(
         ? PUBLIC_SUBSCRIPTION_AIRDROP_LABEL
         : `${name} Subscription Airdrops`,
       ...(ranked && { ranked: true }),
-      recipients: subscriptionRecipients(source, name)
+      recipients: subscriptionRecipients(
+        source,
+        name,
+        usesNetworkMuseumPolicy(claim)
+      )
     });
     const current = group(phase.name, input.phases[index].is_public);
     return next?.is_public && next.start === phase.end
@@ -379,12 +400,14 @@ export function buildLaunchPlan(
 
 export function subscriptionRecipients(
   source: LaunchSource,
-  name: string
+  name: string,
+  preserveRank = false
 ): LaunchAction['recipients'] {
   if (!source.subscriptions)
     return deriveAirdropRecipients(source.rows, [name]);
   const key = (phase: string) => phase.toLowerCase().replace(/\s/g, '');
   const phase = key(name);
+  const ranked: LaunchAction['recipients'] = [];
   const wallets = new Map<string, number>();
   for (const row of source.subscriptions) {
     if (key(row.phase) !== phase) continue;
@@ -393,6 +416,7 @@ export function subscriptionRecipients(
       throw new LaunchSafetyError('Invalid ranked subscription amount');
     if (amount === 0) continue;
     const address = getAddress(row.wallet);
+    if (preserveRank) ranked.push({ address, amount });
     wallets.set(address, (wallets.get(address) ?? 0) + amount);
   }
   if (
@@ -402,6 +426,7 @@ export function subscriptionRecipients(
     )
   )
     throw new LaunchSafetyError(`Ranked subscriptions are missing for ${name}`);
+  if (preserveRank) return ranked;
   return Array.from(wallets, ([address, amount]) => ({ address, amount }));
 }
 

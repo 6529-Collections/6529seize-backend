@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { usesSubscriptionQueues } from '@/drop-forge/drop-forge.subscription-queue';
+import { canonicalMemePhaseName } from '@/drop-forge/drop-forge.emma-phases';
+import { prepareSubscriptionQueue } from './api.subscriptions.allowlist';
 import { Request, Response } from 'express';
 import * as Joi from 'joi';
 import {
@@ -393,6 +397,8 @@ router.get(
       return res.status(400).send(validate);
     }
 
+    const queued = usesSubscriptionQueues(contract, tokenId);
+    const key = JSON.stringify([allowlistId, phaseId]);
     if (phaseId === 'public') {
       allowlistTimer.start('getPublicSubscriptions');
       const results = await loggedPreparationWrite({
@@ -406,7 +412,25 @@ router.get(
         }),
         contract,
         claim: tokenId,
-        write: (ctx) => getPublicSubscriptions(contract, tokenId, ctx),
+        write: async (ctx, cache) => {
+          if (!queued) return getPublicSubscriptions(contract, tokenId, ctx);
+          const entry =
+            cache[key] ??
+            (await prepareSubscriptionQueue(
+              contract,
+              tokenId,
+              'Public',
+              [],
+              cache,
+              ctx
+            ));
+          if (!entry.queue || entry.phase !== 'Public')
+            throw new BadRequestException('Reset legacy preparation first');
+          if (!cache[key])
+            await populateDistribution(contract, tokenId, 'Public', entry, ctx);
+          cache[key] = entry;
+          return { airdrops: entry.airdrops };
+        },
         ctx: { timer: allowlistTimer },
         start: 'MANUAL'
       });
@@ -451,7 +475,41 @@ router.get(
         }),
         contract,
         claim: tokenId,
-        write: async (ctx) => {
+        write: async (ctx, cache) => {
+          if (queued) {
+            const phase = canonicalMemePhaseName(phaseName);
+            if (!phase)
+              throw new BadRequestException('Expected a numbered EMMA phase');
+            const sourceHash = createHash('sha256')
+              .update(
+                JSON.stringify([
+                  phase,
+                  phaseResults.map((r) => [r.wallet.toLowerCase(), r.amount])
+                ])
+              )
+              .digest('hex');
+            const cached = cache[key];
+            if (cached && (!cached.queue || cached.source_hash !== sourceHash))
+              throw new BadRequestException(
+                'Phase inputs changed. Reset before processing.'
+              );
+            const entry =
+              cached ??
+              (await prepareSubscriptionQueue(
+                contract,
+                tokenId,
+                phase,
+                phaseResults,
+                cache,
+                ctx
+              ));
+            if (!cached) {
+              await populateDistribution(contract, tokenId, phase, entry, ctx);
+              cache[key] = { ...entry, source_hash: sourceHash };
+            }
+            const { airdrops, airdrops_unconsolidated, allowlists } = entry;
+            return { airdrops, airdrops_unconsolidated, allowlists };
+          }
           const allocations = await splitAllowlistResults(
             contract,
             tokenId,

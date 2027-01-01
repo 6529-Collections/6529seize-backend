@@ -1,5 +1,9 @@
 import { airdropAttempts } from './drop-forge.airdrops.repository';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
+import {
+  usesSubscriptionQueues,
+  queuePhases
+} from './drop-forge.subscription-queue';
 import { hasUnassignedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
 import {
   fetchDistributionReserveWallets,
@@ -75,7 +79,7 @@ export async function readyLaunch(
   const result = await dropForgePreparationRepository.run(
     config.creator,
     claim,
-    async (_, txCtx) => {
+    async (prepared, txCtx) => {
       // The preparation lock serializes duplicate Ready clicks with publication.
       const current = await dropForgeRepository.find(id, txCtx);
       if (current && current.state !== 'DRAFT') return current;
@@ -96,6 +100,16 @@ export async function readyLaunch(
         currentSource.rows,
         txCtx
       );
+      if (
+        usesSubscriptionQueues(config.creator, claim) &&
+        !queuePhases.every((name) =>
+          Object.values(prepared).some((r) => r.phase === name && r.queue)
+        )
+      ) {
+        throw new LaunchSafetyError(
+          'Complete all four subscription queues before launching'
+        );
+      }
       if (await hasUnassignedFinalSubscriptions(config.creator, claim, txCtx))
         throw new LaunchSafetyError(
           'Process Public subscriptions before launching'

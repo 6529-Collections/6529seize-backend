@@ -1,3 +1,10 @@
+import {
+  fetchFinalSubscriptionsByPhase,
+  fetchRankedFinalSubscriptions
+} from '@/api/subscriptions/api.subscriptions.db';
+import { SUBSCRIPTIONS_NFTS_FINAL_TABLE } from '@/constants';
+import { prepareDistributionPhase } from './drop-forge.preparation';
+import { fetchMintingAirdrops } from '@/api/minting-claims/api.minting-claims.db';
 import { randomUUID } from 'node:crypto';
 import type { JsonRpcProvider } from 'ethers';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM as museumPhase } from '@/airdrop-phases';
@@ -96,6 +103,81 @@ describe('Network Museum EMMA preparation', () => {
     jest.restoreAllMocks();
   });
 
+  it('persists slices, replays the locked split and resets without duplicating a payer', async () => {
+    const wallet = phaseOutput.allowlists[0].wallet;
+    const destination = newMuseum;
+    const params = { contract, claim, wallet, destination };
+    await sqlExecutor.execute(
+      `INSERT INTO ${SUBSCRIPTIONS_NFTS_FINAL_TABLE}
+      (consolidation_key,contract,token_id,subscribed_count,airdrop_address,balance,subscribed_at)
+      VALUES (:wallet,:contract,:claim,5,:destination,1,'2026-10-01T12:00:00.000Z')`,
+      params
+    );
+    const run = (phase: string, n: number) =>
+      prepareDistributionPhase(
+        contract,
+        claim,
+        'review',
+        phase,
+        '',
+        {},
+        {
+          name: phase,
+          rows: n
+            ? [
+                {
+                  id: 'id',
+                  wallet,
+                  amount: n,
+                  phaseId: phase,
+                  allowlistId: 'review',
+                  phaseComponentId: 'component'
+                }
+              ]
+            : []
+        }
+      );
+    try {
+      await expect(run('Phase 1', 1)).rejects.toThrow('in order');
+      const first = await run('Phase 0', 2);
+      expect(first).not.toHaveProperty('queue');
+      expect(await run('Phase 0', 2)).toEqual(first);
+      await expect(run('Phase 0', 3)).rejects.toThrow('changed');
+      await run('Phase 1', 1);
+      await run('Phase 2', 0);
+      await run('public', 0);
+      expect(await fetchRankedFinalSubscriptions(contract, claim, {})).toEqual([
+        { phase: 'Phase 0', wallet: destination, amount: 2 },
+        { phase: 'Phase 1', wallet: destination, amount: 1 },
+        { phase: 'Public', wallet: destination, amount: 2 }
+      ]);
+      expect(
+        await fetchFinalSubscriptionsByPhase(contract, claim, 'Public')
+      ).toEqual([{ wallet: destination, amount: 2 }]);
+      const pub = (await fetchMintingAirdrops(claim, contract)).filter((r) =>
+        r.phase.startsWith('Public')
+      );
+      expect(pub).toHaveLength(1);
+      expect(Number(pub[0].total)).toBe(2);
+      expect(
+        await sqlExecutor.execute(
+          `SELECT phase,subscribed_count,redeemed_count FROM ${SUBSCRIPTIONS_NFTS_FINAL_TABLE} WHERE contract=:contract AND token_id=:claim`,
+          params
+        )
+      ).toEqual([{ phase: 'Phase 0', subscribed_count: 5, redeemed_count: 0 }]);
+      await emma.resetAllowlist(contract, claim);
+      expect(await fetchRankedFinalSubscriptions(contract, claim, {})).toEqual(
+        []
+      );
+      expect(await run('Phase 0', 2)).toEqual(first);
+    } finally {
+      await sqlExecutor.execute(
+        `DELETE FROM ${SUBSCRIPTIONS_NFTS_FINAL_TABLE} WHERE contract=:contract AND token_id=:claim AND consolidation_key=:wallet`,
+        params
+      );
+    }
+  });
+
   it('rejects a stale destination before writing phases and saves one Safe copy after reset', async () => {
     const resolveName = mockEns();
     await sqlExecutor.executeNativeQueriesInTransaction((connection) =>
@@ -117,16 +199,21 @@ describe('Network Museum EMMA preparation', () => {
       { id: 'one', name: 'Phase 1' },
       { id: 'two', name: 'Phase 2' }
     ]);
-    jest.spyOn(emma, 'fetchPhaseResults').mockResolvedValue([]);
-    const split = jest
-      .spyOn(emma, 'splitAllowlistResults')
-      .mockImplementation(async (_contract, _claim, phase) => ({
-        ...phaseOutput,
-        allowlists: [{ wallet: '0x' + phase.slice(-1).repeat(40), amount: 1 }]
-      }));
     jest
-      .spyOn(emma, 'getPublicSubscriptions')
-      .mockResolvedValue({ airdrops: [] });
+      .spyOn(emma, 'fetchPhaseResults')
+      .mockImplementation(async (_auth, plan, phaseId) => [
+        {
+          id: phaseId,
+          wallet:
+            '0x' +
+            String(['zero', 'one', 'two'].indexOf(phaseId) + 1).repeat(40),
+          amount: 1,
+          phaseId,
+          allowlistId: plan,
+          phaseComponentId: 'component'
+        }
+      ]);
+    const split = jest.spyOn(emma, 'prepareSubscriptionQueue');
     const start = () =>
       createProcess(
         Object.assign(new DropForgeJobEntity(), {

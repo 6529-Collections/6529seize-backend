@@ -27,6 +27,7 @@ import { launchId } from '@/drop-forge/drop-forge.repository';
 
 export interface PhasePreparationResult {
   source_hash?: string;
+  queue?: import('./drop-forge.subscription-queue').SubscriptionQueue;
   phase: string;
   airdrops: Array<{ wallet: string; amount: number }>;
   airdrops_unconsolidated: Array<{ wallet: string; amount: number }>;
