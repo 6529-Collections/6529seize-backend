@@ -1,3 +1,4 @@
+import { getMintSchedule } from '@/memes-calendar';
 import { mintWindow, selloutTime } from './sellout';
 import { CommittedDropSignatures } from '@/api/device-signing/bot-device-signer';
 import { Logger } from '@/logging';
@@ -22,77 +23,30 @@ import {
   WaveScoreDirtyRefreshReason
 } from '@/api/waves/wave-score.service';
 
-interface PhaseConfig {
-  readonly name: string;
-  readonly startHour: number;
-  readonly startMinute: number;
-  readonly closeDayOffset: number;
-  readonly closeHour: number;
-  readonly closeMinute: number;
-}
-
-interface AnnouncementSchedule {
-  readonly daysOfWeek: readonly number[];
-  readonly hour: number;
-  readonly minute: number;
-}
-
 type AnnouncementWindow =
-  | { readonly type: 'PHASE'; readonly phase: PhaseConfig }
+  | {
+      readonly type: 'PHASE';
+      readonly phase: ReturnType<typeof getMintSchedule>['phases'][number];
+    }
   | { readonly type: 'PUBLIC_PHASE_ENDING_SOON' }
   | { readonly type: 'MINT_END' }
   | { readonly type: 'CHECK' };
 
-const EUROPE_TZ = 'Europe/Athens'; // EET/EEST
+function announcementAt(now: number, card: number): AnnouncementWindow {
+  const { phases, mintEnd } = getMintSchedule(card);
+  const inWindow = (at: number) =>
+    now >= at && now - at < Time.minutes(5).toMillis();
+  if (now >= +mintEnd) return { type: 'MINT_END' };
+  const phase = phases.find((p) => inWindow(+p.start));
+  if (phase) return { type: 'PHASE', phase };
+  if (inWindow(+mintEnd - Time.minutes(60).toMillis()))
+    return { type: 'PUBLIC_PHASE_ENDING_SOON' };
+  return { type: 'CHECK' };
+}
 
-const PHASES: readonly PhaseConfig[] = [
-  {
-    name: 'Phase 0',
-    startHour: 17,
-    startMinute: 40,
-    closeDayOffset: 0,
-    closeHour: 18,
-    closeMinute: 20
-  },
-  {
-    name: 'Phase 1',
-    startHour: 18,
-    startMinute: 30,
-    closeDayOffset: 0,
-    closeHour: 18,
-    closeMinute: 50
-  },
-  {
-    name: 'Phase 2',
-    startHour: 19,
-    startMinute: 0,
-    closeDayOffset: 0,
-    closeHour: 19,
-    closeMinute: 20
-  },
-  {
-    name: 'Public Phase',
-    startHour: 19,
-    startMinute: 20,
-    closeDayOffset: 1,
-    closeHour: 17,
-    closeMinute: 0
-  }
-];
-
-const ANNOUNCEMENT_WINDOW_DURATION_MINUTES = Time.minutes(5);
-const PUBLIC_PHASE_ENDING_SOON_SCHEDULE: AnnouncementSchedule = {
-  // Tue/Thu/Sat in moment day() numbering (0=Sun)
-  daysOfWeek: [2, 4, 6],
-  hour: 16,
-  minute: 0
-};
-const MINT_END_SCHEDULE: AnnouncementSchedule = {
-  // Tue/Thu/Sat in moment day() numbering (0=Sun)
-  daysOfWeek: [2, 4, 6],
-  hour: 17,
-  minute: 0
-};
+function closeTime(end: Date) {
+  return `at ${end.toISOString().slice(11, 16)} UTC`;
+}
 
 export class AnnounceMintStateChangeUseCase {
   private readonly logger = Logger.get(this.constructor.name);
@@ -106,10 +60,10 @@ export class AnnounceMintStateChangeUseCase {
   async handle(ctx: RequestContext): Promise<void> {
     try {
       ctx.timer?.start(`${this.constructor.name}->handle`);
-      const now = Time.nowInTimezone(EUROPE_TZ);
+      const now = Time.nowInTimezone('UTC');
       const window = mintWindow(now);
       if (!window) return;
-      const announcementWindow = this.findAnnouncementWindow(now, window.close);
+      const announcementWindow = announcementAt(now.valueOf(), window.id);
       const mintingMeme = await getNewestMeme();
       if (!mintingMeme?.id) {
         throw new Error('No meme tokens found');
@@ -204,15 +158,15 @@ export class AnnounceMintStateChangeUseCase {
         message += `\n\nPublic Phase ends in 1 hour!`;
         message += `\nEdition Size: ${total}`;
         message += `\nRemaining: ${remaining}`;
-        message += `\n\nMinting closes ${this.getPublicPhaseCloseAtUtcString()}`;
+        message += `\n\nMinting closes ${closeTime(new Date(window.close * 1000))}`;
       } else if (announcementWindow.type === 'MINT_END') {
         message += `\n\nMinting Completed`;
         message += `\nClosing Edition Size: ${minted}`;
       } else if (announcementWindow.type === 'PHASE') {
-        message += `\n\n${announcementWindow.phase.name} is Live!`;
+        message += `\n\n${announcementWindow.phase.isPublic ? 'Public Phase' : announcementWindow.phase.name} is Live!`;
         message += `\nEdition Size: ${total}`;
         message += `\nRemaining: ${remaining}`;
-        message += `\n\nMinting for this phase closes ${this.getPhaseCloseAtUtcString(announcementWindow.phase)}`;
+        message += `\n\nMinting for this phase closes ${announcementWindow.phase.isPublic ? 'tomorrow ' : ''}${closeTime(announcementWindow.phase.end)}`;
       }
       this.logger.info(message);
       // The announcements are signed after the commit, so a rollback leaves
@@ -272,100 +226,6 @@ export class AnnounceMintStateChangeUseCase {
         { id: memeTokenId }
       )) != null
     );
-  }
-
-  private findAnnouncementWindow(
-    now: ReturnType<typeof Time.nowInTimezone>,
-    close: number
-  ): AnnouncementWindow {
-    if (now.unix() >= close) return { type: 'MINT_END' };
-    const phase = [1, 3, 5].includes(now.day())
-      ? this.findCurrentPhase(now)
-      : null;
-    if (phase) return { type: 'PHASE', phase };
-    if (this.isScheduledWindow(PUBLIC_PHASE_ENDING_SOON_SCHEDULE, now))
-      return { type: 'PUBLIC_PHASE_ENDING_SOON' };
-    return { type: 'CHECK' };
-  }
-
-  private findCurrentPhase(
-    now: ReturnType<typeof Time.nowInTimezone>
-  ): PhaseConfig | null {
-    const todayMidnightTz = now.clone().startOf('day');
-    let matchedPhase: PhaseConfig | null = null;
-    let smallestDiffMs: number | null = null;
-    const maxMinutesAfterPhaseStartMs =
-      ANNOUNCEMENT_WINDOW_DURATION_MINUTES.toMillis();
-    for (const phase of PHASES) {
-      const phaseStart = todayMidnightTz
-        .clone()
-        .hour(phase.startHour)
-        .minute(phase.startMinute)
-        .second(0)
-        .millisecond(0);
-      const timeSincePhaseStartMs = now.valueOf() - phaseStart.valueOf();
-
-      if (
-        timeSincePhaseStartMs >= 0 &&
-        timeSincePhaseStartMs < maxMinutesAfterPhaseStartMs
-      ) {
-        if (smallestDiffMs === null || timeSincePhaseStartMs < smallestDiffMs) {
-          smallestDiffMs = timeSincePhaseStartMs;
-          matchedPhase = phase;
-        }
-      }
-    }
-
-    return matchedPhase;
-  }
-
-  private isScheduledWindow(
-    schedule: AnnouncementSchedule,
-    now: ReturnType<typeof Time.nowInTimezone>
-  ): boolean {
-    if (!schedule.daysOfWeek.includes(now.day())) {
-      return false;
-    }
-    const start = now
-      .clone()
-      .startOf('day')
-      .hour(schedule.hour)
-      .minute(schedule.minute)
-      .second(0)
-      .millisecond(0);
-    const msSinceStart = now.valueOf() - start.valueOf();
-    return (
-      msSinceStart >= 0 &&
-      msSinceStart < ANNOUNCEMENT_WINDOW_DURATION_MINUTES.toMillis()
-    );
-  }
-
-  private getPublicPhaseCloseAtUtcString(): string {
-    const closeLocal = Time.todayMidnightInTimezone(EUROPE_TZ)
-      .hour(MINT_END_SCHEDULE.hour)
-      .minute(MINT_END_SCHEDULE.minute)
-      .second(0)
-      .millisecond(0);
-    const closeUtc = closeLocal.clone().utc();
-    return `at ${closeUtc.format('HH:mm')} UTC`;
-  }
-
-  private getPhaseCloseAtUtcString(phase: PhaseConfig): string {
-    const closeLocal = Time.todayMidnightInTimezone(EUROPE_TZ)
-      .add(phase.closeDayOffset, 'day')
-      .hour(phase.closeHour)
-      .minute(phase.closeMinute)
-      .second(0)
-      .millisecond(0);
-    const closeUtc = closeLocal.clone().utc();
-
-    if (phase.closeDayOffset === 0) {
-      return `at ${closeUtc.format('HH:mm')} UTC`;
-    }
-    if (phase.closeDayOffset === 1) {
-      return `tomorrow at ${closeUtc.format('HH:mm')} UTC`;
-    }
-    return `on ${closeUtc.format('YYYY-MM-DD HH:mm')} UTC`;
   }
 }
 

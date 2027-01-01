@@ -1,3 +1,4 @@
+import { usesSubscriptionQueues } from '@/drop-forge/drop-forge.subscription-queue';
 import {
   DISTRIBUTION_TABLE,
   DROP_FORGE_READINESS_TABLE,
@@ -60,15 +61,17 @@ export async function readinessAllocations(contract: string, claim: number) {
       params,
       primary
     ),
-    sqlExecutor.execute<ReadinessAllocation>(
-      `SELECT 'Public' AS phase, LOWER(airdrop_address) AS wallet, COUNT(*) AS total
+    usesSubscriptionQueues(contract, claim)
+      ? Promise.resolve([] as ReadinessAllocation[])
+      : sqlExecutor.execute<ReadinessAllocation>(
+          `SELECT 'Public' AS phase, LOWER(airdrop_address) AS wallet, COUNT(*) AS total
        FROM ${final}
        WHERE contract = :contract AND token_id = :claim
          AND (phase IS NULL OR phase = 'Public')
        GROUP BY LOWER(airdrop_address)`,
-      params,
-      primary
-    )
+          params,
+          primary
+        )
   ]);
 }
 

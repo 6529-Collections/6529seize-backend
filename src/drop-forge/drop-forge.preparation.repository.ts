@@ -1,3 +1,4 @@
+import { preparationKey } from './drop-forge.subscription-queue';
 import {
   MEMES_RUNS,
   MEMES_CONTRACT,
@@ -27,6 +28,7 @@ import { launchId } from '@/drop-forge/drop-forge.repository';
 
 export interface PhasePreparationResult {
   source_hash?: string;
+  queue?: import('./drop-forge.subscription-queue').SubscriptionQueue;
   phase: string;
   airdrops: Array<{ wallet: string; amount: number }>;
   airdrops_unconsolidated: Array<{ wallet: string; amount: number }>;
@@ -69,7 +71,7 @@ export class DropForgePreparationRepository {
         END
       ) AS mode`,
       {
-        id: `${normalized}:${claim}`,
+        id: preparationKey(contract, claim),
         contract: normalized,
         claim,
         airdropPhases: [...DISTRIBUTION_AUTOMATIC_AIRDROP_PHASES],
@@ -95,7 +97,7 @@ export class DropForgePreparationRepository {
       );
     await sqlExecutor.execute(
       `UPDATE ${DROP_FORGE_PREPARATIONS_TABLE} SET mode = :mode WHERE id = :id AND (mode IS NULL OR mode = 'UNSTARTED')`,
-      { id: `${contract.toLowerCase()}:${claim}`, mode },
+      { id: preparationKey(contract, claim), mode },
       { wrappedConnection: ctx.connection }
     );
   }
@@ -113,7 +115,7 @@ export class DropForgePreparationRepository {
         results: string | PreparationResults;
       }>(
         `SELECT results FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id`,
-        { id: `${contract.toLowerCase()}:${claim}` },
+        { id: preparationKey(contract, claim) },
         // This pre-lock cache probe must not establish an outer job's snapshot
         // before network work and acquisition of the preparation lock.
         { forcePool: DbPoolName.WRITE }
@@ -152,7 +154,7 @@ export class DropForgePreparationRepository {
     const timer = 'DropForgePreparationRepository->run';
     ctx.timer?.start(timer);
     try {
-      const id = `${contract.toLowerCase()}:${claim}`;
+      const id = preparationKey(contract, claim);
       await sqlExecutor.execute(
         `INSERT INTO ${DROP_FORGE_PREPARATIONS_TABLE} (id,results) VALUES (:id, '{}') ON DUPLICATE KEY UPDATE id = :id`,
         { id },
@@ -265,7 +267,7 @@ export async function resetDistributionPreparation(
       );
       await sqlExecutor.execute(
         `UPDATE ${DROP_FORGE_PREPARATIONS_TABLE} SET mode = 'UNSTARTED' WHERE id = :id`,
-        { id: `${contract.toLowerCase()}:${claim}` },
+        { id: preparationKey(contract, claim) },
         { wrappedConnection: txCtx.connection }
       );
       const reports = await sqlExecutor.execute<DropForgeJobEntity>(

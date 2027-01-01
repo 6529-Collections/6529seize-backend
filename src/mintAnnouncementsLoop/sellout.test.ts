@@ -8,7 +8,7 @@ jest.mock('@/api/waves/wave-score.service', () => ({
 }));
 jest.mock('@/nftsLoop/db.nfts', () => ({
   getNewestMeme: async () => ({
-    id: 593,
+    id: mockCard,
     name: 'Art',
     artist: 'Someone',
     artist_seize_handle: 'artist'
@@ -48,8 +48,10 @@ const full = { minted: 310, total: 310, remaining: 0 };
 const open = { minted: 309, total: 310, remaining: 1 };
 const marks = new Set<string>();
 let clock: Date;
+let mockCard = 593;
 beforeEach(() => {
   jest.resetAllMocks();
+  mockCard = 593;
   clock = new Date('2026-12-28T17:45:00Z');
   jest
     .spyOn(Time, 'nowInTimezone')
@@ -185,4 +187,24 @@ it('falls back to ordinary completion after the confirmation grace period on a h
   await handle();
   expect(drop).toHaveBeenCalledTimes(1);
   expect(drop.mock.calls[0][0].message).toContain('Closing Edition Size: 310');
+});
+
+it('announces Public only after its gap and follows the full 24-hour UTC window', async () => {
+  mockCard = 595;
+  read.mockResolvedValue(open);
+  for (const instant of [
+    '2027-01-01T17:20:00Z',
+    '2027-01-01T17:30:00Z',
+    '2027-01-02T14:40:00Z',
+    '2027-01-02T15:00:00Z',
+    '2027-01-02T15:40:00Z'
+  ]) {
+    clock = new Date(instant);
+    await handle();
+  }
+  expect(drop.mock.calls.map(([body]) => body.message)).toEqual([
+    expect.stringContaining('tomorrow at 15:40 UTC'),
+    expect.stringContaining('Minting closes at 15:40 UTC'),
+    expect.stringContaining('Minting Completed')
+  ]);
 });

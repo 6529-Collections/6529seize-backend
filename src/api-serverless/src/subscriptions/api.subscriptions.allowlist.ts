@@ -1,3 +1,12 @@
+import {
+  preparationKey,
+  allocateSubscriptions,
+  shadowPrior
+} from '@/drop-forge/drop-forge.subscription-queue';
+import type {
+  PreparationResults,
+  PhasePreparationResult
+} from '@/drop-forge/drop-forge.preparation.repository';
 import { clearNetworkMuseumAllocation } from '@/drop-forge/drop-forge.museum-preparation';
 import { RequestContext } from '@/request.context';
 import { resetDistributionPreparation } from '@/drop-forge/drop-forge.preparation.repository';
@@ -495,7 +504,7 @@ async function shadowSplit(
       async (connection) => {
         await sqlExecutor.execute(
           `SELECT id FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id FOR UPDATE`,
-          { id: `${contract.toLowerCase()}:${tokenId}` },
+          { id: preparationKey(contract, tokenId) },
           { wrappedConnection: connection }
         );
         return split({ connection });
@@ -510,6 +519,93 @@ async function shadowSplit(
         shadowLogger.error('[FAILED REPORT NOT SAVED]', reportError)
     );
   }
+}
+
+export async function prepareSubscriptionQueue(
+  contract: string,
+  tokenId: number,
+  phase: string,
+  gross: ResultsResponse[],
+  previous: PreparationResults,
+  ctx: RequestContext
+): Promise<PhasePreparationResult> {
+  if (!ctx.connection)
+    throw new Error('Subscription queues require the preparation transaction');
+  const { mode, source, targets } = await phaseTargets();
+  const delegations =
+    phase === 'Public'
+      ? []
+      : await fetchProcessedDelegations(
+          MEMES_CONTRACT,
+          USE_CASE_MINTING,
+          undefined,
+          tokenId,
+          ctx
+        );
+  // The cache receives this phase after the split. Shadow must see only the
+  // prior phases even though its comparison runs after commit.
+  const prior = { ...previous };
+  const split = async (
+    tables: SubscriptionTables,
+    writes: string[],
+    tx: RequestContext,
+    shadow = false
+  ) => {
+    const rows = await fetchAllNftFinalSubscriptionsForContractAndToken(
+      contract,
+      tokenId,
+      tables,
+      tx
+    );
+    const { queue, deliveries, direct, first } = allocateSubscriptions(
+      rows,
+      phase,
+      gross,
+      shadow ? shadowPrior(rows, prior) : prior,
+      delegations
+    );
+    if (!shadow && phase !== 'Public')
+      queue.shadowGross = gross.map(({ wallet, amount }) => ({
+        wallet,
+        amount
+      }));
+    await writePhases(
+      { contract, tokenId },
+      phase,
+      deliveries.length,
+      first,
+      writes,
+      tx
+    );
+    return {
+      phase,
+      queue,
+      airdrops: mergeDuplicateWallets(deliveries),
+      airdrops_unconsolidated: deliveries,
+      allowlists: mergeDuplicateWallets(direct)
+    };
+  };
+  const result = await split(source, targets, ctx);
+  if (mode === 'SHADOW') {
+    await afterCommitAwaited(ctx.connection, () =>
+      shadowSplit(
+        contract,
+        tokenId,
+        phase,
+        result.airdrops,
+        async (tx) =>
+          (
+            await split(
+              IDENTITY_SUBSCRIPTION_TABLES,
+              [IDENTITY_SUBSCRIPTION_TABLES.final],
+              tx,
+              true
+            )
+          ).airdrops
+      )
+    );
+  }
+  return result;
 }
 
 export async function splitAllowlistResults(
@@ -751,7 +847,7 @@ async function shadowResetIdentityRows(
       async (wrappedConnection) => {
         await sqlExecutor.execute(
           `SELECT id FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id FOR UPDATE`,
-          { id: `${contract.toLowerCase()}:${tokenId}` },
+          { id: preparationKey(contract, tokenId) },
           { wrappedConnection }
         );
         const resetBefore = await phaseResetBefore(contract, tokenId, {

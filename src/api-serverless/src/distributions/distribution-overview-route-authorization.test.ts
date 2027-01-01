@@ -175,7 +175,7 @@ describe('GET /distributions/:contract/:id/overview authorization', () => {
   it('returns a conflict when an admin uploads a Team CSV for a Network Museum claim', async () => {
     jest
       .mocked(loggedPreparationWrite)
-      .mockImplementationOnce((args) => args.write({}));
+      .mockImplementationOnce((args) => args.write({}, {}));
     jest
       .mocked(replaceMemesTeamAirdrops)
       .mockRejectedValueOnce(

@@ -1,6 +1,14 @@
+import { CustomApiCompliantException } from '@/exceptions';
 import { airdropAttempts } from './drop-forge.airdrops.repository';
 import { DISTRIBUTION_PHASE_AIRDROP_NETWORK_MUSEUM } from '@/airdrop-phases';
-import { hasUnassignedFinalSubscriptions } from '@/api/subscriptions/api.subscriptions.db';
+import {
+  usesSubscriptionQueues,
+  verifyCompletedQueues
+} from './drop-forge.subscription-queue';
+import {
+  fetchAllNftFinalSubscriptionsForContractAndToken,
+  hasUnassignedFinalSubscriptions
+} from '@/api/subscriptions/api.subscriptions.db';
 import {
   fetchDistributionReserveWallets,
   refreshNormalizedAirdrops
@@ -75,7 +83,7 @@ export async function readyLaunch(
   const result = await dropForgePreparationRepository.run(
     config.creator,
     claim,
-    async (_, txCtx) => {
+    async (prepared, txCtx) => {
       // The preparation lock serializes duplicate Ready clicks with publication.
       const current = await dropForgeRepository.find(id, txCtx);
       if (current && current.state !== 'DRAFT') return current;
@@ -96,7 +104,23 @@ export async function readyLaunch(
         currentSource.rows,
         txCtx
       );
-      if (await hasUnassignedFinalSubscriptions(config.creator, claim, txCtx))
+      if (usesSubscriptionQueues(config.creator, claim)) {
+        const rows = await fetchAllNftFinalSubscriptionsForContractAndToken(
+          config.creator,
+          claim,
+          undefined,
+          txCtx
+        );
+        try {
+          verifyCompletedQueues(rows, prepared);
+        } catch (error) {
+          if (error instanceof CustomApiCompliantException)
+            throw new LaunchSafetyError(error.message);
+          throw error;
+        }
+      } else if (
+        await hasUnassignedFinalSubscriptions(config.creator, claim, txCtx)
+      )
         throw new LaunchSafetyError(
           'Process Public subscriptions before launching'
         );

@@ -1,3 +1,4 @@
+import { usesSubscriptionQueues } from '@/drop-forge/drop-forge.subscription-queue';
 import {
   DISTRIBUTION_TABLE,
   DROP_FORGE_LAUNCHES_TABLE,
@@ -245,6 +246,11 @@ export async function fetchMintingAirdrops(
 
   // The final rows the subscriptions switch names: after it, the identity
   // rows, which hold every subscriber.
+  if (usesSubscriptionQueues(contract, cardId)) {
+    return phaseRows.map((row) =>
+      row.phase === 'Public' ? { ...row, phase: 'Public Phase' } : row
+    );
+  }
   const publicRows = await sqlExecutor.execute<MintingAirdropPhaseRow>(
     `SELECT 'Public Phase' AS phase,
             COUNT(DISTINCT airdrop_address) AS addresses,

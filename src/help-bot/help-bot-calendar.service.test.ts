@@ -38,7 +38,7 @@ describe('HelpBotCalendarService', () => {
     ['2026-07-01T10:00:00Z', '2026-07-01 14:40 UTC', '2026-07-02 14:00 UTC'],
     ['2026-03-29T10:00:00Z', '2026-03-30 14:40 UTC', '2026-03-31 14:00 UTC'],
     ['2026-10-25T10:00:00Z', '2026-10-26 15:40 UTC', '2026-10-27 15:00 UTC'],
-    ['2026-12-31T10:00:00Z', '2027-01-01 15:40 UTC', '2027-01-02 15:00 UTC']
+    ['2026-12-31T10:00:00Z', '2027-01-01 15:40 UTC', '2027-01-02 15:40 UTC']
   ])('answers next-drop timing locally at %s', async (clock, start, end) => {
     const answer = await at(clock).answer({
       question: 'when is the next drop?',

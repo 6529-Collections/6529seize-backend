@@ -1,3 +1,9 @@
+import {
+  preparationKey,
+  rankedQueue,
+  usesSubscriptionQueues
+} from '@/drop-forge/drop-forge.subscription-queue';
+import type { PreparationResults } from '@/drop-forge/drop-forge.preparation.repository';
 import { RequestContext } from '@/request.context';
 import { PaginatedResponse } from '@/api/api-constants';
 import { constructFilters } from '@/api/api-helpers';
@@ -15,6 +21,7 @@ import { SubscriptionDetails } from '@/api/generated/models/SubscriptionDetails'
 import { SubscriptionLog } from '@/api/generated/models/SubscriptionLog';
 import { SubscriptionTopUp } from '@/api/generated/models/SubscriptionTopUp';
 import {
+  DROP_FORGE_PREPARATIONS_TABLE,
   ADDRESS_CONSOLIDATION_KEY,
   MEMES_CONTRACT,
   MEMES_EXTENDED_DATA_TABLE,
@@ -850,6 +857,15 @@ export async function fetchFinalSubscriptionsByPhase(
   tokenId: number,
   phaseName: string
 ): Promise<PhaseAirdrop[]> {
+  if (usesSubscriptionQueues(contract, tokenId)) {
+    const rows = await fetchRankedFinalSubscriptions(
+      contract,
+      tokenId,
+      {},
+      phaseName
+    );
+    return rows.map(({ wallet, amount }) => ({ wallet, amount }));
+  }
   return sqlExecutor.execute<PhaseAirdrop>(
     `SELECT airdrop_address as wallet, subscribed_count as amount
      FROM ${(await subscriptionTables()).final}
@@ -867,6 +883,21 @@ export async function fetchRankedFinalSubscriptions(
   ctx: RequestContext,
   phaseName?: string
 ): Promise<Array<PhaseAirdrop & { phase: string }>> {
+  if (usesSubscriptionQueues(contract, tokenId)) {
+    const row = await sqlExecutor.oneOrNull<{
+      results: string | PreparationResults;
+    }>(
+      `SELECT results FROM ${DROP_FORGE_PREPARATIONS_TABLE} WHERE id = :id`,
+      { id: preparationKey(contract, tokenId) },
+      { wrappedConnection: ctx.connection, forcePool: DbPoolName.WRITE }
+    );
+    return rankedQueue(
+      typeof row?.results === 'string'
+        ? JSON.parse(row.results)
+        : (row?.results ?? {}),
+      phaseName
+    );
+  }
   return sqlExecutor.execute<PhaseAirdrop & { phase: string }>(
     `SELECT phase, airdrop_address as wallet, subscribed_count as amount
      FROM ${(await subscriptionTables()).final}

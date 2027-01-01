@@ -1,3 +1,4 @@
+import { MEMES_CONTRACT } from '@/constants';
 import { JsonRpcProvider } from 'ethers';
 import { NETWORK_MUSEUM_ALLOCATION } from '@/minting-claims/museum.test-fixtures';
 import { ApiDropForgeManualRequestOperationEnum as Op } from '@/api/generated/models/ApiDropForgeManualRequest';
@@ -122,6 +123,33 @@ beforeEach(() => {
     .mockResolvedValue({ calldata, nonce: 0, receipt: null });
 });
 afterEach(() => jest.restoreAllMocks());
+
+it('holds Public subscriptions through the last instant of Phase 2', async () => {
+  const now = jest
+    .spyOn(Date, 'now')
+    .mockReturnValue(Date.parse('2027-01-01T17:19:59.999Z'));
+  jest
+    .mocked(policy.getDropForgePolicy)
+    .mockReturnValue({ ...testConfig, creator: MEMES_CONTRACT } as ReturnType<
+      typeof policy.getDropForgePolicy
+    >);
+  jest.mocked(dropForgeRepository.source).mockResolvedValue({
+    ...testMuseumSource,
+    subscriptions: [{ phase: 'Public', wallet, amount: 1 }]
+  });
+  const send = () =>
+    coordinateAirdrop(
+      595,
+      operator,
+      { ...reserve, batches: [{ ...batch, action: 'PUBLIC_PHASE_AIRDROP' }] },
+      {}
+    );
+  await expect(send()).rejects.toThrow('Wait for Phase 2');
+  expect(ledger).toHaveLength(0);
+  now.mockReturnValue(Date.parse('2027-01-01T17:20:01Z'));
+  await send();
+  expect(ledger).toHaveLength(1);
+});
 
 it('rejects a manual Museum batch even if it matches a stale saved address', async () => {
   const stale = {
@@ -916,4 +944,49 @@ it('keeps the original and the replacement on RPC failure without hiding other b
     { id: 'independent', state: 'RESERVED' }
   ]);
   expect(airdropAttempts.release).not.toHaveBeenCalled();
+});
+
+it('clips by payer before merging repeated delivery addresses for manual and planned sends', async () => {
+  const source = {
+    ...testMuseumSource,
+    subscriptions: [wallet, other, wallet].map((w) => ({
+      wallet: w,
+      phase: 'Phase 0',
+      amount: 1
+    }))
+  };
+  const data = buildLaunchPlan(testConfig, 595, testPlan, source, 0);
+  expect(
+    data.actions
+      .find((a) => a.ranked_subscription)
+      ?.recipients.map((r) => r.address)
+  ).toEqual([wallet, other, wallet]);
+  for (const saved of [undefined, data]) {
+    const check = (recipients: typeof batch.recipients, n = 2) =>
+      assertAvailableBatches(
+        595,
+        source,
+        [{ ...batch, recipients }],
+        [],
+        saved,
+        async () => n
+      );
+    await expect(check([{ wallet, amount: 2 }])).rejects.toThrow('outstanding');
+    await expect(check([{ wallet: other, amount: 1 }])).rejects.toThrow(
+      'outstanding'
+    );
+    const correct = [
+      { wallet, amount: 1 },
+      { wallet: other, amount: 1 }
+    ];
+    await expect(check(correct, 3)).rejects.toThrow('outstanding');
+    await check(correct);
+    await check(
+      [
+        { wallet, amount: 2 },
+        { wallet: other, amount: 1 }
+      ],
+      3
+    );
+  }
 });

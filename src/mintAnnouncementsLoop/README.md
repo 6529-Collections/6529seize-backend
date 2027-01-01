@@ -2,25 +2,11 @@
 
 This loop posts automated mint-status messages to configured wave(s).
 
-## Scheduler (Europe/Athens)
+## Scheduler
 
-Configured in `serverless.yaml` with `method: scheduler` and `timezone: Europe/Athens`.
+The scheduler checks every five minutes in UTC on Monday, Wednesday and Friday from 15:00 through 23:55 and on Tuesday, Thursday and Saturday from 00:00 through 16:55. The mint window comes from the [shared calendar](../../docs/shared-memes-calendar.md). The loop checks for sellouts from Phase 0 until 30 minutes after close.
 
-The loop checks every five minutes from 17:00 on release day through 17:55 the next day. The active window starts at Phase 0 and ends 30 minutes after close. Scheduled messages retain these times:
-
-- Mon/Wed/Fri `17:40` (Phase 0 start)
-- Mon/Wed/Fri `18:30` (Phase 1 start)
-- Mon/Wed/Fri `19:00` (Phase 2 start)
-- Mon/Wed/Fri `19:20` (Public Phase start)
-- Tue/Thu/Sat `16:00` (Public Phase ends in 1 hour reminder)
-- Tue/Thu/Sat `17:00` (Mint end announcement)
-
-DST behavior:
-
-- Winter (UTC+2): these are `15:40, 16:30, 17:00, 17:20, 14:00, 15:00` UTC
-- Summer (UTC+3): these are `14:40, 15:30, 16:00, 16:20, 13:00, 14:00` UTC
-
-The code uses a 5-minute acceptance window for phases and the reminder, so if the Lambda starts shortly after the cron minute, it still posts.
+From January 2027 the phase announcements run at 15:40, 16:30, 17:00 and 17:30 UTC. The one-hour reminder runs the next day at 14:40 UTC. Closing time is 15:40 UTC. Each phase and reminder has a five-minute acceptance window.
 
 ## Sellout verification
 
@@ -74,7 +60,7 @@ GG @[artist_handle] and all the minters :sgt_pinched_fingers:
 
 After this posts, the same transaction records the sellout marker. Further phases, the reminder and the scheduled close are skipped.
 
-### 3) Public Phase Ends in 1 Hour (Tue/Thu/Sat 16:00 Athens)
+### 3) Public Phase Ends in 1 Hour (Tue/Thu/Sat 14:40 UTC)
 
 If not sold out:
 
@@ -87,12 +73,12 @@ Public Phase ends in 1 hour!
 Edition Size: 328
 Remaining: 174
 
-Minting closes at 15:00 UTC
+Minting closes at 15:40 UTC
 ```
 
 A confirmed sellout replaces the reminder.
 
-### 4) Mint End (Tue/Thu/Sat 17:00 Athens)
+### 4) Mint End (Tue/Thu/Sat 15:40 UTC)
 
 ```text
 Meme #467 - Liberate Art
@@ -110,8 +96,8 @@ After this posts, mint-end done marker is written and later mint-end runs for th
 ### Case A: Not sold out early
 
 1. Mon/Wed/Fri phase starts post live messages.
-2. Tue/Thu/Sat 16:00 reminder posts "ends in 1 hour" (once).
-3. Tue/Thu/Sat 17:00 mint-end posts closing edition size (once).
+2. Tue/Thu/Sat 14:40 UTC reminder posts "ends in 1 hour" (once).
+3. Tue/Thu/Sat 15:40 UTC mint-end posts closing edition size (once).
 
 ### Case B: Sold out during minting
 

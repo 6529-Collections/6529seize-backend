@@ -1,4 +1,5 @@
 import {
+  PreparationResults,
   dropForgePreparationRepository,
   resetDistributionPreparation
 } from '@/drop-forge/drop-forge.preparation.repository';
@@ -29,7 +30,10 @@ export async function loggedPreparationWrite<T>(args: {
   readonly spec: MintWriteSpec<T>;
   readonly contract: string;
   readonly claim: number;
-  readonly write: (ctx: RequestContext) => Promise<T>;
+  readonly write: (
+    ctx: RequestContext,
+    results: PreparationResults
+  ) => Promise<T>;
   readonly ctx?: RequestContext;
   readonly start?: PreparationStart;
   readonly allowPending?: boolean;
@@ -41,7 +45,7 @@ export async function loggedPreparationWrite<T>(args: {
       dropForgePreparationRepository.run(
         args.contract,
         args.claim,
-        async (_, txCtx) => {
+        async (results, txCtx) => {
           if (args.start === 'MANUAL')
             await ensureNetworkMuseumAllocation(
               args.contract,
@@ -50,7 +54,7 @@ export async function loggedPreparationWrite<T>(args: {
               recorder
             );
           return recorder.writeWithin(args.spec, connection, () =>
-            args.write(txCtx)
+            args.write(txCtx, results)
           );
         },
         { ...args.ctx, connection },
