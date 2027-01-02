@@ -6,7 +6,6 @@ import {
 } from '@/api/generated/routes/operations';
 import { getValidatedByJoiOrThrow } from '@/api/validation';
 import { waveMentionSearchApiService } from '@/api/waves/wave-mention-search.api.service';
-import { PROFILE_HANDLE_REGEX } from '@/constants';
 import { Timer } from '@/time';
 import * as Joi from 'joi';
 
@@ -28,27 +27,24 @@ const SearchWaveMentionsPathParamsSchema: Joi.ObjectSchema<SearchWaveMentionsPat
     waveId: Joi.string().required()
   });
 
+// Searches are prefixes, so T- needs only one more character to start.
+const mentionHandlePrefix = Joi.string()
+  .trim()
+  .lowercase()
+  .min(3)
+  .max(15)
+  .pattern(/^(?:\w{3,15}|[Tt]-\w{1,13})$/)
+  .required();
+
 const SearchWaveMentionsQuerySchema: Joi.ObjectSchema<SearchWaveMentionsQuery> =
   Joi.object({
-    handle: Joi.string()
-      .trim()
-      .lowercase()
-      .min(3)
-      .max(15)
-      .pattern(PROFILE_HANDLE_REGEX)
-      .required(),
+    handle: mentionHandlePrefix,
     limit: Joi.number().integer().min(1).max(20).optional().default(5)
   });
 
 const SearchDraftWaveMentionsQuerySchema: Joi.ObjectSchema<SearchDraftWaveMentionsQuery> =
   Joi.object({
-    handle: Joi.string()
-      .trim()
-      .lowercase()
-      .min(3)
-      .max(15)
-      .pattern(PROFILE_HANDLE_REGEX)
-      .required(),
+    handle: mentionHandlePrefix,
     limit: Joi.number().integer().min(1).max(20).optional().default(5),
     visibility_group_id: Joi.string().optional()
   });
