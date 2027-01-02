@@ -838,6 +838,8 @@ type HandleAvailability = { available: boolean; message: string };
 
 export { TESTNET_HANDLE_PATTERN };
 
+const HANDLE_RULES_CHANGING =
+  'Handle requirements are changing. Check again before signing.';
 const HANDLE_FREE = 'Username is available.';
 
 /** A valid handle's fewest and most characters, the chain's and 6529.io's. */
@@ -940,8 +942,7 @@ function claimAnswer(
       ) {
         return {
           available: false,
-          message:
-            'Handle requirements are changing. Check again before signing.'
+          message: HANDLE_RULES_CHANGING
         };
       }
       // An unknown reason from a newer node: what it says of this handle.
@@ -977,20 +978,14 @@ function waitMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
 
 /** Rule version 8's check c: too little TDH from seasoned wallets. */
 function tdhLowMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
+  if (rules.minTdh === null) return HANDLE_RULES_CHANGING;
+  const min = grouped(claim.minTdh ?? rules.minTdh);
+  const requirement = `Claiming a new username needs ${min} TDH from wallets that have been in your identity for ${rules.seasonDays} days or were imported with it.`;
   const have =
     claim.seasonedTdh === null
       ? ''
       : ` Your identity has ${grouped(claim.seasonedTdh)} TDH from those wallets.`;
-  return `${tdhBar(claim, rules)}${have} You can use your identity without a custom handle.`;
-}
-
-/** Rule version 8's check c, for any name but a take-back (see waitMessage). */
-function tdhBar(claim: ChainHandleClaim, rules: ChainHandleRules): string {
-  // The finalized claim can still be on TDH rules while the head has switched.
-  if (rules.minTdh === null)
-    return 'Handle requirements are changing. Check again before signing.';
-  const min = grouped(claim.minTdh ?? rules.minTdh);
-  return `Claiming a new username needs ${min} TDH from wallets that have been in your identity for ${rules.seasonDays} days or were imported with it.`;
+  return `${requirement}${have} You can use your identity without a custom handle.`;
 }
 
 /**
