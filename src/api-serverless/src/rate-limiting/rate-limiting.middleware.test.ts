@@ -15,10 +15,11 @@ import {
 const mockJwtSecret = 'rate-limit-test-jwt-secret';
 const WALLET = '0x123abc0000000000000000000000000000000def';
 // bearer() uses an opaque pre-session fixture without a validated issuance.
+const SESSION_ID = '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d4e';
 const WALLET_BUDGET =
   'wallet:' +
   createHash('sha256')
-    .update(JSON.stringify([WALLET]))
+    .update(JSON.stringify([WALLET, 'v2', SESSION_ID]))
     .digest('hex');
 const OTHER_WALLET = '0x456def0000000000000000000000000000000abc';
 const AUTHENTICATED_ADDRESS_CONFIG = {
@@ -48,7 +49,7 @@ function bearer(
   options: jwt.SignOptions = { expiresIn: 60 },
   secret: string = mockJwtSecret
 ): string {
-  return `Bearer ${jwt.sign({ ct: 'web', sid: '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d4e', id: 'token-id', sub }, secret, options)}`;
+  return `Bearer ${jwt.sign({ ct: 'web', sid: SESSION_ID, id: 'token-id', sub }, secret, options)}`;
 }
 
 function internalHeaders(signature: string): Record<string, string> {
