@@ -1640,6 +1640,12 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
     await this.withTransaction(ctx.connection, async (connection) => {
       await this.assertProfileExists(input.profileId, connection, true);
       const previous = await this.getProfileStatus(input.profileId, connection);
+      if (
+        previous === ModeratedProfileStatus.ACTIVE &&
+        input.status === ModeratedProfileStatus.ACTIVE
+      ) {
+        return;
+      }
       await this.db.execute(
         `
         insert into ${CONTENT_MODERATION_PROFILE_STATES_TABLE} (

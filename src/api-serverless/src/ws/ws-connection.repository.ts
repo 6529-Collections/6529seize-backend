@@ -292,7 +292,13 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
       subscriptions.length,
       ctx,
       async (transactionContext) => {
-        await this.checkSocketProfiles(null, subscriptions, transactionContext);
+        if (subscriptions.length) {
+          await this.checkSocketProfiles(
+            null,
+            subscriptions,
+            transactionContext
+          );
+        }
         await this.requireConnection(connectionId, transactionContext);
         await this.writeNotificationSubscriptions(
           connectionId,
