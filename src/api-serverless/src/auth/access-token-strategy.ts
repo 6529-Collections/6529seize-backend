@@ -1,3 +1,5 @@
+import { hasLiveAccessSession } from './live-access-token';
+import { CustomApiCompliantException } from '@/exceptions';
 import {
   ExtractJwt,
   Strategy as JwtStrategy,
@@ -26,7 +28,16 @@ export function createAccessTokenStrategy(secretOrKey: string): JwtStrategy {
       if (!claims) {
         return cb(null, false);
       }
-      return cb(null, claims);
+      void hasLiveAccessSession(claims).then(
+        (active) => cb(null, active ? claims : false),
+        () =>
+          cb(
+            new CustomApiCompliantException(
+              503,
+              'Session validation unavailable'
+            )
+          )
+      );
     }
   );
 }

@@ -5,6 +5,9 @@ const QA_ORIGIN = 'https://test-client.staging.6529.io';
 import { hash } from './policy';
 
 jest.mock('@/api/auth/auth', () => ({ getJwtSecret: () => undefined }));
+jest.mock('@/api/auth/live-access-token', () => ({
+  getLiveAccessWalletOrNull: jest.fn().mockResolvedValue(null)
+}));
 jest.mock('@/sql-executor', () => ({ dbSupplier: () => mockDb }));
 const keys = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const time = Date.now();

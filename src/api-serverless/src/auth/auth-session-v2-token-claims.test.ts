@@ -102,6 +102,25 @@ describe('session-v2 access token claims', () => {
     delete process.env.AUTH_SESSION_HASH_SECRET;
   });
 
+  it.each([
+    ['60', 60],
+    ['300', 300],
+    ['2628288', 300]
+  ] as const)(
+    'caps a configured lifetime of %s seconds',
+    (configured, expected) => {
+      process.env.JWT_EXPIRY_SECONDS = configured;
+      const issued = issueAccessToken('0xABC', null, {
+        clientType: 'desktop',
+        sessionId: SESSION_ID,
+        binding: 'structured'
+      });
+      const { exp, iat } = claimsOf(issued.token);
+      expect(Number(exp) - Number(iat)).toBe(expected);
+      expect(Math.floor(issued.expiresAt.getTime() / 1000)).toBe(exp);
+    }
+  );
+
   it('refuses to issue a legacy access token', () => {
     expect(() =>
       issueAccessToken('0xABC', null, {
