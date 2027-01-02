@@ -16,6 +16,21 @@ function createExecutor() {
 }
 
 describe('AuthDb', () => {
+  it('checks revocation and expiry by primary key on the writer without fetching secrets', async () => {
+    const { authDb, oneOrNull } = createExecutor();
+    oneOrNull.mockResolvedValue(null);
+    await expect(authDb.getActiveAccessSession('sid')).resolves.toBeNull();
+    const [sql, params, options] = oneOrNull.mock.calls[0];
+    expect(sql).toContain(
+      'select address, role, client_type, signature_format'
+    );
+    expect(sql).toContain(
+      'where id = :id and revoked_at is null and expires_at > utc_timestamp(3)'
+    );
+    expect(params).toEqual({ id: 'sid' });
+    expect(options).toEqual({ forcePool: DbPoolName.WRITE });
+  });
+
   it.each([
     [false, 'encrypted_device_setup is null'],
     [true, 'encrypted_device_setup is not null']
