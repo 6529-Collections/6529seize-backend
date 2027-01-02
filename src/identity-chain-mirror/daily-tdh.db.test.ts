@@ -6,10 +6,11 @@ import {
   CHAIN_TDH_CARD,
   CHAIN_TDH_WALLET,
   CHAIN_TDH_GROUP,
-  IDENTITY_CHAIN_PRINCIPALS_TABLE
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
+  IDENTITY_CHAIN_MIRROR_STATE_TABLE
 } from '@/constants';
 import { identitiesDb } from '@/identities/identities.db';
-import { publishedDay } from './published-day';
+import { publishedDay, chainDayReady } from './published-day';
 import { dailyTdhDb } from './daily-tdh.db';
 import type { DailyTdh } from './daily-tdh';
 
@@ -52,6 +53,33 @@ function snapshot(day: number, principal: string): DailyTdh {
 }
 
 describeWithSeed('daily chain TDH publication', [], () => {
+  it('replays a pre-migration sweep once and only releases matching days', async () => {
+    const table = IDENTITY_CHAIN_MIRROR_STATE_TABLE;
+    await sqlExecutor.execute(
+      `insert into ${table} (id,updated_at,chain_id,levels_tdh_day) values ('identity',1,'one',1)`
+    );
+    expect(await chainDayReady(sqlExecutor, 1)).toBe(false);
+    await dailyTdhDb.publish(snapshot(1, 'a'));
+    expect(
+      await sqlExecutor.oneOrNull(
+        `select level_sweep_day from ${table} where id='identity'`
+      )
+    ).toEqual({ level_sweep_day: 1 });
+    expect(await chainDayReady(sqlExecutor, 1)).toBe(false);
+    await sqlExecutor.execute(
+      `update ${table} set level_sweep_day=null where id='identity'`
+    );
+    await dailyTdhDb.publish(snapshot(1, 'a'));
+    expect(await chainDayReady(sqlExecutor, 1)).toBe(true);
+    expect(await chainDayReady(sqlExecutor, 2)).toBe(false);
+    await dailyTdhDb.publish(snapshot(2, 'a'));
+    expect(await chainDayReady(sqlExecutor, 2)).toBe(false);
+    await sqlExecutor.execute(
+      `update ${table} set levels_tdh_day=2 where id='identity'`
+    );
+    expect(await chainDayReady(sqlExecutor, 2)).toBe(true);
+  });
+
   it('changes the credited profile only on the next complete day and rolls back a failed write', async () => {
     await expect(publishedDay(sqlExecutor)).rejects.toThrow(
       'Daily TDH is unavailable'

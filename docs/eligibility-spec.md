@@ -9,7 +9,7 @@ scope: user-group (community-group) membership / eligibility evaluation
 This document is the versioned rule specification for deciding whether an identity (profile) is **eligible for** (equivalently: **a member of**) a user group. It is the conformance contract for every implementation of the rules, current and future:
 
 - the **in-memory engine**: `UserGroupsService.whichOfGivenGroupsIsUserEligibleFor` (`src/api-serverless/src/community-members/user-groups.service.ts`) driven by the predicates in `src/groups/user-group-predicates.ts`;
-- the **set-based SQL engine**: `UserGroupsService.getSqlAndParams` (and helpers `getGeneralPart`, `getRepPart`, `getCicPart`, `getTypeOfNftPart`, `getBeneficiaryOwnersPart`, `getInclusionExclusionPart` in the same file), which generates a member-set query per group;
+- the **set-based SQL engine**: `UserGroupsService.getSqlAndParams` (and helpers `getGeneralPart`, `getRepPart`, `getCicPart`, `getTypeOfNftPart`, `getInclusionExclusionPart` in the same file), which generates a member-set query per group;
 - possible future implementations, including decentralized client nodes evaluating the same rule set as a protocol artifact.
 
 Both production implementations must agree with this normative behavior. The conformance harness (`src/tests/eligibility-conformance/`) runs the same golden vectors through the in-memory and set-based SQL engines. Version 2 resolves the nine differences recorded in version 1; their history is retained in [§12](#12-resolved-version-1-divergences).

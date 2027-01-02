@@ -1,4 +1,5 @@
 import {
+  IDENTITY_CHAIN_MIRROR_STATE_TABLE,
   CHAIN_TDH_GROUP,
   CHAIN_TDH_DAY,
   CHAIN_TDH_WALLET,
@@ -139,6 +140,19 @@ export class DailyTdhDb extends LazyDbAccessCompatibleService {
       await this.db.bulkInsert(CHAIN_TDH_DAY, [header], Object.keys(header), {
         connection
       });
+      // The mirror may already have swept today before chain_tdh_day existed.
+      // Only the first publication restarts an equal-day sweep. Never assign
+      // a date ourselves: the normal pinned level reads stamp each profile.
+      if (prior?.day === 0) {
+        await this.db.execute(
+          `update ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}
+           set level_sweep_day=:day, level_sweep_after=null
+           where id='identity' and chain_id=:network and levels_tdh_day=:day
+             and (level_sweep_day is null or level_sweep_day=:day)`,
+          { day: header.day, network: header.network },
+          opts
+        );
+      }
       return header.day;
     });
   }
