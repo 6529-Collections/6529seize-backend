@@ -4263,6 +4263,8 @@ paths:
                   - $ref: "#/components/schemas/ApiSessionNativeResponse"
         "400":
           description: Invalid request
+        "403":
+          description: Access denied because the signing or selected profile is suspended.
   /auth/session-refresh:
     post:
       tags:
@@ -4342,6 +4344,8 @@ paths:
           description: >-
             Authentication required, or no live session-v2 session (web cookie
             or native refresh token) matches the bearer token.
+        "403":
+          description: Access denied because the signing or selected profile is suspended.
   /auth/connection-share/legacy-desktop:
     post:
       tags:
@@ -4421,6 +4425,8 @@ paths:
           description: >-
             Too many invalid connection share codes from one source; try again
             later.
+        "403":
+          description: Access denied because the signing or selected profile is suspended.
   /chain/pending:
     get:
       tags:

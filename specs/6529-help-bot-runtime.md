@@ -121,6 +121,10 @@ chat must be enabled, and the bot must belong to the wave chat group unless
 replies are open. When it cannot, the trigger is skipped without an
 interaction row, reaction, or model call.
 
+### Account suspension
+
+A suspended profile cannot sign in, refresh a session, connect a device, upload media or perform other authenticated actions. This covers linked wallets and delegated access. Moderators can reinstate a profile. After reinstatement, sign in again and reconnect devices as needed. Public content remains readable without signing in. The help bot cannot lift a suspension or disclose private moderation records.
+
 ## 3. Non-Goals
 
 - Do not answer without a user trigger.

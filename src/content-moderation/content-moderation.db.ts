@@ -1638,7 +1638,7 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
     ctx: RequestContext
   ): Promise<void> {
     await this.withTransaction(ctx.connection, async (connection) => {
-      await this.assertProfileExists(input.profileId, connection);
+      await this.assertProfileExists(input.profileId, connection, true);
       const previous = await this.getProfileStatus(input.profileId, connection);
       await this.db.execute(
         `
@@ -1653,7 +1653,7 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
           :status,
           :moderatorProfileId,
           :reason,
-          :updatedAt
+          floor(unix_timestamp(current_timestamp(3)) * 1000)
         )
         on duplicate key update
           status = values(status),
@@ -1661,7 +1661,7 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
           reason = values(reason),
           updated_at = values(updated_at)
       `,
-        { ...input, updatedAt: Time.currentMillis() },
+        { ...input },
         this.connectionOptions(connection)
       );
       if (input.status === ModeratedProfileStatus.SUSPENDED) {
@@ -1693,33 +1693,59 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
       join ${IDENTITIES_TABLE} i on i.consolidation_key = a.consolidation_key
       where i.profile_id = :profileId`;
     const matches = `(address in (${wallets}) or role = :profileId)`;
-    await this.db.execute(
-      `update ${WALLET_AUTH_SESSIONS_TABLE} set revoked_at = utc_timestamp(3)
-       where revoked_at is null and ${matches}`,
+    // role is not indexed. Discover IDs with consistent reads, then take
+    // write locks only on the matching primary keys. The live status check
+    // also covers credentials created concurrently with the transaction.
+    const sessions = await this.db.execute<{ id: string }>(
+      `select id from ${WALLET_AUTH_SESSIONS_TABLE}
+       where revoked_at is null and expires_at > utc_timestamp(3) and ${matches}`,
       { profileId },
       options
     );
-    await this.db.execute(
-      `update ${WALLET_CONNECTION_SHARES_TABLE} set consumed_at = utc_timestamp(3)
-       where consumed_at is null and ${matches}`,
+    if (sessions.length) {
+      await this.db.execute(
+        `update ${WALLET_AUTH_SESSIONS_TABLE} set revoked_at = utc_timestamp(3)
+         where id in (:ids) and revoked_at is null`,
+        { ids: sessions.map((row) => row.id) },
+        options
+      );
+    }
+    const shares = await this.db.execute<{ id: string }>(
+      `select id from ${WALLET_CONNECTION_SHARES_TABLE}
+       where consumed_at is null and expires_at > utc_timestamp(3) and ${matches}`,
       { profileId },
       options
     );
+    if (shares.length) {
+      await this.db.execute(
+        `update ${WALLET_CONNECTION_SHARES_TABLE} set consumed_at = utc_timestamp(3)
+         where id in (:ids) and consumed_at is null`,
+        { ids: shares.map((row) => row.id) },
+        options
+      );
+    }
     await this.db.execute(
       `update ${DEVICE_GRANTS_TABLE} set revoked_at = :now
        where revoked_at is null and wallet in (${wallets})`,
       { profileId, now: Time.currentMillis() },
       options
     );
-    const sockets = await this.db.execute<{ connection_id: string }>(
-      `select connection_id from ${WS_CONNECTIONS_TABLE} where identity_id = :profileId
-       union select connection_id from ${WS_NOTIFICATION_SUBSCRIPTIONS_TABLE}
-       where identity_id = :profileId`,
-      { profileId },
-      options
-    );
-    if (!sockets.length) return;
-    const ids = sockets.map((row) => row.connection_id);
+    // Current reads include registrations committed while the moderation
+    // transaction waited for the profile lock, even under repeatable read.
+    const sockets = new Set<string>();
+    for (const table of [
+      WS_CONNECTIONS_TABLE,
+      WS_NOTIFICATION_SUBSCRIPTIONS_TABLE
+    ]) {
+      const rows = await this.db.execute<{ connection_id: string }>(
+        `select connection_id from ${table} where identity_id = :profileId for update`,
+        { profileId },
+        options
+      );
+      for (const row of rows) sockets.add(row.connection_id);
+    }
+    if (!sockets.size) return;
+    const ids = Array.from(sockets);
     await this.db.execute(
       `delete from ${WS_NOTIFICATION_SUBSCRIPTIONS_TABLE} where connection_id in (:ids)`,
       { ids },
@@ -1732,11 +1758,15 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
     );
     await afterCommitAwaited(connection, async () => {
       const { appWebSockets } = await import('@/api/ws/ws');
-      await Promise.all(
+      const closed = await Promise.allSettled(
         ids.map((connectionId) =>
           appWebSockets.closeUnavailableConnection(connectionId)
         )
       );
+      if (closed.some((result) => result.status === 'rejected')) {
+        // The after-commit runner reports failures without rolling back.
+        throw new Error('Suspension socket cleanup incomplete');
+      }
     });
   }
 
@@ -2088,10 +2118,11 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
 
   private async assertProfileExists(
     profileId: string,
-    connection?: ConnectionWrapper<any>
+    connection?: ConnectionWrapper<any>,
+    lock = false
   ): Promise<void> {
     const row = await this.db.oneOrNull<{ external_id: string }>(
-      `select external_id from ${PROFILES_TABLE} where external_id = :profileId`,
+      `select external_id from ${PROFILES_TABLE} where external_id = :profileId${lock ? ' for update' : ''}`,
       { profileId },
       this.connectionOptions(connection)
     );
