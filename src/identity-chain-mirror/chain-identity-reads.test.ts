@@ -1941,6 +1941,29 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     });
   });
 
+  it('does not carry a finalized TDH approval across the Level switch', async () => {
+    const { reads, gateway } = limited(LEVEL_RULES, ELIGIBLE);
+    expect(await reads.handleAvailability('newname', W(1))).toEqual({
+      available: false,
+      message: expect.stringContaining('Check again before signing')
+    });
+    gateway.getHandle.mockResolvedValueOnce({
+      handle: 'newname',
+      valid: true,
+      available: true,
+      status: 'free',
+      principalId: null,
+      since: null,
+      reservedUntil: null,
+      claimable: true,
+      handleClaim: levelClaim
+    });
+    expect(await reads.handleAvailability('newname', W(1))).toEqual({
+      available: true,
+      message: 'Username is available.'
+    });
+  });
+
   it('keeps a finalized TDH refusal safe when the head has switched', async () => {
     const { reads } = limited(LEVEL_RULES, {
       ...ELIGIBLE,

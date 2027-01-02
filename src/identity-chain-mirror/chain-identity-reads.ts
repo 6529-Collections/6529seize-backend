@@ -926,6 +926,19 @@ function claimAnswer(
           'This name is free, but the Network could not check your TDH. Try again before signing to avoid paying for a failed claim.'
       };
     default:
+      // The finalized handle read can lag the head rules. A TDH approval
+      // cannot confirm Level eligibility. A testnet claim has minLevel 0.
+      if (
+        rules.minTdh === null &&
+        claim.minLevel === undefined &&
+        claim.eligible
+      ) {
+        return {
+          available: false,
+          message:
+            'Handle requirements are changing. Check again before signing.'
+        };
+      }
       // An unknown reason from a newer node: what it says of this handle.
       return claim.eligible === false
         ? {
