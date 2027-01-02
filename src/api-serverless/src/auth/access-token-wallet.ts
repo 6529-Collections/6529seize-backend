@@ -131,6 +131,7 @@ export function getVerifiedAccessTokenClaimsOrNull(
   }
 }
 
+/** Signature-only identification for logging and rate budgets. Never authorize with this. */
 export function getVerifiedAccessTokenWalletOrNull(
   authorization: unknown,
   resolveJwtSecret: () => string

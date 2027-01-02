@@ -15,6 +15,11 @@ import {
   signSiweWebAuthChallenge
 } from '@/api/wallet-signatures/siwe-wallet-auth';
 
+jest.mock('./live-access-token', () => ({
+  hasLiveAccessSession: jest.fn().mockResolvedValue(true)
+}));
+import { hasLiveAccessSession } from './live-access-token';
+
 jest.mock('passport', () => {
   const actual = jest.requireActual<typeof import('passport')>('passport');
   // Preserve inherited Passport methods through ts-jest's namespace interop.
@@ -147,6 +152,34 @@ describe('access token strategy', () => {
       const response = await call(path, token);
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ wallet: WALLET.toLowerCase() });
+    }
+  });
+
+  it('checks the same signed token again after revocation', async () => {
+    const { token } = issueAccessToken(WALLET, null, {
+      clientType: 'web',
+      binding: 'siwe',
+      sessionId: randomUUID()
+    });
+    const validate = jest.mocked(hasLiveAccessSession);
+    expect((await call('/required', token)).status).toBe(200);
+    validate.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
+    expect((await call('/required', token)).status).toBe(401);
+    expect(await (await call('/optional', token)).json()).toEqual({
+      wallet: null
+    });
+  });
+
+  it('fails closed on a session store outage', async () => {
+    const { token } = issueAccessToken(WALLET, null, {
+      clientType: 'native',
+      binding: null,
+      sessionId: randomUUID()
+    });
+    const validate = jest.mocked(hasLiveAccessSession);
+    for (const path of ['/required', '/optional']) {
+      validate.mockRejectedValueOnce(new Error('offline'));
+      expect((await call(path, token)).status).toBe(503);
     }
   });
 
