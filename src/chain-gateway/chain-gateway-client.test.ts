@@ -4560,6 +4560,51 @@ describe('ChainGatewayClient handle limits', () => {
     expect(reads(calls)).toHaveLength(3);
   });
 
+  const LEVEL_RULES = {
+    minTdh: null,
+    seasonDays: 0,
+    minLevel: 6,
+    claimWaitDays: 7,
+    shortNamesOpen: false,
+    minLength: 5,
+    testPrefix: 't-',
+    testDisplayPrefix: 'T-',
+    testMinSuffix: 8,
+    testMaxSuffix: 13
+  } as const;
+
+  it('switches from TDH to Level rules when the head cache expires', async () => {
+    let current: unknown = RULES;
+    const { client, advance } = rulesRoute(() => ({
+      status: 200,
+      json: { read: stamp(5, 'head'), data: current, next: null }
+    }));
+    expect(await client.getHandleRules()).toEqual(RULES);
+    current = LEVEL_RULES;
+    advance(60000);
+    expect(await client.getHandleRules()).toEqual(LEVEL_RULES);
+  });
+
+  it.each([
+    { ...RULES, minTdh: null },
+    { ...RULES, minLevel: 6 },
+    { ...LEVEL_RULES, minLevel: -1 },
+    { ...LEVEL_RULES, minLevel: '6' },
+    { ...LEVEL_RULES, testMinSuffix: 0 },
+    { ...LEVEL_RULES, seasonDays: 30 }
+  ])('retries malformed handle rules %#', async (invalid) => {
+    let current: unknown = invalid;
+    const { client } = rulesRoute(() => ({
+      status: 200,
+      json: { read: stamp(5, 'head'), data: current, next: null }
+    }));
+    await expect(client.getHandleRules()).rejects.toMatchObject({
+      code: 'bad_answer'
+    });
+    current = LEVEL_RULES;
+    expect(await client.getHandleRules()).toEqual(LEVEL_RULES);
+  });
+
   it('reads no rules before rule version 8 as null', async () => {
     const { client } = rulesRoute(() => ({
       status: 200,
@@ -4647,6 +4692,31 @@ describe('ChainGatewayClient handle limits', () => {
     expect(param(reads(calls)[1], 'for')).toBeNull();
     // A pinned answer for the identity is kept.
     await client.getHandle('alice_2', { for: PA });
+    expect(reads(calls)).toHaveLength(2);
+  });
+
+  it('rechecks an unchecked Level at the same height and caches the definitive result', async () => {
+    const claim = {
+      ...CLAIM,
+      eligible: true,
+      minTdh: null,
+      seasonedTdh: null,
+      minLevel: 6,
+      level: null,
+      testEligible: true,
+      reason: 'level_unchecked'
+    };
+    const { client, calls } = handleRoute(claim);
+    const read = () => client.getHandle('alice_2', { for: PA });
+    expect(await read()).toMatchObject({
+      handleClaim: { reason: 'level_unchecked' }
+    });
+    Object.assign(claim, { eligible: false, level: 5, reason: 'level' });
+    expect(await read()).toMatchObject({
+      claimable: false,
+      handleClaim: { reason: 'level' }
+    });
+    await read();
     expect(reads(calls)).toHaveLength(2);
   });
 

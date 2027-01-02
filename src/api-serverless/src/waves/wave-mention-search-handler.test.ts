@@ -49,6 +49,46 @@ describe('handleSearchWaveMentions', () => {
     );
   });
 
+  it.each(['T-B', 't-riv', 'T-BlueBird', 't-abc_123456789'])(
+    'keeps the complete namespace in both prefix searches for %s',
+    async (handle) => {
+      const query = { handle };
+      await handleSearchWaveMentions({
+        params: { waveId: 'wave-1' },
+        query
+      } as Parameters<typeof handleSearchWaveMentions>[0]);
+      await handleSearchDraftWaveMentions({ query } as Parameters<
+        typeof handleSearchDraftWaveMentions
+      >[0]);
+      for (const search of [mockSearch, mockSearchDraft]) {
+        expect(search).toHaveBeenCalledWith(
+          expect.objectContaining({ handle: handle.toLowerCase() }),
+          expect.anything()
+        );
+      }
+    }
+  );
+
+  it.each(['T-', 'x-bluebird', 't-two-parts', 't-12345678901234'])(
+    'rejects invalid prefixes %s',
+    async (handle) => {
+      const query = { handle };
+      await expect(
+        handleSearchWaveMentions({
+          params: { waveId: 'wave-1' },
+          query
+        } as Parameters<typeof handleSearchWaveMentions>[0])
+      ).rejects.toThrow();
+      await expect(
+        handleSearchDraftWaveMentions({ query } as Parameters<
+          typeof handleSearchDraftWaveMentions
+        >[0])
+      ).rejects.toThrow();
+      expect(mockSearch).not.toHaveBeenCalled();
+      expect(mockSearchDraft).not.toHaveBeenCalled();
+    }
+  );
+
   it('accepts an explicit bounded result limit', async () => {
     const req = {
       params: { waveId: 'wave-1' },
