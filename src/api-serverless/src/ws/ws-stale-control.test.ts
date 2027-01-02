@@ -77,6 +77,7 @@ class ConnectionDatabase extends SqlExecutor {
     if (!options?.wrappedConnection)
       throw new Error('Query escaped transaction');
     const normalized = sql.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (normalized.startsWith('select m.status from profiles')) return [];
     if (normalized.startsWith('select connection_id, connection_id()')) {
       this.order.push('lock');
       if (this.operationFailure) throw this.operationFailure;

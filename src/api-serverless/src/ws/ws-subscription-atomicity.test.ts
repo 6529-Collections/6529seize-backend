@@ -55,6 +55,7 @@ class SubscriptionDatabase extends SqlExecutor {
     const state = transaction?.state ?? this.state;
     const error = this.fail?.(normalized);
     if (error) throw error;
+    if (normalized.startsWith('select m.status from profiles')) return [];
     if (normalized.startsWith('select connection_id, connection_id()')) {
       if (this.missedLockReads > 0) {
         this.missedLockReads--;
@@ -371,8 +372,9 @@ describe('WebSocket identity and notification subscription atomicity', () => {
             );
       await expect(action).rejects.toThrow('Socket is not available');
       expect(db.state).toEqual({ identity: null, subscriptions: [] });
-      expect(db.operations).toHaveLength(2);
-      expect(db.operations[0].sql).toContain('order by identity_id for update');
+      expect(db.operations).toHaveLength(3);
+      expect(db.operations[0].sql).toContain('for share');
+      expect(db.operations[1].sql).toContain('order by identity_id for update');
       expect(db.commits).toBe(0);
     }
   );
@@ -480,6 +482,7 @@ describe('WebSocket identity and notification subscription atomicity', () => {
       { identityId: 'z', jwtExpiry: 400 }
     ]);
     expect(supplied).toEqual(before);
-    expect(db.operations[0].sql).toContain('for update');
+    expect(db.operations[0].sql).toContain('for share');
+    expect(db.operations[1].sql).toContain('for update');
   });
 });
