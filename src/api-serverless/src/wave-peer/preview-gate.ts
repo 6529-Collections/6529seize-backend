@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { DbPoolName } from '@/db-query.options';
 import { dbSupplier } from '@/sql-executor';
 import { getJwtSecret } from '../auth/auth';
-import { getVerifiedAccessTokenWalletOrNull } from '../auth/access-token-wallet';
+import { getLiveAccessWalletOrNull } from '../auth/live-access-token';
 import { withinPreview, activePreview, type Preview } from './preview';
 
 export const previewContext: RequestHandler = async (req, res, next) => {
@@ -173,9 +173,8 @@ export async function previewAllowed(req: Request) {
   try {
     const c = activePreview();
     const user =
-      getVerifiedAccessTokenWalletOrNull(
-        req.headers.authorization,
-        getJwtSecret
+      (
+        await getLiveAccessWalletOrNull(req.headers.authorization, getJwtSecret)
       )?.toLowerCase() ?? null;
     if (
       !c ||

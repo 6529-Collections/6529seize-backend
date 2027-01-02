@@ -2,7 +2,7 @@ import type { Request } from 'express';
 import { createPublicKey, verify } from 'node:crypto';
 import { dbSupplier } from '@/sql-executor';
 import { getJwtSecret } from '@/api/auth/auth';
-import { getVerifiedAccessTokenWalletOrNull } from '@/api/auth/access-token-wallet';
+import { getLiveAccessWalletOrNull } from '@/api/auth/live-access-token';
 import { DbPoolName } from '@/db-query.options';
 import { matchesPreview } from './preview-gate';
 import type { Preview } from './preview';
@@ -157,10 +157,8 @@ export async function approvedTransport(req: Request): Promise<boolean> {
     requireCheck(natural(issued) && typeof nonce === 'string' && word(nonce));
     const auth = req.headers.authorization ?? '';
     const verified = auth
-      ? (getVerifiedAccessTokenWalletOrNull(
-          auth,
-          getJwtSecret
-        )?.toLowerCase() ?? null)
+      ? ((await getLiveAccessWalletOrNull(auth, getJwtSecret))?.toLowerCase() ??
+        null)
       : null;
     if (auth && !verified) return false;
     const db = dbSupplier();

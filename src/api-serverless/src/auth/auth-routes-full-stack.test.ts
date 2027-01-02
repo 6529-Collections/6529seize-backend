@@ -734,7 +734,9 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       ]);
       expect(body).toMatchObject({ address, role: null, client_type: 'web' });
       expect(body.access_token).toMatch(JWT);
-      expect(jwtPayload(body.access_token)).toMatchObject({
+      const claims = jwtPayload(body.access_token);
+      expect(Number(claims.exp) - Number(claims.iat)).toBe(300);
+      expect(claims).toMatchObject({
         sub: address,
         ct: 'web',
         sid: expect.stringMatching(UUID)
@@ -1159,11 +1161,9 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
         body: { target_client_type: 'native' },
         headers
       });
-      expectError(
-        after,
-        401,
-        'Connection sharing requires an active session-v2 web session'
-      );
+      // The same still-signed token now fails at Passport before the handler.
+      expect(after.status).toBe(401);
+      expect(after.body).toBe('Unauthorized');
     });
 
     it("refuses one wallet's session cookie with another wallet's token with 401", async () => {

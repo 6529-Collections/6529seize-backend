@@ -100,11 +100,13 @@ export function issueAccessToken(
   if (!isV2AccessTokenSession(session)) {
     throw new Error('A V2 session is required to issue an access token');
   }
-  const expiresInSeconds = getJwtExpiry();
-  const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+  const expiresInSeconds = Math.min(getJwtExpiry(), 5 * 60);
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const expiresAt = new Date((issuedAt + expiresInSeconds) * 1000);
   const token = jwt.sign(
     {
       id: randomUUID(),
+      iat: issuedAt,
       sub: address.toLowerCase(),
       ...(role ? { role } : {}),
       ...toAccessTokenSessionClaims(session)

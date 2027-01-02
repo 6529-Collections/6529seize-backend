@@ -83,6 +83,23 @@ export class AuthDb extends LazyDbAccessCompatibleService {
     return this.getWalletAuthSessionByIdOrThrow(params.id, connection);
   }
 
+  // Read the writer on every authentication so a committed logout is visible
+  // immediately. Never load session secrets or refresh hashes for bearer auth.
+  async getActiveAccessSession(id: string) {
+    return this.db.oneOrNull<
+      Pick<
+        WalletAuthSessionEntity,
+        'address' | 'role' | 'client_type' | 'signature_format'
+      >
+    >(
+      `select address, role, client_type, signature_format
+       from ${WALLET_AUTH_SESSIONS_TABLE}
+       where id = :id and revoked_at is null and expires_at > utc_timestamp(3)`,
+      { id },
+      { forcePool: DbPoolName.WRITE }
+    );
+  }
+
   async getActiveWebSessionBySecretHash(
     id: string,
     secretHash: string,
