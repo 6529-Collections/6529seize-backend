@@ -1047,7 +1047,7 @@ function txIdOf(value: unknown): string | undefined {
     : undefined;
 }
 
-/** The txId a node's message names ("(txId 0xâ€¦)"), if any. */
+/** The txId a node's message names ("(txId 0x…)"), if any. */
 function txIdIn(message: unknown): string | undefined {
   const match = /\(txId (0x[0-9a-f]{64})\)/i.exec(String(message ?? ''));
   return match ? match[1].toLowerCase() : undefined;
