@@ -1,8 +1,11 @@
+import { chainDaySeed } from '@/tests/fixtures/chain-tdh.fixture';
 import 'reflect-metadata';
 import {
   CONSOLIDATED_OWNERS_BALANCES_TABLE,
   OWNERS_BALANCES_TABLE,
   TDH_BLOCKS_TABLE,
+  CHAIN_TDH_GROUP,
+  CHAIN_TDH_WALLET,
   WALLETS_TDH_TABLE
 } from '@/constants';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -86,8 +89,36 @@ describeWithSeed(
         { consolidation_key: 'k-none', ...balances(3, 3) }
       ]
     },
+    chainDaySeed,
+    {
+      table: CHAIN_TDH_GROUP,
+      rows: ['k-tdh', 'k-zero'].map((key, i) => ({
+        day: 20819,
+        cid: key,
+        consolidation_key: key,
+        wallets: JSON.stringify([key]),
+        boosted_tdh: i ? 0 : 500,
+        boosted_memes_tdh: i ? 0 : 400,
+        boosted_gradients_tdh: i ? 0 : 100,
+        boosted_nextgen_tdh: 0
+      }))
+    },
+    {
+      table: CHAIN_TDH_WALLET,
+      rows: ['0xaaa', '0xbbb'].map((wallet, i) => ({
+        wallet,
+        day: 20819,
+        cid: i ? 'k-zero' : 'k-tdh',
+        wallet_tdh: i ? 0 : 500,
+        group_tdh: i ? 0 : 500
+      }))
+    },
     withTdhConsolidations([
-      aTdhConsolidation(['k-tdh'], tdhValues),
+      aTdhConsolidation(['k-tdh'], {
+        ...tdhValues,
+        boosted_tdh: 9999,
+        boosted_memes_tdh: 9999
+      }),
       aTdhConsolidation(['k-zero'], zeroTdhValues)
     ]),
     {
@@ -101,7 +132,7 @@ describeWithSeed(
     {
       table: WALLETS_TDH_TABLE,
       rows: [
-        aWalletTdh('0xaaa', LATEST_BLOCK, tdhValues),
+        aWalletTdh('0xaaa', LATEST_BLOCK, { ...tdhValues, boosted_tdh: 9999 }),
         aWalletTdh('0xbbb', LATEST_BLOCK, zeroTdhValues),
         aWalletTdh('0xccc', LATEST_BLOCK - 1, tdhValues)
       ]

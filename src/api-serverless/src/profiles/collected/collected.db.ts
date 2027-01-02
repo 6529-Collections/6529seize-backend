@@ -1,18 +1,20 @@
+import { publishedDay } from '@/identity-chain-mirror/daily-tdh.db';
+import { consolidationKeyOf } from '@/identity-chain-mirror/identity-plan';
 import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import {
-  ADDRESS_CONSOLIDATION_KEY,
-  CONSOLIDATED_WALLETS_TDH_TABLE,
+  CHAIN_TDH_GROUP,
+  CHAIN_TDH_CARD,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
   GRADIENT_CONTRACT,
   MEMELAB_CONTRACT,
   MEMES_CONTRACT,
   NFT_OWNERS_TABLE,
-  NFTS_TABLE,
-  TDH_BLOCKS_TABLE,
-  WALLETS_TDH_TABLE
+  NFTS_TABLE
 } from '@/constants';
 import {
   NEXTGEN_TOKENS_TABLE,
-  NEXTGEN_TOKENS_TDH_TABLE
+  NEXTGEN_CORE_CONTRACT,
+  getNextgenNetwork
 } from '../../../../nextgen/nextgen_constants';
 import {
   dbSupplier,
@@ -110,36 +112,6 @@ export class CollectedDb extends LazyDbAccessCompatibleService {
     );
   }
 
-  async getWalletMemesAndGradientsMetrics(
-    wallet: string
-  ): Promise<MemesAndGradientsOwnershipData> {
-    return await this.db
-      .execute(
-        `select
-          boost, memes, memes_ranks, gradients, gradients_ranks
-      from ${WALLETS_TDH_TABLE} where lower(wallet) = :wallet and block = (select max(block_number) from ${TDH_BLOCKS_TABLE})`,
-        { wallet: wallet.toLowerCase() }
-      )
-      .then(this.mapMemesAndGradientsResults);
-  }
-
-  async getWalletConsolidatedMemesAndGradientsMetrics(
-    wallet: string
-  ): Promise<MemesAndGradientsOwnershipData> {
-    return await this.db
-      .execute(
-        `
-      select
-          t.boost, t.memes, t.memes_ranks, t.gradients, t.gradients_ranks
-      from ${ADDRESS_CONSOLIDATION_KEY} c
-      join ${CONSOLIDATED_WALLETS_TDH_TABLE} t on t.consolidation_key = c.consolidation_key
-      where  c.address = :wallet
-    `,
-        { wallet }
-      )
-      .then(this.mapMemesAndGradientsResults);
-  }
-
   async getNextgenLiveBalances(
     wallets: string[]
   ): Promise<Record<number, number>> {
@@ -191,143 +163,42 @@ export class CollectedDb extends LazyDbAccessCompatibleService {
     );
   }
 
-  private mapMemesAndGradientsResults(
-    res: any[]
-  ): MemesAndGradientsOwnershipData {
-    if (res.length === 0) {
-      return {
-        memes: {
-          ranks: {},
-          tdhsAndBalances: {}
-        },
-        gradients: {
-          ranks: {},
-          tdhsAndBalances: {}
-        }
-      };
-    }
-    return {
-      memes: {
-        tdhsAndBalances: JSON.parse(res[0].memes).reduce(
-          (acc: Record<number, { tdh: number; balance: number }>, cur: any) => {
-            acc[cur.id] = { tdh: cur.tdh * res[0].boost, balance: cur.balance };
-            return acc;
-          },
-          {} as Record<number, { tdh: number; balance: number }>
-        ),
-        ranks: JSON.parse(res[0].memes_ranks).reduce(
-          (acc: Record<number, number>, cur: any) => {
-            acc[cur.id] = cur.rank;
-            return acc;
-          },
-          {} as Record<number, number>
-        )
-      },
-      gradients: {
-        tdhsAndBalances: JSON.parse(res[0].gradients).reduce(
-          (acc: Record<number, { tdh: number; balance: number }>, cur: any) => {
-            acc[cur.id] = { tdh: cur.tdh * res[0].boost, balance: cur.balance };
-            return acc;
-          },
-          {} as Record<number, { tdh: number; balance: number }>
-        ),
-        ranks: JSON.parse(res[0].gradients_ranks).reduce(
-          (acc: Record<number, number>, cur: any) => {
-            acc[cur.id] = cur.rank;
-            return acc;
-          },
-          {} as Record<number, number>
-        )
-      }
-    };
-  }
-
-  async getConsolidatedNextgenMetrics(
-    wallets: string[]
-  ): Promise<NftsCollectionOwnershipData> {
-    if (!wallets?.length) {
-      return {
-        tdhsAndBalances: {},
-        ranks: {}
-      };
-    }
-    let sql = `select
-        token.id as token_id,
-        ifnull(tdh.boosted_tdh, 0) as tdh,
-        ifnull(tdh.tdh_rank, 0.0) as \`rank\`,
-        1 as seized_count
-    from ${NEXTGEN_TOKENS_TABLE} token
-             left join ${NEXTGEN_TOKENS_TDH_TABLE} tdh on token.id = tdh.id
-    where lower(token.owner) = lower(:wallet1)`;
-    const params: Record<string, string> = { wallet1: wallets[0] };
-    for (let i = 1; i < wallets.length; i++) {
-      const key = `wallet${i + 1}`;
-      params[key] = wallets[i];
-      sql += ` or lower(token.owner) = lower(:${key})`;
-    }
-    const result: {
+  // A card belongs to a midnight group. For a single wallet in a larger
+  // group the chain doesn't give a per-wallet card amount. Leave it absent.
+  async dailyCredits(wallets: string[], profileId: string | null) {
+    await publishedDay(this.db);
+    const scope = profileId
+      ? `join ${IDENTITY_CHAIN_PRINCIPALS_TABLE} p on p.principal_id=c.principal_id and p.profile_id=:profileId`
+      : `join ${CHAIN_TDH_GROUP} g on g.cid=c.cid and g.consolidation_key=:key`;
+    const rows = await this.db.execute<{
+      contract: string;
       token_id: number;
-      tdh: number;
-      rank: number;
-      seized_count: number;
-    }[] = await this.db.execute(sql, params);
-    return {
-      tdhsAndBalances: result.reduce(
-        (acc, cur) => {
-          acc[cur.token_id] = { tdh: cur.tdh, balance: cur.seized_count };
-          return acc;
-        },
-        {} as Record<number, { tdh: number; balance: number }>
-      ),
-      ranks: result.reduce(
-        (acc, cur) => {
-          acc[cur.token_id] = cur.rank;
-          return acc;
-        },
-        {} as Record<number, number>
-      )
-    };
-  }
-
-  async getWalletNextgenMetrics(
-    wallet: string
-  ): Promise<NftsCollectionOwnershipData> {
-    return this.db
-      .execute(
-        `select nextgen, nextgen_ranks, boost from ${WALLETS_TDH_TABLE} where block = (select max(block_number) from ${TDH_BLOCKS_TABLE}) and lower(wallet) = lower(:wallet)`,
-        { wallet }
-      )
-      .then((result) => {
-        if (result.length === 0) {
-          return {
-            tdhsAndBalances: {},
-            ranks: {}
-          };
-        } else {
-          return {
-            tdhsAndBalances: JSON.parse(result[0].nextgen).reduce(
-              (
-                acc: Record<number, { tdh: number; balance: number }>,
-                cur: any
-              ) => {
-                acc[cur.id] = {
-                  tdh: (cur.tdh ?? 0) * (result[0].boost ?? 1),
-                  balance: cur.balance
-                };
-                return acc;
-              },
-              {} as Record<number, { tdh: number; balance: number }>
-            ),
-            ranks: JSON.parse(result[0].nextgen_ranks).reduce(
-              (acc: Record<number, number>, cur: any) => {
-                acc[cur.id] = cur.rank;
-                return acc;
-              },
-              {} as Record<number, number>
-            )
-          };
-        }
-      });
+      amount: number;
+      position_in_card: number;
+    }>(
+      `select held.*,
+       1+(select count(*) from ${CHAIN_TDH_CARD} other where other.contract=held.contract and other.token_id=held.token_id and other.tdh>held.amount) position_in_card
+       from (select c.contract,c.token_id,sum(c.tdh) amount from ${CHAIN_TDH_CARD} c ${scope} group by c.contract,c.token_id) held`,
+      { profileId, key: consolidationKeyOf(wallets) }
+    );
+    const result = new Map<string, { tdh: number; rank: number }>();
+    const nextgen = NEXTGEN_CORE_CONTRACT[getNextgenNetwork()].toLowerCase();
+    for (const row of rows) {
+      const type =
+        row.contract === MEMES_CONTRACT.toLowerCase()
+          ? CollectionType.MEMES
+          : row.contract === GRADIENT_CONTRACT.toLowerCase()
+            ? CollectionType.GRADIENTS
+            : row.contract === nextgen
+              ? CollectionType.NEXTGEN
+              : null;
+      if (type)
+        result.set(`${type}:${row.token_id}`, {
+          tdh: Number(row.amount),
+          rank: Number(row.position_in_card)
+        });
+    }
+    return result;
   }
 }
 
@@ -338,22 +209,5 @@ export interface NftData {
   season: string;
   thumbnail: string;
 }
-
-export interface MemesAndGradientsOwnershipData {
-  memes: NftsCollectionOwnershipData;
-  gradients: NftsCollectionOwnershipData;
-}
-
-export interface NftsCollectionOwnershipData {
-  tdhsAndBalances: Record<number, { tdh: number; balance: number }>;
-  ranks: Record<number, number>;
-}
-
-export interface TokenTdhAndBalance {
-  tdh: number;
-  balance: number;
-}
-
-export type CollectionTokensTdhAndBalance = Record<number, TokenTdhAndBalance>;
 
 export const collectedDb = new CollectedDb(dbSupplier);

@@ -1,15 +1,20 @@
+import { publishedDay } from '@/identity-chain-mirror/daily-tdh.db';
 import { constructFilters } from '../api-helpers';
 import {
   CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE,
   CONSOLIDATED_OWNERS_BALANCES_TABLE,
-  CONSOLIDATED_WALLETS_TDH_MEMES_TABLE,
+  CHAIN_TDH_CARD,
+  MEMES_EXTENDED_DATA_TABLE,
+  MEMES_CONTRACT,
   CONSOLIDATED_WALLETS_TDH_TABLE,
+  CHAIN_TDH_WALLET,
+  CHAIN_TDH_GROUP,
   OWNERS_BALANCES_MEMES_TABLE,
   OWNERS_BALANCES_TABLE,
   WALLETS_TDH_MEMES_TABLE,
   WALLETS_TDH_TABLE
 } from '@/constants';
-import { fetchLatestTDHBlockNumber, fetchPaginated } from '../../../db-api';
+import { fetchPaginated } from '../../../db-api';
 import { sqlExecutor } from '../../../sql-executor';
 import { ApiOwnerBalancePage } from '../generated/models/ApiOwnerBalancePage';
 import { ApiOwnerBalance } from '../generated/models/ApiOwnerBalance';
@@ -59,6 +64,7 @@ export const fetchAllOwnerBalances = async (
 export const fetchOwnerBalancesForConsolidationKey = async (
   consolidationKey: string
 ): Promise<ApiOwnerBalance | null> => {
+  await publishedDay(sqlExecutor);
   const filters = constructFilters(
     '',
     `${CONSOLIDATED_OWNERS_BALANCES_TABLE}.consolidation_key = :consolidation_key`
@@ -66,12 +72,12 @@ export const fetchOwnerBalancesForConsolidationKey = async (
   const fields = `
     ${CONSOLIDATED_OWNERS_BALANCES_TABLE}.*,
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.boost,
-    ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_tdh,
-    ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_memes_tdh,
-    ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_gradients_tdh,
-    ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_nextgen_tdh`;
+    ${CHAIN_TDH_GROUP}.boosted_tdh,
+    ${CHAIN_TDH_GROUP}.boosted_memes_tdh,
+    ${CHAIN_TDH_GROUP}.boosted_gradients_tdh,
+    ${CHAIN_TDH_GROUP}.boosted_nextgen_tdh`;
 
-  const joins = ` LEFT JOIN ${CONSOLIDATED_WALLETS_TDH_TABLE} ON ${CONSOLIDATED_OWNERS_BALANCES_TABLE}.consolidation_key = ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_key`;
+  const joins = ` LEFT JOIN ${CONSOLIDATED_WALLETS_TDH_TABLE} ON ${CONSOLIDATED_OWNERS_BALANCES_TABLE}.consolidation_key = ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_key LEFT JOIN ${CHAIN_TDH_GROUP} ON ${CHAIN_TDH_GROUP}.consolidation_key=${CONSOLIDATED_OWNERS_BALANCES_TABLE}.consolidation_key`;
 
   const r = await fetchPaginated(
     CONSOLIDATED_OWNERS_BALANCES_TABLE,
@@ -137,16 +143,16 @@ export const fetchOwnerBalancesForConsolidationKey = async (
   const tdhRanksSql = `
     SELECT 
       (SELECT COUNT(DISTINCT consolidation_key) + 1 
-        FROM ${CONSOLIDATED_WALLETS_TDH_TABLE}
+        FROM ${CHAIN_TDH_GROUP}
         WHERE boosted_tdh > :ownerBoostedTdh) AS boosted_tdh_rank,
       (SELECT COUNT(DISTINCT consolidation_key) + 1
-        FROM ${CONSOLIDATED_WALLETS_TDH_TABLE}
+        FROM ${CHAIN_TDH_GROUP}
         WHERE boosted_memes_tdh > :ownerBoostedMemesTdh) AS boosted_memes_tdh_rank,
       (SELECT COUNT(DISTINCT consolidation_key) + 1
-        FROM ${CONSOLIDATED_WALLETS_TDH_TABLE}
+        FROM ${CHAIN_TDH_GROUP}
         WHERE boosted_gradients_tdh > :ownerBoostedGradientsTdh) AS boosted_gradients_tdh_rank,
       (SELECT COUNT(DISTINCT consolidation_key) + 1
-        FROM ${CONSOLIDATED_WALLETS_TDH_TABLE}
+        FROM ${CHAIN_TDH_GROUP}
         WHERE boosted_nextgen_tdh > :ownerBoostedNextgenTdh) AS boosted_nextgen_tdh_rank
     FROM dual;
   `;
@@ -170,7 +176,7 @@ export const fetchOwnerBalancesForWallet = async (
   type RankKey = Extract<keyof ApiWalletOwnerBalance, `${string}_rank`>;
   type TdhRankKey = Extract<RankKey, `boosted_${string}_rank`>;
 
-  const tdhBlock = await fetchLatestTDHBlockNumber();
+  const tdhBlock = (await publishedDay(sqlExecutor)).cutoff_block;
   const filters = constructFilters(
     '',
     `${OWNERS_BALANCES_TABLE}.wallet = :wallet`
@@ -179,12 +185,12 @@ export const fetchOwnerBalancesForWallet = async (
   const fields = `
     ${OWNERS_BALANCES_TABLE}.*,
     ${WALLETS_TDH_TABLE}.boost,
-    ${WALLETS_TDH_TABLE}.boosted_tdh,
+    ${CHAIN_TDH_WALLET}.wallet_tdh as boosted_tdh,
     ${WALLETS_TDH_TABLE}.boosted_memes_tdh,
     ${WALLETS_TDH_TABLE}.boosted_gradients_tdh,
     ${WALLETS_TDH_TABLE}.boosted_nextgen_tdh`;
 
-  const joins = ` LEFT JOIN ${WALLETS_TDH_TABLE} ON ${OWNERS_BALANCES_TABLE}.wallet = ${WALLETS_TDH_TABLE}.wallet AND tdh.block = :tdhBlock`;
+  const joins = ` LEFT JOIN ${WALLETS_TDH_TABLE} ON ${OWNERS_BALANCES_TABLE}.wallet = ${WALLETS_TDH_TABLE}.wallet AND tdh.block = :tdhBlock LEFT JOIN ${CHAIN_TDH_WALLET} ON ${CHAIN_TDH_WALLET}.wallet=${OWNERS_BALANCES_TABLE}.wallet`;
 
   const r = await fetchPaginated<Omit<ApiWalletOwnerBalance, RankKey>>(
     OWNERS_BALANCES_TABLE,
@@ -252,8 +258,7 @@ export const fetchOwnerBalancesForWallet = async (
   const tdhRanksSql = `
     SELECT 
       (SELECT COUNT(DISTINCT wallet) + 1 
-        FROM ${WALLETS_TDH_TABLE}
-        WHERE block=:tdhBlock AND boosted_tdh > :ownerBoostedTdh) AS boosted_tdh_rank,
+        FROM ${CHAIN_TDH_WALLET} WHERE wallet_tdh > :ownerBoostedTdh) AS boosted_tdh_rank,
       (SELECT COUNT(DISTINCT wallet) + 1
         FROM ${WALLETS_TDH_TABLE}
         WHERE block=:tdhBlock AND boosted_memes_tdh > :ownerBoostedMemesTdh) AS boosted_memes_tdh_rank,
@@ -285,6 +290,7 @@ export const fetchOwnerBalancesForWallet = async (
 export async function fetchMemesOwnerBalancesForConsolidationKey(
   consolidationKey: string
 ): Promise<ApiOwnerBalanceMemes[]> {
+  await publishedDay(sqlExecutor);
   const sql = `
        SELECT  o.*,
             COALESCE(t.boosted_tdh, 0)                           AS boosted_tdh,
@@ -295,12 +301,15 @@ export async function fetchMemesOwnerBalancesForConsolidationKey(
                     AND  x.balance > o.balance
                 )                                               AS 'rank'
     FROM   ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} AS o
-    LEFT JOIN ${CONSOLIDATED_WALLETS_TDH_MEMES_TABLE}  AS t
+    LEFT JOIN (select g.consolidation_key,m.season,sum(c.tdh) boosted_tdh from ${CHAIN_TDH_CARD} c join ${CHAIN_TDH_GROUP} g on g.cid=c.cid
+           join ${MEMES_EXTENDED_DATA_TABLE} m on m.id=c.token_id
+           where c.contract=:memes and g.consolidation_key=:consolidation_key group by g.consolidation_key,m.season) AS t
            ON  t.consolidation_key = o.consolidation_key
            AND t.season            = o.season
     WHERE  o.consolidation_key = :consolidation_key
   `;
   return sqlExecutor.execute<ApiOwnerBalanceMemes>(sql, {
+    memes: MEMES_CONTRACT,
     consolidation_key: consolidationKey
   });
 }

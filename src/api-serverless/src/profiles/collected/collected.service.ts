@@ -10,29 +10,22 @@ import {
   NULL_ADDRESS,
   WALLET_REGEX
 } from '@/constants';
-import {
-  collectedDb,
-  CollectedDb,
-  MemesAndGradientsOwnershipData,
-  NftData,
-  NftsCollectionOwnershipData
-} from './collected.db';
+import { collectedDb, CollectedDb } from './collected.db';
 import { assertUnreachable } from '../../../../assertions';
 import {
   identityFetcher,
   IdentityFetcher
 } from '../../identities/identity.fetcher';
 import { equalIgnoreCase } from '../../../../strings';
-import { numbers } from '../../../../numbers';
-import { collections } from '../../../../collections';
-
 export class CollectedService {
   constructor(
     private readonly identityFetcher: IdentityFetcher,
     private readonly collectedDb: CollectedDb
   ) {}
 
-  private async getWalletsToSearchBy(query: CollectedQuery): Promise<string[]> {
+  private async getWalletsToSearchBy(
+    query: CollectedQuery
+  ): Promise<{ wallets: string[]; profileId?: string | null }> {
     if (
       query.collection &&
       ![CollectionType.MEMES, CollectionType.NEXTGEN].includes(
@@ -40,7 +33,7 @@ export class CollectedService {
       ) &&
       query.szn
     ) {
-      return [];
+      return { wallets: [] };
     }
     const identity = query.identity;
     const identityResponse =
@@ -51,44 +44,68 @@ export class CollectedService {
         {}
       );
     if (!identityResponse) {
-      return [];
+      return { wallets: [] };
     } else if (query.account_for_consolidations) {
-      return identityResponse.wallets!.map((w) => w.wallet.toLowerCase());
+      return {
+        wallets: identityResponse.wallets!.map((w) => w.wallet.toLowerCase()),
+        profileId: identityResponse.id
+      };
     } else if (WALLET_REGEX.exec(identity)) {
-      return [identity.toLowerCase()];
+      return { wallets: [identity.toLowerCase()] };
     } else if (identity.endsWith('.eth')) {
       const walletAddress = identityResponse
         .wallets!.find(
           (w) => w.display.toLowerCase() === identity.toLowerCase()
         )
         ?.wallet?.toLowerCase();
-      return walletAddress ? [walletAddress.toLowerCase()] : [];
+      return { wallets: walletAddress ? [walletAddress.toLowerCase()] : [] };
     } else {
       const primaryWallet = identityResponse.primary_wallet;
-      return primaryWallet ? [primaryWallet] : [];
+      return { wallets: primaryWallet ? [primaryWallet] : [] };
     }
   }
 
   public async getCollectedCards(
     query: CollectedQuery
   ): Promise<Page<CollectedCard>> {
-    const walletsToSearchBy = await this.getWalletsToSearchBy(query);
-    if (walletsToSearchBy.length === 0) {
-      return emptyPage();
-    }
-    const {
-      nfts,
-      memesAndGradientsStats,
-      nextgenStats,
-      memeLabOwnerBalancesByTokenIds
-    } = await this.getDataFromDb(walletsToSearchBy);
-    const cards = await this.mergeNftsWithOwnersipData(
-      nfts,
-      memesAndGradientsStats,
-      memeLabOwnerBalancesByTokenIds,
-      nextgenStats,
-      walletsToSearchBy
-    ).then((cards) => this.filterCards(query, cards));
+    const { wallets, profileId } = await this.getWalletsToSearchBy(query);
+    if (!wallets.length) return emptyPage();
+    const [nfts, balances, nextgen, lab, credits] = await Promise.all([
+      this.collectedDb.getAllNfts(),
+      this.collectedDb.getGradientsAndMemesLiveBalancesByTokenIds(wallets),
+      this.collectedDb.getNextgenLiveBalances(wallets),
+      this.collectedDb.getWalletsMemeLabsBalancesByTokens(wallets),
+      this.collectedDb.dailyCredits(wallets, profileId ?? null)
+    ]);
+    const byCollection = {
+      [CollectionType.MEMES]: balances.memes,
+      [CollectionType.GRADIENTS]: balances.gradients,
+      [CollectionType.NEXTGEN]: nextgen,
+      [CollectionType.MEMELAB]: lab
+    };
+    const cards = this.filterCards(
+      query,
+      nfts.map<CollectedCard>((nft) => {
+        const credit = credits.get(`${nft.collection}:${nft.token_id}`);
+        let balance = Number(byCollection[nft.collection][nft.token_id] ?? 0);
+        if (
+          nft.collection === CollectionType.MEMES &&
+          nft.token_id === 8 &&
+          wallets.some((w) => equalIgnoreCase(w, NULL_ADDRESS))
+        )
+          balance += MEME_8_EDITION_BURN_ADJUSTMENT;
+        return {
+          collection: nft.collection,
+          token_id: nft.token_id,
+          token_name: nft.name,
+          img: nft.thumbnail,
+          szn: nft.season,
+          tdh: credit?.tdh ?? null,
+          rank: credit?.rank ?? null,
+          seized_count: balance || null
+        };
+      })
+    );
     const pageOfCards = this.getPageData(cards, query);
     const count = cards.length;
     const next = count > query.page_size * query.page;
@@ -143,191 +160,6 @@ export class CollectedService {
       cards = cards.filter((card) => !card.seized_count);
     }
     return cards;
-  }
-
-  private async mergeNftsWithOwnersipData(
-    nfts: NftData[],
-    memesAndGradientsStats: MemesAndGradientsOwnershipData,
-    memeLabOwnerBalancesByTokenIds: Record<number, number>,
-    nextgenStats: NftsCollectionOwnershipData,
-    walletsToSearchBy: string[]
-  ): Promise<CollectedCard[]> {
-    return nfts.map<CollectedCard>((nft) => {
-      let tdh = null;
-      let rank = null;
-      let seized = null;
-      switch (nft.collection) {
-        case CollectionType.MEMELAB: {
-          seized = memeLabOwnerBalancesByTokenIds[nft.token_id] ?? null;
-          break;
-        }
-        case CollectionType.MEMES: {
-          tdh =
-            memesAndGradientsStats.memes.tdhsAndBalances[nft.token_id]?.tdh ??
-            null;
-          rank = memesAndGradientsStats.memes.ranks[nft.token_id] ?? null;
-          seized =
-            memesAndGradientsStats.memes.tdhsAndBalances[nft.token_id]
-              ?.balance ?? null;
-          if (
-            nft.token_id === 8 &&
-            walletsToSearchBy.some((w) => equalIgnoreCase(w, NULL_ADDRESS))
-          ) {
-            seized += MEME_8_EDITION_BURN_ADJUSTMENT;
-          }
-          break;
-        }
-        case CollectionType.GRADIENTS: {
-          tdh =
-            memesAndGradientsStats.gradients.tdhsAndBalances[nft.token_id]
-              ?.tdh ?? null;
-          rank = memesAndGradientsStats.gradients.ranks[nft.token_id] ?? null;
-          seized =
-            memesAndGradientsStats.gradients.tdhsAndBalances[nft.token_id]
-              ?.balance ?? null;
-          break;
-        }
-        case CollectionType.NEXTGEN: {
-          tdh = nextgenStats.tdhsAndBalances[nft.token_id]?.tdh ?? null;
-          rank = nextgenStats.ranks[nft.token_id] ?? null;
-          seized = nextgenStats.tdhsAndBalances[nft.token_id]?.balance ?? null;
-          break;
-        }
-        default: {
-          assertUnreachable(nft.collection);
-        }
-      }
-      return {
-        collection: nft.collection,
-        token_id: nft.token_id,
-        token_name: nft.name,
-        img: nft.thumbnail,
-        szn: nft.season,
-        tdh: tdh,
-        rank: rank,
-        seized_count: seized
-      };
-    });
-  }
-
-  private async getDataFromDb(walletsToSearchBy: string[]): Promise<{
-    nfts: NftData[];
-    memesAndGradientsStats: MemesAndGradientsOwnershipData;
-    nextgenStats: NftsCollectionOwnershipData;
-    memeLabOwnerBalancesByTokenIds: Record<number, number>;
-  }> {
-    const data = await Promise.all([
-      this.collectedDb.getAllNfts(),
-      this.getMemesAndGradientsOwnershipData(walletsToSearchBy),
-      this.getNextgenOwnershipData(walletsToSearchBy),
-      this.collectedDb.getWalletsMemeLabsBalancesByTokens(walletsToSearchBy)
-    ]);
-    const nfts = data[0];
-    const memesAndGradients = data[1];
-    const nextgenStats = data[2];
-    const memeLabsBalances = data[3];
-    await this.adjustBalancesWithLiveData(
-      walletsToSearchBy,
-      memesAndGradients,
-      nextgenStats
-    );
-    return {
-      nfts: nfts,
-      memesAndGradientsStats: memesAndGradients,
-      nextgenStats: nextgenStats,
-      memeLabOwnerBalancesByTokenIds: memeLabsBalances
-    };
-  }
-
-  private async adjustBalancesWithLiveData(
-    walletsToSearchBy: string[],
-    memesAndGradients: MemesAndGradientsOwnershipData,
-    nextgenStats: NftsCollectionOwnershipData
-  ) {
-    const nextgenLiveBalances =
-      await this.collectedDb.getNextgenLiveBalances(walletsToSearchBy);
-    const { gradients: gradientsLiveBalances, memes: memesLiveBalances } =
-      await this.collectedDb.getGradientsAndMemesLiveBalancesByTokenIds(
-        walletsToSearchBy
-      );
-    collections
-      .distinct([
-        ...Object.keys(memesAndGradients.memes.tdhsAndBalances),
-        ...Object.keys(memesLiveBalances)
-      ])
-      .forEach((id) => {
-        const tokenId = numbers.parseIntOrNull(id);
-        if (tokenId !== null) {
-          const liveBalance = memesLiveBalances[tokenId] ?? 0;
-          if (liveBalance === 0) {
-            delete memesAndGradients.memes.tdhsAndBalances[tokenId];
-          } else {
-            memesAndGradients.memes.tdhsAndBalances[tokenId] = {
-              balance: liveBalance,
-              tdh: memesAndGradients.memes.tdhsAndBalances[tokenId]?.tdh ?? 0
-            };
-          }
-        }
-      });
-    collections
-      .distinct([
-        ...Object.keys(memesAndGradients.gradients.tdhsAndBalances),
-        ...Object.keys(gradientsLiveBalances)
-      ])
-      .forEach((id) => {
-        const tokenId = numbers.parseIntOrNull(id);
-        if (tokenId !== null) {
-          const liveBalance = gradientsLiveBalances[tokenId] ?? 0;
-          if (liveBalance === 0) {
-            delete memesAndGradients.gradients.tdhsAndBalances[tokenId];
-          } else {
-            memesAndGradients.gradients.tdhsAndBalances[tokenId] = {
-              balance: liveBalance,
-              tdh:
-                memesAndGradients.gradients.tdhsAndBalances[tokenId]?.tdh ?? 0
-            };
-          }
-        }
-      });
-    collections
-      .distinct([
-        ...Object.keys(nextgenStats.tdhsAndBalances),
-        ...Object.keys(nextgenLiveBalances)
-      ])
-      .forEach((id) => {
-        const tokenId = numbers.parseIntOrNull(id);
-        if (tokenId !== null) {
-          const liveBalance = nextgenLiveBalances[tokenId] ?? 0;
-          if (liveBalance === 0) {
-            delete nextgenStats.tdhsAndBalances[tokenId];
-          } else {
-            nextgenStats.tdhsAndBalances[tokenId] = {
-              balance: liveBalance,
-              tdh: nextgenStats.tdhsAndBalances[tokenId]?.tdh ?? 0
-            };
-          }
-        }
-      });
-  }
-
-  private getMemesAndGradientsOwnershipData(
-    walletsToSearchBy: string[]
-  ): Promise<MemesAndGradientsOwnershipData> {
-    return walletsToSearchBy.length > 1
-      ? this.collectedDb.getWalletConsolidatedMemesAndGradientsMetrics(
-          walletsToSearchBy[0]
-        )
-      : this.collectedDb.getWalletMemesAndGradientsMetrics(
-          walletsToSearchBy[0]
-        );
-  }
-
-  private async getNextgenOwnershipData(
-    walletsToSearchBy: string[]
-  ): Promise<NftsCollectionOwnershipData> {
-    return walletsToSearchBy.length > 1
-      ? this.collectedDb.getConsolidatedNextgenMetrics(walletsToSearchBy)
-      : this.collectedDb.getWalletNextgenMetrics(walletsToSearchBy[0]);
   }
 }
 
