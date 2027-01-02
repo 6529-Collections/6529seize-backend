@@ -43,6 +43,8 @@ import {
   toProfileDocFields
 } from './profile-doc';
 
+import { TESTNET_HANDLE_PATTERN } from '@/constants';
+
 const logger = Logger.get('CHAIN_IDENTITY_READS');
 
 /**
@@ -842,7 +844,7 @@ export class ChainIdentityReads {
 
 type HandleAvailability = { available: boolean; message: string };
 
-export const TESTNET_HANDLE_PATTERN = /^t-[a-z0-9_]{8,13}$/;
+export { TESTNET_HANDLE_PATTERN };
 
 const HANDLE_FREE = 'Username is available.';
 

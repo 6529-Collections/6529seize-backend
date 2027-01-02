@@ -68,6 +68,8 @@ beforeEach(() => {
 
 it.each([
   ['HELLO', 'handle'],
+  ['T-BlueBird', 'handle'],
+  ['t-abc_123456789', 'handle'],
   [wallet, 'wallet'],
   [principal, 'principal']
 ])(
@@ -151,6 +153,10 @@ it.each([
   '0x' + '0'.repeat(64),
   'a',
   'alpha.eth',
+  't-1234567',
+  't-12345678901234',
+  'x-bluebird',
+  't-blue-bird',
   '\u212aey',
   '12345678-1234-1234-1234-123456789abc',
   'a/b'

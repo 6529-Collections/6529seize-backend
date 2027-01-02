@@ -3,6 +3,7 @@ import type {
   GetCompletedIdentityResponse
 } from '@/api/generated/routes/operations';
 import { identityReadsGatewayClient } from '@/chain-gateway/chain-gateway.client';
+import { PROFILE_HANDLE_REGEX, TESTNET_HANDLE_PATTERN } from '@/constants';
 import { DbPoolName } from '@/db-query.options';
 import {
   NotFoundException,
@@ -19,7 +20,8 @@ const hash = /^0x(?!0{64}$)[0-9a-f]{64}$/;
 function lookupKind(key: string) {
   if (hash.test(key)) return 'principal';
   if (/^0x(?!0{40}$)[0-9a-f]{40}$/.test(key)) return 'wallet';
-  if (/^[a-z0-9_]{3,15}$/.test(key)) return 'handle';
+  if (PROFILE_HANDLE_REGEX.test(key) || TESTNET_HANDLE_PATTERN.test(key))
+    return 'handle';
   return null;
 }
 
@@ -30,7 +32,7 @@ function validHeight(value: number) {
 // No profile resolver or identity cache: those also supply authorization.
 // Discard the projection as soon as a site binding takes precedence.
 async function completedIdentity(rawKey: string) {
-  if (!/^[a-zA-Z0-9_]+$/.test(rawKey)) return null;
+  if (!/^[a-zA-Z0-9_-]+$/.test(rawKey)) return null;
   const key = rawKey.toLowerCase();
   const kind = lookupKind(key);
   if (!kind || !isIdentityOnChain()) return null;
