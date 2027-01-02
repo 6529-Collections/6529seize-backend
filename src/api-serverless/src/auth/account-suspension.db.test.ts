@@ -66,7 +66,24 @@ describeWithSeed('Account suspension', [], () => {
     await login('delegate', other, profileId);
     await login('independent', other);
     expect(await repo.getActiveAccessSession('owner')).toBeTruthy();
+    const share = {
+      id: 'pending',
+      address: secondary,
+      role: null,
+      targetClientType: 'native' as const,
+      encryptedDeviceSetup: null,
+      connectionShareCodeHash: 'a'.repeat(64),
+      expiresAt: new Date(Date.now() + 60000)
+    };
+    await repo.createWalletConnectionShare(share);
     await status(ModeratedProfileStatus.SUSPENDED);
+    await expect(
+      repo.createWalletConnectionShare({
+        ...share,
+        id: 'blocked-share',
+        connectionShareCodeHash: 'b'.repeat(64)
+      })
+    ).rejects.toThrow(ForbiddenException);
     expect(closeSocket).toHaveBeenCalledWith('socket');
     expect(await repo.getActiveAccessSession('owner')).toBeNull();
     expect(await repo.getActiveWebSessionById('owner', new Date())).toBeNull();
@@ -78,6 +95,13 @@ describeWithSeed('Account suspension', [], () => {
     );
     await status(ModeratedProfileStatus.ACTIVE);
     expect(await repo.getActiveAccessSession('owner')).toBeNull();
+    expect(
+      await repo.consumeWalletConnectionShare({
+        connectionShareCodeHash: share.connectionShareCodeHash,
+        targetClientType: 'native',
+        now: new Date()
+      })
+    ).toBeNull();
     await login('fresh', address);
     expect(await repo.getActiveAccessSession('fresh')).toBeTruthy();
   });

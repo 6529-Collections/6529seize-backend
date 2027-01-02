@@ -16,10 +16,12 @@ import {
   IDENTITY_CHAIN_PRINCIPALS_TABLE,
   WAVE_VOTING_CREDIT_NFTS_TABLE,
   WAVES_TABLE,
+  CONTENT_MODERATION_PROFILE_STATES_TABLE,
+  PROFILES_TABLE,
   WS_CONNECTIONS_TABLE,
   WS_NOTIFICATION_SUBSCRIPTIONS_TABLE
 } from '@/constants';
-import { CustomApiCompliantException } from '@/exceptions';
+import { ForbiddenException, CustomApiCompliantException } from '@/exceptions';
 import { Logger } from '@/logging';
 import { RequestContext } from '../../../request.context';
 import { WaveCreditScope, WaveCreditType } from '../../../entities/IWave';
@@ -130,6 +132,11 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
       subscriptions.length,
       ctx,
       async (transactionContext) => {
+        await this.checkSocketProfiles(
+          entity.identity_id,
+          subscriptions,
+          transactionContext
+        );
         // The inserted connection row provides the same serialization point used
         // by reauthentication, subscription sync and deletion.
         recordWebSocketSqlPhase('insert_connection');
@@ -228,6 +235,11 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
       subscriptions.length,
       ctx,
       async (transactionContext) => {
+        await this.checkSocketProfiles(
+          params.identityId,
+          subscriptions,
+          transactionContext
+        );
         await this.requireConnection(params.connectionId, transactionContext);
         recordWebSocketSqlPhase('update_identity');
         await this.db.execute(
@@ -287,6 +299,7 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
       subscriptions.length,
       ctx,
       async (transactionContext) => {
+        await this.checkSocketProfiles(null, subscriptions, transactionContext);
         await this.requireConnection(connectionId, transactionContext);
         await this.writeNotificationSubscriptions(
           connectionId,
@@ -404,6 +417,28 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
     // satisfy the ownership requirement for any subsequent mutation.
     if (!(await this.lockConnection(connectionId, ctx))) {
       throw new SocketNotAvailableException();
+    }
+  }
+
+  // Serialize with the moderator's profile lock even before a first
+  // suspension has created a moderation row. Hold through socket commit.
+  private async checkSocketProfiles(
+    owner: string | null,
+    subscriptions: NotificationSubscription[],
+    ctx: RequestContext
+  ): Promise<void> {
+    const ids = new Set(subscriptions.map((row) => row.identityId));
+    if (owner && owner !== ANON_USER_ID) ids.add(owner);
+    if (!ids.size) return;
+    const rows = await this.db.execute<{ status: string | null }>(
+      `select m.status from ${PROFILES_TABLE} p
+       left join ${CONTENT_MODERATION_PROFILE_STATES_TABLE} m on m.profile_id=p.external_id
+       where p.external_id in (:ids) order by p.external_id for share`,
+      { ids: Array.from(ids) },
+      { wrappedConnection: ctx.connection, bindInvocationContext: true }
+    );
+    if (rows.some((row) => row.status === 'SUSPENDED')) {
+      throw new ForbiddenException('Account suspended');
     }
   }
 
