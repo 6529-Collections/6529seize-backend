@@ -285,6 +285,11 @@ const ACCEPTED_CONTRACT_CORRECTIONS: ReadonlyMap<string, unknown> = new Map<
   // a collector with no TDH record.
   ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.type', 'number'],
   ['schema ApiConsolidatedTdhMetrics.properties.total_tdh.format', 'double'],
+  // Preserve every legacy prefix and add T- searches from the third character.
+  [
+    'GET /v2/waves/{waveId}/mention-search.parameters.query:handle.schema.pattern',
+    '^(?:\\w{3,15}|[Tt]-\\w{1,13})$'
+  ],
   // REP paths follow the Joi category alphabet, including internal hyphens.
   [
     'GET /profiles/{identity}/rep/categories/{category}/contributors.parameters.path:category.schema.pattern',
@@ -740,6 +745,16 @@ describe('Phase 0 permanent OpenAPI GET compatibility', () => {
   const current = yaml.load(
     fs.readFileSync(path.resolve(__dirname, '../../openapi.yaml'), 'utf8')
   ) as JsonObject;
+
+  it('uses the same handle prefix schema for draft and existing waves', () => {
+    const handleSchema = (route: string) =>
+      current.paths[route].get.parameters.find(
+        (param: JsonObject) => param.in === 'query' && param.name === 'handle'
+      ).schema;
+    expect(handleSchema('/v2/waves/mention-search')).toEqual(
+      handleSchema('/v2/waves/{waveId}/mention-search')
+    );
+  });
 
   it('retains the accepted global authentication default', () => {
     expect(current.security).toEqual(baseline.security);

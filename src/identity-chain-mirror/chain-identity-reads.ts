@@ -5,11 +5,13 @@ import {
   identityReadsGatewayClient
 } from '@/chain-gateway/chain-gateway.client';
 import {
+  ChainHandle,
   ChainHandleClaim,
   ChainHandleRules,
   ChainIdentity
 } from '@/chain-gateway/chain-gateway.types';
 import { chainTdh } from './chain-tdh';
+import { TESTNET_HANDLE_PATTERN } from '@/constants';
 import { appFeatures } from '@/app-features';
 import { IdentityEntity } from '@/entities/IIdentity';
 import { ProfileClassification } from '@/entities/IProfile';
@@ -735,7 +737,7 @@ export class ChainIdentityReads {
    * live identity the handle is read for that identity (`for`), and its
    * wait, insufficient TDH or level blocks a positive answer. When rules
    * are present, a missing personalized check (including an older node
-   * ignoring `for`) or tdh_unchecked also blocks the claim to avoid a fee
+   * ignoring `for`) or an unchecked requirement also blocks the claim to avoid a fee
    * for a failed transaction. Without a live identity we report only
    * whether the name is free. Nodes without the rules endpoint retain
    * their status-only response.
@@ -765,10 +767,9 @@ export class ChainIdentityReads {
       rules !== null &&
       !rules.shortNamesOpen &&
       handle.trim().length < rules.minLength;
-    // A short handle is refused before the identity's own limits: no need
-    // to read the identity for it.
+    // Rule 21 lets an identity reclaim its own reservation even for short names.
     const principalId =
-      rules === null || short || !wallet
+      rules === null || (short && rules.minTdh !== null) || !wallet
         ? null
         : await this.principalOfWallet(wallet);
     const answer = await this.gateway.getHandle(
@@ -787,6 +788,9 @@ export class ChainIdentityReads {
         available: false,
         message: `Invalid username. Use 3-15 letters, numbers, or underscores.`
       };
+    }
+    if (principalId && rules?.minTdh === null && confirmsTakeBack(answer)) {
+      return { available: true, message: 'You can reclaim this username.' };
     }
     if (!answer.available) {
       return {
@@ -842,8 +846,10 @@ export class ChainIdentityReads {
 
 type HandleAvailability = { available: boolean; message: string };
 
-export const TESTNET_HANDLE_PATTERN = /^t-[a-z0-9_]{8,13}$/;
+export { TESTNET_HANDLE_PATTERN };
 
+const HANDLE_RULES_CHANGING =
+  'Handle requirements are changing. Check again before signing.';
 const HANDLE_FREE = 'Username is available.';
 
 /** A valid handle's fewest and most characters, the chain's and 6529.io's. */
@@ -889,6 +895,17 @@ function lengthsBelow(minLength: number): string {
   return `${HANDLE_MIN_LENGTH} to ${last}`;
 }
 
+function confirmsTakeBack(answer: ChainHandle): boolean {
+  const claim = answer.handleClaim;
+  return (
+    answer.status === 'reserved' &&
+    answer.claimable === true &&
+    claim?.takeBack === true &&
+    claim.eligible === true &&
+    claim.reason === null
+  );
+}
+
 /** A free handle, for a signed-in identity, by the node's `handleClaim`. */
 function claimAnswer(
   claim: ChainHandleClaim,
@@ -909,11 +926,16 @@ function claimAnswer(
     case 'level':
       return {
         available: false,
-        message:
-          'Regular handles need Level 6. Once T- handles open, they are available at any level.'
+        message: `Regular handles need Level ${claim.minLevel ?? rules.minLevel ?? 6}. T- handles are available at any level.`
       };
     case 'tdh':
       return { available: false, message: tdhLowMessage(claim, rules) };
+    case 'level_unchecked':
+      return {
+        available: false,
+        message:
+          'This name is free, but the Network could not check your Level. Try again before signing to avoid paying for a failed claim.'
+      };
     case 'tdh_unchecked':
       return {
         available: false,
@@ -921,6 +943,18 @@ function claimAnswer(
           'This name is free, but the Network could not check your TDH. Try again before signing to avoid paying for a failed claim.'
       };
     default:
+      // The finalized handle read can lag the head rules. A TDH approval
+      // cannot confirm Level eligibility. A testnet claim has minLevel 0.
+      if (
+        rules.minTdh === null &&
+        claim.minLevel === undefined &&
+        claim.eligible
+      ) {
+        return {
+          available: false,
+          message: HANDLE_RULES_CHANGING
+        };
+      }
       // An unknown reason from a newer node: what it says of this handle.
       return claim.eligible === false
         ? {
@@ -954,17 +988,14 @@ function waitMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
 
 /** Rule version 8's check c: too little TDH from seasoned wallets. */
 function tdhLowMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
+  if (rules.minTdh === null) return HANDLE_RULES_CHANGING;
+  const min = grouped(claim.minTdh ?? rules.minTdh);
+  const requirement = `Claiming a new username needs ${min} TDH from wallets that have been in your identity for ${rules.seasonDays} days or were imported with it.`;
   const have =
     claim.seasonedTdh === null
       ? ''
       : ` Your identity has ${grouped(claim.seasonedTdh)} TDH from those wallets.`;
-  return `${tdhBar(claim, rules)}${have} You can use your identity without a custom handle.`;
-}
-
-/** Rule version 8's check c, for any name but a take-back (see waitMessage). */
-function tdhBar(claim: ChainHandleClaim, rules: ChainHandleRules): string {
-  const min = grouped(claim.minTdh ?? rules.minTdh);
-  return `Claiming a new username needs ${min} TDH from wallets that have been in your identity for ${rules.seasonDays} days or were imported with it.`;
+  return `${requirement}${have} You can use your identity without a custom handle.`;
 }
 
 /**
