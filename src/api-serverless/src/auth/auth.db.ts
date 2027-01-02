@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@/exceptions';
 import {
   ConnectionWrapper,
   dbSupplier,
@@ -5,6 +6,9 @@ import {
 } from '../../../sql-executor';
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
 import {
+  ADDRESS_CONSOLIDATION_KEY,
+  CONTENT_MODERATION_PROFILE_STATES_TABLE,
+  IDENTITIES_TABLE,
   REFRESH_TOKENS_TABLE,
   WALLET_AUTH_SESSIONS_TABLE,
   WALLET_CONNECTION_SHARES_TABLE
@@ -54,6 +58,30 @@ type CreateWalletConnectionShareParams = {
   readonly expiresAt: Date;
 };
 
+// Keep both the signer and the delegated identity behind the same writer-side
+// check. Reinstatement cannot reactivate credentials from before the change.
+function allowedFor(subject: 'new' | 'session' | 'share'): string {
+  const table =
+    subject === 'session'
+      ? WALLET_AUTH_SESSIONS_TABLE
+      : WALLET_CONNECTION_SHARES_TABLE;
+  const address = subject === 'new' ? ':address' : `${table}.address`;
+  const role = subject === 'new' ? ':role' : `${table}.role`;
+  const denied =
+    subject === 'new'
+      ? "m.status = 'SUSPENDED'"
+      : `(m.status = 'SUSPENDED' or m.updated_at >= unix_timestamp(${table}.created_at) * 1000)`;
+  return `not exists (
+    select 1 from ${ADDRESS_CONSOLIDATION_KEY} a
+    join ${IDENTITIES_TABLE} i on i.consolidation_key = a.consolidation_key
+    join ${CONTENT_MODERATION_PROFILE_STATES_TABLE} m on m.profile_id = i.profile_id
+    where a.address = ${address} and ${denied}
+  ) and not exists (
+    select 1 from ${CONTENT_MODERATION_PROFILE_STATES_TABLE} m
+    where m.profile_id = ${role} and ${denied}
+  )`;
+}
+
 export class AuthDb extends LazyDbAccessCompatibleService {
   async deleteLegacyRefreshTokenForAddress(address: string): Promise<void> {
     // `refresh_tokens.address` declares no collation, so it has the schema
@@ -69,10 +97,10 @@ export class AuthDb extends LazyDbAccessCompatibleService {
     params: CreateWalletAuthSessionParams,
     connection?: AuthDbConnection
   ): Promise<WalletAuthSessionEntity> {
-    await this.db.execute(
+    const inserted = await this.db.execute(
       `insert into ${WALLET_AUTH_SESSIONS_TABLE}
        (id, address, role, client_type, secret_hash, refresh_token_hash, user_agent_hash, signature_domain, client_origin, expires_at, signature_format, request_origin)
-       values (:id, :address, :role, :clientType, :secretHash, :refreshTokenHash, :userAgentHash, :signatureDomain, :clientOrigin, :expiresAt, :signatureFormat, :requestOrigin)`,
+       select :id, :address, :role, :clientType, :secretHash, :refreshTokenHash, :userAgentHash, :signatureDomain, :clientOrigin, :expiresAt, :signatureFormat, :requestOrigin from dual where ${allowedFor('new')}`,
       {
         ...params,
         signatureFormat: params.signatureFormat ?? null,
@@ -80,6 +108,9 @@ export class AuthDb extends LazyDbAccessCompatibleService {
       },
       getDbOptions(connection)
     );
+    if (this.db.getAffectedRows(inserted) !== 1) {
+      throw new ForbiddenException('Account suspended');
+    }
     return this.getWalletAuthSessionByIdOrThrow(params.id, connection);
   }
 
@@ -94,7 +125,7 @@ export class AuthDb extends LazyDbAccessCompatibleService {
     >(
       `select address, role, client_type, signature_format
        from ${WALLET_AUTH_SESSIONS_TABLE}
-       where id = :id and revoked_at is null and expires_at > utc_timestamp(3)`,
+       where id = :id and revoked_at is null and expires_at > utc_timestamp(3) and ${allowedFor('session')}`,
       { id },
       { forcePool: DbPoolName.WRITE }
     );
@@ -111,7 +142,7 @@ export class AuthDb extends LazyDbAccessCompatibleService {
          and client_type = :clientType
          and secret_hash = :secretHash
          and revoked_at is null
-         and expires_at > :now`,
+         and expires_at > :now and ${allowedFor('session')}`,
       { id, secretHash, now, clientType: CLIENT_TYPE_WEB },
       { forcePool: DbPoolName.WRITE }
     );
@@ -126,7 +157,7 @@ export class AuthDb extends LazyDbAccessCompatibleService {
        where id = :id
          and client_type = :clientType
          and revoked_at is null
-         and expires_at > :now`,
+         and expires_at > :now and ${allowedFor('session')}`,
       { id, now, clientType: CLIENT_TYPE_WEB },
       { forcePool: DbPoolName.WRITE }
     );
@@ -144,7 +175,7 @@ export class AuthDb extends LazyDbAccessCompatibleService {
          and client_type = :clientType
          and refresh_token_hash = :refreshTokenHash
          and revoked_at is null
-         and expires_at > :now`,
+         and expires_at > :now and ${allowedFor('session')}`,
       { address, refreshTokenHash, now, clientType },
       { forcePool: DbPoolName.WRITE }
     );
@@ -166,7 +197,7 @@ export class AuthDb extends LazyDbAccessCompatibleService {
          and client_type = :clientType
          and secret_hash = :previousSecretHash
          and revoked_at is null
-         and expires_at > :now`,
+         and expires_at > :now and ${allowedFor('session')}`,
       { ...params, clientType: CLIENT_TYPE_WEB }
     );
     if (this.db.getAffectedRows(result) !== 1) {
@@ -193,7 +224,7 @@ export class AuthDb extends LazyDbAccessCompatibleService {
          and client_type = :clientType
          and refresh_token_hash = :previousRefreshTokenHash
          and revoked_at is null
-         and expires_at > :now`,
+         and expires_at > :now and ${allowedFor('session')}`,
       { ...params, clientType }
     );
     if (this.db.getAffectedRows(result) !== 1) {
@@ -239,13 +270,16 @@ export class AuthDb extends LazyDbAccessCompatibleService {
     params: CreateWalletConnectionShareParams,
     connection?: AuthDbConnection
   ): Promise<WalletConnectionShareEntity> {
-    await this.db.execute(
+    const inserted = await this.db.execute(
       `insert into ${WALLET_CONNECTION_SHARES_TABLE}
        (id, connection_share_code_hash, address, role, target_client_type, expires_at, encrypted_device_setup)
-       values (:id, :connectionShareCodeHash, :address, :role, :targetClientType, :expiresAt, :encryptedDeviceSetup)`,
+       select :id, :connectionShareCodeHash, :address, :role, :targetClientType, :expiresAt, :encryptedDeviceSetup from dual where ${allowedFor('new')}`,
       params,
       getDbOptions(connection)
     );
+    if (this.db.getAffectedRows(inserted) !== 1) {
+      throw new ForbiddenException('Account suspended');
+    }
     return this.getWalletConnectionShareByIdOrThrow(params.id, connection);
   }
 
@@ -298,7 +332,7 @@ export class AuthDb extends LazyDbAccessCompatibleService {
        where connection_share_code_hash = :connectionShareCodeHash
          and target_client_type = :targetClientType
          and consumed_at is null
-         and expires_at > :now`,
+         and expires_at > :now and ${allowedFor('share')}`,
       { ...params, clientFamily: params.clientFamily ?? null },
       getDbOptions(connection)
     );
