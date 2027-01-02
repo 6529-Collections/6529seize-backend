@@ -81,10 +81,19 @@ describe('xTDH read routes', () => {
     return { status: response.status, body: await response.json() };
   }
 
+  it('keeps cached collection pages working without serving archived tokens', async () => {
+    expect(await get('/api/xtdh/tokens?identity=alice&page=2')).toEqual({
+      status: 200,
+      body: { data: [], page: 1, next: false }
+    });
+    expect(mockAuthentication).not.toHaveBeenCalled();
+    expect(mockGetAuthenticationContext).not.toHaveBeenCalled();
+    for (const mock of SERVICE_MOCKS) expect(mock).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['identity stats', '/api/xtdh/stats/alice'],
     ['collections', '/api/xtdh/collections?identity=alice'],
-    ['tokens', '/api/xtdh/tokens?identity=alice&page=2'],
     ['grant list', '/api/xtdh/grants'],
     ['grant', '/api/xtdh/grants/grant-1'],
     ['the global stats', '/api/xtdh/stats'],

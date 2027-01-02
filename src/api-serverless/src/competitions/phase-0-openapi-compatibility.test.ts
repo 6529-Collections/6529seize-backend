@@ -25,8 +25,7 @@ const DISABLED_XTDH_GETS = new Set([
   '/xtdh/stats/{identity}',
   '/xtdh/grants',
   '/xtdh/grants/{id}',
-  '/xtdh/collections',
-  '/xtdh/tokens'
+  '/xtdh/collections'
 ]);
 
 const ACCEPTED_ADDITIVE_ENUM_EXTENSIONS: Readonly<Record<string, string[]>> = {

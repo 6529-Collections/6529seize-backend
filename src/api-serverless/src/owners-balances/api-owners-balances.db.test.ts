@@ -1,9 +1,14 @@
+import { sqlExecutor } from '@/sql-executor';
 import { chainDaySeed } from '@/tests/fixtures/chain-tdh.fixture';
 import 'reflect-metadata';
 import {
   CONSOLIDATED_OWNERS_BALANCES_TABLE,
   OWNERS_BALANCES_TABLE,
   TDH_BLOCKS_TABLE,
+  CHAIN_TDH_CARD,
+  MEMES_CONTRACT,
+  MEMES_EXTENDED_DATA_TABLE,
+  OWNERS_BALANCES_MEMES_TABLE,
   CHAIN_TDH_GROUP,
   CHAIN_TDH_WALLET,
   WALLETS_TDH_TABLE
@@ -14,6 +19,7 @@ import {
   withTdhConsolidations
 } from '@/tests/fixtures/tdh_consolidation.fixture';
 import {
+  fetchMemesOwnerBalancesForWallet,
   fetchOwnerBalancesForConsolidationKey,
   fetchOwnerBalancesForWallet
 } from './api.owners-balances.db';
@@ -91,6 +97,52 @@ describeWithSeed(
     },
     chainDaySeed,
     {
+      table: OWNERS_BALANCES_MEMES_TABLE,
+      rows: [{ wallet: '0xaaa', season: 1, balance: 2, unique: 1, sets: 0 }]
+    },
+    {
+      table: CHAIN_TDH_CARD,
+      rows: [
+        {
+          day: 20819,
+          cid: 'k-tdh',
+          contract: MEMES_CONTRACT,
+          token_id: 1,
+          tdh: 400
+        }
+      ]
+    },
+    {
+      table: MEMES_EXTENDED_DATA_TABLE,
+      rows: [
+        {
+          id: 1,
+          created_at: new Date(0),
+          collection_size: 1,
+          edition_size: 301,
+          edition_size_rank: 0,
+          museum_holdings: 0,
+          museum_holdings_rank: 0,
+          edition_size_cleaned: 0,
+          edition_size_cleaned_rank: 0,
+          hodlers: 0,
+          hodlers_rank: 0,
+          percent_unique: 0,
+          percent_unique_rank: 0,
+          percent_unique_cleaned: 0,
+          percent_unique_cleaned_rank: 0,
+          burnt: 0,
+          edition_size_not_burnt: 0,
+          edition_size_not_burnt_rank: 0,
+          percent_unique_not_burnt: 0,
+          percent_unique_not_burnt_rank: 0,
+          season: 1,
+          meme: 1,
+          meme_name: 'Meme 1'
+        }
+      ]
+    },
+    {
       table: CHAIN_TDH_GROUP,
       rows: ['k-tdh', 'k-zero'].map((key, i) => ({
         day: 20819,
@@ -132,7 +184,11 @@ describeWithSeed(
     {
       table: WALLETS_TDH_TABLE,
       rows: [
-        aWalletTdh('0xaaa', LATEST_BLOCK, { ...tdhValues, boosted_tdh: 9999 }),
+        aWalletTdh('0xaaa', LATEST_BLOCK, {
+          ...tdhValues,
+          boosted_tdh: 9999,
+          boosted_memes_tdh: 9999
+        }),
         aWalletTdh('0xbbb', LATEST_BLOCK, zeroTdhValues),
         aWalletTdh('0xccc', LATEST_BLOCK - 1, tdhValues)
       ]
@@ -181,14 +237,34 @@ describeWithSeed(
       expect(Object.keys(result!)).toEqual(Object.keys(withTdh!));
     });
 
+    it('withholds the group breakdown for a single wallet in a shared group', async () => {
+      expect(await fetchMemesOwnerBalancesForWallet('0xaaa')).toMatchObject([
+        { balance: 2, boosted_tdh: 400, tdh_rank: null }
+      ]);
+      await sqlExecutor.execute(
+        `update ${CHAIN_TDH_GROUP} set wallets=json_array('0xaaa','0xddd') where cid='k-tdh'`
+      );
+      expect(await fetchMemesOwnerBalancesForWallet('0xaaa')).toMatchObject([
+        { balance: 2, boosted_tdh: null, tdh_rank: null }
+      ]);
+      expect(await fetchOwnerBalancesForWallet('0xaaa')).toMatchObject({
+        boosted_tdh: 500,
+        boosted_tdh_rank: 1,
+        boosted_memes_tdh: null,
+        boosted_gradients_tdh: null,
+        boosted_nextgen_tdh: null
+      });
+    });
+
     it('keeps TDH values and ranks for a wallet with a TDH record at the latest block', async () => {
       const result = await fetchOwnerBalancesForWallet('0xaaa');
       expect(result).toMatchObject({
         ...tdhValues,
+        boost: null,
         boosted_tdh_rank: 1,
-        boosted_memes_tdh_rank: 1,
-        boosted_gradients_tdh_rank: 1,
-        boosted_nextgen_tdh_rank: 1
+        boosted_memes_tdh_rank: null,
+        boosted_gradients_tdh_rank: null,
+        boosted_nextgen_tdh_rank: null
       });
     });
 
@@ -197,9 +273,9 @@ describeWithSeed(
       expect(result).toMatchObject({
         ...zeroTdhValues,
         boosted_tdh_rank: 2,
-        boosted_memes_tdh_rank: 2,
-        boosted_gradients_tdh_rank: 2,
-        boosted_nextgen_tdh_rank: 1
+        boosted_memes_tdh_rank: null,
+        boosted_gradients_tdh_rank: null,
+        boosted_nextgen_tdh_rank: null
       });
     });
 

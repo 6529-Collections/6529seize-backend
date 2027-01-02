@@ -244,7 +244,6 @@ const IDENTITY_RULES: readonly ChainIdInputRule[] = [
   { path: '/tdh-editions/identity/{identity}' },
   { path: '/tdh/consolidation/{identity}' },
   { path: '/xtdh/stats/{identity}' },
-  { path: '/xtdh/collections', query: { identity: 'identity' } },
   { path: '/xtdh/tokens', query: { identity: 'identity' } },
   { path: '/waves-overview/favourites-of-identity/{identity}' },
   { path: '/e2ee/profiles/{identity}/devices' },

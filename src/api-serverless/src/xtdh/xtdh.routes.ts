@@ -9,8 +9,9 @@ router.get('/collections', () => {
   throw new XTdhReadDisabledException();
 });
 
-router.get('/tokens', () => {
-  throw new XTdhReadDisabledException();
+// Cached collection pages request this alongside ordinary holdings. Never read the archive.
+router.get('/tokens', (_req, res) => {
+  res.json({ data: [], page: 1, next: false });
 });
 
 router.get('/tokens/:contract/:token/contributors', () => {

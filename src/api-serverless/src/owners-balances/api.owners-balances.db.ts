@@ -1,4 +1,4 @@
-import { publishedDay } from '@/identity-chain-mirror/daily-tdh.db';
+import { publishedDay } from '@/identity-chain-mirror/published-day';
 import { constructFilters } from '../api-helpers';
 import {
   CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE,
@@ -11,7 +11,6 @@ import {
   CHAIN_TDH_GROUP,
   OWNERS_BALANCES_MEMES_TABLE,
   OWNERS_BALANCES_TABLE,
-  WALLETS_TDH_MEMES_TABLE,
   WALLETS_TDH_TABLE
 } from '@/constants';
 import { fetchPaginated } from '../../../db-api';
@@ -186,11 +185,16 @@ export const fetchOwnerBalancesForWallet = async (
     ${OWNERS_BALANCES_TABLE}.*,
     ${WALLETS_TDH_TABLE}.boost,
     ${CHAIN_TDH_WALLET}.wallet_tdh as boosted_tdh,
-    ${WALLETS_TDH_TABLE}.boosted_memes_tdh,
-    ${WALLETS_TDH_TABLE}.boosted_gradients_tdh,
-    ${WALLETS_TDH_TABLE}.boosted_nextgen_tdh`;
+    cg.boosted_memes_tdh,
+    cg.boosted_gradients_tdh,
+    cg.boosted_nextgen_tdh`;
 
-  const joins = ` LEFT JOIN ${WALLETS_TDH_TABLE} ON ${OWNERS_BALANCES_TABLE}.wallet = ${WALLETS_TDH_TABLE}.wallet AND tdh.block = :tdhBlock LEFT JOIN ${CHAIN_TDH_WALLET} ON ${CHAIN_TDH_WALLET}.wallet=${OWNERS_BALANCES_TABLE}.wallet`;
+  // Token amounts belong to the cutoff group. A group with multiple
+  // wallets has no published allocation of its cards to individual wallets.
+  const joins = ` LEFT JOIN ${CHAIN_TDH_WALLET} ON ${CHAIN_TDH_WALLET}.wallet=${OWNERS_BALANCES_TABLE}.wallet
+    LEFT JOIN ${CHAIN_TDH_GROUP} cg ON cg.cid=${CHAIN_TDH_WALLET}.cid AND json_length(cg.wallets)=1
+    LEFT JOIN ${WALLETS_TDH_TABLE} ON ${OWNERS_BALANCES_TABLE}.wallet = ${WALLETS_TDH_TABLE}.wallet
+      AND tdh.block = :tdhBlock AND tdh.boosted_tdh = ${CHAIN_TDH_WALLET}.wallet_tdh`;
 
   const r = await fetchPaginated<Omit<ApiWalletOwnerBalance, RankKey>>(
     OWNERS_BALANCES_TABLE,
@@ -259,25 +263,15 @@ export const fetchOwnerBalancesForWallet = async (
     SELECT 
       (SELECT COUNT(DISTINCT wallet) + 1 
         FROM ${CHAIN_TDH_WALLET} WHERE wallet_tdh > :ownerBoostedTdh) AS boosted_tdh_rank,
-      (SELECT COUNT(DISTINCT wallet) + 1
-        FROM ${WALLETS_TDH_TABLE}
-        WHERE block=:tdhBlock AND boosted_memes_tdh > :ownerBoostedMemesTdh) AS boosted_memes_tdh_rank,
-      (SELECT COUNT(DISTINCT wallet) + 1
-        FROM ${WALLETS_TDH_TABLE}
-        WHERE block=:tdhBlock AND boosted_gradients_tdh > :ownerBoostedGradientsTdh) AS boosted_gradients_tdh_rank,
-      (SELECT COUNT(DISTINCT wallet) + 1
-        FROM ${WALLETS_TDH_TABLE}
-        WHERE block=:tdhBlock AND boosted_nextgen_tdh > :ownerBoostedNextgenTdh) AS boosted_nextgen_tdh_rank
+      null as boosted_memes_tdh_rank,
+      null as boosted_gradients_tdh_rank,
+      null as boosted_nextgen_tdh_rank
     FROM dual;
   `;
   const tdhRanks = await sqlExecutor.execute<
     Pick<ApiWalletOwnerBalance, TdhRankKey>
   >(tdhRanksSql, {
-    ownerBoostedTdh: result.boosted_tdh,
-    ownerBoostedMemesTdh: result.boosted_memes_tdh,
-    ownerBoostedGradientsTdh: result.boosted_gradients_tdh,
-    ownerBoostedNextgenTdh: result.boosted_nextgen_tdh,
-    tdhBlock: tdhBlock
+    ownerBoostedTdh: result.boosted_tdh
   });
 
   return {
@@ -315,13 +309,11 @@ export async function fetchMemesOwnerBalancesForConsolidationKey(
 }
 
 export async function fetchMemesOwnerBalancesForWallet(wallet: string) {
+  await publishedDay(sqlExecutor);
   const sql = `
     SELECT  o.*,
-            COALESCE(t.tdh,          0)                      AS tdh,
-            COALESCE(t.boost,        0)                      AS boost,
-            COALESCE(t.boosted_tdh,  0)                      AS boosted_tdh,
-            COALESCE(t.tdh__raw,     0)                      AS tdh__raw,
-            COALESCE(t.tdh_rank,     0)                      AS tdh_rank,
+            NULL AS tdh, NULL AS boost, NULL AS tdh__raw, NULL AS tdh_rank,
+            CASE WHEN json_length(g.wallets)>1 THEN NULL ELSE COALESCE(t.amount,0) END AS boosted_tdh,
             1 + (
                   SELECT COUNT(*)
                   FROM   ${OWNERS_BALANCES_MEMES_TABLE} x
@@ -330,10 +322,17 @@ export async function fetchMemesOwnerBalancesForWallet(wallet: string) {
                     AND  x.balance > o.balance
                 )                                           AS 'rank'
     FROM   ${OWNERS_BALANCES_MEMES_TABLE}  AS o
-    LEFT  JOIN ${WALLETS_TDH_MEMES_TABLE}  AS t
-           ON  t.wallet = o.wallet
-          AND  t.season = o.season
+    LEFT JOIN ${CHAIN_TDH_WALLET} w ON w.wallet=o.wallet
+    LEFT JOIN ${CHAIN_TDH_GROUP} g ON g.cid=w.cid
+    LEFT JOIN (SELECT c.cid,m.season,cast(sum(c.tdh) as unsigned) amount
+      FROM ${CHAIN_TDH_CARD} c
+      JOIN ${CHAIN_TDH_WALLET} cw ON cw.cid=c.cid AND cw.wallet=:wallet
+      JOIN ${MEMES_EXTENDED_DATA_TABLE} m ON m.id=c.token_id
+      WHERE c.contract=:memes GROUP BY c.cid,m.season) t ON t.cid=w.cid AND t.season=o.season
     WHERE  o.wallet = :wallet;
   `;
-  return sqlExecutor.execute<ApiWalletOwnerBalanceMemes>(sql, { wallet });
+  return sqlExecutor.execute<ApiWalletOwnerBalanceMemes>(sql, {
+    wallet,
+    memes: MEMES_CONTRACT
+  });
 }
