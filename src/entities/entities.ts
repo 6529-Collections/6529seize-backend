@@ -415,3 +415,10 @@ export {
 } from './IValidatorWallet';
 
 export * from './IDropForgeAirdrop';
+
+export {
+  ChainTdhDay,
+  ChainTdhWallet,
+  ChainTdhCard,
+  ChainTdhGroup
+} from './IChainTdh';

@@ -2525,7 +2525,11 @@ export class ChainGatewayClient {
   }
 
   /** Every wallet's principal at day `day`'s cutoff height, by wallet. */
-  async listMembershipDayWallets(day: number, opts: ChainPageOptions = {}) {
+  async listMembershipDayWallets(
+    day: number,
+    opts: ChainPageOptions = {},
+    expected?: { head: string; height: number; wallets: number }
+  ) {
     const asked = countArg(day, 'a day') as number;
     return this.page<ChainMembershipDayWallets['wallets'][number]>(
       `/v1/membership/days/${segment(asked)}/wallets`,
@@ -2535,6 +2539,13 @@ export class ChainGatewayClient {
         const of = data as ChainMembershipDayWallets | null;
         const ofDay = (of?.record as { day?: unknown } | undefined)?.day;
         // A list of another day is no list of this one.
+        if (
+          expected &&
+          (of?.record?.head !== expected.head ||
+            of.record.height !== expected.height ||
+            of.record.wallets !== expected.wallets)
+        )
+          return undefined;
         return ofDay === asked ? of?.wallets : undefined;
       }
     );

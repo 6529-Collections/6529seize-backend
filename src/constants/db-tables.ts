@@ -1,3 +1,7 @@
+export const CHAIN_TDH_GROUP = 'chain_tdh_group';
+export const CHAIN_TDH_DAY = 'chain_tdh_day';
+export const CHAIN_TDH_CARD = 'chain_tdh_card';
+export const CHAIN_TDH_WALLET = 'chain_tdh_wallet';
 export const TDH_BLOCKS_TABLE = 'tdh_blocks';
 export const TRANSACTIONS_TABLE = 'transactions';
 export const WALLET_TRANSFER_PAIR_DAYS_TABLE = 'wallet_transfer_pair_days';

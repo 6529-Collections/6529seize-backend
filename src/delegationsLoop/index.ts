@@ -44,6 +44,7 @@ import { DelegationsLoopHealth } from './delegations-loop-health';
 import { collectGarbageAfter } from './heap-release';
 import { appFeatures } from '../app-features';
 import { isIdentityOnChain } from '../identity-freeze/identity-freeze';
+import { dailyTdhDb } from '@/identity-chain-mirror/daily-tdh.db';
 import { identityChainMirror } from '../identity-chain-mirror/identity-chain-mirror.service';
 import { chainGatewayClient } from '@/chain-gateway/chain-gateway.client';
 import { identityContentDb } from '@/identity-content/identity-content.db';
@@ -259,6 +260,11 @@ async function mirrorChainIdentities(timeLeft: () => number) {
   if (report?.error) {
     // Re-keyed what it regrouped before it stopped; the run still fails.
     throw new Error(`Identity chain mirror: ${report.error}`);
+  }
+  // Check every pass, including days whose finalized lists arrive late.
+  if (report && timeLeft() > 180_000) {
+    const published = await dailyTdhDb.refresh();
+    if (published) logger.info(`[PUBLISHED CHAIN TDH DAY ${published}]`);
   }
   // Last, after the re-keying: the profile site index follows the chain,
   // when the run has time left for it.

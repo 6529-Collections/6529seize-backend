@@ -1,3 +1,6 @@
+jest.mock('@/identity-chain-mirror/daily-tdh.db', () => ({
+  dailyTdhDb: { refresh: jest.fn() }
+}));
 // The delegations loop runs the identity mirror after its earlier steps and
 // re-keys the consolidated tables for wallets the chain regrouped. Every
 // side effect is mocked.
