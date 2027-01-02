@@ -1584,24 +1584,21 @@ export class IdentityChainMirror {
           // every level written is as of readAt.
           const level =
             row.identity.level ?? (await this.levelAt(principal, readAt));
-          if (!level) continue;
-          if (Number(level.tdhDay) < day) {
+          if (!level || level.tdhDay !== day) {
             logger.warn(
-              `[LEVEL OF DAY ${level.tdhDay} IN THE SWEEP OF DAY ${day}] [NEXT RUN]`
+              `[LEVEL OF DAY ${level?.tdhDay} IN THE SWEEP OF DAY ${day}] [NEXT RUN]`
             );
             return state;
           }
           const raw = Number(level.raw);
           const tdh = chainTdhOrNull(level.tdh);
-          if (tdh === null) {
-            logger.warn('[SKIPPING LEVEL WITH INVALID TDH]');
-            continue;
+          if (tdh === null || !Number.isSafeInteger(raw)) {
+            logger.warn('[INCOMPLETE TDH PAGE] [RETRY WITHOUT ADVANCING]');
+            return state;
           }
-          if (Number.isFinite(raw)) {
-            levels.push({ profile_id: profileId, level_raw: raw, tdh });
-          }
+          levels.push({ profile_id: profileId, level_raw: raw, tdh });
         }
-        await this.db.writeLevels(levels, readAt);
+        await this.db.writeLevels(levels, readAt, day);
         report.levelsSwept += levels.length;
         if (page.next) {
           state = await this.save({ ...state, level_sweep_after: page.next });
@@ -2319,7 +2316,12 @@ export class IdentityChainMirror {
           await this.db.queueRegroups(plan.regroupedWallets, this.now(), conn);
         }
         if (levelFresh && view.levelRaw !== null) {
-          await this.db.setLevelHeight(view.principalId, readHeight, conn);
+          await this.db.setLevelHeight(
+            view.principalId,
+            readHeight,
+            conn,
+            identity.level?.tdhDay ?? null
+          );
         }
         return plan;
       }

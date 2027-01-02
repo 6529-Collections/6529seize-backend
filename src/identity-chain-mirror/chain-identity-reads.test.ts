@@ -78,6 +78,8 @@ function row(other: Partial<IdentityEntity> = {}): IdentityEntity {
     handle: 'Alice',
     normalised_handle: 'alice',
     tdh: 3000,
+    chain_tdh_day: 25,
+    chainTdhDay: 25,
     rep: 1,
     cic: 1,
     level_raw: 1,
@@ -256,6 +258,7 @@ function setup({
     )
   };
   const rowsDb = {
+    unlinkedTdh: jest.fn(async () => ({ tdh: 3000, day: 25 })),
     getIdentityByWallet: jest.fn(
       async (w: string) =>
         rows.find((it) => it.consolidation_key.split('-').includes(w)) ?? null
@@ -421,6 +424,16 @@ describe('ChainIdentityReads', () => {
     }
   );
 
+  it('rejects an undated index total when the identity response has no level', async () => {
+    const { reads } = setup({
+      identities: new Map([[P, chainIdentity({ level: null as never })]]),
+      rows: [row({ chain_tdh_day: null, tdh: 9999 })]
+    });
+    await expect(reads.byWallet(W(2))).rejects.toThrow(
+      'Waiting for the first TDH update'
+    );
+  });
+
   it('keeps the level the row has when the chain gives none, as the mirror does', async () => {
     const { reads } = setup({
       identities: new Map([[P, chainIdentity({ level: null as never })]]),
@@ -449,6 +462,14 @@ describe('ChainIdentityReads', () => {
     });
     const { reads } = setup({ rows: [row(), unimported] });
     expect(await reads.byWallet(W(9))).toEqual(unimported);
+    const legacy = setup({
+      rows: [{ ...unimported, tdh: 9999, chain_tdh_day: null }]
+    });
+    legacy.rowsDb.unlinkedTdh.mockResolvedValue({ tdh: 6271, day: 26 });
+    expect(await legacy.reads.byWallet(W(9))).toMatchObject({
+      tdh: 6271,
+      chainTdhDay: 26
+    });
     // A wallet that left a chain identity is answered as no identity.
     const { reads: after } = setup({
       identities: new Map([[P, chainIdentity({ wallets: [W(1)] })]])

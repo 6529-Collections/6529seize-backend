@@ -1,3 +1,5 @@
+import { CustomApiCompliantException } from '@/exceptions';
+import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import { inSequence } from '@/db/in-sequence';
 import { competitionAnonymityService } from '@/competitions/competition-anonymity';
 import {
@@ -17,7 +19,11 @@ import {
   MEMES_PREVOTE_ARTIST_PROFILES_TABLE,
   PROFILES_ARCHIVE_TABLE,
   PROFILES_TABLE,
-  TDH_NFT_TABLE,
+  CHAIN_TDH_CARD,
+  CHAIN_TDH_GROUP,
+  CHAIN_TDH_WALLET,
+  CHAIN_TDH_DAY,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
   UUID_REGEX,
   WALLET_REGEX,
   WALLETS_TDH_TABLE,
@@ -49,7 +55,6 @@ import {
   withoutLegacyCompetitionGetFacade
 } from '@/competitions/legacy-competition-get-facade';
 import {
-  groupWaveVotingCreditNftsByContract,
   normalizeWaveVotingCreditNfts,
   waveVotingCreditNftKey
 } from '@/waves/wave-voting-credit-nfts';
@@ -656,6 +661,22 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
     );
   }
 
+  async unlinkedTdh(key: string) {
+    const row = await this.db.oneOrNull<{ day: number; tdh: number | null }>(
+      `select d.day,coalesce(g.boosted_tdh,w.wallet_tdh) tdh from ${CHAIN_TDH_DAY} d
+     left join ${CHAIN_TDH_GROUP} g on g.day=d.day and g.consolidation_key=:key
+     left join ${CHAIN_TDH_WALLET} w on w.day=d.day and w.wallet=:key where d.id=1`,
+      { key }
+    );
+    if (!row || (row.tdh == null && key.includes('-')))
+      throw new CustomApiCompliantException(
+        503,
+        'Daily TDH is unavailable. Please try again shortly.',
+        'TDH_UNAVAILABLE'
+      );
+    return { tdh: Number(row.tdh ?? 0), day: row.day };
+  }
+
   async getIdentityByProfileId(
     id: string,
     connectionHolder?: ConnectionWrapper<any>
@@ -696,40 +717,31 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       if (!normalizedCreditNfts.length) {
         return {};
       }
-      const credits = (
-        await Promise.all(
-          groupWaveVotingCreditNftsByContract(normalizedCreditNfts).map(
-            ({ contract, tokenIds }) =>
-              this.db.execute<{
-                contract: string;
-                token_id: number;
-                boosted_tdh: number;
-              }>(
-                `
-                  SELECT t.contract AS contract,
-                         t.id AS token_id,
-                         MAX(t.boosted_tdh) AS boosted_tdh
-                  FROM ${TDH_NFT_TABLE} t
-                  JOIN (
-                    SELECT DISTINCT consolidation_key
-                    FROM ${IDENTITIES_TABLE}
-                    WHERE profile_id = :profileId
-                  ) i
-                    ON i.consolidation_key = t.consolidation_key
-                  WHERE t.contract = :contract
-                    AND t.id IN (:tokenIds)
-                  GROUP BY t.contract, t.id
-                `,
-                {
-                  profileId,
-                  contract,
-                  tokenIds
-                },
-                { wrappedConnection: ctx.connection }
-              )
-          )
-        )
-      ).flat();
+      // The daily group, not a wallet's current consolidation, owns card credit.
+      const credits = await this.db.execute<{
+        contract: string;
+        token_id: number;
+        boosted_tdh: number;
+      }>(
+        `select nft.contract, nft.token_id, coalesce(sum(t.tdh),0) as boosted_tdh
+         from ${CHAIN_TDH_DAY} d
+         cross join json_table(:cards, '$[*]' columns (
+            contract varchar(42) path '$.contract', token_id bigint path '$.tokenId'
+         )) nft
+         left join ${IDENTITY_CHAIN_PRINCIPALS_TABLE} p on p.profile_id=:profileId
+         left join ${CHAIN_TDH_CARD} t on t.day=d.day and t.principal_id=p.principal_id
+          and t.contract=convert(nft.contract using utf8mb4) collate ${DB_TEXT_COLLATION}
+          and t.token_id=nft.token_id
+         where d.id=1 group by nft.contract,nft.token_id`,
+        { profileId, cards: JSON.stringify(normalizedCreditNfts) },
+        { wrappedConnection: ctx.connection }
+      );
+      if (credits.length !== normalizedCreditNfts.length)
+        throw new CustomApiCompliantException(
+          503,
+          'Daily TDH is unavailable. Please try again shortly.',
+          'TDH_UNAVAILABLE'
+        );
       const creditByKey = normalizedCreditNfts.reduce(
         (acc, creditNft) => {
           acc[waveVotingCreditNftKey(creditNft.contract, creditNft.tokenId)] =
@@ -741,7 +753,7 @@ export class IdentitiesDb extends LazyDbAccessCompatibleService {
       for (const credit of credits) {
         creditByKey[
           waveVotingCreditNftKey(credit.contract, Number(credit.token_id))
-        ] = credit.boosted_tdh ?? 0;
+        ] = Number(credit.boosted_tdh);
       }
       return creditByKey;
     } finally {

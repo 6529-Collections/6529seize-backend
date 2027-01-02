@@ -1,4 +1,9 @@
-import { MEMES_CONTRACT, IDENTITIES_TABLE, TDH_NFT_TABLE } from '@/constants';
+import {
+  MEMES_CONTRACT,
+  CHAIN_TDH_CARD,
+  CHAIN_TDH_DAY,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE
+} from '@/constants';
 import { ProfileClassification } from '@/entities/IProfile';
 import { IdentitiesDb } from './identities.db';
 
@@ -255,7 +260,7 @@ describe('IdentitiesDb', () => {
     }
   });
 
-  it('loads card-set voting credits through distinct profile consolidation keys', async () => {
+  it('loads card-set voting credits through the published daily principal', async () => {
     const execute = jest.fn().mockResolvedValue([
       {
         contract: MEMES_CONTRACT.toLowerCase(),
@@ -281,17 +286,22 @@ describe('IdentitiesDb', () => {
     });
     expect(execute).toHaveBeenCalledTimes(1);
     const [sql, params] = execute.mock.calls[0];
-    expect(sql).toContain(`SELECT DISTINCT consolidation_key`);
-    expect(sql).toContain(`FROM ${IDENTITIES_TABLE}`);
-    expect(sql).toContain(`FROM ${TDH_NFT_TABLE} t`);
-    expect(sql).toContain(`WHERE t.contract = :contract`);
-    expect(sql).toContain(`AND t.id IN (:tokenIds)`);
-    expect(sql).toContain(`ON i.consolidation_key = t.consolidation_key`);
-    expect(params).toMatchObject({
-      profileId: 'profile-1',
-      contract: MEMES_CONTRACT.toLowerCase(),
-      tokenIds: [1]
-    });
+    expect(sql).toContain(CHAIN_TDH_DAY);
+    expect(sql).toContain(IDENTITY_CHAIN_PRINCIPALS_TABLE);
+    expect(sql).toContain(CHAIN_TDH_CARD);
+    expect(sql).not.toContain('consolidation_key');
+    expect(params.profileId).toBe('profile-1');
+    expect(JSON.parse(params.cards)).toEqual([
+      { contract: MEMES_CONTRACT.toLowerCase(), tokenId: 1 }
+    ]);
+    execute.mockResolvedValueOnce([]);
+    await expect(
+      repo.getSingleNftVotingCreditsByProfileId(
+        'profile-1',
+        [{ contract: MEMES_CONTRACT, tokenId: 1 }],
+        {}
+      )
+    ).rejects.toThrow('Daily TDH is unavailable');
   });
 
   it('searches wave mentions by indexed handle prefix and level', async () => {

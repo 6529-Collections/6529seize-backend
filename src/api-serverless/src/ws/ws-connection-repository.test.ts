@@ -1,7 +1,8 @@
 import {
   DROP_VOTER_STATE_TABLE,
   IDENTITIES_TABLE,
-  TDH_NFT_TABLE,
+  CHAIN_TDH_CARD,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
   WAVE_VOTING_CREDIT_NFTS_TABLE,
   WAVES_TABLE,
   WS_CONNECTIONS_TABLE,
@@ -655,11 +656,12 @@ describe('WsConnectionRepository', () => {
     );
     const [sql, params] = execute.mock.calls[0];
     expect(sql).toContain(`from ${legacyGetView(DROP_VOTER_STATE_TABLE)}`);
-    expect(sql).toContain(`from ${IDENTITIES_TABLE}`);
+    expect(sql).toContain(IDENTITY_CHAIN_PRINCIPALS_TABLE);
+    expect(sql).not.toContain('consolidation_key');
     expect(sql).toContain(
       `join ${legacyGetView(WAVE_VOTING_CREDIT_NFTS_TABLE)} wvcn`
     );
-    expect(sql).toContain(`left join ${TDH_NFT_TABLE} tn`);
+    expect(sql).toContain(`left join ${CHAIN_TDH_CARD} tn`);
     expect(params).toEqual(
       expect.objectContaining({
         waveId: 'wave-1',
