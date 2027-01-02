@@ -1873,6 +1873,86 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     });
   });
 
+  const LEVEL_RULES = {
+    minTdh: null,
+    seasonDays: 0,
+    minLevel: 6,
+    claimWaitDays: 7,
+    shortNamesOpen: false,
+    minLength: 5,
+    testPrefix: 't-',
+    testDisplayPrefix: 'T-',
+    testMinSuffix: 8,
+    testMaxSuffix: 13
+  } as const;
+
+  const levelClaim: ChainHandleClaim = {
+    ...ELIGIBLE,
+    minTdh: null,
+    seasonedTdh: null,
+    minLevel: 6,
+    level: 6,
+    testEligible: true
+  };
+
+  it('requires a recheck for an unchecked regular name despite eligible true', async () => {
+    const { reads } = limited(LEVEL_RULES, {
+      ...levelClaim,
+      reason: 'level_unchecked',
+      level: null
+    });
+    expect(await reads.handleAvailability('newname', W(1))).toEqual({
+      available: false,
+      message: expect.stringContaining('could not check your Level')
+    });
+  });
+
+  it('uses per-name eligibility for regular, testnet and waiting claims', async () => {
+    const check = (name: string, claim: ChainHandleClaim) =>
+      limited(LEVEL_RULES, claim).reads.handleAvailability(name, W(1));
+    expect(await check('newname', levelClaim)).toMatchObject({
+      available: true
+    });
+    expect(
+      await check('newname', {
+        ...levelClaim,
+        level: 5,
+        eligible: false,
+        reason: 'level'
+      })
+    ).toEqual({
+      available: false,
+      message: expect.stringContaining('Level 6. T- handles are available')
+    });
+    const testClaim = { ...levelClaim, minLevel: 0, level: null };
+    expect(await check('t-test_123', testClaim)).toMatchObject({
+      available: true
+    });
+    expect(
+      await check('t-test_123', {
+        ...testClaim,
+        testEligible: false,
+        eligible: false,
+        reason: 'wait'
+      })
+    ).toEqual({
+      available: false,
+      message: expect.stringContaining('7 days')
+    });
+  });
+
+  it('keeps a finalized TDH refusal safe when the head has switched', async () => {
+    const { reads } = limited(LEVEL_RULES, {
+      ...ELIGIBLE,
+      eligible: false,
+      reason: 'tdh'
+    });
+    expect(await reads.handleAvailability('newname', W(1))).toEqual({
+      available: false,
+      message: expect.stringContaining('Check again before signing')
+    });
+  });
+
   it('explains the testnet option on a level refusal', async () => {
     const { reads } = limited(RULES, {
       ...ELIGIBLE,

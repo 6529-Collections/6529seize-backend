@@ -762,6 +762,34 @@ function isIdentityControl(value: ChainIdentityControl): boolean {
   );
 }
 
+function validHandleLevel(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 65535
+  );
+}
+
+function validHandleRequirement(it: Partial<ChainHandleRules>): boolean {
+  if (it.minTdh === null) {
+    return (
+      validHandleLevel(it.minLevel) &&
+      it.minLevel > 0 &&
+      it.seasonDays === 0 &&
+      it.testPrefix === 't-' &&
+      it.testDisplayPrefix === 'T-' &&
+      it.testMinSuffix === 8 &&
+      it.testMaxSuffix === 13
+    );
+  }
+  return (
+    typeof it.minTdh === 'string' &&
+    /^\d+$/.test(it.minTdh) &&
+    it.minLevel === undefined
+  );
+}
+
 /** Whether an answer is the handle rules as the node gives them. */
 function isHandleRules(value: unknown): value is ChainHandleRules {
   const it = value as Partial<ChainHandleRules> | null;
@@ -769,8 +797,7 @@ function isHandleRules(value: unknown): value is ChainHandleRules {
   return (
     !!it &&
     typeof it === 'object' &&
-    typeof it.minTdh === 'string' &&
-    /^\d+$/.test(it.minTdh) &&
+    validHandleRequirement(it) &&
     typeof it.shortNamesOpen === 'boolean' &&
     counts.every((n) => Number.isSafeInteger(n) && (n as number) >= 0)
   );
@@ -790,6 +817,9 @@ function isHandleClaim(value: unknown): value is ChainHandleClaim {
     typeof it === 'object' &&
     typeof it.eligible === 'boolean' &&
     typeof it.shortNamesOpen === 'boolean' &&
+    (it.minLevel === undefined || validHandleLevel(it.minLevel)) &&
+    (it.level == null || validHandleLevel(it.level)) &&
+    (it.testEligible === undefined || typeof it.testEligible === 'boolean') &&
     digitsOrNull(it.seasonedTdh) &&
     digitsOrNull(it.minTdh) &&
     (it.nextClaimAt === null || Number.isSafeInteger(it.nextClaimAt)) &&
@@ -1017,7 +1047,7 @@ function txIdOf(value: unknown): string | undefined {
     : undefined;
 }
 
-/** The txId a node's message names ("(txId 0x…)"), if any. */
+/** The txId a node's message names ("(txId 0xâ€¦)"), if any. */
 function txIdIn(message: unknown): string | undefined {
   const match = /\(txId (0x[0-9a-f]{64})\)/i.exec(String(message ?? ''));
   return match ? match[1].toLowerCase() : undefined;
@@ -1136,12 +1166,10 @@ function nodeLocal(path: string, data: unknown): boolean {
   if (path.startsWith('/v1/levels/') && data === null) return true;
   // A handle claim whose TDH the node couldn't read (no lists of the
   // read's TDH day): another node, or a later read, can say.
-  if (
-    path.startsWith('/v1/handles/') &&
-    (data as { handleClaim?: { reason?: unknown } } | null)?.handleClaim
-      ?.reason === 'tdh_unchecked'
-  ) {
-    return true;
+  if (path.startsWith('/v1/handles/')) {
+    const reason = (data as { handleClaim?: ChainHandleClaim } | null)
+      ?.handleClaim?.reason;
+    if (reason === 'tdh_unchecked' || reason === 'level_unchecked') return true;
   }
   let rows: unknown[] = [data];
   if (Array.isArray(data)) {

@@ -187,48 +187,64 @@ export interface ChainHandle {
 }
 
 /**
- * Whether one identity may claim a handle now, under rule version 8's
+ * Whether one identity may claim a handle now, under the current
  * handle limits (`GET /v1/handles/{handle}?for=<principalId>`). Before
  * rule version 8 every claim is open: `eligible` true, `minTdh` null.
  */
 export interface ChainHandleClaim {
   readonly eligible: boolean;
   /**
-   * Its seasoned wallets' TDH (a decimal string); null when the answering
+   * Its seasoned wallets' TDH, null under Level rules or when the answering
    * node holds no TDH lists of the read's day (`tdh_unchecked`).
    */
   readonly seasonedTdh: string | null;
-  /** The TDH a claim needs (a decimal string). */
+  /** The TDH a claim needs, null under Level rules or before limits. */
   readonly minTdh: string | null;
   /** When its wait between two claims ends (ms), while it runs. */
   readonly nextClaimAt: number | null;
   readonly shortNamesOpen: boolean;
-  /**
-   * Why it may not claim: `short` (a 3 or 4 character handle while the
-   * currency is $fake6529), `wait`, `tdh`, or `tdh_unchecked` (the node
-   * couldn't read the TDH, which the claim checks when it runs).
-   */
-  readonly reason: 'short' | 'wait' | 'tdh' | 'tdh_unchecked' | 'level' | null;
+  /** Unchecked requirements need a fresh read even when eligible is true. */
+  readonly reason:
+    | 'short'
+    | 'wait'
+    | 'tdh'
+    | 'tdh_unchecked'
+    | 'level'
+    | 'level_unchecked'
+    | null;
+  readonly minLevel?: number;
+  readonly level?: number | null;
+  readonly testEligible?: boolean;
 }
 
 /**
- * Rule version 8's handle limits (`GET /v1/handle-rules`), with no
+ * Handle limits (`GET /v1/handle-rules`), with no
  * identity: the rule set at the read's next slot.
  */
-export interface ChainHandleRules {
-  /** The TDH (a decimal string) an identity's seasoned wallets must hold. */
+export type ChainHandleRules = {
+  readonly claimWaitDays: number;
+  readonly shortNamesOpen: boolean;
+  readonly minLength: number;
+} & (TdhHandleRules | LevelHandleRules);
+
+interface TdhHandleRules {
   readonly minTdh: string;
+  readonly minLevel?: never;
   /**
    * The TDH days a wallet must be in an identity before its TDH counts for
    * a claim; a wallet imported with the identity counts at once.
    */
   readonly seasonDays: number;
-  /** The wait between two claims of one identity, in whole days rounded up. */
-  readonly claimWaitDays: number;
-  /** Whether 3 and 4 character handles can be claimed. */
-  readonly shortNamesOpen: boolean;
-  /** The fewest characters a handle claimed now may have. */
-  readonly minLength: number;
+}
+
+interface LevelHandleRules {
+  readonly minTdh: null;
+  readonly seasonDays: 0;
+  readonly minLevel: number;
+  readonly testPrefix: 't-';
+  readonly testDisplayPrefix: 'T-';
+  readonly testMinSuffix: 8;
+  readonly testMaxSuffix: 13;
 }
 
 export interface ChainMembershipWallet {

@@ -735,7 +735,7 @@ export class ChainIdentityReads {
    * live identity the handle is read for that identity (`for`), and its
    * wait, insufficient TDH or level blocks a positive answer. When rules
    * are present, a missing personalized check (including an older node
-   * ignoring `for`) or tdh_unchecked also blocks the claim to avoid a fee
+   * ignoring `for`) or an unchecked requirement also blocks the claim to avoid a fee
    * for a failed transaction. Without a live identity we report only
    * whether the name is free. Nodes without the rules endpoint retain
    * their status-only response.
@@ -909,11 +909,16 @@ function claimAnswer(
     case 'level':
       return {
         available: false,
-        message:
-          'Regular handles need Level 6. Once T- handles open, they are available at any level.'
+        message: `Regular handles need Level ${claim.minLevel ?? rules.minLevel ?? 6}. T- handles are available at any level.`
       };
     case 'tdh':
       return { available: false, message: tdhLowMessage(claim, rules) };
+    case 'level_unchecked':
+      return {
+        available: false,
+        message:
+          'This name is free, but the Network could not check your Level. Try again before signing to avoid paying for a failed claim.'
+      };
     case 'tdh_unchecked':
       return {
         available: false,
@@ -963,6 +968,9 @@ function tdhLowMessage(claim: ChainHandleClaim, rules: ChainHandleRules) {
 
 /** Rule version 8's check c, for any name but a take-back (see waitMessage). */
 function tdhBar(claim: ChainHandleClaim, rules: ChainHandleRules): string {
+  // The finalized claim can still be on TDH rules while the head has switched.
+  if (rules.minTdh === null)
+    return 'Handle requirements are changing. Check again before signing.';
   const min = grouped(claim.minTdh ?? rules.minTdh);
   return `Claiming a new username needs ${min} TDH from wallets that have been in your identity for ${rules.seasonDays} days or were imported with it.`;
 }
