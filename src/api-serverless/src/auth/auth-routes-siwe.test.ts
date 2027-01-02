@@ -40,16 +40,7 @@ jest.mock('./auth-session-v2', () => ({
   refreshWebSessionForAddress: refreshWebSessionForAddressMock
 }));
 
-jest.mock('./auth.db', () => ({
-  authDb: {
-    retrieveOrGenerateRefreshToken: jest.fn(),
-    redeemRefreshToken: jest.fn()
-  }
-}));
-
-jest.mock('./auth-legacy-refresh', () => ({
-  assertLegacyRefreshEnabled: jest.fn()
-}));
+jest.mock('./auth.db', () => ({ authDb: {} }));
 
 jest.mock('../identities/identity.fetcher', () => ({
   identityFetcher: {
@@ -734,7 +725,7 @@ describe('wallet auth SIWE routes', () => {
         }),
         makeResponse()
       )
-    ).rejects.toThrow('Authentication failed');
+    ).rejects.toThrow('Legacy authentication retired');
   });
 });
 

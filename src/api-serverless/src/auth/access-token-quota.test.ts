@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import type { VerifiedCallback } from 'passport-jwt';
 import { createAccessTokenStrategy } from './access-token-strategy';
 import * as wallet from './access-token-wallet';
@@ -13,7 +12,7 @@ jest.mock('passport-jwt', () => ({
   })
 }));
 
-it('passes the exact validated claims object with its legacy quota key to Passport', () => {
+it('rejects a legacy token before assigning a quota key', () => {
   const id = '00000000-0000-4000-8000-000000000001';
   const payload = { sub: '0x' + '12'.repeat(20), exp: 100, id };
   const parse = jest.spyOn(wallet, 'getAccessTokenClaimsOrNull');
@@ -25,11 +24,8 @@ it('passes the exact validated claims object with its legacy quota key to Passpo
     expect(done).toHaveBeenCalledTimes(1);
     const [error, user] = done.mock.calls[0];
     expect(error).toBeNull();
-    expect(user).toBe(parse.mock.results[0].value);
-    expect(wallet.getLegacyQuotaKey(user)).toBe(
-      createHash('sha256').update(id).digest('hex')
-    );
-    expect(wallet.getLegacyQuotaKey({ ...user })).toBeNull();
+    expect(user).toBe(false);
+    expect(parse.mock.results[0].value).toBeNull();
   } finally {
     parse.mockRestore();
   }

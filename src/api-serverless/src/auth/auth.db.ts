@@ -4,14 +4,11 @@ import {
   LazyDbAccessCompatibleService
 } from '../../../sql-executor';
 import { DbPoolName, DbQueryOptions } from '@/db-query.options';
-import { RefreshToken } from '../../../entities/IRefreshToken';
 import {
   REFRESH_TOKENS_TABLE,
   WALLET_AUTH_SESSIONS_TABLE,
   WALLET_CONNECTION_SHARES_TABLE
 } from '@/constants';
-import { randomBytes } from 'node:crypto';
-import { equalIgnoreCase } from '../../../strings';
 import {
   WalletAuthClientType,
   WalletAuthSessionEntity,
@@ -57,74 +54,7 @@ type CreateWalletConnectionShareParams = {
   readonly expiresAt: Date;
 };
 
-export type RedeemedLegacyRefreshToken = {
-  readonly address: string;
-  readonly role: string | null;
-};
-
 export class AuthDb extends LazyDbAccessCompatibleService {
-  async retrieveOrGenerateRefreshToken(
-    address: string,
-    role: string | null
-  ): Promise<string> {
-    const existingToken = await this.db.oneOrNull<RefreshToken>(
-      `select refresh_token, role from ${REFRESH_TOKENS_TABLE} where address = :address`,
-      { address }
-    );
-    if (existingToken) {
-      if (existingToken.role !== role) {
-        await this.updateRefreshTokenRole(
-          address,
-          existingToken.refresh_token,
-          role
-        );
-      }
-      return existingToken.refresh_token;
-    }
-    const refreshToken = randomBytes(64).toString('hex');
-    await this.db.execute(
-      `insert into ${REFRESH_TOKENS_TABLE} (address, refresh_token, role) values (:address, :refreshToken, :role)`,
-      { address, refreshToken, role }
-    );
-    return refreshToken;
-  }
-
-  async redeemRefreshToken(
-    address: string | null | undefined,
-    refreshToken: string
-  ): Promise<RedeemedLegacyRefreshToken | null> {
-    const result = await this.db.oneOrNull<RefreshToken>(
-      `select address, role from ${REFRESH_TOKENS_TABLE} where refresh_token = :refreshToken`,
-      { refreshToken }
-    );
-    if (!result?.address) {
-      return null;
-    }
-    if (address && !equalIgnoreCase(address, result.address)) {
-      return null;
-    }
-    return {
-      address: result.address.toLowerCase(),
-      role: result.role ?? null
-    };
-  }
-
-  async bindUnboundRefreshTokenRole(
-    address: string,
-    refreshToken: string,
-    role: string
-  ): Promise<boolean> {
-    const result = await this.db.execute(
-      `update ${REFRESH_TOKENS_TABLE}
-       set role = :role
-       where address = :address
-         and refresh_token = :refreshToken
-         and role is null`,
-      { address, refreshToken, role }
-    );
-    return this.db.getAffectedRows(result) === 1;
-  }
-
   async deleteLegacyRefreshTokenForAddress(address: string): Promise<void> {
     // `refresh_tokens.address` declares no collation, so it has the schema
     // default DB_TEXT_COLLATION (case-insensitive): rows stored with any
@@ -132,19 +62,6 @@ export class AuthDb extends LazyDbAccessCompatibleService {
     await this.db.execute(
       `delete from ${REFRESH_TOKENS_TABLE} where address = :address`,
       { address }
-    );
-  }
-
-  private async updateRefreshTokenRole(
-    address: string,
-    refreshToken: string,
-    role: string | null
-  ): Promise<void> {
-    await this.db.execute(
-      `update ${REFRESH_TOKENS_TABLE}
-       set role = :role
-       where address = :address and refresh_token = :refreshToken`,
-      { address, refreshToken, role }
     );
   }
 

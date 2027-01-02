@@ -91,6 +91,11 @@ function webSession({
   };
 }
 
+const SESSION_1 = '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d40';
+const SESSION_A = '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d41';
+const SESSION_B = '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d42';
+const SESSION_N = '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d43';
+
 describe('auth-session-v2', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -320,7 +325,7 @@ describe('auth-session-v2', () => {
 
   it('loads active web sessions from the session-v2 cookie without trusting URL role metadata', async () => {
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValue({
-      id: 'session-1',
+      id: SESSION_1,
       address: '0xABC',
       role: 'profile-1',
       client_type: 'web',
@@ -336,7 +341,7 @@ describe('auth-session-v2', () => {
     });
 
     const session = await getActiveWebSession({
-      cookie: { sessionId: 'session-1', secret: 'cookie-secret' },
+      cookie: { sessionId: SESSION_1, secret: 'cookie-secret' },
       requestOrigin: 'https://6529.io'
     });
 
@@ -346,7 +351,7 @@ describe('auth-session-v2', () => {
     });
     const [sessionId, secretHash] =
       authDbMock.getActiveWebSessionBySecretHash.mock.calls[0];
-    expect(sessionId).toBe('session-1');
+    expect(sessionId).toBe(SESSION_1);
     expect(secretHash).toMatch(/^[a-f0-9]{64}$/);
     expect(secretHash).not.toBe('cookie-secret');
   });
@@ -355,15 +360,15 @@ describe('auth-session-v2', () => {
     const addressScopedCookieName =
       getWalletSessionCookieNameForAddress('0xAAA');
     const cookieHeader = [
-      `${addressScopedCookieName}=${encodeURIComponent('session-a.secret-a')}`,
-      `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent('session-b.secret-b')}`
+      `${addressScopedCookieName}=${encodeURIComponent(`${SESSION_A}.secret-a`)}`,
+      `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent(`${SESSION_B}.secret-b`)}`
     ].join('; ');
 
     authDbMock.getActiveWebSessionBySecretHash.mockImplementation(
       async (sessionId) => {
-        if (sessionId === 'session-a') {
+        if (sessionId === SESSION_A) {
           return {
-            id: 'session-a',
+            id: SESSION_A,
             address: '0xAAA',
             role: 'profile-a',
             client_type: 'web',
@@ -378,9 +383,9 @@ describe('auth-session-v2', () => {
             revoked_at: null
           };
         }
-        if (sessionId === 'session-b') {
+        if (sessionId === SESSION_B) {
           return {
-            id: 'session-b',
+            id: SESSION_B,
             address: '0xBBB',
             role: 'profile-b',
             client_type: 'web',
@@ -410,7 +415,7 @@ describe('auth-session-v2', () => {
 
     expect(authDbMock.getActiveWebSessionBySecretHash).toHaveBeenCalledTimes(1);
     expect(authDbMock.getActiveWebSessionBySecretHash).toHaveBeenCalledWith(
-      'session-a',
+      SESSION_A,
       expect.stringMatching(/^[a-f0-9]{64}$/),
       expect.any(Date)
     );
@@ -420,11 +425,11 @@ describe('auth-session-v2', () => {
     const addressScopedCookieName =
       getWalletSessionCookieNameForAddress('0xAAA');
     const cookieHeader = `${addressScopedCookieName}=${encodeURIComponent(
-      'session-a.secret-a'
+      `${SESSION_A}.secret-a`
     )}`;
 
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValue({
-      id: 'session-a',
+      id: SESSION_A,
       address: '0xAAA',
       role: 'profile-a',
       client_type: 'web',
@@ -451,7 +456,7 @@ describe('auth-session-v2', () => {
 
   it('accepts active native sessions for matching source wallet, role, and client type', async () => {
     authDbMock.getActiveNativeSessionByRefreshHash.mockResolvedValue({
-      id: 'session-a',
+      id: SESSION_A,
       address: '0xaaa',
       role: 'profile-a',
       client_type: 'desktop',
@@ -485,7 +490,7 @@ describe('auth-session-v2', () => {
 
   it('rejects native source sessions with the wrong role', async () => {
     authDbMock.getActiveNativeSessionByRefreshHash.mockResolvedValue({
-      id: 'session-a',
+      id: SESSION_A,
       address: '0xaaa',
       role: 'profile-a',
       client_type: 'desktop',
@@ -514,21 +519,21 @@ describe('auth-session-v2', () => {
     const addressScopedCookieName =
       getWalletSessionCookieNameForAddress('0xAAA');
     const cookieHeader = [
-      `${addressScopedCookieName}=${encodeURIComponent('session-a.secret-a')}`,
-      `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent('session-b.secret-b')}`
+      `${addressScopedCookieName}=${encodeURIComponent(`${SESSION_A}.secret-a`)}`,
+      `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent(`${SESSION_B}.secret-b`)}`
     ].join('; ');
 
     authDbMock.getActiveWebSessionBySecretHash.mockImplementation(
       async (sessionId) => {
-        if (sessionId === 'session-a') {
+        if (sessionId === SESSION_A) {
           return webSession({
-            id: 'session-a',
+            id: SESSION_A,
             address: '0xaaa',
             role: 'profile-a'
           });
         }
         return webSession({
-          id: 'session-b',
+          id: SESSION_B,
           address: '0xbbb',
           role: 'profile-b'
         });
@@ -555,16 +560,16 @@ describe('auth-session-v2', () => {
       client_type: 'web'
     });
     expect(authDbMock.rotateWebSessionSecret).toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: 'session-a' })
+      expect.objectContaining({ sessionId: SESSION_A })
     );
     expect(authDbMock.rotateWebSessionSecret).not.toHaveBeenCalledWith(
-      expect.objectContaining({ sessionId: 'session-b' })
+      expect.objectContaining({ sessionId: SESSION_B })
     );
   });
 
   it('returns the same rotated cookie to concurrent web refreshes', async () => {
     const originalSession = webSession({
-      id: 'session-a',
+      id: SESSION_A,
       address: '0xaaa',
       role: 'profile-a'
     });
@@ -593,7 +598,7 @@ describe('auth-session-v2', () => {
 
     const request = {
       cookie: {
-        sessionId: 'session-a',
+        sessionId: SESSION_A,
         secret: 'original-secret'
       },
       expectedAddress: '0xaaa',
@@ -617,7 +622,7 @@ describe('auth-session-v2', () => {
   describe('idempotent web refresh recovery boundaries', () => {
     const request = {
       cookie: {
-        sessionId: 'session-a',
+        sessionId: SESSION_A,
         secret: 'original-secret'
       },
       expectedAddress: '0xaaa',
@@ -629,7 +634,7 @@ describe('auth-session-v2', () => {
 
     beforeEach(async () => {
       jest.useFakeTimers({ now: new Date('2026-09-03T12:00:00.000Z') });
-      currentSession = webSession({ id: 'session-a', address: '0xaaa' });
+      currentSession = webSession({ id: SESSION_A, address: '0xaaa' });
       authDbMock.getActiveWebSessionBySecretHash.mockResolvedValue(
         currentSession
       );
@@ -719,7 +724,7 @@ describe('auth-session-v2', () => {
 
   it('rejects an old web cookie outside the idempotent refresh window', async () => {
     const originalSession = webSession({
-      id: 'session-a',
+      id: SESSION_A,
       address: '0xaaa'
     });
     let currentSession = originalSession;
@@ -745,7 +750,7 @@ describe('auth-session-v2', () => {
 
     const request = {
       cookie: {
-        sessionId: 'session-a',
+        sessionId: SESSION_A,
         secret: 'original-secret'
       },
       expectedAddress: '0xaaa',
@@ -759,7 +764,7 @@ describe('auth-session-v2', () => {
 
   it('rejects a non-successor web cookie inside the idempotent refresh window', async () => {
     const currentSession = webSession({
-      id: 'session-a',
+      id: SESSION_A,
       address: '0xaaa'
     });
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValue(null);
@@ -772,7 +777,7 @@ describe('auth-session-v2', () => {
     await expect(
       refreshWebSession({
         cookie: {
-          sessionId: 'session-a',
+          sessionId: SESSION_A,
           secret: 'wrong-secret'
         },
         expectedAddress: '0xaaa',
@@ -785,11 +790,11 @@ describe('auth-session-v2', () => {
 
   it('does not refresh another account from the compatibility cookie when the requested scoped session is missing', async () => {
     const cookieHeader = `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent(
-      'session-b.secret-b'
+      `${SESSION_B}.secret-b`
     )}`;
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValue(
       webSession({
-        id: 'session-b',
+        id: SESSION_B,
         address: '0xbbb',
         role: 'profile-b'
       })
@@ -811,14 +816,14 @@ describe('auth-session-v2', () => {
     const addressScopedCookieName =
       getWalletSessionCookieNameForAddress('0xAAA');
     const cookieHeader = [
-      `${addressScopedCookieName}=${encodeURIComponent('session-a.secret-a')}`,
-      `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent('session-b.secret-b')}`
+      `${addressScopedCookieName}=${encodeURIComponent(`${SESSION_A}.secret-a`)}`,
+      `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent(`${SESSION_B}.secret-b`)}`
     ].join('; ');
     authDbMock.getActiveWebSessionBySecretHash.mockImplementation(
       async (sessionId) =>
-        sessionId === 'session-a'
-          ? webSession({ id: 'session-a', address: '0xaaa' })
-          : webSession({ id: 'session-b', address: '0xbbb' })
+        sessionId === SESSION_A
+          ? webSession({ id: SESSION_A, address: '0xaaa' })
+          : webSession({ id: SESSION_B, address: '0xbbb' })
     );
 
     const clearedCookies = await logoutWebSession({
@@ -830,11 +835,11 @@ describe('auth-session-v2', () => {
     });
 
     expect(authDbMock.revokeWalletAuthSession).toHaveBeenCalledWith(
-      'session-a',
+      SESSION_A,
       expect.any(Date)
     );
     expect(authDbMock.revokeWalletAuthSession).not.toHaveBeenCalledWith(
-      'session-b',
+      SESSION_B,
       expect.any(Date)
     );
     expect(
@@ -854,11 +859,11 @@ describe('auth-session-v2', () => {
     const addressScopedCookieName =
       getWalletSessionCookieNameForAddress('0xAAA');
     const cookieHeader = [
-      `${addressScopedCookieName}=${encodeURIComponent('session-a.secret-a')}`,
-      `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent('session-b.secret-b')}`
+      `${addressScopedCookieName}=${encodeURIComponent(`${SESSION_A}.secret-a`)}`,
+      `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent(`${SESSION_B}.secret-b`)}`
     ].join('; ');
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValue(
-      webSession({ id: 'session-a', address: '0xaaa' })
+      webSession({ id: SESSION_A, address: '0xaaa' })
     );
 
     await logoutWebSession({
@@ -886,11 +891,11 @@ describe('auth-session-v2', () => {
 
   it('does not sign out another wallet everywhere through a session of a different wallet', async () => {
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValueOnce(
-      webSession({ id: 'session-b', address: '0xbbb' })
+      webSession({ id: SESSION_B, address: '0xbbb' })
     );
 
     await logoutWebSession({
-      cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent('session-b.secret-b')}`,
+      cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent(`${SESSION_B}.secret-b`)}`,
       address: '0xaaa',
       allSessions: true,
       requestOrigin: 'https://6529.io',
@@ -924,11 +929,11 @@ describe('auth-session-v2', () => {
 
     it('still signs a web session out of all sessions and logs it', async () => {
       authDbMock.getActiveWebSessionBySecretHash.mockResolvedValueOnce(
-        webSession({ id: 'session-a', address: '0xaaa' })
+        webSession({ id: SESSION_A, address: '0xaaa' })
       );
 
       const setCookie = await logoutWebSession({
-        cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent('session-a.secret-a')}`,
+        cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent(`${SESSION_A}.secret-a`)}`,
         address: null,
         allSessions: true,
         requestOrigin: 'https://6529.io',
@@ -955,7 +960,7 @@ describe('auth-session-v2', () => {
 
     it('still signs a native session out of all sessions', async () => {
       authDbMock.getActiveNativeSessionByRefreshHash.mockResolvedValueOnce({
-        ...webSession({ id: 'session-n', address: '0xabc' }),
+        ...webSession({ id: SESSION_N, address: '0xabc' }),
         client_type: 'native',
         secret_hash: null,
         refresh_token_hash: 'refresh-hash'
@@ -978,7 +983,7 @@ describe('auth-session-v2', () => {
 
   it('fails sign-out of all sessions when the sessions cannot be revoked', async () => {
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValueOnce(
-      webSession({ id: 'session-a', address: '0xaaa' })
+      webSession({ id: SESSION_A, address: '0xaaa' })
     );
     authDbMock.revokeWalletAuthSessionsForAddress.mockRejectedValueOnce(
       new Error('db down')
@@ -986,7 +991,7 @@ describe('auth-session-v2', () => {
 
     await expect(
       logoutWebSession({
-        cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent('session-a.secret-a')}`,
+        cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=${encodeURIComponent(`${SESSION_A}.secret-a`)}`,
         address: null,
         allSessions: true,
         requestOrigin: 'https://6529.io',
@@ -1028,7 +1033,7 @@ describe('auth-session-v2', () => {
     ).not.toHaveBeenCalled();
 
     authDbMock.getActiveNativeSessionByRefreshHash.mockResolvedValueOnce({
-      id: 'session-1',
+      id: SESSION_1,
       address: '0xabc',
       role: null,
       client_type: 'native',
@@ -1068,7 +1073,7 @@ describe('auth-session-v2', () => {
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValueOnce(null);
 
     const clearedCookie = await logoutWebSession({
-      cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=session-1.wrong-secret`,
+      cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=${SESSION_1}.wrong-secret`,
       address: null,
       allSessions: false,
       requestOrigin: 'https://6529.io',
@@ -1076,7 +1081,7 @@ describe('auth-session-v2', () => {
     });
 
     expect(authDbMock.getActiveWebSessionBySecretHash).toHaveBeenCalledWith(
-      'session-1',
+      SESSION_1,
       expect.stringMatching(/^[a-f0-9]{64}$/),
       expect.any(Date)
     );
@@ -1084,7 +1089,7 @@ describe('auth-session-v2', () => {
     expect(clearedCookie).toBe(clearWalletSessionCookie());
 
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValueOnce({
-      id: 'session-1',
+      id: SESSION_1,
       address: '0xabc',
       role: null,
       client_type: 'web',
@@ -1100,7 +1105,7 @@ describe('auth-session-v2', () => {
     });
 
     await logoutWebSession({
-      cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=session-1.valid-secret`,
+      cookieHeader: `${WALLET_SESSION_COOKIE_NAME}=${SESSION_1}.valid-secret`,
       address: null,
       allSessions: false,
       requestOrigin: 'https://6529.io',
@@ -1108,14 +1113,14 @@ describe('auth-session-v2', () => {
     });
 
     expect(authDbMock.revokeWalletAuthSession).toHaveBeenCalledWith(
-      'session-1',
+      SESSION_1,
       expect.any(Date)
     );
   });
 
   it('requires matching web session origin before refreshing', async () => {
     authDbMock.getActiveWebSessionBySecretHash.mockResolvedValue({
-      id: 'session-1',
+      id: SESSION_1,
       address: '0xabc',
       role: 'profile-1',
       client_type: 'web',
@@ -1133,7 +1138,7 @@ describe('auth-session-v2', () => {
     await expect(
       refreshWebSession({
         cookie: {
-          sessionId: 'session-1',
+          sessionId: SESSION_1,
           secret: 'valid-secret'
         },
         requestOrigin: 'https://evil.example',
@@ -1160,7 +1165,7 @@ describe('auth-session-v2', () => {
 
     const refreshed = await refreshWebSession({
       cookie: {
-        sessionId: 'session-1',
+        sessionId: SESSION_1,
         secret: 'valid-secret'
       },
       requestOrigin: 'https://6529.io',
@@ -1181,7 +1186,7 @@ describe('auth-session-v2', () => {
 
   it('rotates native refresh tokens and only uses server-side token hashes', async () => {
     authDbMock.getActiveNativeSessionByRefreshHash.mockResolvedValue({
-      id: 'session-1',
+      id: SESSION_1,
       address: '0xabc',
       role: 'profile-1',
       client_type: 'native',
@@ -1236,7 +1241,7 @@ describe('auth-session-v2', () => {
 
     const [rotateParams] =
       authDbMock.rotateNativeSessionRefreshToken.mock.calls[0];
-    expect(rotateParams.sessionId).toBe('session-1');
+    expect(rotateParams.sessionId).toBe(SESSION_1);
     expect(rotateParams.previousRefreshTokenHash).toBe(getCall[1]);
     expect(rotateParams.nextRefreshTokenHash).toMatch(/^[a-f0-9]{64}$/);
     expect(rotateParams.nextRefreshTokenHash).not.toBe(
@@ -1247,7 +1252,7 @@ describe('auth-session-v2', () => {
 
   it('rotates desktop refresh tokens separately from native sessions', async () => {
     authDbMock.getActiveNativeSessionByRefreshHash.mockResolvedValue({
-      id: 'session-1',
+      id: SESSION_1,
       address: '0xabc',
       role: 'profile-1',
       client_type: 'desktop',
@@ -1778,7 +1783,7 @@ describe('auth-session-v2', () => {
   describe('stored proxy role re-check', () => {
     function nativeSession(role: string | null) {
       return {
-        id: 'session-1',
+        id: SESSION_1,
         address: '0xabc',
         role,
         client_type: 'native' as const,
@@ -1882,7 +1887,7 @@ describe('auth-session-v2', () => {
         .mockResolvedValue(false);
       authDbMock.getActiveWebSessionBySecretHash.mockResolvedValue(
         webSession({
-          id: 'session-a',
+          id: SESSION_A,
           address: '0xabc',
           role: 'grantor-profile'
         })
@@ -1890,7 +1895,7 @@ describe('auth-session-v2', () => {
 
       await expect(
         refreshWebSession({
-          cookie: { sessionId: 'session-a', secret: 'secret-a' },
+          cookie: { sessionId: SESSION_A, secret: 'secret-a' },
           expectedAddress: '0xabc',
           requestOrigin: 'https://6529.io',
           apiHost: 'api.6529.io'

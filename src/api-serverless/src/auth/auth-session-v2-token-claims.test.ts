@@ -102,15 +102,14 @@ describe('session-v2 access token claims', () => {
     delete process.env.AUTH_SESSION_HASH_SECRET;
   });
 
-  it('marks tokens issued without a session as legacy', () => {
-    const claims = claimsOf(issueAccessToken('0xABC', 'profile-1').token);
-    expect(claims).toMatchObject({
-      sub: '0xabc',
-      role: 'profile-1',
-      ct: 'legacy'
-    });
-    expect(claims).not.toHaveProperty('sb');
-    expect(claims).not.toHaveProperty('sid');
+  it('refuses to issue a legacy access token', () => {
+    expect(() =>
+      issueAccessToken('0xABC', null, {
+        clientType: 'legacy',
+        binding: null,
+        sessionId: null
+      })
+    ).toThrow('V2 session');
   });
 
   it('stores a SIWE web session with its format and Origin, and says so in the token', async () => {
