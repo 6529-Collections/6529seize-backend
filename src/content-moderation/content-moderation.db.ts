@@ -1,5 +1,13 @@
 import { recordWebSocketEvent } from '@/websocket-outbox/outbox.db';
+import { afterCommitAwaited } from '@/db/after-commit';
 import {
+  ADDRESS_CONSOLIDATION_KEY,
+  DEVICE_GRANTS_TABLE,
+  IDENTITIES_TABLE,
+  WALLET_AUTH_SESSIONS_TABLE,
+  WALLET_CONNECTION_SHARES_TABLE,
+  WS_CONNECTIONS_TABLE,
+  WS_NOTIFICATION_SUBSCRIPTIONS_TABLE,
   ATTACHMENTS_TABLE,
   CONTENT_MODERATION_AUDIT_LOG_TABLE,
   CONTENT_MODERATION_DROP_STATES_TABLE,
@@ -1656,6 +1664,9 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
         { ...input, updatedAt: Time.currentMillis() },
         this.connectionOptions(connection)
       );
+      if (input.status === ModeratedProfileStatus.SUSPENDED) {
+        await this.endProfileAccess(input.profileId, connection);
+      }
       await this.insertAudit(
         {
           actorProfileId: input.moderatorProfileId,
@@ -1669,6 +1680,62 @@ export class ContentModerationDb extends LazyDbAccessCompatibleService {
           reason: input.reason
         },
         connection
+      );
+    });
+  }
+
+  private async endProfileAccess(
+    profileId: string,
+    connection: ConnectionWrapper<any>
+  ): Promise<void> {
+    const options = this.connectionOptions(connection);
+    const wallets = `select a.address from ${ADDRESS_CONSOLIDATION_KEY} a
+      join ${IDENTITIES_TABLE} i on i.consolidation_key = a.consolidation_key
+      where i.profile_id = :profileId`;
+    const matches = `(address in (${wallets}) or role = :profileId)`;
+    await this.db.execute(
+      `update ${WALLET_AUTH_SESSIONS_TABLE} set revoked_at = utc_timestamp(3)
+       where revoked_at is null and ${matches}`,
+      { profileId },
+      options
+    );
+    await this.db.execute(
+      `update ${WALLET_CONNECTION_SHARES_TABLE} set consumed_at = utc_timestamp(3)
+       where consumed_at is null and ${matches}`,
+      { profileId },
+      options
+    );
+    await this.db.execute(
+      `update ${DEVICE_GRANTS_TABLE} set revoked_at = :now
+       where revoked_at is null and wallet in (${wallets})`,
+      { profileId, now: Time.currentMillis() },
+      options
+    );
+    const sockets = await this.db.execute<{ connection_id: string }>(
+      `select connection_id from ${WS_CONNECTIONS_TABLE} where identity_id = :profileId
+       union select connection_id from ${WS_NOTIFICATION_SUBSCRIPTIONS_TABLE}
+       where identity_id = :profileId`,
+      { profileId },
+      options
+    );
+    if (!sockets.length) return;
+    const ids = sockets.map((row) => row.connection_id);
+    await this.db.execute(
+      `delete from ${WS_NOTIFICATION_SUBSCRIPTIONS_TABLE} where connection_id in (:ids)`,
+      { ids },
+      options
+    );
+    await this.db.execute(
+      `delete from ${WS_CONNECTIONS_TABLE} where connection_id in (:ids)`,
+      { ids },
+      options
+    );
+    await afterCommitAwaited(connection, async () => {
+      const { appWebSockets } = await import('@/api/ws/ws');
+      await Promise.all(
+        ids.map((connectionId) =>
+          appWebSockets.closeUnavailableConnection(connectionId)
+        )
       );
     });
   }
