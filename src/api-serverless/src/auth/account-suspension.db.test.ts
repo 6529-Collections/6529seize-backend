@@ -93,6 +93,22 @@ describeWithSeed('Account suspension', [], () => {
     await expect(login('proxy', other, profileId)).rejects.toThrow(
       ForbiddenException
     );
+    // Simulate credentials missed by the cleanup snapshot. Access must
+    // still fail based on live state, then on the reinstatement cutoff.
+    await sqlExecutor.execute(
+      "update wallet_auth_sessions set revoked_at = null where id = 'owner'"
+    );
+    await sqlExecutor.execute(
+      "update wallet_connection_shares set consumed_at = null where id = 'pending'"
+    );
+    expect(await repo.getActiveAccessSession('owner')).toBeNull();
+    expect(
+      await repo.consumeWalletConnectionShare({
+        connectionShareCodeHash: share.connectionShareCodeHash,
+        targetClientType: 'native',
+        now: new Date()
+      })
+    ).toBeNull();
     await status(ModeratedProfileStatus.ACTIVE);
     expect(await repo.getActiveAccessSession('owner')).toBeNull();
     expect(
@@ -103,6 +119,7 @@ describeWithSeed('Account suspension', [], () => {
       })
     ).toBeNull();
     await login('fresh', address);
+    await status(ModeratedProfileStatus.ACTIVE);
     expect(await repo.getActiveAccessSession('fresh')).toBeTruthy();
   });
 });
