@@ -10,8 +10,15 @@ router.get('/collections', () => {
 });
 
 // Cached collection pages request this alongside ordinary holdings. Never read the archive.
-router.get('/tokens', (_req, res) => {
-  res.json({ data: [], page: 1, next: false });
+router.get('/tokens', (req, res) => {
+  const value = req.query.page;
+  const page =
+    typeof value === 'string' &&
+    /^\d+$/.test(value) &&
+    Number.isSafeInteger(Number(value))
+      ? Number(value)
+      : 1;
+  res.json({ data: [], page, next: false });
 });
 
 router.get('/tokens/:contract/:token/contributors', () => {

@@ -254,6 +254,12 @@ describeWithSeed(
         boosted_gradients_tdh: null,
         boosted_nextgen_tdh: null
       });
+      await sqlExecutor.execute(
+        `delete from ${CHAIN_TDH_WALLET} where wallet='0xaaa'`
+      );
+      expect(await fetchMemesOwnerBalancesForWallet('0xaaa')).toMatchObject([
+        { balance: 2, boosted_tdh: null }
+      ]);
     });
 
     it('keeps TDH values and ranks for a wallet with a TDH record at the latest block', async () => {

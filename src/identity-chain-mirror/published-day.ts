@@ -10,7 +10,7 @@ export async function publishedDay(db: SqlExecutor, ctx: RequestContext = {}) {
     {},
     { wrappedConnection: ctx.connection }
   );
-  if (!row)
+  if (!row || row.day < 1)
     throw new CustomApiCompliantException(
       503,
       'Daily TDH is unavailable. Please try again shortly.',

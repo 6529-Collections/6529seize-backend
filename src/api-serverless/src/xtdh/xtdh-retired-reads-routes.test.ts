@@ -84,7 +84,11 @@ describe('xTDH read routes', () => {
   it('keeps cached collection pages working without serving archived tokens', async () => {
     expect(await get('/api/xtdh/tokens?identity=alice&page=2')).toEqual({
       status: 200,
-      body: { data: [], page: 1, next: false }
+      body: { data: [], page: 2, next: false }
+    });
+    expect(await get('/api/xtdh/tokens?page=bad')).toMatchObject({
+      status: 200,
+      body: { page: 1, data: [], next: false }
     });
     expect(mockAuthentication).not.toHaveBeenCalled();
     expect(mockGetAuthenticationContext).not.toHaveBeenCalled();

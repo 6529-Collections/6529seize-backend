@@ -313,7 +313,7 @@ export async function fetchMemesOwnerBalancesForWallet(wallet: string) {
   const sql = `
     SELECT  o.*,
             NULL AS tdh, NULL AS boost, NULL AS tdh__raw, NULL AS tdh_rank,
-            CASE WHEN json_length(g.wallets)>1 THEN NULL ELSE COALESCE(t.amount,0) END AS boosted_tdh,
+            CASE WHEN g.cid IS NULL OR json_length(g.wallets)>1 THEN NULL ELSE COALESCE(t.amount,0) END AS boosted_tdh,
             1 + (
                   SELECT COUNT(*)
                   FROM   ${OWNERS_BALANCES_MEMES_TABLE} x
