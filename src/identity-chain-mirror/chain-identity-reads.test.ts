@@ -2011,7 +2011,7 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     });
     expect(await reads.handleAvailability('newname', W(1))).toEqual({
       available: false,
-      message: expect.stringContaining('Check again before signing')
+      message: 'Handle requirements are changing. Check again before signing.'
     });
   });
 
