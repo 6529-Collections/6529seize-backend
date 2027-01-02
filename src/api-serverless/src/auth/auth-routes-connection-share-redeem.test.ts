@@ -28,16 +28,7 @@ jest.mock('./auth-session-v2', () => ({
   refreshWebSessionForAddress: jest.fn()
 }));
 
-jest.mock('./auth.db', () => ({
-  authDb: {
-    retrieveOrGenerateRefreshToken: jest.fn(),
-    redeemRefreshToken: jest.fn()
-  }
-}));
-
-jest.mock('./auth-legacy-refresh', () => ({
-  assertLegacyRefreshEnabled: jest.fn()
-}));
+jest.mock('./auth.db', () => ({ authDb: {} }));
 
 jest.mock('../identities/identity.fetcher', () => ({
   identityFetcher: { getProfileIdByIdentityKey: jest.fn() }

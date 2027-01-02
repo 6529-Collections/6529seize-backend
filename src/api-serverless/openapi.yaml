@@ -3332,7 +3332,9 @@ paths:
     get:
       tags:
         - Authentication
-      summary: Get a message to sign with your web3 wallet
+      summary: Retired legacy authentication endpoint
+      deprecated: true
+      description: Retired. Use /auth/session-nonce with V2 sessions.
       operationId: getNonce
       security: []
       x-6529-router:
@@ -3359,7 +3361,7 @@ paths:
             or `false` in any letter case.
       responses:
         "200":
-          description: successful operation
+          description: Historical response only. No longer issued.
           content:
             application/json:
               schema:
@@ -3369,14 +3371,14 @@ paths:
         "401":
           description: Invalid signer address
         "410":
-          description: >-
-            Plain-text sign-in is switched off; use /auth/session-nonce and
-            /auth/session-login.
+          description: Legacy authentication retired
   /auth/login:
     post:
       tags:
         - Authentication
-      summary: Authenticate and get JWT token
+      summary: Retired legacy authentication endpoint
+      deprecated: true
+      description: Retired. Use /auth/session-login with V2 sessions.
       operationId: getAuthToken
       security: []
       x-6529-router:
@@ -3406,7 +3408,7 @@ paths:
               $ref: "#/components/schemas/ApiLoginRequest"
       responses:
         "201":
-          description: successful operation
+          description: Historical response only. No longer issued.
           content:
             application/json:
               schema:
@@ -3419,11 +3421,15 @@ paths:
             the challenge was already used, or the chosen role is not allowed.
         "503":
           $ref: "#/components/responses/ApiTemporarilyUnavailable"
+        "410":
+          description: Legacy authentication retired
   /auth/redeem-refresh-token:
     post:
       tags:
         - Authentication
-      summary: Redeem refresh token
+      summary: Retired legacy authentication endpoint
+      deprecated: true
+      description: Retired. Use /auth/session-refresh with V2 sessions.
       operationId: redeemRefreshToken
       security: []
       x-6529-router:
@@ -3446,7 +3452,7 @@ paths:
               $ref: "#/components/schemas/ApiRedeemRefreshTokenRequest"
       responses:
         "201":
-          description: successful operation
+          description: Historical response only. No longer issued.
           content:
             application/json:
               schema:
@@ -3456,7 +3462,7 @@ paths:
         "401":
           description: The refresh token's role is no longer granted
         "410":
-          description: Legacy refresh token redemption is switched off
+          description: Legacy authentication retired
         "503":
           $ref: "#/components/responses/ApiTemporarilyUnavailable"
   /auth/session-nonce:
@@ -4207,12 +4213,9 @@ paths:
     post:
       tags:
         - Authentication
-      summary: Create a legacy desktop connection share link
-      description: >
-        Compatibility bridge for 6529 Desktop builds that still redeem legacy
-        refresh tokens. The caller must have bearer auth and a matching active
-        session-v2 web cookie. This endpoint remains available only while legacy
-        refresh redemption is enabled.
+      summary: Retired legacy authentication endpoint
+      deprecated: true
+      description: Retired. Use /auth/connection-share with V2 sessions.
       operationId: createLegacyDesktopConnectionShare
       security:
         - bearerAuth: []
@@ -4237,7 +4240,7 @@ paths:
                 #/components/schemas/ApiCreateLegacyDesktopConnectionShareRequest
       responses:
         "201":
-          description: successful operation
+          description: Historical response only. No longer issued.
           content:
             application/json:
               schema:
@@ -4250,7 +4253,7 @@ paths:
             Authentication required, or no live session-v2 session (web cookie
             or native refresh token) matches the bearer token.
         "410":
-          description: Legacy refresh token redemption is switched off
+          description: Legacy authentication retired
   /auth/connection-share/redeem:
     post:
       tags:

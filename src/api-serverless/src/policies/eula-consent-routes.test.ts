@@ -128,10 +128,19 @@ describe('/policies/eula-consent', () => {
     );
 
   const tokenFor = (wallet: string, role?: string) =>
-    jwt.sign({ sub: wallet, ...(role ? { role } : {}) }, secret, {
-      algorithm: 'HS256',
-      expiresIn: 60
-    });
+    jwt.sign(
+      {
+        ct: 'web',
+        sid: '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d4e',
+        sub: wallet,
+        ...(role ? { role } : {})
+      },
+      secret,
+      {
+        algorithm: 'HS256',
+        expiresIn: 60
+      }
+    );
 
   const validToken = () => tokenFor(OWNER_WALLET);
   const proxyToken = () => tokenFor(OWNER_WALLET, 'granting-profile');
