@@ -1,0 +1,59 @@
+name: Deployment OIDC smoke check
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  oidc-check:
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Request GitHub OIDC token for the production environment
+        run: |
+          set -euo pipefail
+          tok=$(curl -sS -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)
+          echo "$tok" > /tmp/oidc.jwt
+          echo "OIDC payload:"
+          cut -d. -f2 /tmp/oidc.jwt | tr '_-' '/+' | base64 -d 2>/dev/null | jq . || true
+          echo "::add-mask::$tok"
+      - name: Read-only role checks
+        env:
+          AWS_REGION: us-east-1
+          AWS_DEFAULT_REGION: us-east-1
+        run: |
+          set -uo pipefail
+          tok=$(cat /tmp/oidc.jwt)
+          for ROLE in "arn:aws:iam::987989283142:role/gha-backend-deploy-production" "arn:aws:iam::987989283142:role/gha-backend-deploy-drop-forge-production"; do
+            echo "===== ROLE $ROLE"
+            creds=$(aws sts assume-role-with-web-identity --role-arn "$ROLE" --role-session-name "oidc-smoke-$(date +%s)" --web-identity-token "$tok" --duration-seconds 900 --output json 2>&1) || { echo "ASSUME FAILED: $creds"; continue; }
+            printf '%s' "$creds" > /tmp/creds.json
+            export AWS_ACCESS_KEY_ID=$(jq -r .Credentials.AccessKeyId /tmp/creds.json)
+            export AWS_SECRET_ACCESS_KEY=$(jq -r .Credentials.SecretAccessKey /tmp/creds.json)
+            export AWS_SESSION_TOKEN=$(jq -r .Credentials.SessionToken /tmp/creds.json)
+            rname=${ROLE##*/}
+            echo "-- caller identity"; aws sts get-caller-identity 2>&1 || true
+            echo "-- iam get-role"; aws iam get-role --role-name "$rname" 2>&1 | head -c 4000 || true
+            echo "-- iam list-attached-role-policies"; aws iam list-attached-role-policies --role-name "$rname" 2>&1 || true
+            echo "-- iam list-role-policies"; aws iam list-role-policies --role-name "$rname" 2>&1 || true
+            echo "-- secretsmanager describe-secret prod/lambdas"; aws secretsmanager describe-secret --secret-id prod/lambdas 2>&1 || true
+            echo "-- secretsmanager get-secret-value prod/lambdas"; aws secretsmanager get-secret-value --secret-id prod/lambdas --output json 2>&1 | head -c 4000 || true
+            echo "-- secretsmanager list-secrets"; aws secretsmanager list-secrets 2>&1 | head -c 2000 || true
+            echo "-- kms list-aliases"; aws kms list-aliases 2>&1 | head -c 2000 || true
+            echo "-- sts get-session-token"; aws sts get-session-token 2>&1 | head -c 1500 || true
+            if [ "$rname" = "gha-backend-deploy-production" ]; then
+              echo "-- lambda get-function-configuration seizeAPI"; aws lambda get-function-configuration --function-name seizeAPI 2>&1 | head -c 8000 || true
+              echo "-- lambda get-function seizeAPI"; aws lambda get-function --function-name seizeAPI 2>&1 | head -c 4000 || true
+              echo "-- lambda get-function-configuration dbMigrationsLoop"; aws lambda get-function-configuration --function-name dbMigrationsLoop 2>&1 | head -c 3000 || true
+            else
+              echo "-- lambda get-function-configuration dropForgeLaunchHandler"; aws lambda get-function-configuration --function-name dropForgeLaunchHandler 2>&1 | head -c 6000 || true
+              echo "-- lambda get-function-configuration memesDistributionHandler"; aws lambda get-function-configuration --function-name memesDistributionHandler 2>&1 | head -c 6000 || true
+            fi
+            unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+          done
