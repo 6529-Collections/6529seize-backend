@@ -179,7 +179,7 @@ export interface ChainHandle {
   /** When a reservation ends (a decimal string), for a reserved handle. */
   readonly reservedUntil: string | null;
   /**
-   * Read `for` an identity: whether it may claim the handle now (free and
+   * Read `for` an identity: whether it may claim the handle now (free or its own take-back and
    * `handleClaim.eligible`). Absent without `for`, or from an older node.
    */
   readonly claimable?: boolean;
@@ -215,6 +215,7 @@ export interface ChainHandleClaim {
   readonly minLevel?: number;
   readonly level?: number | null;
   readonly testEligible?: boolean;
+  readonly takeBack?: boolean;
 }
 
 /**

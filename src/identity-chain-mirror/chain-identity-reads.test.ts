@@ -1941,6 +1941,45 @@ describe("ChainIdentityReads: handle availability under the chain's claim limits
     });
   });
 
+  it('only confirms a reserved short name for its personalized take-back', async () => {
+    const { reads, gateway } = limited(LEVEL_RULES);
+    const reserved = {
+      handle: 'ally',
+      valid: true,
+      available: false,
+      status: 'reserved' as const,
+      principalId: null,
+      since: null,
+      reservedUntil: '2000000000000',
+      claimable: true,
+      handleClaim: {
+        ...levelClaim,
+        takeBack: true,
+        testEligible: false,
+        level: 0
+      }
+    };
+    gateway.getHandle.mockResolvedValue(reserved);
+    expect(await reads.handleAvailability('ally', W(2))).toMatchObject({
+      available: true
+    });
+    expect(gateway.getHandle).toHaveBeenCalledWith('ally', { for: P });
+    expect(await reads.handleAvailability('ally')).toMatchObject({
+      available: false
+    });
+    gateway.getHandle.mockResolvedValueOnce({ ...reserved, claimable: false });
+    expect(await reads.handleAvailability('ally', W(2))).toMatchObject({
+      available: false
+    });
+    gateway.getHandle.mockResolvedValueOnce({
+      ...reserved,
+      handleClaim: levelClaim
+    });
+    expect(await reads.handleAvailability('ally', W(2))).toMatchObject({
+      available: false
+    });
+  });
+
   it('does not carry a finalized TDH approval across the Level switch', async () => {
     const { reads, gateway } = limited(LEVEL_RULES, ELIGIBLE);
     expect(await reads.handleAvailability('newname', W(1))).toEqual({

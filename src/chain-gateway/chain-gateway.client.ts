@@ -820,6 +820,7 @@ function isHandleClaim(value: unknown): value is ChainHandleClaim {
     (it.minLevel === undefined || validHandleLevel(it.minLevel)) &&
     (it.level == null || validHandleLevel(it.level)) &&
     (it.testEligible === undefined || typeof it.testEligible === 'boolean') &&
+    (it.takeBack === undefined || typeof it.takeBack === 'boolean') &&
     digitsOrNull(it.seasonedTdh) &&
     digitsOrNull(it.minTdh) &&
     (it.nextClaimAt === null || Number.isSafeInteger(it.nextClaimAt)) &&

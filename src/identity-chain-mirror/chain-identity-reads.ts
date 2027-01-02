@@ -5,11 +5,13 @@ import {
   identityReadsGatewayClient
 } from '@/chain-gateway/chain-gateway.client';
 import {
+  ChainHandle,
   ChainHandleClaim,
   ChainHandleRules,
   ChainIdentity
 } from '@/chain-gateway/chain-gateway.types';
 import { chainTdh } from './chain-tdh';
+import { TESTNET_HANDLE_PATTERN } from '@/constants';
 import { appFeatures } from '@/app-features';
 import { IdentityEntity } from '@/entities/IIdentity';
 import { ProfileClassification } from '@/entities/IProfile';
@@ -42,8 +44,6 @@ import {
   ProfileDocFields,
   toProfileDocFields
 } from './profile-doc';
-
-import { TESTNET_HANDLE_PATTERN } from '@/constants';
 
 const logger = Logger.get('CHAIN_IDENTITY_READS');
 
@@ -767,10 +767,9 @@ export class ChainIdentityReads {
       rules !== null &&
       !rules.shortNamesOpen &&
       handle.trim().length < rules.minLength;
-    // A short handle is refused before the identity's own limits: no need
-    // to read the identity for it.
+    // Rule 21 lets an identity reclaim its own reservation even for short names.
     const principalId =
-      rules === null || short || !wallet
+      rules === null || (short && rules.minTdh !== null) || !wallet
         ? null
         : await this.principalOfWallet(wallet);
     const answer = await this.gateway.getHandle(
@@ -789,6 +788,9 @@ export class ChainIdentityReads {
         available: false,
         message: `Invalid username. Use 3-15 letters, numbers, or underscores.`
       };
+    }
+    if (principalId && rules?.minTdh === null && confirmsTakeBack(answer)) {
+      return { available: true, message: 'You can reclaim this username.' };
     }
     if (!answer.available) {
       return {
@@ -889,6 +891,17 @@ function lengthsBelow(minLength: number): string {
     return `${HANDLE_MIN_LENGTH} or ${last}`;
   }
   return `${HANDLE_MIN_LENGTH} to ${last}`;
+}
+
+function confirmsTakeBack(answer: ChainHandle): boolean {
+  const claim = answer.handleClaim;
+  return (
+    answer.status === 'reserved' &&
+    answer.claimable === true &&
+    claim?.takeBack === true &&
+    claim.eligible === true &&
+    claim.reason === null
+  );
 }
 
 /** A free handle, for a signed-in identity, by the node's `handleClaim`. */
