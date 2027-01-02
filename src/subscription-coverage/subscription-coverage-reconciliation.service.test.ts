@@ -371,6 +371,69 @@ describe('SubscriptionCoverageReconciliationService reads', () => {
 });
 
 describe('SubscriptionCoverageReconciliationService batch isolation', () => {
+  it.each([
+    ['before the cutoff', '2026-12-31T23:59:59.999Z', '0.06529'],
+    ['after the cutoff', '2027-01-01T00:20:47.000Z', null]
+  ])(
+    'puts a top-up amount in the alert for Meme #595 only while it is open: %s',
+    async (_label, now, expectedAmount) => {
+      const source: SubscriptionCoverageSourceData = {
+        consolidationKey: 'profile-key',
+        hasDemonstratedIntent: true,
+        balanceEth: '0',
+        mode: { automatic: true, subscribeAllEditions: false },
+        eligibilityCount: 1,
+        selections: []
+      };
+      const applyAlertSnapshot = jest.fn(async () => ({
+        notificationIds: [],
+        notificationStatus: null,
+        decisionReason: 'INITIAL_SUPPRESSED',
+        createdBaseline: true
+      }));
+      const repository = {
+        listDemonstratedIntentKeys: jest.fn(async () => ['profile-key']),
+        loadSourceData: jest.fn(async () => new Map([['profile-key', source]])),
+        resolveCanonicalProfiles: jest.fn(
+          async () =>
+            new Map([
+              [
+                'profile-key',
+                { profileId: 'profile-id', handle: 'profile-handle' }
+              ]
+            ])
+        ),
+        readAlertStates: jest.fn(async () => new Map()),
+        applyAlertSnapshot
+      } as unknown as SubscriptionCoverageRepository;
+      const clock = () => Date.parse(now);
+      const service = new SubscriptionCoverageReconciliationService(
+        repository,
+        new MemeCalendarScheduleProvider(clock),
+        clock
+      );
+
+      await service.reconcileFullPage(undefined, 100, {
+        dryRun: false,
+        notificationsEnabled: true,
+        baselineOnly: false,
+        notifyInitialCritical: false,
+        pushEnabled: false
+      });
+
+      expect(applyAlertSnapshot).toHaveBeenCalledWith(
+        expect.objectContaining({
+          atRiskTokenId: 595,
+          notificationData: expect.objectContaining({
+            next_unfunded: expect.objectContaining({ token_id: 595 }),
+            minimum_top_up_eth: expectedAmount
+          })
+        }),
+        expect.anything()
+      );
+    }
+  );
+
   it('keeps valid keys moving when one stored balance is malformed', async () => {
     const source = (
       consolidationKey: string,

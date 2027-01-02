@@ -415,6 +415,42 @@ function fundedDropsAtCurrentSettings(
   return { count, capped: count >= max };
 }
 
+/**
+ * A card is closed once its UTC mint day starts, the same boundary as
+ * getSubscriptionCutoffMemeId. Nothing paid after that can fund it.
+ */
+function isClosedCard(mintAtMs: number, nowMs: number): boolean {
+  return new Date(mintAtMs).setUTCHours(0, 0, 0, 0) <= nowMs;
+}
+
+/**
+ * A top-up cannot fund a card that has already closed. When the first gap is
+ * a closed card, top-ups are worked out for the open cards after it. Editions
+ * the balance already covers on the closed card stay paid for.
+ */
+function topUpBasis(
+  input: SubscriptionCoverageForecastInput,
+  drops: ReadonlyArray<IntendedDrop>,
+  allocation: AllocationResult
+): {
+  readonly drops: ReadonlyArray<IntendedDrop>;
+  readonly balanceWei: bigint;
+  readonly allocation: AllocationResult;
+} {
+  const gap = allocation.nextUnfunded;
+  if (!gap || !isClosedCard(Date.parse(gap.mintAt), input.calculatedAtMs)) {
+    return { drops, balanceWei: input.balanceWei, allocation };
+  }
+  const openDrops = drops.filter((drop) => drop.tokenId !== gap.tokenId);
+  const balanceWei =
+    input.balanceWei - BigInt(gap.fundedMints) * input.mintPriceWei;
+  return {
+    drops: openDrops,
+    balanceWei,
+    allocation: allocate(openDrops, balanceWei, input.mintPriceWei)
+  };
+}
+
 function minimumTopUpFor(
   allocation: AllocationResult
 ): SubscriptionCoverageMinimumTopUp | null {
@@ -444,7 +480,8 @@ function minimumTopUpFor(
 
 function recommendedTopUpFor(
   input: SubscriptionCoverageForecastInput,
-  drops: ReadonlyArray<IntendedDrop>
+  drops: ReadonlyArray<IntendedDrop>,
+  balanceWei: bigint
 ): SubscriptionCoverageRecommendedTopUp | null {
   if (drops.length === 0) {
     return null;
@@ -468,9 +505,7 @@ function recommendedTopUpFor(
     ZERO_WEI
   );
   const amountWei =
-    targetCostWei > input.balanceWei
-      ? targetCostWei - input.balanceWei
-      : ZERO_WEI;
+    targetCostWei > balanceWei ? targetCostWei - balanceWei : ZERO_WEI;
   if (amountWei === ZERO_WEI) {
     return null;
   }
@@ -824,6 +859,7 @@ export function forecastSubscriptionCoverage(
   const status = statusForConsecutiveFullyFundedDrops(
     allocation.fullyFundedDrops
   );
+  const topUps = topUpBasis(input, intendedDrops, allocation);
   const forecast = assembleForecast(input, calculatedAt, {
     status,
     unknownReason: null,
@@ -832,8 +868,12 @@ export function forecastSubscriptionCoverage(
     fullyFundedDrops: allocation.fullyFundedDrops,
     fundedThrough: allocation.fundedThrough,
     nextUnfunded: allocation.nextUnfunded,
-    minimumTopUp: minimumTopUpFor(allocation),
-    recommendedTopUp: recommendedTopUpFor(input, intendedDrops),
+    minimumTopUp: minimumTopUpFor(topUps.allocation),
+    recommendedTopUp: recommendedTopUpFor(
+      input,
+      topUps.drops,
+      topUps.balanceWei
+    ),
     horizon: buildHorizon(
       input,
       intendedDrops,

@@ -401,6 +401,86 @@ describe('subscription coverage forecast', () => {
     );
   });
 
+  describe('top-ups once the next card has closed', () => {
+    const mintDay = (time: string) => Date.parse(`2027-01-01T${time}Z`);
+    const memes = [
+      { tokenId: 595, mintAtMs: mintDay('15:40:00') },
+      ...Array.from({ length: 8 }, (_, index) => ({
+        tokenId: 596 + index,
+        mintAtMs: mintDay('15:40:00') + (index + 1) * 2 * DAY_MS
+      }))
+    ];
+    const at = (
+      calculatedAtMs: number,
+      overrides: Partial<SubscriptionCoverageForecastInput> = {}
+    ) =>
+      forecastSubscriptionCoverage(
+        input({ calculatedAtMs, schedule: memes, ...overrides })
+      );
+
+    it.each([
+      ['one millisecond before the cutoff', mintDay('00:00:00') - 1, 595, 601],
+      ['at the cutoff', mintDay('00:00:00'), 596, 602],
+      ['after the cutoff', mintDay('00:20:47'), 596, 602],
+      ['one minute before the mint', mintDay('15:39:00'), 596, 602]
+    ])('offers only open cards %s', (_label, now, minimum, recommended) => {
+      const result = at(now);
+
+      expect(result.minimumTopUp).toMatchObject({
+        additionalMints: 1,
+        amountWei: MEMES_MINT_PRICE_WEI,
+        resultingFullyFundedDrops: 1,
+        projectedThrough: { tokenId: minimum }
+      });
+      expect(result.recommendedTopUp).toMatchObject({
+        additionalMints: 7,
+        projectedThrough: { tokenId: recommended }
+      });
+      // The unfunded mint-day card itself is still reported.
+      expect(result.nextUnfunded?.tokenId).toBe(595);
+      expect(result.status).toBe(SubscriptionCoverageStatus.ActionRequired);
+    });
+
+    it('does not reuse the balance already covering part of the closed card', () => {
+      const result = at(mintDay('00:20:47'), {
+        balanceWei: MEMES_MINT_PRICE_WEI,
+        selections: [selection(595, 3)],
+        eligibilityCount: 3
+      });
+
+      expect(result.nextUnfunded).toMatchObject({
+        tokenId: 595,
+        fundedMints: 1
+      });
+      expect(result.minimumTopUp).toMatchObject({
+        amountWei: MEMES_MINT_PRICE_WEI,
+        projectedThrough: { tokenId: 596 }
+      });
+      expect(result.recommendedTopUp?.additionalMints).toBe(7);
+    });
+
+    it('offers nothing when the closed card is the only one selected', () => {
+      const result = at(mintDay('00:20:47'), {
+        mode: SubscriptionCoverageMode.Manual,
+        selections: [selection(595, 1)]
+      });
+
+      expect(result.nextUnfunded?.tokenId).toBe(595);
+      expect(result.minimumTopUp).toBeNull();
+      expect(result.recommendedTopUp).toBeNull();
+    });
+
+    it('keeps the offer unchanged when the closed card is fully funded', () => {
+      const balanceWei = MEMES_MINT_PRICE_WEI;
+      const before = at(mintDay('00:00:00') - 1, { balanceWei });
+      const after = at(mintDay('00:20:47'), { balanceWei });
+
+      expect(after.fundedThrough?.tokenId).toBe(595);
+      expect(after.minimumTopUp).toEqual(before.minimumTopUp);
+      expect(after.recommendedTopUp).toEqual(before.recommendedTopUp);
+    });
+  });
+
   it('computes the exact minimum top-up needed to fully fund the first gap', () => {
     fc.assert(
       fc.property(

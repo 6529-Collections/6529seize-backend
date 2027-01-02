@@ -137,9 +137,14 @@ function createNotificationData(
           missing_mints: forecast.nextUnfunded.missingMints
         }
       : null,
-    minimum_top_up_eth: forecast.minimumTopUp
-      ? weiToExactEth(forecast.minimumTopUp.amountWei)
-      : null,
+    // Alerts say this amount funds next_unfunded. Once that card has closed,
+    // the minimum top-up is for a later card, so leave the amount out.
+    minimum_top_up_eth:
+      forecast.minimumTopUp &&
+      forecast.minimumTopUp.projectedThrough.tokenId ===
+        forecast.nextUnfunded?.tokenId
+        ? weiToExactEth(forecast.minimumTopUp.amountWei)
+        : null,
     top_up_deadline: null,
     calculation_version: forecast.forecast.calculationVersion,
     forecast_fingerprint: forecast.fingerprint
