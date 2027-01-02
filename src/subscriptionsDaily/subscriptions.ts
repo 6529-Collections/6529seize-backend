@@ -1,3 +1,5 @@
+import { splitTdh } from './split-tdh';
+import { isIdentityOnChain } from '@/identity-freeze/identity-freeze';
 import { json2csv } from 'json-2-csv';
 import { arweaveFileUploader } from '../arweave';
 import { collections } from '../collections';
@@ -888,7 +890,7 @@ async function buildViewKeyByWallet(
   return viewKeyByWallet;
 }
 
-async function buildTdhByKey(
+async function preChainTdhByKey(
   candidateKeysList: string[]
 ): Promise<Map<string, number>> {
   const tdhByKey = new Map<string, number>();
@@ -1092,7 +1094,19 @@ export async function consolidateSubscriptions(
   walletPartsList.forEach((wallet) => {
     candidateKeys.add(viewKeyByWallet.get(wallet.toLowerCase()) ?? wallet);
   });
-  const tdhByKey = await buildTdhByKey(Array.from(candidateKeys));
+  const splitKeys = new Set<string>();
+  for (const sub of affectedSubscriptions) {
+    const successors = new Set(
+      sub.consolidation_key
+        .split('-')
+        .filter(Boolean)
+        .map((wallet) => viewKeyByWallet.get(wallet.toLowerCase()) ?? wallet)
+    );
+    if (successors.size > 1) successors.forEach((key) => splitKeys.add(key));
+  }
+  const tdhByKey = isIdentityOnChain()
+    ? await splitTdh(Array.from(splitKeys))
+    : await preChainTdhByKey(Array.from(candidateKeys));
 
   const replaceConsolidations = new Map<string, string>();
 
