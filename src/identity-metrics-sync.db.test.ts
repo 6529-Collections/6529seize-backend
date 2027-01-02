@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 import {
+  CHAIN_TDH_DAY,
+  IDENTITY_CHAIN_MIRROR_STATE_TABLE,
   CONSOLIDATED_WALLETS_TDH_TABLE,
   IDENTITIES_TABLE,
   IDENTITY_TDH_SYNC_STATE_TABLE,
@@ -14,6 +16,7 @@ import {
 } from '@/identity-tdh-sync';
 import { identityTdhSyncStateDb } from '@/identity-tdh-sync-state.db';
 import { ratingsDb } from '@/rates/ratings.db';
+import { Time } from '@/time';
 import { sqs } from '@/sqs';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -228,8 +231,26 @@ describeWithSeed(
       process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
       try {
         const seeded = await readIdentities();
+        const day = 20820;
+        jest.spyOn(Time, 'currentMillis').mockReturnValue(day * 86_400_000);
         await markPending();
-
+        await sqlExecutor.execute(
+          `insert into ${CHAIN_TDH_DAY}
+             (id, day, cutoff_block, network, height, state_root, wallet_root,
+              token_root, membership_height, membership_head, total_tdh, wallet_count, token_count)
+           values (1, :day, :block, 'test', 1, 's', 'w', 't', 1, 'm', 0, 0, 0)`,
+          { day, block: BLOCK }
+        );
+        await expect(syncIdentitiesAfterTdh({ chunkRows: 3 })).resolves.toBe(
+          'CHAIN_DAY_PENDING'
+        );
+        expect(await readIdentities()).toEqual(seeded);
+        await sqlExecutor.execute(
+          `insert into ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}
+             (id, chain_id, levels_tdh_day, updated_at)
+           values ('identity', 'test', :day, :now)`,
+          { day, now: Time.currentMillis() }
+        );
         await expect(syncIdentitiesAfterTdh({ chunkRows: 3 })).resolves.toBe(
           'SYNCED'
         );
