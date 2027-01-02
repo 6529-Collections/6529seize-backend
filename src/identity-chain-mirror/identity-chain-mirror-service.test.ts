@@ -308,11 +308,11 @@ class FakeDb {
       }
     });
   }
-  levelWrites: { profile_id: string; level_raw: number }[][] = [];
+  levelWrites: { profile_id: string; level_raw: number; tdh: number }[][] = [];
   levelHeights = new Map<string, number>();
   founderWaits = new Map<string, number>();
   async writeLevels(
-    levels: { profile_id: string; level_raw: number }[],
+    levels: { profile_id: string; level_raw: number; tdh: number }[],
     height: number
   ) {
     this.levelWrites.push(levels);
@@ -5931,7 +5931,7 @@ describe('IdentityChainMirror', () => {
     expect(db.identitiesSyncedAt).toBe(synced);
   });
 
-  it('preserves a malformed row and sweeps the other levels', async () => {
+  it('retries the same level page after a malformed row', async () => {
     const { mirror, db, chain, alice, bob } = world();
     await mirror.run({ budgetMs: 60_000 });
     db.levelWrites = [];
@@ -5948,13 +5948,18 @@ describe('IdentityChainMirror', () => {
     await mirror.run({ budgetMs: 60_000 });
     await mirror.run({ budgetMs: 60_000 });
     expect(db.mapping.has(alice.principalId)).toBe(true);
-    expect(db.levelWrites.flat()).toEqual([
-      {
-        profile_id: db.mapping.get(bob.principalId)!.profile,
-        level_raw: 700,
-        tdh: 700
-      }
-    ]);
+    expect(db.levelWrites.flat()).toEqual([]);
+    expect(db.state?.level_sweep_day).toBe(26);
+    expect(db.state?.level_sweep_after).toBeNull();
+    chain.identities.set(alice.principalId, invalid);
+    await mirror.run({ budgetMs: 60_000 });
+    expect(db.state?.level_sweep_day).toBeNull();
+    expect(
+      db.levelWrites
+        .flat()
+        .map((row) => row.tdh)
+        .sort((a, b) => a - b)
+    ).toEqual([700, 2000]);
   });
 
   it('sweeps the levels after a TDH day, writing level and TDH of mapped identities', async () => {

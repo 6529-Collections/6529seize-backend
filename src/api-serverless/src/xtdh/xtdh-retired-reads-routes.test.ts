@@ -16,24 +16,6 @@ jest.mock('@/api/request-cache', () => ({
   cacheRequest: () => (_req: unknown, _res: unknown, next: () => void) => next()
 }));
 
-const mockInfoService = {
-  getXTdhCollections: jest.fn(),
-  getXTdhTokens: jest.fn(),
-  getXTdhContributors: jest.fn(),
-  getXTdhGrantees: jest.fn()
-};
-jest.mock('@/api/xtdh/xtdh-info.service', () => ({
-  xTdhInfoService: mockInfoService
-}));
-
-const mockStatsService = {
-  getGlobalStats: jest.fn(),
-  getIdentityStats: jest.fn()
-};
-jest.mock('@/api/xtdh/stats/xtdh-stats.service', () => ({
-  xTdhStatsService: mockStatsService
-}));
-
 const mockGrantsFinder = {
   searchForPage: jest.fn(),
   getGrantByIdOrThrow: jest.fn(),
@@ -67,8 +49,6 @@ import {
 } from '@/xtdh/xtdh-disabled';
 
 const SERVICE_MOCKS = [
-  ...Object.values(mockInfoService),
-  ...Object.values(mockStatsService),
   ...Object.values(mockGrantsFinder),
   ...Object.values(mockGrantConverter)
 ];
@@ -101,7 +81,25 @@ describe('xTDH read routes', () => {
     return { status: response.status, body: await response.json() };
   }
 
+  it('keeps cached collection pages working without serving archived tokens', async () => {
+    expect(await get('/api/xtdh/tokens?identity=alice&page=2')).toEqual({
+      status: 200,
+      body: { data: [], page: 2, next: false }
+    });
+    expect(await get('/api/xtdh/tokens?page=bad')).toMatchObject({
+      status: 200,
+      body: { page: 1, data: [], next: false }
+    });
+    expect(mockAuthentication).not.toHaveBeenCalled();
+    expect(mockGetAuthenticationContext).not.toHaveBeenCalled();
+    for (const mock of SERVICE_MOCKS) expect(mock).not.toHaveBeenCalled();
+  });
+
   it.each([
+    ['identity stats', '/api/xtdh/stats/alice'],
+    ['collections', '/api/xtdh/collections?identity=alice'],
+    ['grant list', '/api/xtdh/grants'],
+    ['grant', '/api/xtdh/grants/grant-1'],
     ['the global stats', '/api/xtdh/stats'],
     ['the global stats, trailing slash', '/api/xtdh/stats/'],
     ["a grant's tokens", '/api/xtdh/grants/grant-1/tokens'],
@@ -138,50 +136,4 @@ describe('xTDH read routes', () => {
       }
     }
   );
-
-  it("still serves an identity's stats next to the retired global stats", async () => {
-    mockStatsService.getIdentityStats.mockResolvedValue({ xtdh: 1 });
-
-    const response = await get('/api/xtdh/stats/alice');
-
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({ xtdh: 1 });
-    expect(mockStatsService.getIdentityStats).toHaveBeenCalledWith(
-      'alice',
-      expect.anything()
-    );
-    expect(mockStatsService.getGlobalStats).not.toHaveBeenCalled();
-  });
-
-  it('still serves a grant next to its retired tokens read', async () => {
-    mockGrantsFinder.getGrantByIdOrThrow.mockResolvedValue({ id: 'grant-1' });
-    mockGrantConverter.fromXTdhGrantModelToApiXTdhGrant.mockResolvedValue({
-      id: 'grant-1'
-    });
-
-    const response = await get('/api/xtdh/grants/grant-1');
-
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({ id: 'grant-1' });
-    expect(mockGrantsFinder.getGrantByIdOrThrow).toHaveBeenCalledWith(
-      'grant-1',
-      expect.anything()
-    );
-    expect(mockGrantsFinder.searchForTokens).not.toHaveBeenCalled();
-  });
-
-  it('still serves the token list next to the retired contributors read', async () => {
-    mockInfoService.getXTdhTokens.mockResolvedValue({
-      data: [],
-      page: 1,
-      next: false
-    });
-
-    const response = await get('/api/xtdh/tokens?page_size=20');
-
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual({ data: [], page: 1, next: false });
-    expect(mockInfoService.getXTdhTokens).toHaveBeenCalledTimes(1);
-    expect(mockInfoService.getXTdhContributors).not.toHaveBeenCalled();
-  });
 });

@@ -8,6 +8,8 @@ import {
   SIGNED_RECORD_LOG_ENTRIES_TABLE
 } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
+import { describeWithSeed } from '@/tests/_setup/seed';
+import { chainDaySeed } from '@/tests/fixtures/chain-tdh.fixture';
 import { clearMemesTest, seedMemes } from './memes-extension-db-fixture';
 import { wallet } from './memes-extension-fixture';
 import { runLaunchDelivery } from '@/dropForgeLaunchHandler';
@@ -17,7 +19,7 @@ import { directMint } from './memes-extension-plan';
 import { readRun } from './memes-extension-store';
 
 const rehearsal = process.env.MEMES_WORKER_REHEARSAL === '1' ? it : it.skip;
-describe('Drop Forge private fork', () => {
+describeWithSeed('Drop Forge private fork', chainDaySeed, () => {
   beforeEach(clearMemesTest);
   afterEach(clearMemesTest);
   rehearsal(

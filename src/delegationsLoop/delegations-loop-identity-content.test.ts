@@ -1,3 +1,6 @@
+jest.mock('@/identity-chain-mirror/daily-tdh.db', () => ({
+  dailyTdhDb: { refresh: jest.fn() }
+}));
 // The delegations loop runs the identity content watcher after its identity
 // steps, behind its flag, within the time the Lambda has left. Every side
 // effect is mocked.

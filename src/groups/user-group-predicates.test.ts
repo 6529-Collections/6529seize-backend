@@ -2361,71 +2361,31 @@ describe('UserGroupPredicates', () => {
     });
   });
 
-  describe('isProfileViolatingGroupsProfileTdhCriteria_XTDH', () => {
-    it('condition - not violating', () => {
-      expect(
-        isProfileViolatingGroupsProfileTdhCriteria(
-          aProfile({ xtdh: 5 }),
-          aGroup({
-            tdh_min: 5,
-            tdh_max: 5,
-            tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH
-          })
-        )
-      ).toBe(false);
-    });
-    it('condition - violating', () => {
-      expect(
-        isProfileViolatingGroupsProfileTdhCriteria(
-          aProfile({ xtdh: 4 }),
-          aGroup({
-            tdh_min: 5,
-            tdh_max: 5,
-            tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH
-          })
-        )
-      ).toBe(true);
-    });
-    it('tdh does not count', () => {
-      expect(
-        isProfileViolatingGroupsProfileTdhCriteria(
-          aProfile({ tdh: 5 }),
-          aGroup({
-            tdh_min: 5,
-            tdh_max: 5,
-            tdh_inclusion_strategy: GroupTdhInclusionStrategy.XTDH
-          })
-        )
-      ).toBe(true);
-    });
-  });
-
-  describe('isProfileViolatingGroupsProfileTdhCriteria_BOTH', () => {
-    it('condition - not violating', () => {
-      expect(
-        isProfileViolatingGroupsProfileTdhCriteria(
-          aProfile({ xtdh: 3, tdh: 2 }),
-          aGroup({
-            tdh_min: 5,
-            tdh_max: 5,
-            tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH
-          })
-        )
-      ).toBe(false);
-    });
-    it('condition - violating', () => {
-      expect(
-        isProfileViolatingGroupsProfileTdhCriteria(
-          aProfile({ xtdh: 2, tdh: 2 }),
-          aGroup({
-            tdh_min: 5,
-            tdh_max: 5,
-            tdh_inclusion_strategy: GroupTdhInclusionStrategy.BOTH
-          })
-        )
-      ).toBe(true);
-    });
-  });
+  describe.each(Object.values(GroupTdhInclusionStrategy))(
+    'saved %s thresholds',
+    (strategy) => {
+      it.each([
+        [4, 1, true],
+        [5, 1000, false],
+        [6, 0, true],
+        [0, 5, true]
+      ] as const)(
+        'checks TDH %i without retired credit %i',
+        (tdh, xtdh, violates) => {
+          expect(
+            isProfileViolatingGroupsProfileTdhCriteria(
+              aProfile({ tdh, xtdh }),
+              aGroup({
+                tdh_min: 5,
+                tdh_max: 5,
+                tdh_inclusion_strategy: strategy
+              })
+            )
+          ).toBe(violates);
+        }
+      );
+    }
+  );
 
   describe('isProfileViolatingGroupsProfileLevelCriteria', () => {
     it('no condition - not violating', () => {

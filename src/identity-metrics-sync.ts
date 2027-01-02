@@ -152,7 +152,7 @@ const CHANGED_ROWS = /Changed: (\d+)/;
 
 /**
  * Rows an UPDATE changed, for the logs. Not its affected rows: the driver
- * reports matched rows there, and a row with fractional TDH or xTDH always
+ * reports matched rows there, and a row with fractional TDH always
  * matches the comparison with its bigint columns while its stored values do
  * not change. The executor returns the OK packet's values, whose info message
  * reads "(Rows matched: n  Changed: m  Warnings: w".
@@ -466,13 +466,13 @@ export class IdentityMetricsSync extends LazyDbAccessCompatibleService {
            i.cic = coalesce(r.cic, 0),
            i.tdh = coalesce(c.boosted_tdh, 0),
            i.basetdh_rate = coalesce(c.boosted_tdh_rate, 0),
-           i.level_raw = coalesce(r.rep, 0) + coalesce(c.boosted_tdh, 0) + i.xtdh
+           i.level_raw = coalesce(r.rep, 0) + coalesce(c.boosted_tdh, 0)
        where ${identityRows.sql}
          and (i.rep <> coalesce(r.rep, 0)
            or i.cic <> coalesce(r.cic, 0)
            or i.tdh <> coalesce(c.boosted_tdh, 0)
            or i.basetdh_rate <> coalesce(c.boosted_tdh_rate, 0)
-           or i.level_raw <> coalesce(r.rep, 0) + coalesce(c.boosted_tdh, 0) + i.xtdh)`,
+           or i.level_raw <> coalesce(r.rep, 0) + coalesce(c.boosted_tdh, 0))`,
           { ...identityRows.params, profileIds },
           { wrappedConnection: connection }
         );

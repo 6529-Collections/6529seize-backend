@@ -1,4 +1,4 @@
-import { CONSOLIDATED_WALLETS_TDH_TABLE } from '@/constants';
+import { CHAIN_TDH_GROUP } from '@/constants';
 import { setSqlExecutor, SqlExecutor } from '@/sql-executor';
 import {
   fetchNfts,
@@ -44,13 +44,13 @@ describe('api.oracle.db', () => {
       Promise<any[]>,
       [string, Record<string, any>?]
     > = jest.fn(async (sql: string) => {
-      if (sql.includes('MAX(block)')) {
-        return [{ block: 123 }];
+      if (sql.includes('select cutoff_block')) {
+        return [{ cutoff_block: 123 }];
       }
       if (sql.includes('merkle_root')) {
-        return [{ merkle_root: 'root' }];
+        return [{ merkle_root: null }];
       }
-      if (sql.includes('LOWER(consolidation_key)')) {
+      if (sql.includes('w.wallet=:address')) {
         return [tdhRow];
       }
       if (sql.includes('FROM memes_extended_data')) {
@@ -63,11 +63,11 @@ describe('api.oracle.db', () => {
     return execute;
   }
 
-  it('retains totals, season aggregation, block and merkle metadata', async () => {
+  it('returns chain totals and seasons at cutoff without claiming the legacy proof', async () => {
     const execute = installSqlExecutor();
     execute.mockImplementation(async (sql: string) => {
-      if (sql.includes('MAX(block)')) return [{ block: 123 }];
-      if (sql.includes('merkle_root')) return [{ merkle_root: 'root' }];
+      if (sql.includes('select cutoff_block')) return [{ cutoff_block: 123 }];
+      if (sql.includes('merkle_root')) return [{ merkle_root: null }];
       if (sql.includes('SUM(boosted_memes_tdh)')) {
         return [
           {
@@ -89,28 +89,38 @@ describe('api.oracle.db', () => {
       nextgen_tdh: 10,
       memes_tdh_szn1: 60,
       block: 123,
-      merkle_root: 'root'
+      merkle_root: null
     });
     expect(
       execute.mock.calls.every(([sql]) => !/INSERT|UPDATE|DELETE/i.test(sql))
     ).toBe(true);
   });
 
+  it('stops a response that straddles publication instead of labeling it with the previous block', async () => {
+    const execute = installSqlExecutor();
+    execute
+      .mockResolvedValueOnce([{ cutoff_block: 123 }])
+      .mockResolvedValueOnce([{ count: 9 }])
+      .mockResolvedValueOnce([{ cutoff_block: 124 }]);
+    await expect(fetchTDHAbove(1, false)).rejects.toThrow(
+      'Daily TDH is unavailable'
+    );
+  });
   it('binds address search input as a query parameter', async () => {
     const execute = installSqlExecutor();
 
     await fetchSingleAddressTDH("0xABC%' OR 1=1 --");
 
     const addressQueryCalls = execute.mock.calls.filter(([sql]) =>
-      sql.includes('LOWER(consolidation_key)')
+      sql.includes('w.wallet=:address')
     );
 
     expect(addressQueryCalls).toHaveLength(2);
     for (const [sql, params] of addressQueryCalls) {
-      expect(sql).toContain('like :addressPattern');
+      expect(sql).toContain('w.wallet=:address');
       expect(sql).not.toMatch(/or\s+1\s*=\s*1/i);
-      expect(params).toEqual({
-        addressPattern: "%0xabc%' or 1=1 --%"
+      expect(params).toMatchObject({
+        address: "0xabc%' or 1=1 --"
       });
     }
   });
@@ -121,13 +131,13 @@ describe('api.oracle.db', () => {
     await fetchNfts("memes%' OR 1=1 --", 1);
 
     const nftQueryCall = execute.mock.calls.find(([sql]) =>
-      sql.includes('FROM tdh_nft')
+      sql.includes('FROM chain_tdh_card')
     );
 
     expect(nftQueryCall).toBeDefined();
     const [sql, params] = nftQueryCall!;
     expect(sql).toContain('WHERE contract = :contract');
-    expect(sql).toContain('AND id = :id');
+    expect(sql).toContain('AND token_id = :id');
     expect(sql).not.toMatch(/or\s+1\s*=\s*1/i);
     expect(params).toEqual({
       contract: "memes%' or 1=1 --",
@@ -142,7 +152,7 @@ describe('api.oracle.db', () => {
 
     const tdhAboveQueryCall = execute.mock.calls.find(
       ([sql]) =>
-        sql.includes(`from ${CONSOLIDATED_WALLETS_TDH_TABLE}`) &&
+        sql.includes(`from ${CHAIN_TDH_GROUP}`) &&
         sql.includes('boosted_tdh >= :value')
     );
 
@@ -153,8 +163,8 @@ describe('api.oracle.db', () => {
   it('counts TDH holders above a value in SQL without loading rows', async () => {
     const execute = installSqlExecutor();
     execute.mockImplementation(async (sql: string) => {
-      if (sql.includes('MAX(block)')) return [{ block: 123 }];
-      if (sql.includes('merkle_root')) return [{ merkle_root: 'root' }];
+      if (sql.includes('select cutoff_block')) return [{ cutoff_block: 123 }];
+      if (sql.includes('merkle_root')) return [{ merkle_root: null }];
       if (sql.includes('COUNT(*)')) return [{ count: '42' }];
       throw new Error(`unexpected query: ${sql}`);
     });
@@ -162,7 +172,7 @@ describe('api.oracle.db', () => {
     expect(await fetchTDHAbove(100, false)).toEqual({
       count: 42,
       block: 123,
-      merkle_root: 'root'
+      merkle_root: null
     });
     expect(
       execute.mock.calls.some(([sql]) => sql.toUpperCase().includes('SELECT *'))
@@ -172,8 +182,8 @@ describe('api.oracle.db', () => {
   it('returns entries with only the columns it needs', async () => {
     const execute = installSqlExecutor();
     execute.mockImplementation(async (sql: string) => {
-      if (sql.includes('MAX(block)')) return [{ block: 123 }];
-      if (sql.includes('merkle_root')) return [{ merkle_root: 'root' }];
+      if (sql.includes('select cutoff_block')) return [{ cutoff_block: 123 }];
+      if (sql.includes('merkle_root')) return [{ merkle_root: null }];
       if (sql.includes('boosted_tdh >= :value')) {
         return [
           {
@@ -189,14 +199,14 @@ describe('api.oracle.db', () => {
     expect(await fetchTDHAbove(100, true)).toEqual({
       count: 1,
       block: 123,
-      merkle_root: 'root',
+      merkle_root: null,
       entries: [
         {
           consolidation_key: 'key',
           tdh: 200,
           addresses: ['0xabc'],
           block: 123,
-          merkle_root: 'root'
+          merkle_root: null
         }
       ]
     });
@@ -211,8 +221,8 @@ describe('api.oracle.db', () => {
   it('skips TDH entries with malformed wallets instead of failing', async () => {
     const execute = installSqlExecutor();
     execute.mockImplementation(async (sql: string) => {
-      if (sql.includes('MAX(block)')) return [{ block: 123 }];
-      if (sql.includes('merkle_root')) return [{ merkle_root: 'root' }];
+      if (sql.includes('select cutoff_block')) return [{ cutoff_block: 123 }];
+      if (sql.includes('merkle_root')) return [{ merkle_root: null }];
       if (sql.includes('boosted_tdh >= :value')) {
         return [
           {
@@ -251,14 +261,14 @@ describe('api.oracle.db', () => {
         tdh: 300,
         addresses: ['0xabc', '0xdef'],
         block: 123,
-        merkle_root: 'root'
+        merkle_root: null
       },
       {
         consolidation_key: 'also-good',
         tdh: 100,
         addresses: ['0x1'],
         block: 123,
-        merkle_root: 'root'
+        merkle_root: null
       }
     ]);
   });

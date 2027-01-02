@@ -1,8 +1,6 @@
-import { creditTdh } from '@/rates/rating-credit';
 import { nextgenTraitSetsDb } from '@/collecting/nextgen-trait-sets.db';
 import {
   ADDRESS_CONSOLIDATION_KEY,
-  CONSOLIDATED_WALLETS_TDH_TABLE,
   ENS_TABLE,
   IDENTITIES_TABLE,
   NULL_ADDRESS,
@@ -320,7 +318,6 @@ export async function fetchNextGenCollectionTokens(
   let joins = `LEFT JOIN ${NEXTGEN_TOKEN_SCORES_TABLE} ON ${NEXTGEN_TOKENS_TABLE}.id = ${NEXTGEN_TOKEN_SCORES_TABLE}.id`;
   joins += ` LEFT JOIN ${NEXTGEN_TOKEN_LISTINGS_TABLE} ON ${NEXTGEN_TOKENS_TABLE}.id = ${NEXTGEN_TOKEN_LISTINGS_TABLE}.id `;
   joins += ` LEFT JOIN ${ADDRESS_CONSOLIDATION_KEY} on ${ADDRESS_CONSOLIDATION_KEY}.address = ${NEXTGEN_TOKENS_TABLE}.owner`;
-  joins += ` LEFT JOIN ${CONSOLIDATED_WALLETS_TDH_TABLE} on ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_key = ${ADDRESS_CONSOLIDATION_KEY}.consolidation_key`;
   joins += ` LEFT JOIN ${IDENTITIES_TABLE} on ${IDENTITIES_TABLE}.consolidation_key = ${ADDRESS_CONSOLIDATION_KEY}.consolidation_key`;
 
   if (sort === TokensSort.LAST_SALE) {
@@ -375,8 +372,8 @@ export async function fetchNextGenCollectionTokens(
       ${IDENTITIES_TABLE}.normalised_handle,
       ${IDENTITIES_TABLE}.handle,
       0 as level,
-      ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_tdh as tdh,
-      ${IDENTITIES_TABLE}.xtdh as xtdh,
+      ${IDENTITIES_TABLE}.tdh as tdh,
+      0 as xtdh,
       ${IDENTITIES_TABLE}.rep as rep_score`;
 
   if (sort === TokensSort.LAST_SALE) {
@@ -405,7 +402,7 @@ export async function fetchNextGenCollectionTokens(
     token.generator = JSON.parse(token.generator);
     token.mint_data = JSON.parse(token.mint_data);
     token.level = calculateLevel({
-      tdh: creditTdh(token.tdh ?? 0, token.xtdh),
+      tdh: token.tdh ?? 0,
       rep: token.rep_score
     });
   });

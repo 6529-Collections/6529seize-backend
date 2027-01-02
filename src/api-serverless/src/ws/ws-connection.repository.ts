@@ -11,7 +11,9 @@ import {
   DROPS_TABLE,
   IDENTITIES_TABLE,
   RATINGS_TABLE,
-  TDH_NFT_TABLE,
+  CHAIN_TDH_CARD,
+  CHAIN_TDH_DAY,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
   WAVE_VOTING_CREDIT_NFTS_TABLE,
   WAVES_TABLE,
   WS_CONNECTIONS_TABLE,
@@ -918,8 +920,9 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
         );
         return profileIds.reduce(
           (acc, profileId) => {
-            acc[profileId] =
-              res.find((row) => row.profile_id === profileId)?.credit_left ?? 0;
+            acc[profileId] = Number(
+              res.find((row) => row.profile_id === profileId)?.credit_left ?? 0
+            );
             return acc;
           },
           {} as Record<string, number>
@@ -953,34 +956,33 @@ export class WsConnectionRepository extends LazyDbAccessCompatibleService {
               where ${creditSpentFilter} and voter_id in (:profileIds)
               group by 1
             ),
-            profile_consolidation_keys as (
-              select distinct profile_id, consolidation_key
-              from ${IDENTITIES_TABLE}
-              where profile_id in (:profileIds)
-            ),
             profile_credit as (
-              select p.profile_id as profile_id,
-                     coalesce(sum(tn.boosted_tdh), 0) as total_credit
-              from profile_consolidation_keys p
-              join ${legacyGetView(WAVE_VOTING_CREDIT_NFTS_TABLE)} wvcn
-                on wvcn.wave_id = :waveId
-              left join ${TDH_NFT_TABLE} tn
-                on tn.consolidation_key = p.consolidation_key
-               and tn.contract = wvcn.contract
-               and tn.id = wvcn.token_id
-              group by p.profile_id
+              select p.profile_id, coalesce(sum(tn.tdh),0) as total_credit
+              from ${CHAIN_TDH_DAY} d
+              join ${IDENTITY_CHAIN_PRINCIPALS_TABLE} p on p.profile_id in (:profileIds)
+              join ${legacyGetView(WAVE_VOTING_CREDIT_NFTS_TABLE)} wvcn on wvcn.wave_id = :waveId
+              left join ${CHAIN_TDH_CARD} tn on tn.principal_id=p.principal_id and tn.day=d.day
+               and tn.contract = wvcn.contract and tn.token_id = wvcn.token_id
+              where d.id=1 group by p.profile_id
             )
             select pc.profile_id as profile_id,
                    pc.total_credit - ifnull(v.credit_spent, 0) as credit_left
-            from profile_credit pc
+            from ${CHAIN_TDH_DAY} snapshot left join profile_credit pc on snapshot.id=1
             left join given_votes v on v.profile_id = pc.profile_id
           `,
           { waveId, dropId, profileIds }
         );
+        if (!res.length)
+          throw new CustomApiCompliantException(
+            503,
+            'Daily TDH is unavailable. Please try again shortly.',
+            'TDH_UNAVAILABLE'
+          );
         return profileIds.reduce(
           (acc, profileId) => {
-            acc[profileId] =
-              res.find((row) => row.profile_id === profileId)?.credit_left ?? 0;
+            acc[profileId] = Number(
+              res.find((row) => row.profile_id === profileId)?.credit_left ?? 0
+            );
             return acc;
           },
           {} as Record<string, number>

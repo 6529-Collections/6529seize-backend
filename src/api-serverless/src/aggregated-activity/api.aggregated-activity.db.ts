@@ -1,4 +1,3 @@
-import { creditTdh } from '@/rates/rating-credit';
 import { constructFilters, constructFiltersOR } from '../api-helpers';
 import {
   AGGREGATED_ACTIVITY_MEMES_TABLE,
@@ -221,9 +220,9 @@ export const fetchAggregatedActivity = async (
     ${IDENTITIES_TABLE}.rep as rep_score,
     ${IDENTITIES_TABLE}.cic as cic_score,
     ${IDENTITIES_TABLE}.primary_address as primary_wallet,
-    ${IDENTITIES_TABLE}.xtdh as xtdh,
+    0 as xtdh,
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_display as consolidation_display,
-    ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_tdh as boosted_tdh,
+    ${IDENTITIES_TABLE}.tdh as boosted_tdh,
     ${IDENTITIES_TABLE}.level_raw as level`;
 
   let joins = ` LEFT JOIN ${IDENTITIES_TABLE} on ${IDENTITIES_TABLE}.consolidation_key = ${CONSOLIDATED_AGGREGATED_ACTIVITY_TABLE}.consolidation_key`;
@@ -261,7 +260,7 @@ export const fetchAggregatedActivity = async (
     d.level = onChain
       ? getLevelFromScore(Number(d.level ?? 0))
       : calculateLevel({
-          tdh: creditTdh(d.boosted_tdh ?? 0, d.xtdh),
+          tdh: d.boosted_tdh ?? 0,
           rep: d.rep_score
         });
   });

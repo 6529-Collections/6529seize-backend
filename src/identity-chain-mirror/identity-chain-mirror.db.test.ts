@@ -1132,7 +1132,8 @@ describeWithSeed(
           { profile_id: ALICE, level_raw: 4321, tdh: 1234 },
           { profile_id: PLACE, level_raw: 9, tdh: 5 }
         ],
-        100
+        100,
+        25
       );
       const levels = async () =>
         await sqlExecutor.execute<any>(
@@ -1146,6 +1147,12 @@ describeWithSeed(
         )
       );
       expect(await db.levelHeightOf(P)).toBe(100);
+      expect(
+        await sqlExecutor.execute(
+          `select chain_tdh_day from ${IDENTITIES_TABLE} where profile_id=:id`,
+          { id: ALICE }
+        )
+      ).toEqual([{ chain_tdh_day: 25 }]);
       // An older level isn't written; one as late is.
       await db.writeLevels([{ profile_id: ALICE, level_raw: 1, tdh: 0 }], 99);
       expect(

@@ -63,11 +63,9 @@ describeWithSeed(
       const tdhOf = new Map(rows.map((it) => [it.profile_id, Number(it.tdh)]));
       for (const person of WAVES_PEOPLE_TDH) {
         expect(tdhOf.get(person.profileId)).toBe(person.tdh);
-        expect(
-          Number(
-            await identitiesDb.getTdhAndXTdhCombinedAndFloored(person.profileId)
-          )
-        ).toBe(person.tdh);
+        expect(Number(await identitiesDb.getTdhCredit(person.profileId))).toBe(
+          person.tdh
+        );
       }
     });
 

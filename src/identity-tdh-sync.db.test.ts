@@ -63,6 +63,26 @@ describeWithSeed(
       jest.restoreAllMocks();
     });
 
+    it('leaves daily vote revocation and announcement pending when chain data is late', async () => {
+      const env = process.env;
+      const revoke = jest.spyOn(
+        overvoteRevocation,
+        'revokeTdhBasedDropWavesOverVotesPerCompetition'
+      );
+      try {
+        process.env = { ...env, FEATURE_IDENTITY_ON_CHAIN: 'true' };
+        await markPending();
+        expect(await syncIdentitiesAfterTdh()).toBe('CHAIN_DAY_PENDING');
+        expect(revoke).not.toHaveBeenCalled();
+        expect(await identityTdhSyncStateDb.readProgress()).toMatchObject({
+          pendingGeneration: 1,
+          syncedGeneration: 0
+        });
+      } finally {
+        process.env = env;
+      }
+    });
+
     it('does nothing when no TDH write is pending', async () => {
       await identityTdhSyncStateDb.ensureRows();
       const merge = jest.spyOn(

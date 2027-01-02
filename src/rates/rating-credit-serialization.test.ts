@@ -165,7 +165,7 @@ class FakeRatingsDb {
 
 function createService(ratingsDb: FakeRatingsDb, credit: number) {
   const identitiesDb = {
-    getTdhAndXTdhCombinedAndFloored: jest.fn(async () => {
+    getTdhCredit: jest.fn(async () => {
       ratingsDb.calls.push('credit');
       return credit;
     }),
@@ -236,7 +236,7 @@ describe('rating writes serialise credit checks per rater', () => {
       'credit',
       'updateRating'
     ]);
-    expect(identitiesDb.getTdhAndXTdhCombinedAndFloored).toHaveBeenCalledWith(
+    expect(identitiesDb.getTdhCredit).toHaveBeenCalledWith(
       RATER,
       expect.objectContaining({ writes: expect.any(Map) })
     );
@@ -406,7 +406,7 @@ describe('bulk REP checks what needs no profile before creating target profiles'
         calls.push('rater wallets');
         return { consolidation_key: raterWallets };
       }),
-      getTdhAndXTdhCombinedAndFloored: jest.fn(async () => {
+      getTdhCredit: jest.fn(async () => {
         calls.push('credit');
         return 100;
       }),

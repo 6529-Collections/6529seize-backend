@@ -188,7 +188,7 @@
   {
     "name": "grant-with-rating-and-nft-criteria",
     "dimension": "composite",
-    "description": "The beneficiary CTE composes with REP, CIC and NFT CTEs for persisted and preview rules.",
+    "description": "NFT and rating matches cannot restore a retired grant.",
     "identities": [
       {
         "id": "subject",
@@ -258,7 +258,7 @@
       }
     ],
     "expected": {
-      "eligible_group_ids": ["all-pass"]
+      "eligible_group_ids": []
     }
   }
 ]

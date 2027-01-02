@@ -94,11 +94,12 @@ const ROUTER_PREFIXES_BY_SOURCE = new Map([
 // The address-only Alchemy migration retains this route as an uncached 410.
 // Keep checking its mount/auth and every other baseline cache expectation.
 // GET /api/waves/:id shares anonymous responses for 15 s (#2340).
-// xTDH is retired: the global xTDH stats stay mounted as an uncached 423
-// XTDH_DISABLED. The three other retired xTDH reads were never cached.
+// Disabled routes return an uncached 423 even for previously cached requests.
 const ACCEPTED_ROUTE_CACHE_CHANGES = new Map<string, ManifestRoute['cache']>([
   ['/alchemy-proxy/collections', 'uncached'],
   ['/api/waves/:id', 'cached'],
+  ['/api/xtdh/collections', 'uncached'],
+  ['/api/xtdh/tokens', 'uncached'],
   ['/api/xtdh/stats', 'uncached']
 ]);
 

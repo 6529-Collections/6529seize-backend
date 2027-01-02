@@ -71,15 +71,15 @@ const totals = {
   gradients_tdh: 30,
   nextgen_tdh: 10,
   block: 123,
-  merkle_root: 'root'
+  merkle_root: null
 };
 const seasons = {
   seasons: [{ season: 1, tdh: 60 }],
   block: 123,
-  merkle_root: 'root'
+  merkle_root: null
 };
 const nft = { id: 1, contract: 'memes', tdh: 60 };
-const nfts = { nfts: [nft], block: 123, merkle_root: 'root' };
+const nfts = { nfts: [nft], block: 123, merkle_root: null };
 
 describe('preserved Oracle TDH reads', () => {
   it.each([

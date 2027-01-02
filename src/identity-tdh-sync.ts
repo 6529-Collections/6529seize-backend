@@ -23,6 +23,7 @@ import * as notifier from '@/notifier';
 import * as sentryContext from '@/sentry.context';
 import { sqlExecutor } from '@/sql-executor';
 import { Time } from '@/time';
+import { chainDayReady } from '@/identity-chain-mirror/published-day';
 
 const logger = Logger.get('IDENTITY_TDH_SYNC');
 
@@ -65,6 +66,7 @@ export type IdentityTdhSyncOutcome =
   | 'UP_TO_DATE'
   | 'LEASE_HELD'
   | 'BUDGET_USED'
+  | 'CHAIN_DAY_PENDING'
   | 'FULL_WALK_DEFERRED';
 
 /**
@@ -303,6 +305,21 @@ export async function syncIdentitiesAfterTdh(
       return 'UP_TO_DATE';
     }
     const generation = progress.pendingGeneration;
+    // A generation includes vote adjustments and their completion event.
+    // Waiting here does not stop chain profiles, membership or card refresh:
+    // they run outside this lease. The legacy merge is disabled on chain.
+    const waitingForChain = async () =>
+      isIdentityOnChain() &&
+      !(await chainDayReady(
+        sqlExecutor,
+        Math.floor(Time.currentMillis() / 86_400_000)
+      ));
+    if (await waitingForChain()) {
+      logger.info(
+        '[IDENTITIES SYNC PENDING] Waiting for the chain levels and card list for the current UTC day'
+      );
+      return 'CHAIN_DAY_PENDING';
+    }
     const plan = await planMetricsSync(progress);
     const planLabel =
       plan.mode === 'FULL' ? `FULL WALK: ${plan.reason}` : 'SCOPED';
@@ -424,6 +441,9 @@ export async function syncIdentitiesAfterTdh(
     }
     // D and E are short and finish the sync even past the deadline.
     await lease.renew();
+    // A long walk can span midnight. Its committed chunks have a cursor.
+    // A retry is preferable to revoking votes against two different days.
+    if (await waitingForChain()) return 'CHAIN_DAY_PENDING';
     const stepD = Time.now();
     await revokeTdhBasedDropWavesOverVotesPerCompetition();
     logger.info(

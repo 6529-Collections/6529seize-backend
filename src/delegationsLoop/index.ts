@@ -44,6 +44,7 @@ import { DelegationsLoopHealth } from './delegations-loop-health';
 import { collectGarbageAfter } from './heap-release';
 import { appFeatures } from '../app-features';
 import { isIdentityOnChain } from '../identity-freeze/identity-freeze';
+import { dailyTdhDb } from '@/identity-chain-mirror/daily-tdh.db';
 import { identityChainMirror } from '../identity-chain-mirror/identity-chain-mirror.service';
 import { chainGatewayClient } from '@/chain-gateway/chain-gateway.client';
 import { identityContentDb } from '@/identity-content/identity-content.db';
@@ -108,6 +109,18 @@ export const handler = sentryContext.wrapLambdaHandler(
           // then finish any identities sync left pending (a tdhLoop full
           // write, a deferred full walk, a spent budget), within what is
           // left of the invocation's sync budget.
+          if (isIdentityOnChain() && timeLeft() > 360_000) {
+            await refreshDailyTdh(timeLeft);
+            // A commit cannot be interrupted safely. Check the actual time
+            // remaining before starting another writer.
+            if (timeLeft() < IDENTITY_END_RESERVE_MS) {
+              logger.warn(
+                '[IDENTITY STEPS DEFERRED] Insufficient time after TDH publication'
+              );
+              health.completed();
+              return;
+            }
+          }
           const earlierSteps = thenResumePendingIdentitySync(handleENS);
           if (!isIdentityMirrorOn()) {
             await earlierSteps;
@@ -220,6 +233,37 @@ const IDENTITY_REGROUPS_PER_RUN = 5_000;
  * and subscriptions together), to size the batch to the time left.
  */
 const IDENTITY_REKEY_MS_PER_WALLET = 50;
+
+// A delayed list must neither block identity updates nor wait for a successful mirror run.
+async function refreshDailyTdh(timeLeft: () => number) {
+  const deadline = Date.now() + 90_000;
+  const canContinue = () => timeLeft() > 180_000 && Date.now() < deadline;
+  if (!canContinue()) {
+    logger.warn('[CHAIN TDH REFRESH DEFERRED] Insufficient time');
+    return;
+  }
+  try {
+    const published = await dailyTdhDb.refresh(undefined, canContinue);
+    if (published) logger.info(`[PUBLISHED CHAIN TDH DAY ${published}]`);
+  } catch (error) {
+    logger.error(
+      `[CHAIN TDH REFRESH FAILED] [${refreshFailure(error)}] Keeping the previous snapshot and retrying next pass`
+    );
+  }
+}
+
+// Do not log gateway URLs, SQL or request contents.
+function refreshFailure(error: unknown) {
+  if (!(error instanceof Error)) return 'unknown';
+  if (error.message.includes('budget exhausted')) return 'budget';
+  if (error.message.startsWith('Incomplete chain TDH')) return 'invalid lists';
+  if (
+    error.message.startsWith('Conflicting') ||
+    error.message.startsWith('Chain TDH cannot')
+  )
+    return 'snapshot conflict';
+  return 'sqlState' in error ? 'database' : 'gateway or publication';
+}
 
 /**
  * From switch-on, 6529.io's identity tables follow the 6529 chain

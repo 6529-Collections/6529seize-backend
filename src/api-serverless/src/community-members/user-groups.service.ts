@@ -8,9 +8,7 @@ import {
   MEMES_CONTRACT,
   NFT_OWNERS_TABLE,
   PROFILE_GROUPS_TABLE,
-  RATINGS_TABLE,
-  XTDH_GRANT_TOKENS_TABLE,
-  XTDH_GRANTS_TABLE
+  RATINGS_TABLE
 } from '@/constants';
 import {
   getLevelComponentsBorderByLevel,
@@ -105,12 +103,7 @@ import {
 } from '@/redis';
 import { env } from '@/env';
 import { ApiGroupTdhInclusionStrategy } from '../generated/models/ApiGroupTdhInclusionStrategy';
-import { assertUnreachable } from '@/assertions';
 import { metricsRecorder, MetricsRecorder } from '@/metrics/MetricsRecorder';
-import { xTdhRepository } from '@/xtdh/xtdh.repository';
-import { XTdhGrantStatus, XTdhGrantTokenMode } from '@/entities/IXTdhGrant';
-import { xTdhGrantsFinder } from '@/xtdh/xtdh-grants.finder';
-import { xTdhGrantApiConverter } from '../xtdh/grants/xtdh-grant.api-converter';
 import { Logger } from '@/logging';
 import { moderationReviewDb } from '@/content-moderation/moderation-review.db';
 import {
@@ -243,12 +236,11 @@ type PrefetchedEligibilityCheckData = {
   readonly sentCicAndRep: { cic: number; rep: number } | undefined;
   readonly ownings: Record<string, string[]> | undefined;
   readonly groupedRatings: GroupedProfileRatings | undefined;
-  readonly groupIdsWhereProfileIsBeneficiary: string[] | undefined;
 };
 
 const DEFAULT_ELIGIBLE_GROUPS_CACHE_TTL_SEC = 60;
-const ELIGIBLE_GROUPS_MEMORY_CACHE_PREFIX = 'eligible-groups-v2';
-const ELIGIBLE_GROUPS_REDIS_CACHE_PREFIX = 'cache_6529_eligible_groups';
+const ELIGIBLE_GROUPS_MEMORY_CACHE_PREFIX = 'eligible-groups-v3';
+const ELIGIBLE_GROUPS_REDIS_CACHE_PREFIX = 'cache_6529_eligible_groups_v3';
 export const ELIGIBLE_GROUPS_LEASE_RENEW_MS = 1_000;
 /**
  * How often a request waiting on another request's eligibility computation
@@ -279,21 +271,7 @@ function savedTdhStrategy(
     ApiGroupTdhInclusionStrategy,
     group.tdh_inclusion_strategy
   );
-  // An unused selector is not a saved threshold. Zero is a real bound.
-  if (
-    purpose === 'response' &&
-    group.tdh_min === null &&
-    group.tdh_max === null &&
-    group.is_beneficiary_of_grant_id === null &&
-    (group.is_beneficiary_of_grant_match_mode ??
-      DEFAULT_BENEFICIARY_GRANT_MATCH_MODE) ===
-      DEFAULT_BENEFICIARY_GRANT_MATCH_MODE &&
-    (strategy === ApiGroupTdhInclusionStrategy.Both ||
-      strategy === ApiGroupTdhInclusionStrategy.Xtdh)
-  ) {
-    return ApiGroupTdhInclusionStrategy.Tdh;
-  }
-  return strategy;
+  return purpose === 'export' ? strategy : ApiGroupTdhInclusionStrategy.Tdh;
 }
 
 async function resolveEligibilityReads<T extends readonly unknown[]>(reads: {
@@ -419,18 +397,11 @@ export class UserGroupsService {
     ctx: RequestContext & { connection: ConnectionWrapper<unknown> },
     isVisible: boolean
   ): Promise<string> {
-    if (group.is_beneficiary_of_grant_id != null) {
-      throw new BadRequestException(
-        'New groups cannot require an xTDH grant. Refresh the page or update the app and remove the grant requirement.'
-      );
-    }
     if (
       group.tdh_inclusion_strategy !== GroupTdhInclusionStrategy.TDH &&
       (group.tdh_min != null || group.tdh_max != null)
     ) {
-      throw new BadRequestException(
-        'New groups cannot use xTDH in their thresholds. Refresh the page or update the app and select TDH.'
-      );
+      throw new BadRequestException('Select TDH for the group threshold.');
     }
     const id =
       slugify(group.name, {
@@ -440,11 +411,10 @@ export class UserGroupsService {
       }).slice(0, 50) +
       '-' +
       ids.uniqueShortId();
-    await this.validateBeneficiaryGrantCriteria(
+    this.validateBeneficiaryGrantCriteria(
       group.is_beneficiary_of_grant_id,
       group.is_beneficiary_of_grant_match_mode ??
-        DEFAULT_BENEFICIARY_GRANT_MATCH_MODE,
-      ctx
+        DEFAULT_BENEFICIARY_GRANT_MATCH_MODE
     );
     const inclusionGroups = group.addresses.length
       ? await this.userGroupsDb.insertGroupEntriesAndGetGroupIds(
@@ -668,22 +638,12 @@ export class UserGroupsService {
     const { users, categories } =
       this.extractAllCicRepUsersAndCategoriesFromGroups(candidateGroupEntities);
     const needsGranularRatings = users.length !== 0 || categories.length !== 0;
-    const beneficiaryGrantGroups = candidateGroupEntities
-      .filter((group) => !!group.is_beneficiary_of_grant_id)
-      .map((group) => ({
-        groupId: group.id,
-        grantId: group.is_beneficiary_of_grant_id!,
-        matchMode:
-          group.is_beneficiary_of_grant_match_mode ??
-          DEFAULT_BENEFICIARY_GRANT_MATCH_MODE
-      }));
     const [
       identityEntity,
       directInvolvement,
       sentCicAndRep,
       ownings,
-      groupedRatings,
-      groupIdsWhereProfileIsBeneficiary
+      groupedRatings
     ] = await resolveEligibilityReads([
       () =>
         this.timeAsync(
@@ -726,13 +686,6 @@ export class UserGroupsService {
                   categories
                 )
             )
-          : undefined,
-      () =>
-        beneficiaryGrantGroups.length
-          ? this.userGroupsDb.findBeneficiaryGrantGroupIdsForProfile(
-              { beneficiaryGrantGroups, profileId },
-              { timer }
-            )
           : undefined
     ] as const);
     if (!identityEntity) {
@@ -744,14 +697,13 @@ export class UserGroupsService {
         rep: identityEntity.rep,
         cic: identityEntity.cic,
         tdh: identityEntity.tdh,
-        xtdh: identityEntity.xtdh,
+        xtdh: 0,
         level: getLevelFromScore(identityEntity.level_raw)
       },
       directInvolvement,
       sentCicAndRep,
       ownings,
-      groupedRatings,
-      groupIdsWhereProfileIsBeneficiary
+      groupedRatings
     };
   }
 
@@ -789,11 +741,11 @@ export class UserGroupsService {
         prefetchedData.groupedRatings,
         timer
       );
+    // A retired grant cannot satisfy a rule. Explicit inclusions and exclusions
+    // still apply independently, just as they do for other membership criteria.
     const groupEntitiesWhichPassedAllChecks =
-      this.eliminateGroupsByBeneficiaryGrants(
-        groupsAfterGranularRatingsCheck,
-        prefetchedData.groupIdsWhereProfileIsBeneficiary,
-        timer
+      groupsAfterGranularRatingsCheck.filter(
+        (group) => group.is_beneficiary_of_grant_id == null
       );
     return [
       ...groupEntitiesWhichPassedAllChecks.map((it) => it.id),
@@ -852,27 +804,6 @@ export class UserGroupsService {
       timer,
       'getGroupsUserIsEligibleFor->getAllWaveRelatedGroups',
       () => this.userGroupsDb.getAllWaveRelatedGroups({ timer })
-    );
-  }
-
-  private eliminateGroupsByBeneficiaryGrants(
-    groups: UserGroupEntity[],
-    groupIdsWhereProfileIsBeneficiary: string[] | undefined,
-    timer?: Timer
-  ): UserGroupEntity[] {
-    return this.timeSync(
-      timer,
-      'whichOfGivenGroupsIsUserEligibleFor->eliminateGroupsByBeneficiaryGrants',
-      () => {
-        if (groupIdsWhereProfileIsBeneficiary === undefined) {
-          return groups;
-        }
-        return groups.filter(
-          (group) =>
-            !group.is_beneficiary_of_grant_id ||
-            groupIdsWhereProfileIsBeneficiary.includes(group.id)
-        );
-      }
     );
   }
 
@@ -2269,10 +2200,9 @@ export class UserGroupsService {
         GroupBeneficiaryGrantMatchMode,
         description.is_beneficiary_of_grant_match_mode
       ) ?? DEFAULT_BENEFICIARY_GRANT_MATCH_MODE;
-    await this.validateBeneficiaryGrantCriteria(
+    this.validateBeneficiaryGrantCriteria(
       description.is_beneficiary_of_grant_id ?? null,
-      beneficiaryGrantMatchMode,
-      ctx
+      beneficiaryGrantMatchMode
     );
     const group: GClean = {
       tdh: structuredClone(description.tdh),
@@ -2443,14 +2373,6 @@ export class UserGroupsService {
       ? usersToUserIds[group.rep.user_identity]
       : null;
     const params: Record<string, any> = {};
-    const beneficiaryOwnersPart = this.getBeneficiaryOwnersPart(
-      group.is_beneficiary_of_grant_id,
-      enums.resolve(
-        GroupBeneficiaryGrantMatchMode,
-        group.is_beneficiary_of_grant_match_mode
-      ) ?? DEFAULT_BENEFICIARY_GRANT_MATCH_MODE,
-      params
-    );
     const repPart = this.getRepPart(group, params, options.memberSearch);
     const cicPart = this.getCicPart(group, params, repPart);
     const nftsPart = this.getNftsPart(
@@ -2464,7 +2386,6 @@ export class UserGroupsService {
       repPart,
       cicPart,
       nftsPart,
-      beneficiaryOwnersPart,
       group,
       params
     );
@@ -2614,37 +2535,16 @@ export class UserGroupsService {
     return sql;
   }
 
-  private async validateBeneficiaryGrantCriteria(
+  private validateBeneficiaryGrantCriteria(
     beneficiaryGrantId: string | null,
-    beneficiaryGrantMatchMode: GroupBeneficiaryGrantMatchMode,
-    ctx: RequestContext
-  ): Promise<void> {
+    beneficiaryGrantMatchMode: GroupBeneficiaryGrantMatchMode
+  ): void {
     if (
-      !beneficiaryGrantId &&
-      beneficiaryGrantMatchMode === GroupBeneficiaryGrantMatchMode.ALL_TOKENS
+      beneficiaryGrantId != null ||
+      beneficiaryGrantMatchMode !== DEFAULT_BENEFICIARY_GRANT_MATCH_MODE
     ) {
       throw new BadRequestException(
-        `Beneficiary grant match mode ALL_TOKENS requires an xTDH grant`
-      );
-    }
-    if (!beneficiaryGrantId) {
-      return;
-    }
-    const grantEntity = await xTdhRepository.getGrantById(
-      beneficiaryGrantId,
-      ctx
-    );
-    if (!grantEntity) {
-      throw new NotFoundException(
-        `Can't create group based on grant ${beneficiaryGrantId} as it doesn't exist`
-      );
-    }
-    if (
-      beneficiaryGrantMatchMode === GroupBeneficiaryGrantMatchMode.ALL_TOKENS &&
-      grantEntity.token_mode !== XTdhGrantTokenMode.INCLUDE
-    ) {
-      throw new BadRequestException(
-        `Beneficiary grant match mode ALL_TOKENS can only be used with grants that specify target tokens`
+        'Remove the retired grant requirement before continuing.'
       );
     }
   }
@@ -2807,87 +2707,20 @@ export class UserGroupsService {
     return ` ${repPart || cicPart ? ',' : ''} ${nftsPart}`;
   }
 
-  private getBeneficiaryOwnersPart(
-    is_beneficiary_of_grant_id: string | null,
-    matchMode: GroupBeneficiaryGrantMatchMode,
-    params: Record<string, any>
-  ): string | null {
-    if (!is_beneficiary_of_grant_id) {
-      return null;
-    }
-    const includeGrantBeneficiaries =
-      matchMode === GroupBeneficiaryGrantMatchMode.ALL_TOKENS
-        ? `
-      select
-          i.profile_id as beneficiary_id
-      from ${XTDH_GRANTS_TABLE} xg
-               join ${XTDH_GRANT_TOKENS_TABLE} xtk on xg.token_mode = '${XTdhGrantTokenMode.INCLUDE}' and xtk.tokenset_id = xg.tokenset_id and xtk.target_partition = xg.target_partition
-               join ${EXTERNAL_INDEXED_OWNERSHIP_721_TABLE} eto on eto.\`partition\` = xg.target_partition and eto.token_id = xtk.token_id
-               join ${ADDRESS_CONSOLIDATION_KEY} ack on ack.address = eto.owner
-               join ${IDENTITIES_TABLE} i on i.consolidation_key = ack.consolidation_key
-      where xg.status = '${XTdhGrantStatus.GRANTED}' and xg.token_mode = '${XTdhGrantTokenMode.INCLUDE}'
-        and xg.id = :is_beneficiary_of_grant_id
-      group by i.profile_id, xg.tokenset_id, xg.target_partition
-      having count(distinct eto.token_id) = (
-        select count(distinct all_tokens.token_id)
-        from ${XTDH_GRANT_TOKENS_TABLE} all_tokens
-        where all_tokens.tokenset_id = xg.tokenset_id
-          and all_tokens.target_partition = xg.target_partition
-      )
-      `
-        : `
-      select
-          distinct i.profile_id as beneficiary_id
-      from ${XTDH_GRANTS_TABLE} xg
-               join ${XTDH_GRANT_TOKENS_TABLE} xtk on xg.token_mode = '${XTdhGrantTokenMode.INCLUDE}' and xtk.tokenset_id = xg.tokenset_id and xtk.target_partition = xg.target_partition
-               join ${EXTERNAL_INDEXED_OWNERSHIP_721_TABLE} eto on eto.\`partition\` = xg.target_partition and eto.token_id = xtk.token_id
-               join ${ADDRESS_CONSOLIDATION_KEY} ack on ack.address = eto.owner
-               join ${IDENTITIES_TABLE} i on i.consolidation_key = ack.consolidation_key
-      where xg.status = '${XTdhGrantStatus.GRANTED}' and xg.token_mode = '${XTdhGrantTokenMode.INCLUDE}'
-        and xg.id = :is_beneficiary_of_grant_id
-      `;
-    const beneficiariesPart = `
-      beneficiaries as (select
-          distinct i.profile_id as beneficiary_id
-      from ${ADDRESS_CONSOLIDATION_KEY} a
-               join ${IDENTITIES_TABLE} i on a.consolidation_key = i.consolidation_key
-               join ${EXTERNAL_INDEXED_OWNERSHIP_721_TABLE} eto on eto.owner = a.address
-               join ${XTDH_GRANTS_TABLE} xg on xg.target_partition = eto.\`partition\`
-      where xg.status = '${XTdhGrantStatus.GRANTED}' and xg.token_mode = '${XTdhGrantTokenMode.ALL}'
-        and xg.id = :is_beneficiary_of_grant_id
-        ${
-          matchMode === GroupBeneficiaryGrantMatchMode.ANY_TOKEN
-            ? ''
-            : 'and 1 = 0'
-        }
-      union all
-      ${includeGrantBeneficiaries})
-    `;
-    params['is_beneficiary_of_grant_id'] = is_beneficiary_of_grant_id;
-    return beneficiariesPart;
-  }
-
   private getGeneralPart(
     repPart: string | null,
     cicPart: string | null,
     nftsPart: string | null,
-    beneficiariesPart: string | null,
     group: GClean,
     params: Record<string, any>
   ) {
     let cmPart = ` ${repPart || cicPart || nftsPart ? ', ' : ' '}`;
-    if (beneficiariesPart) {
-      cmPart += `${beneficiariesPart}, `;
-    }
     cmPart += ` cm_view as (select i.* from ${IDENTITIES_TABLE} i `;
     if (repPart !== null) {
       cmPart += `join rep_exchanges on i.profile_id = rep_exchanges.profile_id `;
     }
     if (cicPart !== null) {
       cmPart += `join cic_exchanges on i.profile_id = cic_exchanges.profile_id `;
-    }
-    if (beneficiariesPart) {
-      cmPart += ` join beneficiaries b on b.beneficiary_id = i.profile_id `;
     }
     const {
       joinMemeOwnerships,
@@ -2927,20 +2760,15 @@ export class UserGroupsService {
       cmPart += ` join nextgens_owners_of_group on i.profile_id = nextgens_owners_of_group.profile_id `;
     }
     cmPart += ` where true `;
-    const tdhInclusionStrategy = enums.resolveOrThrow(
-      GroupTdhInclusionStrategy,
-      group.tdh.inclusion_strategy
-    );
-    const identitySideTdhPart = this.getIdentitySideTdhPart(
-      'i',
-      tdhInclusionStrategy
-    );
+    if (group.is_beneficiary_of_grant_id != null) {
+      cmPart += ' and false ';
+    }
     if (group.tdh.min !== null) {
-      cmPart += `and ${identitySideTdhPart} >= :tdh_min `;
+      cmPart += `and i.tdh >= :tdh_min `;
       params.tdh_min = group.tdh.min;
     }
     if (group.tdh.max !== null) {
-      cmPart += `and ${identitySideTdhPart} <= :tdh_max `;
+      cmPart += `and i.tdh <= :tdh_max `;
       params.tdh_max = group.tdh.max;
     }
     cmPart += this.getLevelBoundsPart(group, params);
@@ -3248,17 +3076,6 @@ export class UserGroupsService {
         groups.map((it) => it.id),
         ctx
       );
-    const grantsModels = await xTdhGrantsFinder.getGrantsByIds(
-      groups
-        .map((it) => it.is_beneficiary_of_grant_id)
-        .filter((it) => !!it) as string[],
-      ctx
-    );
-    const grantsApiModels =
-      await xTdhGrantApiConverter.fromXTdhGrantModelsToApiXTdhGrants(
-        grantsModels,
-        ctx
-      );
     const result = groups.map<ApiGroupFull>((it) => ({
       id: it.id,
       chain_id: chainIds.get(it.id) ?? null,
@@ -3377,9 +3194,7 @@ export class UserGroupsService {
           it.is_beneficiary_of_grant_match_mode ??
             DEFAULT_BENEFICIARY_GRANT_MATCH_MODE
         ),
-        is_beneficiary_of_grant:
-          grantsApiModels.find((g) => g.id === it.is_beneficiary_of_grant_id) ??
-          null
+        is_beneficiary_of_grant: null
       },
       created_by: relatedProfiles[it.created_by] ?? null
     }));
@@ -3424,22 +3239,6 @@ export class UserGroupsService {
       filters,
       ctx
     );
-  }
-
-  private getIdentitySideTdhPart(
-    identityAlias: string,
-    tdhInclusionStrategy: GroupTdhInclusionStrategy
-  ): string {
-    switch (tdhInclusionStrategy) {
-      case GroupTdhInclusionStrategy.TDH:
-        return `${identityAlias}.tdh`;
-      case GroupTdhInclusionStrategy.XTDH:
-        return `floor(${identityAlias}.xtdh)`;
-      case GroupTdhInclusionStrategy.BOTH:
-        return `floor(${identityAlias}.tdh + ${identityAlias}.xtdh)`;
-      default:
-        return assertUnreachable(tdhInclusionStrategy);
-    }
   }
 
   private getEmptyMemberSetSql(): {

@@ -550,11 +550,13 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       readonly level_raw: number;
       readonly tdh: number;
     }[],
-    height: number
+    height: number,
+    day: number | null = null
   ): Promise<void> {
     if (!levels.length) return;
     const params: Record<string, unknown> = {
       ids: levels.map((it) => it.profile_id),
+      day,
       height
     };
     const cases = levels
@@ -574,7 +576,7 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
       `update ${IDENTITIES_TABLE} i
        join ${IDENTITY_CHAIN_PRINCIPALS_TABLE} m on m.profile_id = i.profile_id
        set i.level_raw = case i.profile_id ${cases} else i.level_raw end,
-           i.tdh = case i.profile_id ${tdhCases} else i.tdh end,
+           i.chain_tdh_day=:day, i.tdh = case i.profile_id ${tdhCases} else i.tdh end,
            m.level_height = :height
        where i.profile_id in (:ids)
          and (m.level_height is null or m.level_height <= :height)`,
@@ -716,12 +718,17 @@ export class IdentityChainMirrorDb extends LazyDbAccessCompatibleService {
   }
 
   /** An identity's level was written as of `height` (never moved back). */
-  async setLevelHeight(principalId: string, height: number, conn: Conn) {
+  async setLevelHeight(
+    principalId: string,
+    height: number,
+    conn: Conn,
+    day: number | null = null
+  ) {
     await this.db.execute(
-      `update ${IDENTITY_CHAIN_PRINCIPALS_TABLE} set level_height = :height
-       where principal_id = :principalId
-         and (level_height is null or level_height < :height)`,
-      { principalId: principalId.toLowerCase(), height },
+      `update ${IDENTITY_CHAIN_PRINCIPALS_TABLE} m join ${IDENTITIES_TABLE} i on i.profile_id=m.profile_id set m.level_height = :height, i.chain_tdh_day=:day
+       where m.principal_id = :principalId
+         and (m.level_height is null or m.level_height <= :height)`,
+      { principalId: principalId.toLowerCase(), height, day },
       { wrappedConnection: conn }
     );
   }

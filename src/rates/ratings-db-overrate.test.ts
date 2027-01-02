@@ -31,10 +31,9 @@ describe('RatingsDb over-rate cleanup queries', () => {
     await repo.getOverRateMatters();
 
     const [sql] = executor.execute.mock.calls[0];
-    expect(sql).toContain('coalesce(i.tdh + i.xtdh, 0) as rater_credit');
-    expect(sql).toContain(
-      'where floor(coalesce(i.tdh + i.xtdh, 0)) < abs(rt.tally)'
-    );
+    expect(sql).not.toContain('xtdh');
+    expect(sql).toContain('coalesce(i.tdh, 0) as rater_credit');
+    expect(sql).toContain('where floor(coalesce(i.tdh, 0)) < abs(rt.tally)');
   });
 
   it("selects all of the rater's ratings on the matter to reduce", async () => {

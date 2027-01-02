@@ -74,3 +74,20 @@ export async function chainWalletTdhs(
     throw unavailable();
   }
 }
+
+/** Match the connected profile's finalized level. The breakdown is optional. */
+export async function submissionTdh(address: string) {
+  const wallet = address.toLowerCase();
+  const identity = await identityReadsGatewayClient.getIdentityByWallet(wallet);
+  if (!identity) return (await chainWalletTdhs([wallet]))[wallet];
+  if (
+    identity.mergedInto ||
+    (identity.status && identity.status.toLowerCase() !== 'active') ||
+    !identity.wallets.some((w) => w.toLowerCase() === wallet) ||
+    !identity.level ||
+    !Number.isSafeInteger(identity.level.tdhDay) ||
+    identity.level.tdhDay < 1
+  )
+    throw unavailable();
+  return chainTdh(identity.level.tdh);
+}

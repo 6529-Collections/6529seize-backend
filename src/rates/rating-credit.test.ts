@@ -3,8 +3,6 @@ import { RateMatter } from '@/entities/IRating';
 import { RatingsDb } from './ratings.db';
 import {
   countsTowardAllCategoryRep,
-  creditTdh,
-  creditTdhSql,
   withoutHelpBotCreditsSql
 } from './rating-credit';
 
@@ -34,20 +32,15 @@ const CREDITS = `and not (matter = 'REP' and lower(trim(matter_category)) = 'hel
 
 describe('rating credit', () => {
   it(
-    'counts TDH + xTDH before switch-on and leaves no category out',
+    'leaves all categories in REP before switch-on',
     onChain(false, () => {
-      expect(creditTdh(10, 5)).toBe(15);
-      expect(creditTdh(10, null)).toBe(10);
-      expect(creditTdhSql('i')).toBe('i.tdh + i.xtdh');
       expect(withoutHelpBotCreditsSql('r')).toBe('');
     })
   );
 
   it(
-    "counts the chain's TDH alone from switch-on and leaves the help bot's credits out of REP",
+    "counts REP from switch-on and leaves the help bot's credits out of REP",
     onChain(true, () => {
-      expect(creditTdh(10, 5)).toBe(10);
-      expect(creditTdhSql('i')).toBe('i.tdh');
       expect(withoutHelpBotCreditsSql('r')).toBe(
         ` and not (r.matter = 'REP' and lower(trim(r.matter_category)) = 'help6529 credits')`
       );
@@ -113,15 +106,16 @@ describe('rating credit', () => {
     })
   );
 
-  it(
-    "from switch-on, an over-rate is measured against the chain's TDH alone",
-    onChain(true, async () => {
-      const { executor, db } = ratingsDb();
-      await db.getOverRateMatters();
-      const [sql] = executor.execute.mock.calls[0];
-      expect(sql).toContain('coalesce(i.tdh, 0) as rater_credit');
-      expect(sql).not.toContain('xtdh');
-    })
+  it.each([true, false])(
+    'uses TDH alone for over-rating checks when identity switch is %s',
+    async (enabled) =>
+      onChain(enabled, async () => {
+        const { executor, db } = ratingsDb();
+        await db.getOverRateMatters();
+        const [sql] = executor.execute.mock.calls[0];
+        expect(sql).toContain('coalesce(i.tdh, 0) as rater_credit');
+        expect(sql).not.toContain('xtdh');
+      })()
   );
 
   it(

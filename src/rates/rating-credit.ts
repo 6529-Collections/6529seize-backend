@@ -3,22 +3,6 @@ import { isIdentityOnChain } from '@/identity-freeze/identity-freeze';
 
 const mysql = require('mysql');
 
-/**
- * The TDH a rater's credit and a level count: TDH + xTDH, and from switch-on
- * the chain's TDH alone (xTDH is not on the chain).
- */
-export function creditTdh(
-  tdh: number,
-  xtdh: number | null | undefined
-): number {
-  return isIdentityOnChain() ? tdh : tdh + (xtdh ?? 0);
-}
-
-/** creditTdh in SQL, over an identities row alias. */
-export function creditTdhSql(alias: string): string {
-  return isIdentityOnChain() ? `${alias}.tdh` : `${alias}.tdh + ${alias}.xtdh`;
-}
-
 const normalised = (category: string) => category.trim().toLowerCase();
 
 /**

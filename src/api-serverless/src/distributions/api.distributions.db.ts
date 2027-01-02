@@ -1,8 +1,10 @@
+import { publishedDay } from '@/identity-chain-mirror/published-day';
 import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import { RequestContext } from '@/request.context';
 import {
-  CONSOLIDATED_WALLETS_TDH_TABLE,
+  CHAIN_TDH_GROUP,
+  CONSOLIDATED_OWNERS_BALANCES_TABLE,
   DISTRIBUTION_NORMALIZED_TABLE,
   DISTRIBUTION_TABLE,
   MEMES_CONTRACT
@@ -368,7 +370,7 @@ export async function fetchWalletTdhData(
   ctx: RequestContext = {}
 ): Promise<Map<string, WalletTdhData>> {
   if (!wallets.length) return new Map();
-  // The legacy lookup normalized stored wallet addresses before matching.
+  await publishedDay(sqlExecutor, ctx);
   const tdhResult: {
     wallets: string;
     boosted_tdh: number;
@@ -376,7 +378,10 @@ export async function fetchWalletTdhData(
     unique_memes: number;
     gradients_balance: number;
   }[] = await sqlExecutor.execute(
-    `SELECT wallets, boosted_tdh, memes_balance, unique_memes, gradients_balance FROM ${CONSOLIDATED_WALLETS_TDH_TABLE} WHERE JSON_OVERLAPS(LOWER(CAST(wallets AS CHAR)), :wallets)`,
+    `SELECT g.wallets, g.boosted_tdh, coalesce(b.memes_balance,0) as memes_balance,
+      coalesce(b.unique_memes,0) as unique_memes, coalesce(b.gradients_balance,0) as gradients_balance
+      FROM ${CHAIN_TDH_GROUP} g left join ${CONSOLIDATED_OWNERS_BALANCES_TABLE} b on g.consolidation_key=b.consolidation_key
+      WHERE JSON_OVERLAPS(g.wallets, :wallets)`,
     { wallets: JSON.stringify(wallets.map((wallet) => wallet.toLowerCase())) },
     { wrappedConnection: ctx.connection }
   );
@@ -384,7 +389,9 @@ export async function fetchWalletTdhData(
   const tdhWalletMap = new Map<string, WalletTdhData>();
 
   for (const tdh of tdhResult) {
-    const walletList = safeParseJson<string[]>(tdh.wallets as any);
+    const walletList = Array.isArray(tdh.wallets)
+      ? tdh.wallets
+      : safeParseJson<string[]>(tdh.wallets);
     if (!walletList) {
       continue;
     }

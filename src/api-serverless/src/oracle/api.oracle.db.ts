@@ -1,13 +1,15 @@
 import {
-  CONSOLIDATED_WALLETS_TDH_MEMES_TABLE,
+  CHAIN_TDH_CARD,
+  CHAIN_TDH_DAY,
+  CHAIN_TDH_WALLET,
+  CONSOLIDATED_OWNERS_BALANCES_TABLE,
   CONSOLIDATED_WALLETS_TDH_TABLE,
   GRADIENT_CONTRACT,
   MEMES_CONTRACT,
   MEMES_EXTENDED_DATA_TABLE,
-  TDH_BLOCKS_TABLE,
-  TDH_NFT_TABLE
+  CHAIN_TDH_GROUP
 } from '@/constants';
-import { MemesExtendedData } from '@/entities/INFT';
+import { CustomApiCompliantException } from '@/exceptions';
 import { NftTDH } from '@/entities/ITDH';
 import {
   getNextgenNetwork,
@@ -18,144 +20,140 @@ import { Logger } from '@/logging';
 
 const logger = Logger.get('API_ORACLE_DB');
 
-const formatNumber = (num: number) => {
-  return parseFloat(num.toFixed(0));
-};
-
-const parseToken = (
-  boost: number,
-  token: {
-    id: number;
-    tdh: number;
-  }
-) => {
-  return {
-    id: token.id,
-    tdh: formatNumber(token.tdh * boost)
-  };
-};
-
-const getBlock = async () => {
-  const blockResult = await sqlExecutor.execute(
-    `SELECT MAX(block) as block from ${CONSOLIDATED_WALLETS_TDH_TABLE}`
+// The old Merkle proof attested to an entirely different data set. Keep the
+// nullable field for clients. Never attach that proof to a validator amount.
+const merkleRoot = null;
+function unavailable(): never {
+  throw new CustomApiCompliantException(
+    503,
+    'Daily TDH is unavailable. Please try again shortly.',
+    'TDH_UNAVAILABLE'
   );
-  return blockResult[0].block ?? 0;
-};
-
-const getMerkleRoot = async (block: number): Promise<string | null> => {
-  const merkleRootResult = await sqlExecutor.oneOrNull<{ merkle_root: string }>(
-    `SELECT merkle_root from ${TDH_BLOCKS_TABLE} WHERE block_number = :block`,
-    { block }
+}
+async function getBlock() {
+  const header = await sqlExecutor.oneOrNull<{ cutoff_block: number }>(
+    `select cutoff_block from ${CHAIN_TDH_DAY} where id=1`
   );
-  return merkleRootResult?.merkle_root ?? null;
+  return header ? Number(header.cutoff_block) : unavailable();
+}
+async function checkBlock(block: number) {
+  if ((await getBlock()) !== block) unavailable();
+}
+const formatNumber = (n: number) => Number(n);
+type Card = {
+  id: number;
+  contract: string;
+  tdh: number;
+  season: number | null;
 };
-
-const fetchBlockAndAddressTdh = async (address: string) => {
+async function addressSnapshot(address: string) {
   const block = await getBlock();
-  const sql = `
-    SELECT * from ${CONSOLIDATED_WALLETS_TDH_TABLE} where LOWER(consolidation_key) like :addressPattern
-  `;
-  const tdh = await sqlExecutor.execute(sql, {
-    addressPattern: `%${address.toLowerCase()}%`
-  });
-
+  const params = { address: address.toLowerCase(), memes: MEMES_CONTRACT };
+  const row = await sqlExecutor.oneOrNull<{
+    boosted_tdh: number;
+    boosted_memes_tdh: number;
+    boosted_gradients_tdh: number;
+    boosted_nextgen_tdh: number;
+    boost: number | null;
+    wallets: unknown;
+    memes_balance: number;
+    gradients_balance: number;
+    nextgen_balance: number;
+  }>(
+    `select g.*, b.memes_balance,b.gradients_balance,b.nextgen_balance,detail.boost
+ from ${CHAIN_TDH_WALLET} w join ${CHAIN_TDH_GROUP} g on g.cid=w.cid
+ left join ${CONSOLIDATED_OWNERS_BALANCES_TABLE} b on b.consolidation_key=g.consolidation_key
+ left join ${CONSOLIDATED_WALLETS_TDH_TABLE} detail on detail.consolidation_key=g.consolidation_key and detail.block=:block
+ where w.wallet=:address`,
+    { ...params, block }
+  );
+  const cards = await sqlExecutor.execute<Card>(
+    `select c.token_id id,c.contract,c.tdh,m.season
+ from ${CHAIN_TDH_WALLET} w join ${CHAIN_TDH_CARD} c on c.cid=w.cid
+ left join ${MEMES_EXTENDED_DATA_TABLE} m on m.id=c.token_id and c.contract=:memes
+ where w.wallet=:address order by c.contract,c.token_id`,
+    params
+  );
+  const seasons = await sqlExecutor.execute<{ season: number; tdh: number }>(
+    `select distinct season,0 as tdh from ${MEMES_EXTENDED_DATA_TABLE} where season>0 order by season`
+  );
+  await checkBlock(block);
+  const bySeason = new Map(seasons.map((s) => [s.season, s]));
+  for (const card of cards) {
+    const season = card.season && bySeason.get(card.season);
+    if (season) season.tdh += Number(card.tdh);
+  }
+  return { block, row, cards, seasons };
+}
+export async function fetchSingleAddressTDH(address: string) {
+  const { row, seasons, block } = await addressSnapshot(address);
   return {
+    tdh: Number(row?.boosted_tdh ?? 0),
+    boost: row?.boost ?? null,
+    memes_tdh: Number(row?.boosted_memes_tdh ?? 0),
+    gradients_tdh: Number(row?.boosted_gradients_tdh ?? 0),
+    nextgen_tdh: Number(row?.boosted_nextgen_tdh ?? 0),
+    ...Object.fromEntries(
+      seasons.map((s) => [`memes_tdh_szn${s.season}`, s.tdh])
+    ),
+    addresses: row
+      ? parseWalletAddresses(row.wallets)
+      : [address.toLowerCase()],
     block,
-    tdh
+    merkle_root: merkleRoot
   };
-};
-
-const fetchMemes = async (): Promise<MemesExtendedData[]> => {
-  const sql = `
-    SELECT * FROM ${MEMES_EXTENDED_DATA_TABLE}
-  `;
-  return await sqlExecutor.execute(sql);
-};
-
-export const fetchSingleAddressTDH = async (address: string) => {
-  const { block, tdh } = await fetchBlockAndAddressTdh(address);
-  const boost = tdh[0]?.boost ?? 1;
-  const merkleRoot = await getMerkleRoot(block);
-  const seasonTdh = await fetchSingleAddressTDHMemesSeasons(address);
-  const addressTdh: any = {
-    tdh: formatNumber(tdh[0]?.boosted_tdh ?? 0),
-    boost,
-    memes_tdh: formatNumber(tdh[0]?.boosted_memes_tdh ?? 0),
-    gradients_tdh: formatNumber(tdh[0]?.boosted_gradients_tdh ?? 0),
-    nextgen_tdh: formatNumber(tdh[0]?.boosted_nextgen_tdh ?? 0)
-  };
-
-  seasonTdh.seasons.forEach((s) => {
-    addressTdh[`memes_tdh_szn${s.season}`] = s.tdh;
-  });
-  addressTdh['addresses'] = JSON.parse(
-    tdh[0]?.wallets ?? JSON.stringify([address])
-  ).map((w: string) => w.toLowerCase());
-
-  addressTdh['block'] = block;
-  addressTdh['merkle_root'] = merkleRoot;
-
-  return addressTdh;
-};
-
-export const fetchSingleAddressTDHForNft = async (
+}
+function contractOf(contract: string) {
+  switch (contract.toLowerCase()) {
+    case 'memes':
+      return MEMES_CONTRACT.toLowerCase();
+    case 'gradients':
+      return GRADIENT_CONTRACT.toLowerCase();
+    case 'nextgen':
+      return NEXTGEN_CORE_CONTRACT[getNextgenNetwork()].toLowerCase();
+    default:
+      return contract.toLowerCase();
+  }
+}
+export async function fetchSingleAddressTDHForNft(
   address: string,
   contract: string,
   id: number
-) => {
-  const { block, tdh } = await fetchBlockAndAddressTdh(address);
-  const merkleRoot = await getMerkleRoot(block);
-  const addressTdh = tdh[0]?.tdh;
-  let nftTdh = 0;
-  if (addressTdh) {
-    const boost = addressTdh.boost ?? 1;
-    let nfts = [];
-    if (contract === 'memes') {
-      nfts = JSON.parse(tdh[0]?.memes ?? JSON.stringify([]));
-    } else if (contract === 'gradients') {
-      nfts = JSON.parse(tdh[0]?.gradients ?? JSON.stringify([]));
-    } else if (contract === 'nextgen') {
-      nfts = JSON.parse(tdh[0]?.nextgen ?? JSON.stringify([]));
-    }
-    const nft = nfts.find((m: any) => m.id == id);
-    if (nft) {
-      nftTdh = parseToken(boost, nft).tdh;
-    }
-  }
+) {
+  const block = await getBlock();
+  const card = await sqlExecutor.oneOrNull<{ tdh: number }>(
+    `select c.tdh from ${CHAIN_TDH_CARD} c join ${CHAIN_TDH_WALLET} w on w.cid=c.cid where w.wallet=:wallet and c.contract=:contract and c.token_id=:id`,
+    { wallet: address.toLowerCase(), contract: contractOf(contract), id }
+  );
+  await checkBlock(block);
+  return { tdh: Number(card?.tdh ?? 0), block, merkle_root: merkleRoot };
+}
+export async function fetchSingleAddressTDHBreakdown(address: string) {
+  const { block, row, cards } = await addressSnapshot(address);
+  const list = (contract: string) =>
+    cards
+      .filter((c) => c.contract === contractOf(contract))
+      .map((c) => ({ id: Number(c.id), tdh: Number(c.tdh) }));
   return {
-    tdh: formatNumber(nftTdh),
+    memes_balance: row?.memes_balance ?? 0,
+    memes: list('memes'),
+    gradients_balance: row?.gradients_balance ?? 0,
+    gradients: list('gradients'),
+    nextgen_balance: row?.nextgen_balance ?? 0,
+    nextgen: list('nextgen'),
     block,
     merkle_root: merkleRoot
   };
-};
-
-export const fetchSingleAddressTDHBreakdown = async (address: string) => {
-  const { block, tdh } = await fetchBlockAndAddressTdh(address);
-  const boost = tdh[0]?.boost ?? 1;
-  const merkleRoot = await getMerkleRoot(block);
-  return {
-    memes_balance: tdh[0]?.memes_balance ?? 0,
-    memes: JSON.parse(tdh[0]?.memes ?? JSON.stringify([])).map((t: any) =>
-      parseToken(boost, t)
-    ),
-    gradients_balance: tdh[0]?.gradients_balance ?? 0,
-    gradients: JSON.parse(tdh[0]?.gradients ?? JSON.stringify([])).map(
-      (t: any) => parseToken(boost, t)
-    ),
-    nextgen_balance: tdh[0]?.nextgen_balance ?? 0,
-    nextgen: JSON.parse(tdh[0]?.nextgen ?? JSON.stringify([])).map((t: any) =>
-      parseToken(boost, t)
-    ),
-    block,
-    merkle_root: merkleRoot
-  };
-};
+}
+export async function fetchSingleAddressTDHMemesSeasons(address: string) {
+  const { block, seasons } = await addressSnapshot(address);
+  return { seasons, block, merkle_root: merkleRoot };
+}
 
 export const fetchTotalTDH = async () => {
   const block = await getBlock();
-  const merkleRoot = await getMerkleRoot(block);
   const sql = `
-    SELECT SUM(boosted_tdh) as boosted_tdh, SUM(boosted_memes_tdh) as memes_tdh, SUM(boosted_gradients_tdh) as gradients_tdh, SUM(boosted_nextgen_tdh) as nextgen_tdh from ${CONSOLIDATED_WALLETS_TDH_TABLE}
+    SELECT SUM(boosted_tdh) as boosted_tdh, SUM(boosted_memes_tdh) as memes_tdh, SUM(boosted_gradients_tdh) as gradients_tdh, SUM(boosted_nextgen_tdh) as nextgen_tdh from ${CHAIN_TDH_GROUP}
   `;
   const tdh = await sqlExecutor.execute(sql);
   const seasonTdh = await fetchSeasonsTDH();
@@ -171,34 +169,26 @@ export const fetchTotalTDH = async () => {
   });
   totals['block'] = block;
   totals['merkle_root'] = merkleRoot;
+  await checkBlock(block);
   return totals;
 };
 
 export const fetchNfts = async (contract?: string, id?: number) => {
   const block = await getBlock();
-  const merkleRoot = await getMerkleRoot(block);
   let resolvedContract: string | undefined;
   let sql = `
     SELECT 
       contract,
-      id,
-      SUM(boosted_tdh) as tdh
-    FROM ${TDH_NFT_TABLE}`;
+      token_id as id,
+      SUM(tdh) as tdh
+    FROM ${CHAIN_TDH_CARD}`;
 
   if (contract) {
-    let contractQuery = contract.toLowerCase();
-    if (contractQuery === 'memes') {
-      contractQuery = MEMES_CONTRACT;
-    } else if (contractQuery === 'gradients') {
-      contractQuery = GRADIENT_CONTRACT;
-    } else if (contractQuery === 'nextgen') {
-      contractQuery = NEXTGEN_CORE_CONTRACT[getNextgenNetwork()];
-    }
-    resolvedContract = contractQuery.toLowerCase();
+    resolvedContract = contractOf(contract);
     sql = `${sql} WHERE contract = :contract`;
 
     if (id !== undefined) {
-      sql = `${sql} AND id = :id`;
+      sql = `${sql} AND token_id = :id`;
     }
   }
   sql = `${sql} GROUP BY contract, id ORDER BY contract ASC, id ASC`;
@@ -206,11 +196,12 @@ export const fetchNfts = async (contract?: string, id?: number) => {
     contract: resolvedContract,
     id
   });
+  await checkBlock(block);
   const nfts = nftResponse.map((n: NftTDH) => {
     return {
       id: n.id,
       contract: n.contract,
-      tdh: n.tdh
+      tdh: Number(n.tdh)
     };
   });
 
@@ -221,46 +212,12 @@ export const fetchNfts = async (contract?: string, id?: number) => {
   };
 };
 
-export const fetchSingleAddressTDHMemesSeasons = async (address: string) => {
-  const { block, tdh } = await fetchBlockAndAddressTdh(address);
-  const memeNfts = await fetchMemes();
-  const boost = tdh[0]?.boost ?? 1;
-  const merkleRoot = await getMerkleRoot(block);
-  const memeSeasons = new Map<number, number[]>();
-  memeNfts.forEach((m) => {
-    const season = m.season;
-    if (season) {
-      const seasonArray = memeSeasons.get(season) || [];
-      seasonArray.push(m.id);
-      memeSeasons.set(season, seasonArray);
-    }
-  });
-
-  const seasons: { season: number; tdh: number }[] = [];
-  memeSeasons.forEach((ids, season) => {
-    const seasonTdh = ids.reduce((acc, id) => {
-      const addressMemes = JSON.parse(tdh[0]?.memes ?? JSON.stringify([]));
-      const meme = addressMemes.find((m: any) => m.id === id);
-      if (meme) {
-        return acc + meme.tdh;
-      }
-      return acc;
-    }, 0);
-    seasons.push({
-      season,
-      tdh: formatNumber(seasonTdh * boost)
-    });
-  });
-
-  return {
-    seasons,
-    block,
-    merkle_root: merkleRoot
-  };
-};
-
 /** Lowercased wallet addresses from a JSON array column, or null if malformed. */
 function parseWalletAddresses(wallets: unknown): string[] | null {
+  if (Array.isArray(wallets))
+    return wallets.every((w) => typeof w === 'string')
+      ? wallets.map((w) => w.toLowerCase())
+      : null;
   if (typeof wallets !== 'string') {
     return null;
   }
@@ -281,12 +238,12 @@ function parseWalletAddresses(wallets: unknown): string[] | null {
 
 export async function fetchTDHAbove(value: number, includeEntries: boolean) {
   const block = await getBlock();
-  const merkleRoot = await getMerkleRoot(block);
   if (!includeEntries) {
     const countRows = await sqlExecutor.execute<{ count: number | string }>(
-      `SELECT COUNT(*) AS count from ${CONSOLIDATED_WALLETS_TDH_TABLE} WHERE boosted_tdh >= :value`,
+      `SELECT COUNT(*) AS count from ${CHAIN_TDH_GROUP} WHERE boosted_tdh >= :value`,
       { value }
     );
+    await checkBlock(block);
     return {
       count: Number(countRows[0]?.count ?? 0),
       block,
@@ -294,11 +251,12 @@ export async function fetchTDHAbove(value: number, includeEntries: boolean) {
     };
   }
   const sql = `
-    SELECT consolidation_key, boosted_tdh, wallets from ${CONSOLIDATED_WALLETS_TDH_TABLE}
+    SELECT consolidation_key, boosted_tdh, wallets from ${CHAIN_TDH_GROUP}
     WHERE boosted_tdh >= :value
     ORDER BY boosted_tdh DESC
   `;
   const tdh = await sqlExecutor.execute(sql, { value });
+  await checkBlock(block);
   return {
     count: tdh.length,
     block,
@@ -326,18 +284,17 @@ export async function fetchTDHAbove(value: number, includeEntries: boolean) {
 
 export async function fetchTDHPercentile(percentile: number) {
   const block = await getBlock();
-  const merkleRoot = await getMerkleRoot(block);
   const percentileValue = percentile / 100;
   const query = `
     WITH ranked_data AS (
       SELECT 
         boosted_tdh,
         PERCENT_RANK() OVER (ORDER BY boosted_tdh DESC) AS percentile_rank
-      FROM tdh_consolidation
+      FROM ${CHAIN_TDH_GROUP}
     )
     SELECT
       threshold_value,
-      (SELECT COUNT(*) FROM tdh_consolidation WHERE boosted_tdh >= threshold.threshold_value) AS count_in_percentile
+      (SELECT COUNT(*) FROM ${CHAIN_TDH_GROUP} WHERE boosted_tdh >= threshold.threshold_value) AS count_in_percentile
     FROM (
       SELECT 
         boosted_tdh AS threshold_value
@@ -349,7 +306,8 @@ export async function fetchTDHPercentile(percentile: number) {
   `;
 
   const result = await sqlExecutor.execute(query, { percentileValue });
-  const tdhPercentileValue = result[0]?.threshold_value || null;
+  await checkBlock(block);
+  const tdhPercentileValue = result[0]?.threshold_value ?? null;
   const countInPercentile = result[0]?.count_in_percentile || 0;
 
   return {
@@ -363,20 +321,20 @@ export async function fetchTDHPercentile(percentile: number) {
 
 export async function fetchTDHCutoff(cutoff: number) {
   const block = await getBlock();
-  const merkleRoot = await getMerkleRoot(block);
 
   const query = `
-    SELECT * from ${CONSOLIDATED_WALLETS_TDH_TABLE} 
+    SELECT * from ${CHAIN_TDH_GROUP}
     ORDER BY boosted_tdh DESC
     LIMIT :cutoff
   `;
   const tdh = await sqlExecutor.execute(query, { cutoff });
+  await checkBlock(block);
   const leastTdh = tdh.at(-1)?.boosted_tdh;
   const entries = tdh.map((t: any) => {
     return {
       consolidation_key: t.consolidation_key,
       tdh: t.boosted_tdh,
-      addresses: JSON.parse(t.wallets).map((w: string) => w.toLowerCase())
+      addresses: parseWalletAddresses(t.wallets)
     };
   });
   return {
@@ -389,7 +347,6 @@ export async function fetchTDHCutoff(cutoff: number) {
 
 export async function fetchSeasonsTDH(season?: string) {
   const block = await getBlock();
-  const merkleRoot = await getMerkleRoot(block);
   let filters = 'WHERE season > 0';
   let params: any = {};
   if (season) {
@@ -397,14 +354,18 @@ export async function fetchSeasonsTDH(season?: string) {
     params = { season };
   }
   const query = `
-    SELECT season, SUM(boosted_tdh) AS tdh
-    FROM ${CONSOLIDATED_WALLETS_TDH_MEMES_TABLE}
+    SELECT season, SUM(c.tdh) AS tdh
+    FROM ${CHAIN_TDH_CARD} c join ${MEMES_EXTENDED_DATA_TABLE} m on m.id=c.token_id and c.contract=:memes
     ${filters}
     GROUP BY season;
   `;
 
-  const results = await sqlExecutor.execute(query, params);
+  const results = await sqlExecutor.execute(query, {
+    ...params,
+    memes: MEMES_CONTRACT
+  });
 
+  await checkBlock(block);
   const seasons = results.map((r: any) => {
     return {
       season: r.season,

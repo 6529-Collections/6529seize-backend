@@ -91,7 +91,7 @@ describeWithSeed(
     ])
   ],
   () => {
-    it('sets levels from REP, TDH and xTDH', async () => {
+    it('excludes archived xTDH from levels and preserves its historical values', async () => {
       await new IdentityMetricsSync(() => sqlExecutor).syncAll({
         chunkRows: 2
       });
@@ -106,9 +106,10 @@ describeWithSeed(
         {} as Record<string, number>
       );
       expect(identities.length).toBe(3);
-      expect(grouped['0x1']).toBe(213);
-      expect(grouped['0x2']).toBe(3120);
-      expect(grouped['0x3']).toBe(-499);
+      expect(grouped['0x1']).toBe(210);
+      expect(grouped['0x2']).toBe(120);
+      expect(grouped['0x3']).toBe(-500);
+      expect(identities.find((it) => it.profile_id === '0x2')?.xtdh).toBe(3000);
     });
   }
 );

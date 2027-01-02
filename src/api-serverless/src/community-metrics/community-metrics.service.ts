@@ -52,8 +52,6 @@ export class CommunityMetricsService {
         newerMainStageTdh,
         olderConsolidationsFormed,
         newerConsolidationsFormed,
-        olderXtdhGranted,
-        newerXtdhGranted,
         olderProfileCount,
         newerProfileCount
       ] = await Promise.all([
@@ -91,18 +89,6 @@ export class CommunityMetricsService {
         ),
         this.metricsDb.getLatestMetricSample(
           MetricRollupHourMetric.CONSOLIDATIONS_FORMED,
-          periodStart,
-          periodEnd,
-          ctx
-        ),
-        this.metricsDb.getLatestMetricSample(
-          MetricRollupHourMetric.XTDH_GRANTED,
-          olderPeriodStart,
-          olderPeriodEnd,
-          ctx
-        ),
-        this.metricsDb.getLatestMetricSample(
-          MetricRollupHourMetric.XTDH_GRANTED,
           periodStart,
           periodEnd,
           ctx
@@ -227,17 +213,14 @@ export class CommunityMetricsService {
             periodEnd
           )
         },
+        // Required by the legacy response schema. Never read archive samples.
         xtdh_granted: {
           older: this.toLatestMetricSample(
-            olderXtdhGranted,
+            null,
             olderPeriodStart,
             olderPeriodEnd
           ),
-          newer: this.toLatestMetricSample(
-            newerXtdhGranted,
-            periodStart,
-            periodEnd
-          )
+          newer: this.toLatestMetricSample(null, periodStart, periodEnd)
         },
         active_identities: {
           older: this.toMetricCountSample(
@@ -334,7 +317,6 @@ export class CommunityMetricsService {
         MetricRollupHourMetric.NETWORK_TDH,
         MetricRollupHourMetric.TDH_ON_MAIN_STAGE_SUBMISSIONS,
         MetricRollupHourMetric.CONSOLIDATIONS_FORMED,
-        MetricRollupHourMetric.XTDH_GRANTED,
         MetricRollupHourMetric.PROFILE_COUNT
       ];
 
@@ -426,8 +408,7 @@ export class CommunityMetricsService {
           ) ?? [],
         consolidations_formed:
           latestSeries.get(MetricRollupHourMetric.CONSOLIDATIONS_FORMED) ?? [],
-        xtdh_granted:
-          latestSeries.get(MetricRollupHourMetric.XTDH_GRANTED) ?? [],
+        xtdh_granted: [],
         active_identities: activeIdentities,
         profile_count:
           latestSeries.get(MetricRollupHourMetric.PROFILE_COUNT) ?? []

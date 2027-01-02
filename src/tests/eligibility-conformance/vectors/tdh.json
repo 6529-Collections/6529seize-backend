@@ -51,7 +51,7 @@
   {
     "name": "xtdh-strategy-floor-min",
     "dimension": "tdh",
-    "description": "XTDH strategy floors the fractional xtdh; tdh_min agrees between engines because no integer sits in (floor(x), x] (spec §3).",
+    "description": "Saved thresholds use the TDH value alone.",
     "identities": [{ "id": "subject", "tdh": 0, "xtdh": 100.5 }],
     "subject": "subject",
     "groups": [
@@ -66,12 +66,12 @@
         "tdh_inclusion_strategy": "XTDH"
       }
     ],
-    "expected": { "eligible_group_ids": ["g-xtdh-min-100"] }
+    "expected": { "eligible_group_ids": [] }
   },
   {
     "name": "xtdh-fractional-max",
     "dimension": "tdh",
-    "description": "XTDH strategy floors fractional xtdh before comparing it with tdh_max.",
+    "description": "Saved thresholds use the TDH value alone.",
     "identities": [{ "id": "subject", "tdh": 0, "xtdh": 100.5 }],
     "subject": "subject",
     "groups": [
@@ -91,7 +91,7 @@
   {
     "name": "both-strategy-sum-and-fractional-max",
     "dimension": "tdh",
-    "description": "BOTH strategy sums tdh + xtdh and floors; the fractional sum diverges on tdh_max exactly like XTDH; TDH strategy ignores xtdh entirely.",
+    "description": "A retired balance cannot raise 60 TDH to the threshold of 100.",
     "identities": [{ "id": "subject", "tdh": 60, "xtdh": 40.5 }],
     "subject": "subject",
     "groups": [
@@ -111,6 +111,6 @@
         "tdh_inclusion_strategy": "TDH"
       }
     ],
-    "expected": { "eligible_group_ids": ["g-both-min-100", "g-both-max-100"] }
+    "expected": { "eligible_group_ids": ["g-both-max-100"] }
   }
 ]

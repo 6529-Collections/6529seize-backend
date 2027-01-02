@@ -46,7 +46,7 @@ function createService({
     getIdentityByProfileId: jest
       .fn()
       .mockResolvedValue({ consolidation_key: '0xrater' }),
-    getTdhAndXTdhCombinedAndFloored: jest.fn().mockResolvedValue(credit),
+    getTdhCredit: jest.fn().mockResolvedValue(credit),
     bulkUpdateReps: jest.fn().mockResolvedValue(undefined)
   };
   const eventScheduler = {

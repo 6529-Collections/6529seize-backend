@@ -150,7 +150,10 @@ type MappingDb = Pick<
 
 type RowsDb = Pick<
   IdentitiesDb,
-  'getIdentityByWallet' | 'getIdentityByProfileId' | 'getIdentityByHandle'
+  | 'getIdentityByWallet'
+  | 'getIdentityByProfileId'
+  | 'getIdentityByHandle'
+  | 'unlinkedTdh'
 >;
 
 /** Step two: identity lookups read the 6529 chain (FEATURE_IDENTITY_READS_FROM_CHAIN). */
@@ -430,6 +433,11 @@ export class ChainIdentityReads {
     const rep = toNumber(identity.rep?.total);
     // A regrouped profile can have no matching midnight consolidation.
     // Use the finalized level's TDH, including an explicit zero.
+    const day = identity.level
+      ? identity.level.tdhDay
+      : indexRow?.chain_tdh_day;
+    if (!day || !Number.isSafeInteger(day) || day < 1)
+      throw identitiesUnavailable('Waiting for the first TDH update.');
     const tdh = identity.level
       ? chainTdh(identity.level.tdh)
       : indexRow?.tdh == null
@@ -437,7 +445,6 @@ export class ChainIdentityReads {
         : chainTdh(String(indexRow.tdh));
     if (tdh == null)
       throw identitiesUnavailable('Waiting for the first TDH update.');
-    const xtdh = toNumber(indexRow?.xtdh);
     return {
       consolidation_key: consolidationKeyOf(wallets),
       profile_id: profileId,
@@ -445,7 +452,7 @@ export class ChainIdentityReads {
       handle,
       normalised_handle: handle.toLowerCase(),
       tdh,
-      ...(identity.level && { chainTdhDay: identity.level.tdhDay }),
+      chainTdhDay: day,
       rep,
       cic: toNumber(identity.nic?.total),
       // The chain's level is REP plus TDH; xTDH is not part of it. Without
@@ -461,11 +468,11 @@ export class ChainIdentityReads {
         ? (enums.resolve(ProfileClassification, doc.classification) ?? null)
         : null,
       sub_classification: doc?.subClassification ?? null,
-      xtdh,
-      xtdh_rate: toNumber(indexRow?.xtdh_rate),
+      xtdh: 0,
+      xtdh_rate: 0,
       basetdh_rate: toNumber(indexRow?.basetdh_rate),
-      produced_xtdh: toNumber(indexRow?.produced_xtdh),
-      granted_xtdh: toNumber(indexRow?.granted_xtdh)
+      produced_xtdh: 0,
+      granted_xtdh: 0
     };
   }
 
@@ -548,6 +555,15 @@ export class ChainIdentityReads {
           throw refused();
         }
         answer = await fromMirror();
+        if (answer) {
+          const day = answer.chain_tdh_day;
+          if (!day || day < 1 || !Number.isSafeInteger(day)) throw refused();
+          answer = {
+            ...answer,
+            chainTdhDay: day,
+            tdh: chainTdh(String(answer.tdh))
+          };
+        }
       } catch (fallbackError) {
         // An answer already made (the stale mirror's 503), or a bug in this
         // code, goes through as it is.
@@ -667,7 +683,7 @@ export class ChainIdentityReads {
     // flag off. That is harmless: no real handle can look like a placeholder
     // (the chain's and 6529.io's are 3-15 of letters, digits and _).
     const row = await this.rows.getIdentityByHandle(handle, {});
-    if (!row?.profile_id) return row;
+    if (!row?.profile_id) return this.unlinked(row);
     const principal = await this.mapping.principalOfProfile(row.profile_id);
     const owner = principal
       ? await this.gateway.getIdentityByPrincipal(principal)
@@ -675,7 +691,7 @@ export class ChainIdentityReads {
     if (owner) {
       return this.isLive(owner) ? await this.toIdentityEntity(owner) : null;
     }
-    return principal ? null : row;
+    return principal ? null : this.unlinked(row);
   }
 
   private async chainByProfileId(
@@ -711,7 +727,7 @@ export class ChainIdentityReads {
     importAsked = false
   ): Promise<IdentityEntity | null> {
     if (!row) return null;
-    if (!row.profile_id) return row;
+    if (!row.profile_id) return this.unlinked(row);
     if (await this.mapping.principalOfProfile(row.profile_id)) return null;
     if (
       !importAsked &&
@@ -719,7 +735,13 @@ export class ChainIdentityReads {
     ) {
       return null;
     }
-    return row;
+    return this.unlinked(row);
+  }
+
+  private async unlinked(row: IdentityEntity | null) {
+    if (!row) return null;
+    const { tdh, day } = await this.rows.unlinkedTdh(row.consolidation_key);
+    return { ...row, tdh, chainTdhDay: day, chain_tdh_day: day };
   }
 
   /**

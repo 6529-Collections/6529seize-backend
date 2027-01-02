@@ -1,5 +1,7 @@
 import 'reflect-metadata';
 import {
+  CHAIN_TDH_DAY,
+  IDENTITY_CHAIN_MIRROR_STATE_TABLE,
   CONSOLIDATED_WALLETS_TDH_TABLE,
   IDENTITIES_TABLE,
   IDENTITY_TDH_SYNC_STATE_TABLE,
@@ -14,6 +16,7 @@ import {
 } from '@/identity-tdh-sync';
 import { identityTdhSyncStateDb } from '@/identity-tdh-sync-state.db';
 import { ratingsDb } from '@/rates/ratings.db';
+import { Time } from '@/time';
 import { sqs } from '@/sqs';
 import { sqlExecutor } from '@/sql-executor';
 import { describeWithSeed } from '@/tests/_setup/seed';
@@ -22,7 +25,7 @@ import {
   identityMetricsSyncSeeds,
   IdentityRow,
   METRIC_COLUMNS,
-  OLD_ALGORITHM_SQL,
+  ALL_ROWS_TDH_REFERENCE_SQL,
   readIdentities,
   readWaveSubscriberCounts
 } from '@/tests/fixtures/identity-metrics-sync.fixture';
@@ -57,8 +60,8 @@ type Reference = {
 };
 
 /**
- * The pre-change run on the seeded database: the identities sync with the
- * merge, then the old all-rows metrics SQL, in one transaction as before.
+ * The all-rows reference run on the seeded database: the identities sync with the
+ * merge, then the TDH-only metrics SQL, in one transaction as before.
  * Its result is read inside the transaction, which is then rolled back.
  */
 async function referenceRun(): Promise<Reference> {
@@ -70,7 +73,7 @@ async function referenceRun(): Promise<Reference> {
       await identityConsolidationEffects.syncIdentitiesWithTdhConsolidations(
         connection
       );
-      for (const sql of OLD_ALGORITHM_SQL) {
+      for (const sql of ALL_ROWS_TDH_REFERENCE_SQL) {
         await sqlExecutor.execute(sql, undefined, {
           wrappedConnection: connection
         });
@@ -197,7 +200,7 @@ describeWithSeed(
     });
 
     it.each([3, 2_000])(
-      'ends exactly where the old all-rows algorithm did, including a profile merge (chunks of %d)',
+      'ends exactly where the all-rows reference does, including a profile merge (chunks of %d)',
       async (chunkRows) => {
         const reference = await referenceRun();
         // The fixture exercises every column: none of them stays as seeded.
@@ -228,8 +231,26 @@ describeWithSeed(
       process.env.FEATURE_IDENTITY_ON_CHAIN = 'true';
       try {
         const seeded = await readIdentities();
+        const day = 20820;
+        jest.spyOn(Time, 'currentMillis').mockReturnValue(day * 86_400_000);
         await markPending();
-
+        await sqlExecutor.execute(
+          `insert into ${CHAIN_TDH_DAY}
+             (id, day, cutoff_block, network, height, state_root, wallet_root,
+              token_root, membership_height, membership_head, total_tdh, wallet_count, token_count)
+           values (1, :day, :block, 'test', 1, 's', 'w', 't', 1, 'm', 0, 0, 0)`,
+          { day, block: BLOCK }
+        );
+        await expect(syncIdentitiesAfterTdh({ chunkRows: 3 })).resolves.toBe(
+          'CHAIN_DAY_PENDING'
+        );
+        expect(await readIdentities()).toEqual(seeded);
+        await sqlExecutor.execute(
+          `insert into ${IDENTITY_CHAIN_MIRROR_STATE_TABLE}
+             (id, chain_id, levels_tdh_day, updated_at)
+           values ('identity', 'test', :day, :now)`,
+          { day, now: Time.currentMillis() }
+        );
         await expect(syncIdentitiesAfterTdh({ chunkRows: 3 })).resolves.toBe(
           'SYNCED'
         );
@@ -362,7 +383,7 @@ describeWithSeed(
       });
     });
 
-    it('keeps identities consistent when xTDH lands while the sync is pending', async () => {
+    it('ignores archived balances across a resumed sync', async () => {
       const reference = await referenceRun();
       await markPending();
       let committedChunks = 0;
@@ -376,15 +397,13 @@ describeWithSeed(
         })
       ).resolves.toBe('BUDGET_USED');
 
-      // xTDH applies between invocations, as its retired identity snapshot
-      // did: new xtdh, level_raw from the row's current rep and tdh. One row is
-      // already synced, one is still pending.
+      // Change only archived data on one processed row and one pending row.
       const rows = await readIdentities();
       const touched = [rows[0], rows[rows.length - 1]];
       for (const row of touched) {
         await sqlExecutor.execute(
           `update ${IDENTITIES_TABLE}
-           set xtdh = :xtdh, level_raw = rep + tdh + :xtdh
+           set xtdh = :xtdh
            where consolidation_key = :key`,
           { key: row.consolidation_key, xtdh: Number(row.xtdh) + 5 }
         );
@@ -398,7 +417,7 @@ describeWithSeed(
           ? {
               ...row,
               xtdh: Number(row.xtdh) + 5,
-              level_raw: Number(row.level_raw) + 5
+              level_raw: Number(row.rep) + Number(row.tdh)
             }
           : row
       );

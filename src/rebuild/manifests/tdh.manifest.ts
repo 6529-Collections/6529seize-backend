@@ -82,10 +82,19 @@ const RETIRED_XTDH_READ =
 /**
  * TDH, its history and files, xTDH and community metrics.
  */
+const dailyChainSnapshot = {
+  class: 'EPHEMERAL',
+  why: 'Complete day cache. The delegations loop repopulates all four tables from the finalized chain lists without a local TDH rebuild.'
+} as const;
+
 export const tdhManifest: AreaManifest = {
   area: 'tdh',
   flags: {},
   tables: {
+    chain_tdh_day: dailyChainSnapshot,
+    chain_tdh_wallet: dailyChainSnapshot,
+    chain_tdh_group: dailyChainSnapshot,
+    chain_tdh_card: dailyChainSnapshot,
     historic_tdh_consolidation: { class: 'INDEX' },
     nextgen_tokens_tdh: { class: 'INDEX' },
     tdh: { class: 'INDEX' },

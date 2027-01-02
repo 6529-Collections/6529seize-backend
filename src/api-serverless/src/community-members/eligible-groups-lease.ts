@@ -11,12 +11,12 @@ export function eligibleGroupsLeaseKeys(profileId: string) {
   if (/[{}]/.test(profileId)) {
     throw new Error('Unsupported profile ID for eligibility lease');
   }
-  const result = `cache_6529_eligible_groups:${profileId}`;
+  const result = `cache_6529_eligible_groups_v3:${profileId}`;
   const tag = `{${result}}`;
   return {
     result,
-    lease: `cache_6529_eligible_groups_lease:${tag}`,
-    invalidation: `cache_6529_eligible_groups_invalidation:${tag}`
+    lease: `cache_6529_eligible_groups_v3_lease:${tag}`,
+    invalidation: `cache_6529_eligible_groups_v3_invalidation:${tag}`
   };
 }
 

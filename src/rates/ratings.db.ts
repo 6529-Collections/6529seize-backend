@@ -7,7 +7,7 @@ import {
   RATINGS_TABLE
 } from '@/constants';
 import { revokeRepBasedDropOverVotes } from '../drops/participation-drops-over-vote-revocation';
-import { creditTdhSql, withoutHelpBotCreditsSql } from './rating-credit';
+import { withoutHelpBotCreditsSql } from './rating-credit';
 import { RateMatter, Rating } from '../entities/IRating';
 import { RatingsSnapshot } from '../entities/IRatingsSnapshots';
 import { RequestContext } from '../request.context';
@@ -372,10 +372,10 @@ from general_stats
                                 from ${RATINGS_TABLE} r
                                 where r.matter in ('REP', 'CIC', 'WAVE_REP')
                                 group by 1, 2)
-          select rt.rater_profile_id, rt.matter, rt.tally, coalesce(${creditTdhSql('i')}, 0) as rater_credit
+          select rt.rater_profile_id, rt.matter, rt.tally, coalesce(i.tdh, 0) as rater_credit
           from rate_tallies rt
                    left join ${IDENTITIES_TABLE} i on rt.rater_profile_id = i.profile_id
-          where floor(coalesce(${creditTdhSql('i')}, 0)) < abs(rt.tally)
+          where floor(coalesce(i.tdh, 0)) < abs(rt.tally)
       `
     );
   }
@@ -554,7 +554,7 @@ from general_stats
       this.db.execute(
         `${sql_start} select i.handle                           as handle,
        i.tdh as tdh,
-       i.xtdh as xtdh,
+       0 as xtdh,
        i.profile_id as profile_id,
        r.rating,
        r.last_modified,

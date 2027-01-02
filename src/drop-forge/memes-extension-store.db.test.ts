@@ -9,6 +9,8 @@ import {
   MEMES_HOLDS,
   MEMES_RUNS
 } from '@/constants';
+import { describeWithSeed } from '@/tests/_setup/seed';
+import { chainDaySeed } from '@/tests/fixtures/chain-tdh.fixture';
 import { clearMemesTest, seedMemes } from './memes-extension-db-fixture';
 import {
   claimStep,
@@ -28,7 +30,7 @@ import { MemesExtensionWorker } from './memes-extension-worker';
 import { dropForgeRepository, launchId } from './drop-forge.repository';
 import { testLaunchData } from './drop-forge.test-fixtures';
 
-describe('Extension accounting', () => {
+describeWithSeed('Extension accounting', chainDaySeed, () => {
   beforeEach(clearMemesTest);
   afterEach(clearMemesTest);
 

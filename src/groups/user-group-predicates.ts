@@ -1,7 +1,6 @@
 import {
   FilterDirection,
   GroupNftOwnershipMatchMode,
-  GroupTdhInclusionStrategy,
   UserGroupEntity
 } from '../entities/IUserGroup';
 import {
@@ -557,27 +556,11 @@ export const isProfileViolatingTotalSentCicCriteria = (
   );
 };
 
-const getTdhMetricFromProfile = (
-  profile: ProfileSimpleMetrics,
-  strategy: GroupTdhInclusionStrategy
-): number => {
-  switch (strategy) {
-    case GroupTdhInclusionStrategy.TDH:
-      return profile.tdh;
-    case GroupTdhInclusionStrategy.XTDH:
-      return Math.floor(profile.xtdh);
-    case GroupTdhInclusionStrategy.BOTH:
-      return Math.floor(profile.xtdh + profile.tdh);
-    default:
-      return assertUnreachable(strategy);
-  }
-};
-
 const isProfileTdhOutOfGroupsBounds = (
   profile: ProfileSimpleMetrics,
   entity: UserGroupEntity
 ) => {
-  const real = getTdhMetricFromProfile(profile, entity.tdh_inclusion_strategy);
+  const real = profile.tdh;
   const min = entity.tdh_min;
   const max = entity.tdh_max;
   return isRatingOutOfBounds({

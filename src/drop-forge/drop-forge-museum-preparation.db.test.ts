@@ -25,6 +25,8 @@ import { loggedPreparationWrite } from '@/mint-log/mint-log-preparation';
 import { mintCard } from '@/mint-log/mint-log-parts';
 import type { MintLogKind } from '@/mint-log/mint-log.types';
 import type { RequestContext } from '@/request.context';
+import { describeWithSeed } from '@/tests/_setup/seed';
+import { chainDaySeed } from '@/tests/fixtures/chain-tdh.fixture';
 import { sqlExecutor } from '@/sql-executor';
 import { airdropAttempts } from './drop-forge.airdrops.repository';
 import { clearDropForgeTestTables } from './drop-forge.db-test-fixtures';
@@ -71,7 +73,7 @@ function manualWrite(
   });
 }
 
-describe('Network Museum EMMA preparation', () => {
+describeWithSeed('Network Museum EMMA preparation', chainDaySeed, () => {
   beforeEach(async () => {
     await clearDropForgeTestTables();
     process.env.JWT_SECRET = 'emma-preparation-test-secret';

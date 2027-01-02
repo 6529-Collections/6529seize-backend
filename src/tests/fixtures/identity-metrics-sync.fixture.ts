@@ -289,11 +289,10 @@ export function fixturePrimaryAddress(
 }
 
 /**
- * The pre-change metrics sync, verbatim: the reference the chunked sync must
- * match. It ran inside the consolidated-TDH transaction, after the merge and
- * a full wave subscriber resync.
+ * Independent all-rows reference for the chunked sync. Apply the current
+ * TDH-only level formula and leave historical balances untouched.
  */
-export const OLD_ALGORITHM_SQL = [
+export const ALL_ROWS_TDH_REFERENCE_SQL = [
   `update wave_metrics
         inner join (select target_id as wave_id, count(distinct subscriber_id) as followers_count
                     from ${IDENTITY_SUBSCRIPTIONS_TABLE}
@@ -326,7 +325,7 @@ export const OLD_ALGORITHM_SQL = [
         where i.consolidation_key = c.consolidation_key
   `,
   `
-        update ${IDENTITIES_TABLE} set level_raw = (rep+tdh+xtdh) where level_raw <> (rep+tdh+xtdh)
+        update ${IDENTITIES_TABLE} set level_raw = (rep+tdh) where level_raw <> (rep+tdh)
   `
 ];
 

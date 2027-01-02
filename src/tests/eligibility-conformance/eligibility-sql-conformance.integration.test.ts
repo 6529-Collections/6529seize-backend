@@ -24,15 +24,12 @@ import { CommunityMembersQuery } from '@/api/community-members/community-members
 import { ApiCommunityMembersSortOption } from '@/api/generated/models/ApiCommunityMembersSortOption';
 import { ApiCreateGroupDescription } from '@/api/generated/models/ApiCreateGroupDescription';
 import { PageSortDirection } from '@/api/page-request';
-import {
-  UserGroupEntity,
-  GroupBeneficiaryGrantMatchMode
-} from '@/entities/IUserGroup';
+import { UserGroupEntity } from '@/entities/IUserGroup';
 import { BadRequestException } from '@/exceptions';
 
 /**
  * Set-based SQL conformance harness (docs/eligibility-spec.md,
- * spec_version 3).
+ * spec_version 4).
  *
  * Seeds the union of every golden vector's state into one database, then per
  * vector generates each group's member-set SQL with the real
@@ -214,7 +211,7 @@ describeWithSeed(
           display: subject.handle,
           level: subject.level_raw,
           tdh: subject.tdh,
-          xtdh: subject.xtdh,
+          xtdh: 0,
           rep: subject.rep,
           cic: subject.cic,
           consolidation_key: subject.consolidation_key
@@ -264,15 +261,8 @@ describeWithSeed(
         identity_addresses: addresses(group.profile_group_id),
         excluded_identity_addresses: addresses(group.excluded_profile_group_id)
       };
-      const grant = group.is_beneficiary_of_grant_id
-        ? vector.grantsById[group.is_beneficiary_of_grant_id]
-        : undefined;
-      if (
-        group.is_beneficiary_of_grant_match_mode ===
-          GroupBeneficiaryGrantMatchMode.ALL_TOKENS &&
-        grant?.tokenMode === 'ALL'
-      ) {
-        // This deliberately invalid legacy vector cannot be created or previewed.
+      if (group.is_beneficiary_of_grant_id != null) {
+        // Archived groups retain the rule. Drafts cannot add it back.
         await expect(
           membersDb.getCommunityMembers(
             memberQuery(vector, group.id),

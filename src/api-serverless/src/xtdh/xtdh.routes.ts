@@ -1,107 +1,26 @@
 import { asyncRouter } from '../async.router';
-import { getAuthenticationContext, maybeAuthenticatedUser } from '../auth/auth';
-import { Request, Response } from 'express';
-import { ApiResponse } from '../api-response';
-import { getValidatedByJoiOrThrow } from '../validation';
-import { Timer } from '../../../time';
-import { RequestContext } from '../../../request.context';
-import * as Joi from 'joi';
-import {
-  XTdhCollectionsQueryParams,
-  xTdhInfoService,
-  XTdhTokensQueryParams
-} from './xtdh-info.service';
-import { ApiPageSortDirection } from '../generated/models/ApiPageSortDirection';
-import { ApiXTdhCollectionsPage } from '../generated/models/ApiXTdhCollectionsPage';
-import { ApiXTdhTokensPage } from '../generated/models/ApiXTdhTokensPage';
-import { cacheRequest } from '../request-cache';
+import { XTdhReadDisabledException } from '@/xtdh/xtdh-disabled';
 import xTdhGrantsRoutes from './grants/xtdh-grants.routes';
 import xTdhStatsRoutes from './stats/xtdh-stats.routes';
-import { XTdhReadDisabledException } from '@/xtdh/xtdh-disabled';
-
-const XTdhCollectionsQueryParamsSchema: Joi.ObjectSchema<XTdhCollectionsQueryParams> =
-  Joi.object<XTdhCollectionsQueryParams>({
-    identity: Joi.string().optional().default(null),
-    collection_name: Joi.string().optional().default(null),
-    page: Joi.number().optional().integer().min(1).default(1),
-    page_size: Joi.number().optional().integer().min(1).max(100).default(20),
-    sort: Joi.string()
-      .optional()
-      .valid(...['xtdh', 'xtdh_rate'])
-      .default('xtdh'),
-    order: Joi.string()
-      .optional()
-      .valid(...Object.values(ApiPageSortDirection))
-      .default(ApiPageSortDirection.Desc)
-  });
-
-const XTdhTokensQueryParamsSchema: Joi.ObjectSchema<XTdhTokensQueryParams> =
-  Joi.object<XTdhTokensQueryParams>({
-    identity: Joi.string().optional().default(null),
-    contract: Joi.string().optional().default(null),
-    token: Joi.number().optional().default(null),
-    page: Joi.number().optional().integer().min(1).default(1),
-    page_size: Joi.number().optional().integer().min(1).max(100).default(20),
-    sort: Joi.string()
-      .optional()
-      .valid(...['xtdh', 'xtdh_rate'])
-      .default('xtdh'),
-    order: Joi.string()
-      .optional()
-      .valid(...Object.values(ApiPageSortDirection))
-      .default(ApiPageSortDirection.Desc)
-  });
 
 const router = asyncRouter();
 
-router.get(
-  '/collections',
-  cacheRequest(),
-  maybeAuthenticatedUser(),
-  async (
-    req: Request<any, any, any, XTdhCollectionsQueryParams, any>,
-    res: Response<ApiResponse<ApiXTdhCollectionsPage>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
-    const params = getValidatedByJoiOrThrow(
-      req.query,
-      XTdhCollectionsQueryParamsSchema
-    );
+router.get('/collections', () => {
+  throw new XTdhReadDisabledException();
+});
 
-    const resp = await xTdhInfoService.getXTdhCollections(params, ctx);
+// Cached collection pages request this alongside ordinary holdings. Never read the archive.
+router.get('/tokens', (req, res) => {
+  const value = req.query.page;
+  const page =
+    typeof value === 'string' &&
+    /^\d+$/.test(value) &&
+    Number.isSafeInteger(Number(value))
+      ? Number(value)
+      : 1;
+  res.json({ data: [], page, next: false });
+});
 
-    res.send(resp);
-  }
-);
-
-router.get(
-  '/tokens',
-  maybeAuthenticatedUser(),
-  // Owner profiles carry viewer-specific fields (subscribed_actions), so the
-  // cache key must include the caller's identity.
-  cacheRequest({ authDependent: true }),
-  async (
-    req: Request<any, any, any, XTdhTokensQueryParams, any>,
-    res: Response<ApiResponse<ApiXTdhTokensPage>>
-  ) => {
-    const timer = Timer.getFromRequest(req);
-    const authenticationContext = await getAuthenticationContext(req, timer);
-    const ctx: RequestContext = { timer, authenticationContext };
-    const params = getValidatedByJoiOrThrow(
-      req.query,
-      XTdhTokensQueryParamsSchema
-    );
-
-    const results = await xTdhInfoService.getXTdhTokens(params, ctx);
-    res.send(results);
-  }
-);
-
-// xTDH is retired, and the web app no longer reads a token's contributors or
-// the grantee list: both reads are refused with 423 XTDH_DISABLED before
-// authentication, as grant writes are.
 router.get('/tokens/:contract/:token/contributors', () => {
   throw new XTdhReadDisabledException();
 });

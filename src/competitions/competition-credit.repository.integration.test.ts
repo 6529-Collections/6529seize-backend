@@ -6,7 +6,9 @@ import {
   COMPETITION_VOTES_TABLE,
   DROPS_TABLE,
   RATINGS_TABLE,
-  TDH_NFT_TABLE,
+  CHAIN_TDH_CARD,
+  CHAIN_TDH_DAY,
+  IDENTITY_CHAIN_PRINCIPALS_TABLE,
   IDENTITIES_TABLE
 } from '@/constants';
 import { CompetitionEntryStatus } from '@/entities/ICompetition';
@@ -19,6 +21,15 @@ import { competitionCreditRepository } from './competition-credit.repository';
 import { competitionTdhOvervotesDb } from './competition-tdh-overvotes.db';
 
 const profileId = 'budget-voter';
+async function seedSnapshot() {
+  await sqlExecutor.execute(
+    `insert into ${IDENTITY_CHAIN_PRINCIPALS_TABLE} (principal_id,profile_id,origin,created_at) values ('principal',:profileId,'LEGACY',1)`,
+    { profileId }
+  );
+  await sqlExecutor.execute(
+    `insert into ${CHAIN_TDH_DAY} (id,day,cutoff_block,network,height,state_root,wallet_root,token_root,membership_height,membership_head,total_tdh,wallet_count,token_count) values (1,20819,45,'network',9,'root','wallet','token',5,'head',12,2,4)`
+  );
+}
 const waveId = 'shared-wave';
 const nativeId = 'budget-native';
 const originalPrimaryId = 'budget-original-primary';
@@ -465,8 +476,9 @@ describeWithSeed(
       ).toMatchObject({ available: 70, remaining: 20 });
     });
 
-    it('derives only the configured NFT set for the voter consolidation', async () => {
+    it('derives only the configured cards for the daily principal', async () => {
       const contract = `0x${'b'.repeat(40)}`;
+      await seedSnapshot();
       for (const [tokenId, consolidation, credit] of [
         [1, identity.consolidation_key, 40],
         [2, identity.consolidation_key, 35],
@@ -474,7 +486,7 @@ describeWithSeed(
         [1, 'unrelated-consolidation', 999]
       ] as const) {
         await sqlExecutor.execute(
-          `insert into ${TDH_NFT_TABLE} (id, contract, consolidation_key, balance, tdh, boost, boosted_tdh, tdh__raw, tdh_rank) values (:tokenId, :contract, :consolidation, 1, :credit, 1, :credit, :credit, 1)`,
+          `insert into ${CHAIN_TDH_CARD} (day,token_id,contract,cid,principal_id,tdh) values (20819,:tokenId,:contract,:consolidation,if(:consolidation='unrelated-consolidation','other','principal'),:credit)`,
           { tokenId, contract, consolidation, credit }
         );
       }
@@ -588,7 +600,7 @@ describeWithSeed(
       );
     });
 
-    it('matches deduplicated card set credits across consolidation keys and missing cards', async () => {
+    it('adds distinct daily groups once per configured card and ignores missing cards', async () => {
       const contract = `0x${'b'.repeat(40)}`;
       const second = anIdentity(
         { tdh: 0 },
@@ -604,15 +616,16 @@ describeWithSeed(
         [second],
         Object.keys(second)
       );
+      await seedSnapshot();
       for (const [tokenId, consolidation, credit] of [
-        [1, identity.consolidation_key, 20],
-        [1, 'second-key', 30],
+        [1, identity.consolidation_key, 10],
+        [1, 'second-key', 20],
         [2, identity.consolidation_key, 19],
         [3, identity.consolidation_key, 999],
         [1, 'unrelated-consolidation', 999]
       ] as const) {
         await sqlExecutor.execute(
-          `insert into ${TDH_NFT_TABLE} (id,contract,consolidation_key,balance,tdh,boost,boosted_tdh,tdh__raw,tdh_rank) values (:tokenId,:contract,:consolidation,1,:credit,1,:credit,:credit,1)`,
+          `insert into ${CHAIN_TDH_CARD} (day,token_id,contract,cid,principal_id,tdh) values (20819,:tokenId,:contract,:consolidation,if(:consolidation='unrelated-consolidation','other','principal'),:credit)`,
           { tokenId, contract, consolidation, credit }
         );
       }
@@ -672,7 +685,7 @@ describeWithSeed(
             );
           }
           await sqlExecutor.execute(
-            `update ${TDH_NFT_TABLE} set boosted_tdh=20 where id=2`,
+            `update ${CHAIN_TDH_CARD} set tdh=20 where token_id=2`,
             {},
             { wrappedConnection: connection }
           );

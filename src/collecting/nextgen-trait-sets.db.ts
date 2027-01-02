@@ -1,4 +1,3 @@
-import { creditTdh } from '@/rates/rating-credit';
 import {
   ADDRESS_CONSOLIDATION_KEY,
   CONSOLIDATED_WALLETS_TDH_TABLE,
@@ -172,7 +171,7 @@ function mapAccountSet(
     xtdh: Number(row.xtdh),
     rep_score: Number(row.rep_score),
     level: calculateLevel({
-      tdh: creditTdh(Number(row.tdh), Number(row.xtdh)),
+      tdh: Number(row.tdh),
       rep: Number(row.rep_score)
     }),
     distinct_values_count: Number(row.distinct_values_count),
@@ -259,7 +258,7 @@ export class NextgenTraitSetsDb {
       SELECT coverage.*, i.profile_id,
         COALESCE(i.primary_address, SUBSTRING_INDEX(coverage.account_key, '-', 1)) AS owner,
         i.normalised_handle, i.handle, d.consolidation_display,
-        COALESCE(d.boosted_tdh, 0) AS tdh, COALESCE(i.xtdh, 0) AS xtdh, COALESCE(i.rep, 0) AS rep_score
+        COALESCE(i.tdh, 0) AS tdh, 0 AS xtdh, COALESCE(i.rep, 0) AS rep_score
       ${relation}
       ORDER BY coverage.distinct_values_count DESC, coverage.account_key ASC
       LIMIT :limit OFFSET :offset

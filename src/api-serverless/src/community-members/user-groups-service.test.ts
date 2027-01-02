@@ -92,8 +92,8 @@ type RedisMock = {
 
 const PROFILE_ID = 'profile-1';
 const GROUP_ID = 'group-1';
-const ELIGIBLE_GROUPS_CACHE_KEY = `cache_6529_eligible_groups:${PROFILE_ID}`;
-const ELIGIBLE_GROUPS_LOCK_KEY = `cache_6529_eligible_groups_lease:{${ELIGIBLE_GROUPS_CACHE_KEY}}`;
+const ELIGIBLE_GROUPS_CACHE_KEY = `cache_6529_eligible_groups_v3:${PROFILE_ID}`;
+const ELIGIBLE_GROUPS_LOCK_KEY = `cache_6529_eligible_groups_v3_lease:{${ELIGIBLE_GROUPS_CACHE_KEY}}`;
 
 function buildRedisMock(): RedisMock {
   return {
@@ -293,7 +293,7 @@ describe('UserGroupsService save validation', () => {
         PROFILE_ID,
         {}
       )
-    ).rejects.toThrow('requires an xTDH grant');
+    ).rejects.toThrow('Remove the retired grant requirement');
   });
 
   it.each([GroupTdhInclusionStrategy.XTDH, GroupTdhInclusionStrategy.BOTH])(
@@ -307,9 +307,7 @@ describe('UserGroupsService save validation', () => {
             PROFILE_ID,
             {}
           )
-        ).rejects.toThrow(
-          /New groups cannot use xTDH.*update the app and select TDH/
-        );
+        ).rejects.toThrow(/Select TDH/);
       }
     }
   );
@@ -329,9 +327,7 @@ describe('UserGroupsService save validation', () => {
         PROFILE_ID,
         {}
       )
-    ).rejects.toThrow(
-      /New groups cannot require an xTDH grant.*remove the grant requirement/
-    );
+    ).rejects.toThrow(/Remove the retired grant requirement/);
     expect(lookup).not.toHaveBeenCalled();
   });
 
@@ -349,9 +345,7 @@ describe('UserGroupsService save validation', () => {
         }),
         {}
       )
-    ).rejects.toThrow(
-      'can only be used with grants that specify target tokens'
-    );
+    ).rejects.toThrow('Remove the retired grant requirement');
   });
 });
 
@@ -374,7 +368,7 @@ describe('UserGroupsService eligibility cache', () => {
         waveGroupsVersion: 7,
         invalidation: ''
       };
-      mcache.put(`eligible-groups-v2-${PROFILE_ID}`, stale);
+      mcache.put(`eligible-groups-v3-${PROFILE_ID}`, stale);
       let reads = 0;
       redis.get.mockImplementation((key: string) => {
         if (key === WAVE_GROUPS_VERSION_CACHE_KEY) return Promise.resolve('7');
@@ -998,10 +992,10 @@ describe('UserGroupsService eligibility computation semantics', () => {
   });
 
   it.each([
-    { tdh: 100, xtdh: -0.1, expected: ['ceiling', 'explicit'] },
-    { tdh: 99, xtdh: 1, expected: ['floor', 'explicit'] }
+    { tdh: 100, xtdh: -0.1, expected: ['floor', 'explicit'] },
+    { tdh: 99, xtdh: 1, expected: ['explicit'] }
   ])(
-    'keeps saved eligibility for TDH $tdh and xTDH $xtdh',
+    'uses TDH $tdh regardless of retired balance $xtdh',
     async ({ tdh, xtdh, expected }) => {
       const db = buildUserGroupsDbMock();
       const groups = [
@@ -1197,7 +1191,6 @@ describe('UserGroupsService eligibility computation semantics', () => {
       'owns-any-token-pass',
       'sent-rep-pass',
       'rep-by-user-pass',
-      'grant-pass',
       'exclusion-only-group',
       'by-identity-group'
     ]);
@@ -1218,27 +1211,7 @@ describe('UserGroupsService eligibility computation semantics', () => {
     );
     expect(
       userGroupsDb.findBeneficiaryGrantGroupIdsForProfile
-    ).toHaveBeenCalledTimes(1);
-    expect(
-      userGroupsDb.findBeneficiaryGrantGroupIdsForProfile
-    ).toHaveBeenCalledWith(
-      {
-        beneficiaryGrantGroups: [
-          {
-            groupId: 'grant-pass',
-            grantId: 'grant-1',
-            matchMode: GroupBeneficiaryGrantMatchMode.ANY_TOKEN
-          },
-          {
-            groupId: 'grant-fail',
-            grantId: 'grant-2',
-            matchMode: GroupBeneficiaryGrantMatchMode.ALL_TOKENS
-          }
-        ],
-        profileId: PROFILE_ID
-      },
-      expect.anything()
-    );
+    ).not.toHaveBeenCalled();
   });
 
   it('skips conditional per-profile fetches when no candidate group needs them', async () => {
@@ -1469,32 +1442,28 @@ describe('UserGroupsService draft membership SQL', () => {
     }
   });
 
-  it('separates NFT and beneficiary grant CTEs with valid delimiters', async () => {
+  it('rejects a grant rule even with an otherwise valid NFT requirement', async () => {
     const service = buildService();
     const getGrantById = jest
       .spyOn(xTdhRepository, 'getGrantById')
       .mockResolvedValueOnce(buildGrant());
 
-    const result = await service.getSqlAndParamsForPreview(
-      buildPreviewGroup({
-        owns_nfts: [
-          {
-            name: ApiGroupOwnsNftNameEnum.Memes,
-            tokens: ['1'],
-            match_mode: GroupNftOwnershipMatchMode.ANY_TOKEN as never
-          }
-        ],
-        is_beneficiary_of_grant_id: 'grant-1'
-      }),
-      {}
-    );
-
-    expect(result).not.toBeNull();
-    expect(result!.sql).toMatch(
-      /meme_owners_of_group as[\s\S]*,\s*beneficiaries as[\s\S]*,\s*cm_view as/
-    );
-    expect(result!.sql).not.toMatch(/,\s*,/);
-    expect(getGrantById).toHaveBeenCalledWith('grant-1', {});
+    await expect(
+      service.getSqlAndParamsForPreview(
+        buildPreviewGroup({
+          owns_nfts: [
+            {
+              name: ApiGroupOwnsNftNameEnum.Memes,
+              tokens: ['1'],
+              match_mode: GroupNftOwnershipMatchMode.ANY_TOKEN as never
+            }
+          ],
+          is_beneficiary_of_grant_id: 'grant-1'
+        }),
+        {}
+      )
+    ).rejects.toThrow('Remove the retired grant requirement');
+    expect(getGrantById).not.toHaveBeenCalled();
   });
 
   it('rejects an unknown beneficiary grant before evaluating a draft', async () => {
@@ -1508,8 +1477,8 @@ describe('UserGroupsService draft membership SQL', () => {
         buildPreviewGroup({ is_beneficiary_of_grant_id: 'missing-grant' }),
         {}
       )
-    ).rejects.toThrow("Can't create group based on grant missing-grant");
-    expect(getGrantById).toHaveBeenCalledWith('missing-grant', {});
+    ).rejects.toThrow('Remove the retired grant requirement');
+    expect(getGrantById).not.toHaveBeenCalled();
   });
 });
 

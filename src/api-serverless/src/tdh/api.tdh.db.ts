@@ -1,4 +1,4 @@
-import { creditTdh } from '@/rates/rating-credit';
+import { publishedDay } from '@/identity-chain-mirror/published-day';
 import { constructFilters, constructFiltersOR } from '@/api/api-helpers';
 import { MetricsSort } from '@/api/tdh/api.tdh.metrics-sort';
 import { BadRequestException } from '@/exceptions';
@@ -7,6 +7,10 @@ import {
   CONSOLIDATED_OWNERS_BALANCES_TABLE,
   CONSOLIDATED_WALLETS_TDH_MEMES_TABLE,
   CONSOLIDATED_WALLETS_TDH_TABLE,
+  CHAIN_TDH_DAY,
+  CHAIN_TDH_CARD,
+  CHAIN_TDH_GROUP,
+  MEMES_EXTENDED_DATA_TABLE,
   IDENTITIES_TABLE,
   LATEST_TDH_HISTORY_TABLE,
   MEME_8_EDITION_BURN_ADJUSTMENT,
@@ -74,6 +78,7 @@ export const fetchNftTdh = async (
   pageSize: number,
   searchStr: string | undefined
 ) => {
+  await publishedDay(sqlExecutor);
   const params: any = {
     contract: contract.toLowerCase(),
     nftId,
@@ -119,28 +124,30 @@ export const fetchNftTdh = async (
     ${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key,
     ${TDH_NFT_TABLE}.tdh, 
     ${TDH_NFT_TABLE}.boost, 
-    ${TDH_NFT_TABLE}.boosted_tdh, 
+    card_day.tdh as boosted_tdh,
     ${TDH_NFT_TABLE}.tdh__raw, 
-    ${TDH_NFT_TABLE}.tdh_rank, 
+    card_day.tdh_rank,
     ${IDENTITIES_TABLE}.handle,
     ${IDENTITIES_TABLE}.pfp as pfp_url,
     ${IDENTITIES_TABLE}.rep as rep_score,
     ${IDENTITIES_TABLE}.cic as cic_score,
     ${IDENTITIES_TABLE}.primary_address as primary_wallet,
-    ${IDENTITIES_TABLE}.xtdh as xtdh,
+    0 as xtdh,
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_display as consolidation_display, 
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.balance as total_balance, 
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.tdh as total_tdh,
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.tdh__raw as total_tdh__raw,
-    ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_tdh as total_boosted_tdh`;
-  let joins = ` LEFT JOIN ${TDH_NFT_TABLE} on ${TDH_NFT_TABLE}.consolidation_key = ${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key AND ${TDH_NFT_TABLE}.contract = ${NFT_OWNERS_CONSOLIDATION_TABLE}.contract AND ${TDH_NFT_TABLE}.id = ${NFT_OWNERS_CONSOLIDATION_TABLE}.token_id`;
+    coalesce(${IDENTITIES_TABLE}.tdh,g.boosted_tdh) as total_boosted_tdh`;
+  let joins = ` LEFT JOIN ${CHAIN_TDH_GROUP} g on g.consolidation_key=${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key
+    left join (select cid,tdh,rank() over(order by tdh desc) as tdh_rank from ${CHAIN_TDH_CARD} where contract=:contract and token_id=:nftId) card_day on card_day.cid=g.cid
+    LEFT JOIN ${TDH_NFT_TABLE} on ${TDH_NFT_TABLE}.consolidation_key = ${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key AND ${TDH_NFT_TABLE}.contract = ${NFT_OWNERS_CONSOLIDATION_TABLE}.contract AND ${TDH_NFT_TABLE}.id = ${NFT_OWNERS_CONSOLIDATION_TABLE}.token_id`;
   joins += ` LEFT JOIN ${IDENTITIES_TABLE} on ${IDENTITIES_TABLE}.consolidation_key = ${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key`;
   joins += ` LEFT JOIN ${CONSOLIDATED_WALLETS_TDH_TABLE} ON ${NFT_OWNERS_CONSOLIDATION_TABLE}.consolidation_key = ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_key`;
 
   const results = await fetchPaginated(
     NFT_OWNERS_CONSOLIDATION_TABLE,
     params,
-    `${sort} ${sortDir}, ${TDH_NFT_TABLE}.boosted_tdh ${sortDir}`,
+    `${sort} ${sortDir}, card_day.tdh ${sortDir}`,
     pageSize,
     page,
     filters,
@@ -150,7 +157,7 @@ export const fetchNftTdh = async (
   );
   results.data.forEach((d: any) => {
     d.level = calculateLevel({
-      tdh: creditTdh(d.total_boosted_tdh ?? 0, d.xtdh),
+      tdh: d.total_boosted_tdh ?? 0,
       rep: d.rep_score
     });
   });
@@ -248,6 +255,7 @@ export const fetchConsolidatedMetrics = async (
     tdhView: MetricsConsolidatedTdhView;
   }
 ) => {
+  await publishedDay(sqlExecutor);
   let filters = '';
   let params: any = {};
 
@@ -264,7 +272,7 @@ export const fetchConsolidatedMetrics = async (
   let uniqueMemesColumn = 'unique_memes';
   let memeCardSetsColumn = 'memes_cards_sets';
   let balancesTable = CONSOLIDATED_OWNERS_BALANCES_TABLE;
-  let boostedTdhField = `${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_tdh`;
+  let boostedTdhField = `coalesce(${IDENTITIES_TABLE}.tdh,${CHAIN_TDH_GROUP}.boosted_tdh)`;
   let unboostedTdhField = `${CONSOLIDATED_WALLETS_TDH_TABLE}.tdh`;
 
   switch (query.content) {
@@ -274,17 +282,17 @@ export const fetchConsolidatedMetrics = async (
         balanceColumn = 'balance';
         uniqueMemesColumn = 'unique';
         memeCardSetsColumn = 'sets';
-        boostedTdhField = `${CONSOLIDATED_WALLETS_TDH_MEMES_TABLE}.boosted_tdh`;
+        boostedTdhField = `chain_season.boosted_tdh`;
         unboostedTdhField = `${CONSOLIDATED_WALLETS_TDH_MEMES_TABLE}.tdh`;
       } else {
         balanceColumn = 'memes_balance';
-        boostedTdhField = `${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_memes_tdh`;
+        boostedTdhField = `${CHAIN_TDH_GROUP}.boosted_memes_tdh`;
         unboostedTdhField = `${CONSOLIDATED_WALLETS_TDH_TABLE}.memes_tdh`;
       }
       break;
     case MetricsContent.GRADIENTS:
       balanceColumn = 'gradients_balance';
-      boostedTdhField = `${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_gradients_tdh`;
+      boostedTdhField = `${CHAIN_TDH_GROUP}.boosted_gradients_tdh`;
       unboostedTdhField = `${CONSOLIDATED_WALLETS_TDH_TABLE}.gradients_tdh`;
       break;
     case MetricsContent.MEMELAB:
@@ -294,7 +302,7 @@ export const fetchConsolidatedMetrics = async (
       break;
     case MetricsContent.NEXTGEN:
       balanceColumn = 'nextgen_balance';
-      boostedTdhField = `${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_nextgen_tdh`;
+      boostedTdhField = `${CHAIN_TDH_GROUP}.boosted_nextgen_tdh`;
       unboostedTdhField = `${CONSOLIDATED_WALLETS_TDH_TABLE}.nextgen_tdh`;
       break;
   }
@@ -339,7 +347,7 @@ export const fetchConsolidatedMetrics = async (
     ${IDENTITIES_TABLE}.cic as cic_score,
     ${IDENTITIES_TABLE}.primary_address as primary_wallet,
     ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_display as consolidation_display,
-    ${CONSOLIDATED_WALLETS_TDH_TABLE}.boosted_tdh as total_tdh,
+    coalesce(${IDENTITIES_TABLE}.tdh,${CHAIN_TDH_GROUP}.boosted_tdh) as total_tdh,
     ${selectedTdhExpression} as tdh,
     :tdhView as tdh_view,
     ${boostedTdhExpression} as boosted_tdh,
@@ -349,6 +357,7 @@ export const fetchConsolidatedMetrics = async (
 
   let joins = ` LEFT JOIN ${IDENTITIES_TABLE} on ${IDENTITIES_TABLE}.consolidation_key = ${CONSOLIDATED_OWNERS_BALANCES_TABLE}.consolidation_key`;
   joins += ` LEFT JOIN ${CONSOLIDATED_WALLETS_TDH_TABLE} ON ${CONSOLIDATED_OWNERS_BALANCES_TABLE}.consolidation_key = ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_key`;
+  joins += ` LEFT JOIN ${CHAIN_TDH_GROUP} ON ${CONSOLIDATED_OWNERS_BALANCES_TABLE}.consolidation_key = ${CHAIN_TDH_GROUP}.consolidation_key`;
   joins += ` LEFT JOIN ${LATEST_TDH_HISTORY_TABLE} ON ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_key=${LATEST_TDH_HISTORY_TABLE}.consolidation_key`;
 
   const isMemesSeason =
@@ -358,6 +367,10 @@ export const fetchConsolidatedMetrics = async (
     query.season;
 
   if (isMemesSeason) {
+    params.chainSeason = query.season;
+    params.chainMemes = MEMES_CONTRACT;
+    joins += ` LEFT JOIN (select c.cid,sum(c.tdh) as boosted_tdh from ${CHAIN_TDH_CARD} c
+      join ${MEMES_EXTENDED_DATA_TABLE} m on m.id=c.token_id where c.contract=:chainMemes and m.season=:chainSeason group by c.cid) chain_season on chain_season.cid=${CHAIN_TDH_GROUP}.cid`;
     joins += ` LEFT JOIN ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE} ON ${CONSOLIDATED_OWNERS_BALANCES_TABLE}.consolidation_key = ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}.consolidation_key and ${CONSOLIDATED_OWNERS_BALANCES_MEMES_TABLE}.season = ${query.season}`;
     joins += ` LEFT JOIN ${CONSOLIDATED_WALLETS_TDH_MEMES_TABLE} ON ${CONSOLIDATED_WALLETS_TDH_TABLE}.consolidation_key = ${CONSOLIDATED_WALLETS_TDH_MEMES_TABLE}.consolidation_key and ${CONSOLIDATED_WALLETS_TDH_MEMES_TABLE}.season = ${query.season}`;
   }
@@ -393,9 +406,16 @@ export const fetchConsolidatedMetrics = async (
 
 export async function fetchConsolidatedTdh(consolidationKey: string) {
   const sql = `
-    SELECT * FROM ${CONSOLIDATED_WALLETS_TDH_TABLE}
-    WHERE consolidation_key = :consolidationKey
+    SELECT detail.*,g.boosted_tdh,g.boosted_memes_tdh,g.boosted_gradients_tdh,g.boosted_nextgen_tdh
+    FROM ${CHAIN_TDH_DAY} d join ${CHAIN_TDH_GROUP} g on g.day=d.day
+    join ${CONSOLIDATED_WALLETS_TDH_TABLE} detail on detail.consolidation_key=g.consolidation_key
+      and detail.block=d.cutoff_block and detail.boosted_tdh=g.boosted_tdh
+      and detail.boosted_memes_tdh=g.boosted_memes_tdh
+      and detail.boosted_gradients_tdh=g.boosted_gradients_tdh
+      and detail.boosted_nextgen_tdh=g.boosted_nextgen_tdh
+    WHERE d.id=1 and g.consolidation_key = :consolidationKey
     `;
+  await publishedDay(sqlExecutor);
   const result = await sqlExecutor.execute(sql, { consolidationKey });
   if (result.length !== 1) {
     return null;
