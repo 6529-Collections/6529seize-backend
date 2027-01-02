@@ -53,6 +53,7 @@ export const NEVER_DATE = 64060588800;
 
 export const WALLET_REGEX = /^0x[a-fA-F0-9]{40}$/;
 export const PROFILE_HANDLE_REGEX = /^\w{3,15}$/;
+export const TESTNET_HANDLE_PATTERN = /^t-[a-z0-9_]{8,13}$/;
 export const UUID_REGEX =
   /^[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12}$/;
 export const MEMES_ROYALTIES_RATE = 0.5;
