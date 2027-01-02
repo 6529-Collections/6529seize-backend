@@ -1,4 +1,4 @@
-import { publishedDay } from '@/identity-chain-mirror/daily-tdh.db';
+import { publishedDay } from '@/identity-chain-mirror/published-day';
 import { consolidationKeyOf } from '@/identity-chain-mirror/identity-plan';
 import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import {

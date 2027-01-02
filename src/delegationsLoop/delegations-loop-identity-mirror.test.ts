@@ -144,6 +144,18 @@ describe('delegations loop and the identity mirror', () => {
     process.env = env;
   });
 
+  it('retries a failed publication independently of the identity mirror', async () => {
+    delete process.env.FEATURE_IDENTITY_CHAIN_MIRROR;
+    const { dailyTdhDb } = await import('@/identity-chain-mirror/daily-tdh.db');
+    jest
+      .mocked(dailyTdhDb.refresh)
+      .mockRejectedValueOnce(new Error('incomplete lists'));
+    await invoke();
+    await invoke();
+    expect(dailyTdhDb.refresh).toHaveBeenCalledTimes(2);
+    expect(ens.discoverEnsDelegations).toHaveBeenCalledTimes(2);
+  });
+
   it('does not run the mirror while its flag is off', async () => {
     delete process.env.FEATURE_IDENTITY_CHAIN_MIRROR;
     await invoke();

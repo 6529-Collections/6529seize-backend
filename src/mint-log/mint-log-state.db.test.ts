@@ -47,6 +47,7 @@ import {
   TRANSACTIONS_TABLE
 } from '@/constants';
 import { sqlExecutor } from '@/sql-executor';
+import { chainDaySeed } from '@/tests/fixtures/chain-tdh.fixture';
 import { describeWithSeed } from '@/tests/_setup/seed';
 import { allOk, apiAnswers } from './mint-log-api-answers.test-utils';
 import { mintStateReader } from './mint-log-capture';
@@ -240,6 +241,7 @@ const phaseResult = (n: number, amount: number) => ({
 describeWithSeed(
   'mint log on MySQL',
   [
+    chainDaySeed,
     {
       table: SUBSCRIPTIONS_NFTS_FINAL_TABLE,
       rows: [subscription(1), subscription(2), subscription(3)]

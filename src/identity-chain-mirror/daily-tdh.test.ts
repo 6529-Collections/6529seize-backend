@@ -86,6 +86,20 @@ function fixture() {
   };
 }
 
+it('stops between pages when there is too little time to publish', async () => {
+  const { gateway } = fixture();
+  const client = gateway as unknown as DailyGateway;
+  const budget = jest
+    .fn()
+    .mockReturnValueOnce(true)
+    .mockReturnValueOnce(true)
+    .mockReturnValue(false);
+  await expect(
+    readDailyTdh(client, await dailyManifest(client), budget)
+  ).rejects.toThrow('budget exhausted');
+  expect(gateway.listMembershipDayWallets).toHaveBeenCalledTimes(1);
+});
+
 it('pins every page and keeps unbound cards separate from profile credit', async () => {
   const { run, gateway } = fixture();
   const result = await run();

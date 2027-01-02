@@ -1,4 +1,4 @@
-import { publishedDay } from '@/identity-chain-mirror/daily-tdh.db';
+import { publishedDay } from '@/identity-chain-mirror/published-day';
 import { constructFilters, constructFiltersOR } from '@/api/api-helpers';
 import { MetricsSort } from '@/api/tdh/api.tdh.metrics-sort';
 import { BadRequestException } from '@/exceptions';

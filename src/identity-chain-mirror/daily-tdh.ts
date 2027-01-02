@@ -133,7 +133,8 @@ async function walk<T>(
 
 export async function readDailyTdh(
   gateway: DailyGateway,
-  manifest: Awaited<ReturnType<typeof dailyManifest>>
+  manifest: Awaited<ReturnType<typeof dailyManifest>>,
+  canContinue: () => boolean = () => true
 ): Promise<DailyTdh> {
   const { data: m, read } = manifest;
   const day = m.day;
@@ -147,6 +148,8 @@ export async function readDailyTdh(
     'missing lists'
   );
   const total = chainTdh(m.totalTdh);
+  const ensureTime = () => check(canContinue(), 'page budget exhausted');
+  ensureTime();
   const membership = await gateway.getMembershipDay(day, pin);
   check(membership?.record, 'missing membership');
 
@@ -164,12 +167,14 @@ export async function readDailyTdh(
   await walk(
     wallets,
     read,
-    (after) =>
-      gateway.listMembershipDayWallets(
+    (after) => {
+      ensureTime();
+      return gateway.listMembershipDayWallets(
         day,
         { ...pin, limit: 1000, after },
         { head, height, wallets }
-      ),
+      );
+    },
     (row) => {
       check(
         address(row.wallet) && hash(row.principalId) && !owners.has(row.wallet),
@@ -187,6 +192,7 @@ export async function readDailyTdh(
       n,
       read,
       async (after) => {
+        ensureTime();
         const result = await gateway.getTdh<Page<List[K]>>(
           { day, list: name },
           { ...pin, limit: 1000, after }

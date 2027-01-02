@@ -4,7 +4,6 @@ import {
   HISTORY_PUBLIC_FIELDS
 } from '@/nft-history/history-read';
 import {
-  ADDRESS_CONSOLIDATION_KEY,
   CONSOLIDATED_UPLOADS_TABLE,
   CONSOLIDATED_WALLETS_TDH_TABLE,
   CONSOLIDATIONS_TABLE,
@@ -1581,17 +1580,7 @@ export async function addRememe(by: string, rememe: any) {
   }
 }
 
-export async function getTdhForAddress(address: string) {
-  const sql = `
-    SELECT c.boosted_tdh as tdh from ${CONSOLIDATED_WALLETS_TDH_TABLE} c
-    JOIN ${ADDRESS_CONSOLIDATION_KEY} ac on ac.consolidation_key = c.consolidation_key
-    where ac.address = :address
-  `;
-  const result = await sqlExecutor.oneOrNull<{ tdh: number }>(sql, {
-    address: address.toLowerCase()
-  });
-  return result?.tdh ?? 0;
-}
+export { submissionTdh as getTdhForAddress } from './identity-chain-mirror/chain-tdh';
 
 const GLOBAL_TDH_VALUE_COLUMNS = [
   'created_tdh',

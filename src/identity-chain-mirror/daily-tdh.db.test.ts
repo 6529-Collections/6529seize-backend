@@ -9,7 +9,8 @@ import {
   IDENTITY_CHAIN_PRINCIPALS_TABLE
 } from '@/constants';
 import { identitiesDb } from '@/identities/identities.db';
-import { dailyTdhDb, publishedDay } from './daily-tdh.db';
+import { publishedDay } from './published-day';
+import { dailyTdhDb } from './daily-tdh.db';
 import type { DailyTdh } from './daily-tdh';
 
 import { MEMES_CONTRACT } from '@/constants';
@@ -68,8 +69,7 @@ describeWithSeed('daily chain TDH publication', [], () => {
       )[`${contract}:595`];
     await expect(credit('first')).rejects.toThrow('Daily TDH is unavailable');
     const first = snapshot(1, 'a');
-    await dailyTdhDb.publish(first);
-    await dailyTdhDb.publish(first);
+    await Promise.all([dailyTdhDb.publish(first), dailyTdhDb.publish(first)]);
     const broken = snapshot(2, 'b');
     broken.header = { ...broken.header, token_count: 2 };
     broken.cards.push(broken.cards[0]);

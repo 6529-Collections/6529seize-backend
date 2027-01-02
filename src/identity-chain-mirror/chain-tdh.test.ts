@@ -1,5 +1,5 @@
 import { identityReadsGatewayClient } from '@/chain-gateway/chain-gateway.client';
-import { chainWalletTdhs, chainTdh } from './chain-tdh';
+import { chainWalletTdhs, chainTdh, submissionTdh } from './chain-tdh';
 
 const read = {
   height: 51,
@@ -23,6 +23,23 @@ const answer = (wallet: string, amount: string | null) => ({
 describe('TDH from the finalized wallet list', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+  it('uses the finalized profile amount for a signer and the wallet leaf only when unlinked', async () => {
+    const get = jest.spyOn(identityReadsGatewayClient, 'getIdentityByWallet');
+    const raw = jest.spyOn(identityReadsGatewayClient, 'getTdh');
+    for (const tdh of ['0', '7000']) {
+      get.mockResolvedValueOnce({
+        wallets,
+        level: { tdh, tdhDay: 20819 }
+      } as never);
+      expect(await submissionTdh(wallets[0])).toBe(Number(tdh));
+    }
+    get.mockResolvedValueOnce({ wallets } as never);
+    await expect(submissionTdh(wallets[0])).rejects.toThrow();
+    expect(raw).not.toHaveBeenCalled();
+    get.mockResolvedValueOnce(null);
+    raw.mockResolvedValueOnce(answer(wallets[0], '100') as never);
+    expect(await submissionTdh(wallets[0])).toBe(100);
   });
   it('reads all seven wallets at one pin and respects missing leaves and zero', async () => {
     const get = jest.spyOn(identityReadsGatewayClient, 'getTdh');

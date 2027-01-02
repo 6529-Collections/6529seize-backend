@@ -1,4 +1,4 @@
-import { publishedDay } from '@/identity-chain-mirror/daily-tdh.db';
+import { publishedDay } from '@/identity-chain-mirror/published-day';
 import { usesNetworkMuseumPolicy } from '@/minting-claims/memes-airdrop-policy';
 import { ApiMemesAirdropPolicy } from '@/api/generated/models/ApiMemesAirdropPolicy';
 import { RequestContext } from '@/request.context';

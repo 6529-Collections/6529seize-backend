@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { getMetadataArgsStorage } from 'typeorm';
 import { MetadataUtils } from 'typeorm/metadata-builder/MetadataUtils';
 import * as Entities from '@/entities/entities';
-import { CONSOLIDATION_KEY_LENGTH } from '@/constants';
+import { CHAIN_TDH_GROUP, CONSOLIDATION_KEY_LENGTH } from '@/constants';
 import { consolidationTools } from '@/consolidation-tools';
 import {
   IDENTITY_TDH_SYNC_SCOPE_TABLE,
@@ -40,7 +40,10 @@ const INDEX_CAPPED: Record<string, number> = {
 // the migration has nothing to widen in them. Adding a table here needs the
 // same review as a change to the widening migration: confirm it is created
 // at full width and pinned by the test below.
-const BORN_WIDE = new Set<string>([SUBSCRIPTIONS_ID_KEY_MAP_TABLE]);
+const BORN_WIDE = new Set<string>([
+  CHAIN_TDH_GROUP,
+  SUBSCRIPTIONS_ID_KEY_MAP_TABLE
+]);
 
 interface KeyColumn {
   table: string;
@@ -203,6 +206,12 @@ describe('consolidation key widening migration', () => {
 
   it('creates the tables made after the widening at the full key width', () => {
     expect(allKeyColumns().filter((key) => BORN_WIDE.has(key.table))).toEqual([
+      {
+        table: CHAIN_TDH_GROUP,
+        column: 'consolidation_key',
+        length: CONSOLIDATION_KEY_LENGTH,
+        nullable: false
+      },
       {
         table: SUBSCRIPTIONS_ID_KEY_MAP_TABLE,
         column: 'consolidation_key',

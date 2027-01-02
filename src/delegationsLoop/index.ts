@@ -109,6 +109,7 @@ export const handler = sentryContext.wrapLambdaHandler(
           // then finish any identities sync left pending (a tdhLoop full
           // write, a deferred full walk, a spent budget), within what is
           // left of the invocation's sync budget.
+          if (isIdentityOnChain()) await refreshDailyTdh(timeLeft);
           const earlierSteps = thenResumePendingIdentitySync(handleENS);
           if (!isIdentityMirrorOn()) {
             await earlierSteps;
@@ -231,6 +232,24 @@ const IDENTITY_REKEY_MS_PER_WALLET = 50;
  * so a run cut short re-keys them next time; as many as the time left
  * allows), then the profile site followers.
  */
+// A delayed list must neither block identity updates nor wait for a successful mirror run.
+async function refreshDailyTdh(timeLeft: () => number) {
+  const deadline = Date.now() + 90_000;
+  const canContinue = () => timeLeft() > 180_000 && Date.now() < deadline;
+  if (!canContinue()) {
+    logger.warn('[CHAIN TDH REFRESH DEFERRED] Insufficient time');
+    return;
+  }
+  try {
+    const published = await dailyTdhDb.refresh(undefined, canContinue);
+    if (published) logger.info(`[PUBLISHED CHAIN TDH DAY ${published}]`);
+  } catch {
+    logger.error(
+      '[CHAIN TDH REFRESH FAILED] Keeping the previous snapshot and retrying next pass'
+    );
+  }
+}
+
 async function mirrorChainIdentities(timeLeft: () => number) {
   if (!isIdentityMirrorOn()) {
     return;
@@ -260,11 +279,6 @@ async function mirrorChainIdentities(timeLeft: () => number) {
   if (report?.error) {
     // Re-keyed what it regrouped before it stopped; the run still fails.
     throw new Error(`Identity chain mirror: ${report.error}`);
-  }
-  // Check every pass, including days whose finalized lists arrive late.
-  if (report && timeLeft() > 180_000) {
-    const published = await dailyTdhDb.refresh();
-    if (published) logger.info(`[PUBLISHED CHAIN TDH DAY ${published}]`);
   }
   // Last, after the re-keying: the profile site index follows the chain,
   // when the run has time left for it.

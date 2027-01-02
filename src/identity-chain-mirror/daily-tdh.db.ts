@@ -4,12 +4,7 @@ import {
   CHAIN_TDH_WALLET,
   CHAIN_TDH_CARD
 } from '@/constants';
-import {
-  dbSupplier,
-  LazyDbAccessCompatibleService,
-  type SqlExecutor
-} from '@/sql-executor';
-import type { RequestContext } from '@/request.context';
+import { dbSupplier, LazyDbAccessCompatibleService } from '@/sql-executor';
 import type { ChainTdhDay } from '@/entities/IChainTdh';
 import { chainGatewayClient } from '@/chain-gateway/chain-gateway.client';
 import {
@@ -18,23 +13,6 @@ import {
   readDailyTdh,
   DailyGateway
 } from './daily-tdh';
-import { CustomApiCompliantException } from '@/exceptions';
-
-export async function publishedDay(db: SqlExecutor, ctx: RequestContext = {}) {
-  const row = await db.oneOrNull<ChainTdhDay>(
-    `select * from ${CHAIN_TDH_DAY} where id=1`,
-    {},
-    { wrappedConnection: ctx.connection }
-  );
-  if (!row)
-    throw new CustomApiCompliantException(
-      503,
-      'Daily TDH is unavailable. Please try again shortly.',
-      'TDH_UNAVAILABLE'
-    );
-  return row;
-}
-
 function isCurrent(
   prior: ChainTdhDay | null,
   day: number,
@@ -59,7 +37,10 @@ function isCurrent(
 }
 
 export class DailyTdhDb extends LazyDbAccessCompatibleService {
-  async refresh(gateway: DailyGateway = chainGatewayClient) {
+  async refresh(
+    gateway: DailyGateway = chainGatewayClient,
+    canContinue: () => boolean = () => true
+  ) {
     const manifest = await dailyManifest(gateway);
     const { read, data } = manifest;
     const prior = await this.db.oneOrNull<ChainTdhDay>(
@@ -76,7 +57,9 @@ export class DailyTdhDb extends LazyDbAccessCompatibleService {
       )
     )
       return;
-    const snapshot = await readDailyTdh(gateway, manifest);
+    const snapshot = await readDailyTdh(gateway, manifest, canContinue);
+    if (!canContinue())
+      throw new Error('Daily TDH publication budget exhausted');
     return this.publish(snapshot);
   }
 
@@ -91,6 +74,16 @@ export class DailyTdhDb extends LazyDbAccessCompatibleService {
       throw new Error('Incomplete daily TDH publication');
     return this.db.executeNativeQueriesInTransaction(async (connection) => {
       const opts = { wrappedConnection: connection };
+      // Serialize even the first two publishers. This placeholder is replaced
+      // in this transaction and cannot survive a failed publication.
+      await this.db.execute(
+        `insert into ${CHAIN_TDH_DAY}
+        (id,day,cutoff_block,network,height,state_root,wallet_root,token_root,membership_height,membership_head,total_tdh,wallet_count,token_count)
+        values (1,0,0,:network,0,'','','',0,'',0,0,0)
+        on duplicate key update id=1`,
+        { network: header.network },
+        opts
+      );
       const prior = await this.db.oneOrNull<ChainTdhDay>(
         `select * from ${CHAIN_TDH_DAY} where id=1 for update`,
         {},

@@ -450,19 +450,17 @@ describeWithSeed(
         ]);
       });
 
-      it('grant token owner gets any-token grant group but not all-token grant group', async () => {
+      it('partial grant holder retains TDH access but gains no grant access', async () => {
         await expectIdentityToBeInExactGroups(partialGrantTokenOwner, [
           minTdh10AndTdh11Identity1ExcludedGroup,
-          minTdh10GroupWhereTdh11Identity1IsIncludedAndExcluded,
-          partialGrantAnyGroup
+          minTdh10GroupWhereTdh11Identity1IsIncludedAndExcluded
         ]);
       });
 
-      it('full grant token owner gets all-token grant group', async () => {
+      it('full grant holder retains TDH access but gains no grant access', async () => {
         await expectIdentityToBeInExactGroups(fullGrantTokenOwner, [
           minTdh10AndTdh11Identity1ExcludedGroup,
-          minTdh10GroupWhereTdh11Identity1IsIncludedAndExcluded,
-          fullOwnerGrantAllGroup
+          minTdh10GroupWhereTdh11Identity1IsIncludedAndExcluded
         ]);
       });
     });
@@ -568,21 +566,16 @@ describeWithSeed(
         );
       });
 
-      it('any-token grant group contains holders of any specified grant token', async () => {
-        await expectGroupToContainExactIdentities(partialGrantAnyGroup, [
-          partialGrantTokenOwner,
-          otherPartialGrantTokenOwner
-        ]);
+      it('archived any-token grant alone admits no holders', async () => {
+        await expectGroupToContainExactIdentities(partialGrantAnyGroup, []);
       });
 
       it('all-token grant group excludes holders with only some grant tokens', async () => {
         await expectGroupToContainExactIdentities(partialGrantAllGroup, []);
       });
 
-      it('all-token grant group contains holders with all specified grant tokens', async () => {
-        await expectGroupToContainExactIdentities(fullOwnerGrantAllGroup, [
-          fullGrantTokenOwner
-        ]);
+      it('archived all-token grant admits no holders even with all tokens', async () => {
+        await expectGroupToContainExactIdentities(fullOwnerGrantAllGroup, []);
       });
 
       it('all-token match mode does not match full-collection grants', async () => {

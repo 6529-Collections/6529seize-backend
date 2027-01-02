@@ -1,4 +1,4 @@
-import { publishedDay } from '@/identity-chain-mirror/daily-tdh.db';
+import { publishedDay } from '@/identity-chain-mirror/published-day';
 import { DB_TEXT_COLLATION } from '@/db/db-collation';
 import {
   COMPETITION_ENTRIES_TABLE,
