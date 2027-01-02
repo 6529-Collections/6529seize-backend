@@ -8,18 +8,14 @@ import {
   UnauthorisedException
 } from '@/exceptions';
 import { ApiCreateConnectionShareRequest } from '@/api/generated/models/ApiCreateConnectionShareRequest';
-import { ApiCreateLegacyDesktopConnectionShareRequest } from '@/api/generated/models/ApiCreateLegacyDesktopConnectionShareRequest';
 import { ApiRedeemConnectionShareRequest } from '@/api/generated/models/ApiRedeemConnectionShareRequest';
 import {
-  CreateLegacyDesktopConnectionShareRequest,
-  CreateLegacyDesktopConnectionShareResponse,
   CreateWalletConnectionShareRequest,
   CreateWalletConnectionShareResponse,
   RedeemWalletConnectionShareRequest,
   RedeemWalletConnectionShareResponse
 } from '@/api/generated/routes/operations';
-import { assertLegacyRefreshEnabled } from '@/api/auth/auth-legacy-refresh';
-import { authDb } from '@/api/auth/auth.db';
+import { rejectLegacyAuthentication } from '@/api/auth/auth-legacy-refresh';
 import {
   createConnectionShare,
   hasActiveNativeSessionForAddressAndRole,
@@ -74,35 +70,8 @@ export async function handleCreateWalletConnectionShare(
   return created;
 }
 
-export async function handleCreateLegacyDesktopConnectionShare(
-  req: CreateLegacyDesktopConnectionShareRequest
-): Promise<CreateLegacyDesktopConnectionShareResponse> {
-  assertConnectionSharingEnabled();
-  assertLegacyRefreshEnabled();
-  const legacyShareRequest = getValidatedByJoiOrThrow(
-    req.body ?? {},
-    CreateLegacyDesktopConnectionShareRequestSchema
-  );
-  const { authenticatedWallet, authRole } =
-    await getAuthenticatedConnectionShareContext(req, legacyShareRequest);
-  const refreshToken = await authDb.retrieveOrGenerateRefreshToken(
-    authenticatedWallet,
-    authRole
-  );
-  const queryParams = new URLSearchParams({
-    token: refreshToken,
-    address: authenticatedWallet
-  });
-  if (authRole) {
-    queryParams.set('role', authRole);
-  }
-  return {
-    refresh_token: refreshToken,
-    address: authenticatedWallet,
-    role: authRole,
-    deep_link_path: `/accept-connection-sharing?${queryParams.toString()}`
-  };
-}
+export const handleCreateLegacyDesktopConnectionShare =
+  rejectLegacyAuthentication;
 
 export async function handleRedeemWalletConnectionShare(
   req: RedeemWalletConnectionShareRequest
@@ -220,16 +189,6 @@ const CreateConnectionShareRequestSchema: Joi.ObjectSchema<ApiCreateConnectionSh
       .max(32768)
       .pattern(/^v1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/)
       .optional(),
-    client_type: Joi.string().valid('native', 'desktop').optional(),
-    client_address: Joi.string().optional(),
-    native_refresh_token: Joi.string().hex().length(128).optional()
-  })
-    .and('client_type', 'client_address', 'native_refresh_token')
-    .unknown(false);
-
-const CreateLegacyDesktopConnectionShareRequestSchema: Joi.ObjectSchema<ApiCreateLegacyDesktopConnectionShareRequest> =
-  Joi.object<ApiCreateLegacyDesktopConnectionShareRequest>({
-    role: Joi.string().optional().allow(null),
     client_type: Joi.string().valid('native', 'desktop').optional(),
     client_address: Joi.string().optional(),
     native_refresh_token: Joi.string().hex().length(128).optional()

@@ -137,7 +137,11 @@ describe('access token strategy', () => {
     ['without a role', undefined],
     ['with a role', ROLE]
   ])('authenticates an issued access token %s', async (_, role) => {
-    const { token } = issueAccessToken(WALLET, role);
+    const { token } = issueAccessToken(WALLET, role, {
+      clientType: 'web',
+      binding: 'siwe',
+      sessionId: randomUUID()
+    });
 
     for (const path of ['/required', '/optional']) {
       const response = await call(path, token);
@@ -162,43 +166,22 @@ describe('access token strategy', () => {
     });
   });
 
-  it('marks tokens issued outside a session as legacy', async () => {
-    const response = await call('/session', issueAccessToken(WALLET).token);
-
-    expect(await response.json()).toEqual({
-      session: { clientType: 'legacy', binding: null, sessionId: null }
+  it.each([
+    {},
+    { ct: 'legacy' },
+    { ct: 'legacy', sid: randomUUID(), sb: 'structured' },
+    { ct: 'native', sb: 'legacy_text', sid: randomUUID() },
+    { ct: 'web' },
+    { sid: randomUUID() },
+    { ct: 'robot', sid: randomUUID() },
+    { ct: 'desktop', sid: 'malformed' }
+  ])('rejects non-V2 claims %j on every route', async (claims) => {
+    const token = jwt.sign({ sub: WALLET, ...claims }, secret, {
+      expiresIn: 60
     });
-  });
-
-  it('authenticates a token minted before the session claims existed', async () => {
-    const token = jwt.sign(
-      { id: randomUUID(), sub: WALLET.toLowerCase(), role: ROLE },
-      secret,
-      { expiresIn: 60 }
-    );
-
-    for (const path of ['/required', '/optional']) {
-      const response = await call(path, token);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ wallet: WALLET.toLowerCase() });
-    }
-    expect(await (await call('/session', token)).json()).toEqual({
-      session: null
-    });
-  });
-
-  it('authenticates a token with session claim values it does not know', async () => {
-    const token = jwt.sign(
-      { id: randomUUID(), sub: WALLET.toLowerCase(), ct: 'robot', sb: 7 },
-      secret,
-      { expiresIn: 60 }
-    );
-
-    const response = await call('/required', token);
-
-    expect(response.status).toBe(200);
-    expect(await (await call('/session', token)).json()).toEqual({
-      session: null
+    expect((await call('/required', token)).status).toBe(401);
+    expect(await (await call('/optional', token)).json()).toEqual({
+      wallet: null
     });
   });
 

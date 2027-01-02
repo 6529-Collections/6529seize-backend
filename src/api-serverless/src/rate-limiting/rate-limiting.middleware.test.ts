@@ -48,7 +48,7 @@ function bearer(
   options: jwt.SignOptions = { expiresIn: 60 },
   secret: string = mockJwtSecret
 ): string {
-  return `Bearer ${jwt.sign({ id: 'token-id', sub }, secret, options)}`;
+  return `Bearer ${jwt.sign({ ct: 'web', sid: '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d4e', id: 'token-id', sub }, secret, options)}`;
 }
 
 function internalHeaders(signature: string): Record<string, string> {

@@ -8,6 +8,8 @@ import {
 
 const SECRET = 'access-token-wallet-test-secret';
 const WALLET = '0xAbCdEf0123456789aBcDeF0123456789AbCdEf01';
+const sid = '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d4e';
+const v2 = { ct: 'web', sid };
 const resolveSecret = () => SECRET;
 
 function sign(
@@ -38,7 +40,7 @@ describe('getBearerTokenOrNull', () => {
 
 describe('getVerifiedAccessTokenWalletOrNull', () => {
   it('returns the lowercase wallet for a valid access token', () => {
-    const token = sign({ id: 'id', sub: WALLET, role: 'some-role' });
+    const token = sign({ ...v2, id: 'id', sub: WALLET, role: 'some-role' });
 
     expect(
       getVerifiedAccessTokenWalletOrNull(`Bearer ${token}`, resolveSecret)
@@ -47,7 +49,7 @@ describe('getVerifiedAccessTokenWalletOrNull', () => {
 
   it('returns null for an expired token', () => {
     const token = sign(
-      { sub: WALLET, exp: Math.floor(Date.now() / 1000) - 10 },
+      { ...v2, sub: WALLET, exp: Math.floor(Date.now() / 1000) - 10 },
       {}
     );
 
@@ -57,7 +59,11 @@ describe('getVerifiedAccessTokenWalletOrNull', () => {
   });
 
   it('returns null for a token signed with another secret', () => {
-    const token = sign({ sub: WALLET }, { expiresIn: 60 }, 'other-secret');
+    const token = sign(
+      { ...v2, sub: WALLET },
+      { expiresIn: 60 },
+      'other-secret'
+    );
 
     expect(
       getVerifiedAccessTokenWalletOrNull(`Bearer ${token}`, resolveSecret)
@@ -65,7 +71,10 @@ describe('getVerifiedAccessTokenWalletOrNull', () => {
   });
 
   it('returns null for a token signed with a non-pinned algorithm', () => {
-    const token = sign({ sub: WALLET }, { expiresIn: 60, algorithm: 'HS512' });
+    const token = sign(
+      { ...v2, sub: WALLET },
+      { expiresIn: 60, algorithm: 'HS512' }
+    );
 
     expect(
       getVerifiedAccessTokenWalletOrNull(`Bearer ${token}`, resolveSecret)
@@ -73,7 +82,7 @@ describe('getVerifiedAccessTokenWalletOrNull', () => {
   });
 
   it('returns null for an unsigned token', () => {
-    const token = jwt.sign({ sub: WALLET }, '', { algorithm: 'none' });
+    const token = jwt.sign({ ...v2, sub: WALLET }, '', { algorithm: 'none' });
 
     expect(
       getVerifiedAccessTokenWalletOrNull(`Bearer ${token}`, resolveSecret)
@@ -134,14 +143,15 @@ describe('getVerifiedAccessTokenWalletOrNull', () => {
 describe('getAccessTokenClaimsOrNull', () => {
   const exp = Math.floor(Date.now() / 1000) + 60;
 
-  it('returns the claims of an access token payload', () => {
+  it.each([undefined, 'r'])('accepts a V2 token with role %s', (role) => {
     expect(
-      getAccessTokenClaimsOrNull({ id: 'id', sub: WALLET, role: 'r', exp })
-    ).toEqual({ wallet: WALLET.toLowerCase(), role: 'r', exp });
-    expect(getAccessTokenClaimsOrNull({ sub: WALLET, exp })).toEqual({
+      getAccessTokenClaimsOrNull({ ...v2, sub: WALLET, role, exp })
+    ).toEqual({
       wallet: WALLET.toLowerCase(),
-      role: undefined,
-      exp
+      role,
+      exp,
+      sessionId: sid,
+      clientType: 'web'
     });
   });
 
@@ -198,46 +208,20 @@ describe('access token session claims', () => {
     });
   });
 
-  it('keeps accepting a token minted before the session claims, unchanged', () => {
-    const claims = getAccessTokenClaimsOrNull({ id: 'id', sub: WALLET, exp });
-    expect(claims).toEqual({
-      wallet: WALLET.toLowerCase(),
-      role: undefined,
-      exp
-    });
+  it.each([
+    {},
+    { ct: 'legacy' },
+    { ct: 'legacy', sid },
+    { ct: 'web' },
+    { ct: 'web', sid: 42 }
+  ])('rejects non-V2 bearer claims %j', (claims) => {
+    const payload = { sub: WALLET, ...claims };
+    expect(getAccessTokenClaimsOrNull({ ...payload, exp })).toBeNull();
     expect(
-      Object.keys(claims ?? {}).sort((a, b) => a.localeCompare(b))
-    ).toEqual(['exp', 'role', 'wallet']);
-  });
-
-  it('accepts a token whose session claims this build does not know', () => {
-    fc.assert(
-      fc.property(
-        fc.jsonValue(),
-        fc.jsonValue(),
-        fc.jsonValue(),
-        (ct, sb, sid) => {
-          expect(
-            getAccessTokenClaimsOrNull({ sub: WALLET, exp, ct, sb, sid })
-              ?.wallet
-          ).toBe(WALLET.toLowerCase());
-        }
+      getVerifiedAccessTokenWalletOrNull(
+        'Bearer ' + sign(payload),
+        resolveSecret
       )
-    );
-  });
-
-  it('verifies a signed token with and without session claims', () => {
-    for (const payload of [
-      { id: 'id', sub: WALLET },
-      { id: 'id', sub: WALLET, ct: 'web', sb: 'siwe', sid: sessionId },
-      { id: 'id', sub: WALLET, ct: 'legacy', sb: 'legacy_text' }
-    ]) {
-      expect(
-        getVerifiedAccessTokenWalletOrNull(
-          `Bearer ${sign(payload)}`,
-          resolveSecret
-        )
-      ).toBe(WALLET.toLowerCase());
-    }
+    ).toBeNull();
   });
 });

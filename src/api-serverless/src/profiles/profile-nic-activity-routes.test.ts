@@ -114,7 +114,7 @@ describeWithSeed(
     async function get(query: string, viewer?: string) {
       const headers: Record<string, string> = viewer
         ? {
-            Authorization: `Bearer ${jwt.sign({ sub: viewer }, secret, { algorithm: 'HS256', expiresIn: 60 })}`
+            Authorization: `Bearer ${jwt.sign({ ct: 'web', sid: '7d0f5b5e-2c1c-4c2e-9d4b-0b3a1a2c3d4e', sub: viewer }, secret, { algorithm: 'HS256', expiresIn: 60 })}`
           }
         : {};
       return fetch(`${origin}/profile-logs?${query}`, { headers });

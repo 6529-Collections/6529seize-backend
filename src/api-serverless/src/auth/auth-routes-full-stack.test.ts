@@ -490,31 +490,6 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
     return { wallet, address: wallet.address.toLowerCase() };
   }
 
-  async function legacyNonce(address: string, shortNonce = false) {
-    const reply = await call('GET', '/api/auth/nonce', {
-      query: shortNonce
-        ? { signer_address: address, short_nonce: 'true' }
-        : { signer_address: address }
-    });
-    expect(reply.status).toBe(200);
-    return json(reply) as { nonce: string; server_signature: string };
-  }
-
-  async function legacyLogin(
-    wallet: ethers.HDNodeWallet,
-    address: string,
-    shortNonce = false
-  ) {
-    const challenge = await legacyNonce(address, shortNonce);
-    return call('POST', '/api/auth/login', {
-      body: {
-        server_signature: challenge.server_signature,
-        client_signature: await wallet.signMessage(challenge.nonce),
-        client_address: address
-      }
-    });
-  }
-
   async function sessionNonce(
     address: string,
     clientType: 'web' | 'native' | 'desktop',
@@ -592,93 +567,11 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
     };
   }
 
-  describe('GET /api/auth/nonce', () => {
-    it('answers 200 with a plain-text challenge for the address and its signed token', async () => {
-      const { address } = newWallet();
-      const reply = await call('GET', '/api/auth/nonce', {
-        query: { signer_address: address }
-      });
-      expect(reply.status).toBe(200);
-      expectJsonHeaders(reply);
-      const body = json(reply);
-      expect(Object.keys(body)).toEqual(['nonce', 'server_signature']);
-      expect(body.nonce).toMatch(
-        new RegExp(
-          String.raw`^\nAre you ready to Seize The Memes of Production\?\n[\s\S]*\nWallet Address That You Are Verifying\n${address}\n\nNonce \(Unique Identifier\)\n[0-9a-f-]{36}$`
-        )
-      );
-      expect(body.server_signature).toMatch(JWT);
-      expect(reply.legacyMetrics).toEqual([]);
+  it('retires the legacy nonce', async () => {
+    const reply = await call('GET', '/api/auth/nonce', {
+      query: { signer_address: newWallet().address }
     });
-
-    it('answers a UUID nonce when short_nonce is true', async () => {
-      const { address } = newWallet();
-      const body = await legacyNonce(address, true);
-      expect(body.nonce).toMatch(UUID);
-      expect(body.server_signature).toMatch(JWT);
-    });
-
-    it('ignores an Authorization header that is not a valid token', async () => {
-      const { address } = newWallet();
-      const reply = await call('GET', '/api/auth/nonce', {
-        query: { signer_address: address },
-        headers: { authorization: 'Bearer not-a-token' }
-      });
-      expect(reply.status).toBe(200);
-      expectJsonHeaders(reply);
-    });
-
-    it('answers on the path with a trailing slash', async () => {
-      const { address } = newWallet();
-      const reply = await call('GET', '/api/auth/nonce/', {
-        query: { signer_address: address }
-      });
-      expect(reply.status).toBe(200);
-      expect(Object.keys(json(reply))).toEqual(['nonce', 'server_signature']);
-    });
-
-    it('keeps the public CORS policy for any Origin', async () => {
-      const { address } = newWallet();
-      const reply = await call('GET', '/api/auth/nonce', {
-        query: { signer_address: address },
-        headers: { origin: OTHER_ORIGIN }
-      });
-      expect(reply.status).toBe(200);
-      expectJsonHeaders(reply);
-    });
-
-    it('refuses a missing signer address with 400', async () => {
-      const reply = await call('GET', '/api/auth/nonce');
-      expectError(reply, 400, '"signer_address" is required');
-    });
-
-    it('refuses an unknown query parameter with 400', async () => {
-      const { address } = newWallet();
-      const reply = await call('GET', '/api/auth/nonce', {
-        query: { signer_address: address, extra: '1' }
-      });
-      expectError(reply, 400, '"extra" is not allowed');
-    });
-
-    it('refuses an invalid signer address with 401', async () => {
-      const reply = await call('GET', '/api/auth/nonce', {
-        query: { signer_address: 'not-an-address' }
-      });
-      expectError(reply, 401, 'Invalid signer address not-an-address');
-    });
-
-    it('answers 410 while plain-text sign-in is switched off', async () => {
-      process.env.AUTH_LEGACY_TEXT_LOGIN_DISABLED = 'true';
-      const { address } = newWallet();
-      const reply = await call('GET', '/api/auth/nonce', {
-        query: { signer_address: address }
-      });
-      expectError(
-        reply,
-        410,
-        'Plain-text sign-in is disabled; use /auth/session-nonce'
-      );
-    });
+    expectError(reply, 410, 'Legacy authentication retired');
   });
 
   describe('GET /api/auth/session-nonce', () => {
@@ -808,274 +701,20 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
     });
   });
 
-  describe('POST /api/auth/login', () => {
-    it('answers 201 with an access token and a refresh token for a signed text challenge', async () => {
-      const { wallet, address } = newWallet();
-      const reply = await legacyLogin(wallet, address);
-      expect(reply.status).toBe(201);
-      expectJsonHeaders(reply);
-      const body = json(reply);
-      expect(Object.keys(body)).toEqual(['token', 'refresh_token']);
-      expect(body.token).toMatch(JWT);
-      expect(jwtPayload(body.token)).toMatchObject({ sub: address });
-      expect(body.refresh_token).toMatch(HEX_128);
-      expect(reply.legacyMetrics).toEqual([
-        {
-          Route: 'login',
-          Format: 'text',
-          Client: 'other',
-          Outcome: 'ok',
-          Refusal: 'none'
-        }
-      ]);
+  it('retires legacy login and redemption even if the old flag is false', async () => {
+    process.env.AUTH_LEGACY_REFRESH_DISABLED = 'false';
+    const login = await call('POST', '/api/auth/login', {
+      body: {
+        client_address: newWallet().address,
+        server_signature: 'retired',
+        client_signature: 'retired'
+      }
     });
-
-    it('signs in with a short nonce too', async () => {
-      const { wallet, address } = newWallet();
-      const reply = await legacyLogin(wallet, address, true);
-      expect(reply.status).toBe(201);
-      expect(Object.keys(json(reply))).toEqual(['token', 'refresh_token']);
-      expect(reply.legacyMetrics).toEqual([
-        expect.objectContaining({ Route: 'login', Outcome: 'ok' })
-      ]);
+    expectError(login, 410, 'Legacy authentication retired');
+    const refresh = await call('POST', '/api/auth/redeem-refresh-token', {
+      body: { token: 'ab'.repeat(64) }
     });
-
-    it('answers the same refresh token on a second sign-in', async () => {
-      const { wallet, address } = newWallet();
-      const first = json(await legacyLogin(wallet, address));
-      const second = json(await legacyLogin(wallet, address));
-      expect(second.refresh_token).toBe(first.refresh_token);
-    });
-
-    it('refuses a challenge that was already used with 401', async () => {
-      const { wallet, address } = newWallet();
-      const challenge = await legacyNonce(address);
-      const body = {
-        server_signature: challenge.server_signature,
-        client_signature: await wallet.signMessage(challenge.nonce),
-        client_address: address
-      };
-      expect((await call('POST', '/api/auth/login', { body })).status).toBe(
-        201
-      );
-      const reply = await call('POST', '/api/auth/login', { body });
-      expectError(
-        reply,
-        401,
-        'Authentication failed: Invalid or consumed wallet auth challenge'
-      );
-      expect(reply.legacyMetrics).toEqual([
-        expect.objectContaining({
-          Route: 'login',
-          Format: 'text',
-          Outcome: 'refused'
-        })
-      ]);
-    });
-
-    it('refuses a signature from another wallet with 401', async () => {
-      const { address } = newWallet();
-      const other = newWallet();
-      const challenge = await legacyNonce(address);
-      const reply = await call('POST', '/api/auth/login', {
-        body: {
-          server_signature: challenge.server_signature,
-          client_signature: await other.wallet.signMessage(challenge.nonce),
-          client_address: address
-        }
-      });
-      expectError(
-        reply,
-        401,
-        'Authentication failed: Invalid client signature'
-      );
-    });
-
-    it('refuses a forged server signature with 401', async () => {
-      const { wallet, address } = newWallet();
-      const challenge = await legacyNonce(address);
-      const reply = await call('POST', '/api/auth/login', {
-        body: {
-          server_signature: `${challenge.server_signature}x`,
-          client_signature: await wallet.signMessage(challenge.nonce),
-          client_address: address
-        }
-      });
-      expectError(reply, 401, 'Authentication failed: invalid signature');
-      expect(reply.legacyMetrics).toEqual([
-        expect.objectContaining({ Route: 'login', Outcome: 'refused' })
-      ]);
-    });
-
-    it('answers a role choice without a profile with 401, not 400', async () => {
-      const { wallet, address } = newWallet();
-      const challenge = await legacyNonce(address);
-      const reply = await call('POST', '/api/auth/login', {
-        body: {
-          server_signature: challenge.server_signature,
-          client_signature: await wallet.signMessage(challenge.nonce),
-          client_address: address,
-          role: 'someone'
-        }
-      });
-      expectError(
-        reply,
-        401,
-        'Authentication failed: You need to create a profile before you can choose a role'
-      );
-    });
-
-    it('refuses a body without signatures with 400', async () => {
-      const reply = await call('POST', '/api/auth/login', { body: {} });
-      expectError(reply, 400, '"server_signature" is required');
-      expect(reply.legacyMetrics).toEqual([
-        {
-          Route: 'login',
-          Format: 'unverified',
-          Client: 'other',
-          Outcome: 'refused',
-          Refusal: 'other'
-        }
-      ]);
-    });
-
-    it('ignores an Authorization header that is not a valid token', async () => {
-      const { wallet, address } = newWallet();
-      const challenge = await legacyNonce(address);
-      const reply = await call('POST', '/api/auth/login', {
-        body: {
-          server_signature: challenge.server_signature,
-          client_signature: await wallet.signMessage(challenge.nonce),
-          client_address: address
-        },
-        headers: { authorization: 'Bearer not-a-token' }
-      });
-      expect(reply.status).toBe(201);
-      expectJsonHeaders(reply);
-    });
-
-    it('answers on the path with a trailing slash', async () => {
-      const { wallet, address } = newWallet();
-      const challenge = await legacyNonce(address);
-      const reply = await call('POST', '/api/auth/login/', {
-        body: {
-          server_signature: challenge.server_signature,
-          client_signature: await wallet.signMessage(challenge.nonce),
-          client_address: address
-        }
-      });
-      expect(reply.status).toBe(201);
-      expect(Object.keys(json(reply))).toEqual(['token', 'refresh_token']);
-    });
-
-    it('ignores the signer_address query parameter', async () => {
-      const { wallet, address } = newWallet();
-      const challenge = await legacyNonce(address);
-      const reply = await call('POST', '/api/auth/login', {
-        query: { signer_address: '0x0000000000000000000000000000000000000001' },
-        body: {
-          server_signature: challenge.server_signature,
-          client_signature: await wallet.signMessage(challenge.nonce),
-          client_address: address
-        }
-      });
-      expect(reply.status).toBe(201);
-      expect(jwtPayload(json(reply).token)).toMatchObject({ sub: address });
-    });
-  });
-
-  describe('POST /api/auth/redeem-refresh-token', () => {
-    it('answers 201 with a new access token for a refresh token', async () => {
-      const { wallet, address } = newWallet();
-      const login = json(await legacyLogin(wallet, address));
-      const reply = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: { address, token: login.refresh_token }
-      });
-      expect(reply.status).toBe(201);
-      expectJsonHeaders(reply);
-      const body = json(reply);
-      expect(Object.keys(body)).toEqual(['address', 'token']);
-      expect(body.address).toBe(address);
-      expect(jwtPayload(body.token)).toMatchObject({ sub: address });
-      expect(reply.legacyMetrics).toEqual([
-        {
-          Route: 'redeem_refresh_token',
-          Format: 'refresh_token',
-          Client: 'other',
-          Outcome: 'ok',
-          Refusal: 'none'
-        }
-      ]);
-    });
-
-    it('ignores an Authorization header that is not a valid token', async () => {
-      const { wallet, address } = newWallet();
-      const login = json(await legacyLogin(wallet, address));
-      const reply = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: { address, token: login.refresh_token },
-        headers: { authorization: 'Bearer not-a-token' }
-      });
-      expect(reply.status).toBe(201);
-      expectJsonHeaders(reply);
-    });
-
-    it('accepts a request without an address', async () => {
-      const { wallet, address } = newWallet();
-      const login = json(await legacyLogin(wallet, address));
-      const reply = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: { token: login.refresh_token }
-      });
-      expect(reply.status).toBe(201);
-      expect(json(reply).address).toBe(address);
-    });
-
-    it('refuses a missing token with 400', async () => {
-      const reply = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: {}
-      });
-      expectError(reply, 400, 'Refresh token is required');
-      expect(reply.legacyMetrics).toEqual([
-        expect.objectContaining({
-          Route: 'redeem_refresh_token',
-          Outcome: 'refused'
-        })
-      ]);
-    });
-
-    it('refuses a token that is not hex with 400', async () => {
-      const reply = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: { token: 'not-hex' }
-      });
-      expectError(
-        reply,
-        400,
-        '"token" must only contain hexadecimal characters'
-      );
-    });
-
-    it('refuses an unknown token with 400', async () => {
-      const reply = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: { token: 'ab'.repeat(64) }
-      });
-      expectError(reply, 400, 'Invalid refresh token');
-    });
-
-    it('refuses a token sent with another address with 400', async () => {
-      const { wallet, address } = newWallet();
-      const login = json(await legacyLogin(wallet, address));
-      const reply = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: { address: newWallet().address, token: login.refresh_token }
-      });
-      expectError(reply, 400, 'Invalid refresh token');
-    });
-
-    it('answers 410 while legacy refresh is switched off', async () => {
-      process.env.AUTH_LEGACY_REFRESH_DISABLED = 'true';
-      const reply = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: { token: 'ab'.repeat(64) }
-      });
-      expectError(reply, 410, 'Legacy refresh token redemption is disabled');
-    });
+    expectError(refresh, 410, 'Legacy authentication retired');
   });
 
   describe('POST /api/auth/session-login', () => {
@@ -1095,6 +734,11 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
       ]);
       expect(body).toMatchObject({ address, role: null, client_type: 'web' });
       expect(body.access_token).toMatch(JWT);
+      expect(jwtPayload(body.access_token)).toMatchObject({
+        sub: address,
+        ct: 'web',
+        sid: expect.stringMatching(UUID)
+      });
       expect(body.access_token_expires_at).toMatch(ISO_DATE);
     });
 
@@ -1587,7 +1231,7 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
   });
 
   describe('POST /api/auth/connection-share/legacy-desktop', () => {
-    it('answers 201 with the legacy refresh token and a desktop link', async () => {
+    it('rejects even an authenticated V2 session', async () => {
       const session = await webSession();
       const reply = await call(
         'POST',
@@ -1601,135 +1245,7 @@ describeWithSeed('the auth routes through the full API stack', [], () => {
           }
         }
       );
-      expect(reply.status).toBe(201);
-      expectJsonHeaders(reply);
-      const body = json(reply);
-      expect(Object.keys(body)).toEqual([
-        'refresh_token',
-        'address',
-        'role',
-        'deep_link_path'
-      ]);
-      expect(body.refresh_token).toMatch(HEX_128);
-      expect(body).toMatchObject({ address: session.address, role: null });
-      expect(body.deep_link_path).toBe(
-        `/accept-connection-sharing?token=${body.refresh_token}&address=${session.address}`
-      );
-      expect(reply.legacyMetrics).toEqual([
-        {
-          Route: 'legacy_desktop_link',
-          Format: 'refresh_token',
-          Client: 'other',
-          Outcome: 'ok',
-          Refusal: 'none'
-        }
-      ]);
-      const redeemed = await call('POST', '/api/auth/redeem-refresh-token', {
-        body: { address: session.address, token: body.refresh_token }
-      });
-      expect(redeemed.status).toBe(201);
-    });
-
-    it("refuses one wallet's session cookie with another wallet's token with 401", async () => {
-      const cookieOwner = await webSession();
-      const tokenOwner = await webSession();
-      const reply = await call(
-        'POST',
-        '/api/auth/connection-share/legacy-desktop',
-        {
-          body: {},
-          headers: {
-            origin: WEB_ORIGIN,
-            cookie: cookieOwner.cookie,
-            authorization: `Bearer ${tokenOwner.accessToken}`
-          }
-        }
-      );
-      expectError(
-        reply,
-        401,
-        'Connection sharing requires an active session-v2 web session'
-      );
-    });
-
-    it('answers 201 to a request without a body', async () => {
-      const session = await webSession();
-      const reply = await call(
-        'POST',
-        '/api/auth/connection-share/legacy-desktop',
-        {
-          headers: {
-            origin: WEB_ORIGIN,
-            cookie: session.cookie,
-            authorization: `Bearer ${session.accessToken}`
-          }
-        }
-      );
-      expect(reply.status).toBe(201);
-    });
-
-    it('answers 401 Unauthorized as plain text without a token and still records the use', async () => {
-      const reply = await call(
-        'POST',
-        '/api/auth/connection-share/legacy-desktop',
-        { headers: { origin: WEB_ORIGIN } }
-      );
-      expect(reply.status).toBe(401);
-      expect(reply.body).toBe('Unauthorized');
-      expect(headerNames(reply)).toEqual(
-        headerSet(
-          ['vary', 'x-request-id'],
-          CREDENTIALED_CORS_HEADERS,
-          HELMET_HEADERS
-        )
-      );
-      expect(reply.legacyMetrics).toEqual([
-        {
-          Route: 'legacy_desktop_link',
-          Format: 'refresh_token',
-          Client: 'other',
-          Outcome: 'refused',
-          Refusal: 'other'
-        }
-      ]);
-    });
-
-    it('refuses a token without a live session with 401', async () => {
-      const session = await webSession();
-      const reply = await call(
-        'POST',
-        '/api/auth/connection-share/legacy-desktop',
-        {
-          body: {},
-          headers: {
-            origin: WEB_ORIGIN,
-            authorization: `Bearer ${session.accessToken}`
-          }
-        }
-      );
-      expectError(
-        reply,
-        401,
-        'Connection sharing requires an active session-v2 web session'
-      );
-    });
-
-    it('answers 410 while legacy refresh is switched off', async () => {
-      const session = await webSession();
-      process.env.AUTH_LEGACY_REFRESH_DISABLED = 'true';
-      const reply = await call(
-        'POST',
-        '/api/auth/connection-share/legacy-desktop',
-        {
-          body: {},
-          headers: {
-            origin: WEB_ORIGIN,
-            cookie: session.cookie,
-            authorization: `Bearer ${session.accessToken}`
-          }
-        }
-      );
-      expectError(reply, 410, 'Legacy refresh token redemption is disabled');
+      expectError(reply, 410, 'Legacy authentication retired');
     });
   });
 
