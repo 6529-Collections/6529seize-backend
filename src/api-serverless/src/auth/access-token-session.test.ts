@@ -2,8 +2,6 @@ import * as fc from 'fast-check';
 import {
   accessTokenSessionOf,
   hasAccessTokenSessionClaims,
-  LEGACY_ACCESS_TOKEN_SESSION,
-  legacyLoginAccessTokenSession,
   readAccessTokenSessionClaims,
   toAccessTokenSessionClaims,
   toWalletAuthSignatureFormat
@@ -24,9 +22,6 @@ describe('access token session claims', () => {
   });
 
   it('leaves unknown parts out of the token', () => {
-    expect(toAccessTokenSessionClaims(LEGACY_ACCESS_TOKEN_SESSION)).toEqual({
-      ct: 'legacy'
-    });
     expect(
       toAccessTokenSessionClaims({
         clientType: null,
@@ -100,20 +95,5 @@ describe('access token session claims', () => {
     ).toEqual({ clientType: 'native', binding: null, sessionId: SESSION_ID });
     expect(toWalletAuthSignatureFormat(null)).toBeNull();
     expect(toWalletAuthSignatureFormat('legacy_text')).toBeNull();
-  });
-
-  it('marks /auth/login tokens legacy, structured or plain text', () => {
-    expect(
-      legacyLoginAccessTokenSession('6529 Authentication\nVersion: 2\n')
-    ).toEqual({ clientType: 'legacy', binding: 'structured', sessionId: null });
-    expect(
-      legacyLoginAccessTokenSession(
-        '\nAre you ready to Seize The Memes of Production?\n'
-      )
-    ).toEqual({
-      clientType: 'legacy',
-      binding: 'legacy_text',
-      sessionId: null
-    });
   });
 });

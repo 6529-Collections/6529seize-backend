@@ -39,16 +39,7 @@ jest.mock('./auth-session-v2', () => ({
   refreshWebSessionForAddress: jest.fn()
 }));
 
-jest.mock('./auth.db', () => ({
-  authDb: {
-    retrieveOrGenerateRefreshToken: jest.fn().mockResolvedValue('refresh'),
-    redeemRefreshToken: jest.fn()
-  }
-}));
-
-jest.mock('./auth-legacy-refresh', () => ({
-  assertLegacyRefreshEnabled: jest.fn()
-}));
+jest.mock('./auth.db', () => ({ authDb: {} }));
 
 jest.mock('../identities/identity.fetcher', () => ({
   identityFetcher: {
@@ -262,32 +253,13 @@ describe('wallet auth session records', () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('marks /auth/login tokens as legacy plain-text sign-ins', async () => {
-    const nonceResponse = makeResponse();
-    await nonceHandler(
-      makeRequest({ query: { signer_address: wallet.address } }),
-      nonceResponse
-    );
-    const { nonce, server_signature } = nonceResponse.send.mock.calls[0][0];
-    const response = makeResponse();
-
-    await loginHandler(
-      makeRequest({
-        body: {
-          server_signature,
-          client_signature: await wallet.signMessage(nonce),
-          client_address: wallet.address
-        }
-      }),
-      response
-    );
-
-    expect(response.status).toHaveBeenCalledWith(201);
-    expect(issueAccessTokenMock).toHaveBeenCalledWith(
-      wallet.address.toLowerCase(),
-      null,
-      { clientType: 'legacy', binding: 'legacy_text', sessionId: null }
-    );
+  it('refuses legacy login and nonce issuance', async () => {
+    for (const handler of [nonceHandler, loginHandler]) {
+      await expect(handler(makeRequest({}), makeResponse())).rejects.toThrow(
+        'Legacy authentication retired'
+      );
+    }
+    expect(issueAccessTokenMock).not.toHaveBeenCalled();
   });
 });
 

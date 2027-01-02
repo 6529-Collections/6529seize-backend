@@ -26,16 +26,9 @@ import { customErrorMiddleware } from '@/api/api-error-middleware';
 import generatedOpenApiRoutes from '@/api/generated/routes/openapi-generated.routes';
 import { failOnResponseMismatches } from '@/api/openapi-validation/response-mismatches-for-tests';
 
-const guard = failOnResponseMismatches();
-
-// GET /auth/nonce publishes short_nonce as a boolean. Its Joi rule, which
-// answers the request, also takes true or false in another letter case
-// (True, FALSE); the request validator reads only the lowercase forms as
-// booleans, so those requests are a reviewed leniency, not drift.
+failOnResponseMismatches();
 
 const SIGNER = '0x1111111111111111111111111111111111111111';
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
 let server: Server;
 let baseUrl: string;
 const env = {
@@ -83,57 +76,11 @@ async function getNonce(
   return { status: response.status, nonce: body.nonce };
 }
 
-describe('GET /auth/nonce short_nonce', () => {
-  it.each(['true', 'false', undefined])(
-    'takes short_nonce=%s with no request mismatch',
-    async (shortNonce) => {
-      const { status, nonce } = await getNonce(shortNonce);
-      expect(status).toBe(200);
-      expect(UUID.test(nonce ?? '')).toBe(shortNonce === 'true');
-      expect(guard.requestVerdicts()).toEqual([
-        expect.objectContaining({ status: 200, outcome: undefined })
-      ]);
-    }
-  );
-
-  it.each([
-    ['True', true],
-    ['TRUE', true],
-    ['tRuE', true],
-    ['False', false],
-    ['FALSE', false]
-  ])(
-    'answers short_nonce=%s as the lowercase value, a reviewed leniency',
-    async (shortNonce, short) => {
-      const { status, nonce } = await getNonce(shortNonce);
-      expect(status).toBe(200);
-      expect(UUID.test(nonce ?? '')).toBe(short);
-      expect(guard.requestVerdicts()).toEqual([
-        {
-          operationId: 'getNonce',
-          status: 200,
-          mismatch: expect.objectContaining({
-            location: 'query',
-            path: '/short_nonce',
-            keyword: 'type'
-          }),
-          outcome: 'request_invalid_accepted_reviewed'
-        }
-      ]);
-    }
-  );
-
-  it.each(['1', 'yes', ' true'])(
-    'refuses short_nonce=%j with 400, as before',
-    async (shortNonce) => {
-      const { status } = await getNonce(shortNonce);
-      expect(status).toBe(400);
-      expect(guard.requestVerdicts()).toEqual([
-        expect.objectContaining({
-          status: 400,
-          outcome: 'request_invalid_rejected'
-        })
-      ]);
+describe('GET /auth/nonce', () => {
+  it.each(['true', 'false', undefined, 'TRUE', 'False'])(
+    'retires short_nonce=%s',
+    async (short) => {
+      expect(await getNonce(short)).toEqual({ status: 410, nonce: undefined });
     }
   );
 });

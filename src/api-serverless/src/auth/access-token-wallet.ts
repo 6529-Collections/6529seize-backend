@@ -1,7 +1,10 @@
 import type { Algorithm } from 'jsonwebtoken';
 import * as jwt from 'jsonwebtoken';
 import type { AccessTokenBinding, AccessTokenClientType } from '@/auth-context';
-import { readAccessTokenSessionClaims } from '@/api/auth/access-token-session';
+import {
+  isV2AccessTokenSession,
+  readAccessTokenSessionClaims
+} from '@/api/auth/access-token-session';
 
 // issueAccessToken() signs with a string secret and jsonwebtoken defaults,
 // which is HS256. Verifiers pin it so no other algorithm is ever accepted.
@@ -45,8 +48,7 @@ function isOptionalString(value: unknown): value is string | undefined {
  * not have the shape issueAccessToken() produces: a JSON object whose subject
  * is a wallet address, with a numeric expiry, an optional string role and no
  * claims that only other token types carry. The wallet is lowercase.
- * Session claims (`ct`, `sb`, `sid`) are optional: a token without them, or
- * with a value this build does not know, is still an access token.
+ * Require a V2 client and session ID even for older signed tokens.
  */
 export function getAccessTokenClaimsOrNull(
   payload: unknown
@@ -68,6 +70,9 @@ export function getAccessTokenClaimsOrNull(
     return null;
   }
   const session = readAccessTokenSessionClaims(payload);
+  if (!isV2AccessTokenSession(session)) {
+    return null;
+  }
   return {
     wallet: sub.toLowerCase(),
     role,

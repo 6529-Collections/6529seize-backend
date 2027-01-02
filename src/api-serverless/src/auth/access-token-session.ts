@@ -33,17 +33,6 @@ const SIGNATURE_FORMATS: readonly WalletAuthSignatureFormat[] = [
 const SESSION_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-// The structured login text verifyClientSignature accepts; anything else
-// /auth/login accepts is the plain-text nonce.
-const STRUCTURED_LOGIN_MESSAGE_PREFIX = '6529 Authentication\n';
-
-/** A token minted outside a session-v2 session: nothing else is known. */
-export const LEGACY_ACCESS_TOKEN_SESSION: AccessTokenSession = {
-  clientType: 'legacy',
-  binding: null,
-  sessionId: null
-};
-
 function oneOf<T extends string>(
   values: readonly T[],
   value: unknown
@@ -65,11 +54,16 @@ export function toAccessTokenSessionClaims(
   };
 }
 
-/**
- * The session claims of a verified access-token payload. A missing or
- * unrecognised claim reads as null and never makes the token invalid, so
- * tokens minted before these claims existed keep working unchanged.
- */
+export function isV2AccessTokenSession(session: AccessTokenSession): boolean {
+  return (
+    session.clientType !== null &&
+    session.clientType !== 'legacy' &&
+    session.binding !== 'legacy_text' &&
+    session.sessionId !== null &&
+    SESSION_ID.test(session.sessionId)
+  );
+}
+
 export function readAccessTokenSessionClaims(
   payload: Readonly<Record<string, unknown>>
 ): AccessTokenSession {
@@ -112,17 +106,5 @@ export function accessTokenSessionOf(session: {
     clientType: oneOf(CLIENT_TYPES, session.client_type),
     binding: toWalletAuthSignatureFormat(session.signature_format),
     sessionId: session.id
-  };
-}
-
-/** The session claims of a token minted by `/auth/login`. */
-export function legacyLoginAccessTokenSession(
-  signedMessage: string
-): AccessTokenSession {
-  return {
-    ...LEGACY_ACCESS_TOKEN_SESSION,
-    binding: signedMessage.startsWith(STRUCTURED_LOGIN_MESSAGE_PREFIX)
-      ? 'structured'
-      : 'legacy_text'
   };
 }

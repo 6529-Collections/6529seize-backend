@@ -11,7 +11,7 @@ import {
 import type { AccessTokenSession } from '@/auth-context';
 import {
   accessTokenSessionOf,
-  LEGACY_ACCESS_TOKEN_SESSION,
+  isV2AccessTokenSession,
   toAccessTokenSessionClaims
 } from '@/api/auth/access-token-session';
 import { ConnectionWrapper } from '@/sql-executor';
@@ -92,16 +92,14 @@ export interface ActiveWebSession {
 
 type AuthDbConnection = ConnectionWrapper<any>;
 
-/**
- * Signs an access token. `session` adds the `ct`, `sb` and `sid` claims;
- * callers outside session-v2 (legacy `/auth/login` and refresh-token
- * redemption) get `ct: legacy`. No verifier requires these claims.
- */
 export function issueAccessToken(
   address: string,
-  role?: string | null,
-  session: AccessTokenSession = LEGACY_ACCESS_TOKEN_SESSION
+  role: string | null | undefined,
+  session: AccessTokenSession
 ): IssuedAccessToken {
+  if (!isV2AccessTokenSession(session)) {
+    throw new Error('A V2 session is required to issue an access token');
+  }
   const expiresInSeconds = getJwtExpiry();
   const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
   const token = jwt.sign(

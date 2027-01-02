@@ -1,36 +1,18 @@
-import {
-  assertLegacyRefreshEnabled,
-  isLegacyRefreshEnabled
-} from './auth-legacy-refresh';
-
-describe('auth legacy refresh configuration', () => {
+import { rejectLegacyAuthentication } from './auth-legacy-refresh';
+describe('retired legacy authentication', () => {
+  const original = process.env.AUTH_LEGACY_REFRESH_DISABLED;
   afterEach(() => {
-    delete process.env.AUTH_LEGACY_REFRESH_DISABLED;
+    if (original === undefined) delete process.env.AUTH_LEGACY_REFRESH_DISABLED;
+    else process.env.AUTH_LEGACY_REFRESH_DISABLED = original;
   });
-
-  it('enables legacy refresh unless explicitly disabled', () => {
-    delete process.env.AUTH_LEGACY_REFRESH_DISABLED;
-    expect(isLegacyRefreshEnabled()).toBe(true);
-
-    process.env.AUTH_LEGACY_REFRESH_DISABLED = 'false';
-    expect(isLegacyRefreshEnabled()).toBe(true);
-
-    process.env.AUTH_LEGACY_REFRESH_DISABLED = 'true';
-    expect(isLegacyRefreshEnabled()).toBe(false);
-  });
-
-  it('throws a deliberate gone response when legacy refresh is disabled', () => {
-    process.env.AUTH_LEGACY_REFRESH_DISABLED = 'true';
-
-    expect(() => assertLegacyRefreshEnabled()).toThrow(
-      'Legacy refresh token redemption is disabled'
-    );
-    try {
-      assertLegacyRefreshEnabled();
-    } catch (error) {
-      expect(
-        (error as { getStatusCode?: () => number }).getStatusCode?.()
-      ).toBe(410);
+  it.each([undefined, 'true', 'false'])(
+    'cannot be re-enabled with %s',
+    (value) => {
+      if (value === undefined) delete process.env.AUTH_LEGACY_REFRESH_DISABLED;
+      else process.env.AUTH_LEGACY_REFRESH_DISABLED = value;
+      expect(() => rejectLegacyAuthentication({})).toThrow(
+        'Legacy authentication retired'
+      );
     }
-  });
+  );
 });
