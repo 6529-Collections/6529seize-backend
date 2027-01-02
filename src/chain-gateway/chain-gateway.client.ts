@@ -771,6 +771,8 @@ function validHandleLevel(value: unknown): value is number {
   );
 }
 
+// Match the Rule 21 namespace accepted by TESTNET_HANDLE_PATTERN.
+// A changed namespace needs a coordinated update before we offer names.
 function validHandleRequirement(it: Partial<ChainHandleRules>): boolean {
   if (it.minTdh === null) {
     return (
