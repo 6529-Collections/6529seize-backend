@@ -37,7 +37,9 @@ export enum WsMessageType {
   E2EE_WELCOME = 'E2EE_WELCOME',
   E2EE_DEVICE_ADDED = 'E2EE_DEVICE_ADDED',
   E2EE_DEVICE_REVOKED = 'E2EE_DEVICE_REVOKED',
-  E2EE_ROSTER_CHANGED = 'E2EE_ROSTER_CHANGED'
+  E2EE_ROSTER_CHANGED = 'E2EE_ROSTER_CHANGED',
+  /** A profile's post-quantum enrolment, key grants or approval keys changed. */
+  E2EE_PQ_CHANGED = 'E2EE_PQ_CHANGED'
 }
 
 export interface WsMessage<MESSAGE_DATA> {

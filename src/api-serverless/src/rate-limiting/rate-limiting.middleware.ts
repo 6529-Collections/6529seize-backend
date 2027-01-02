@@ -1,5 +1,10 @@
 import { NextFunction, Request, Response } from 'express';
-import { getVerifiedAccessTokenWalletOrNull } from '@/api/auth/access-token-wallet';
+import { createHash } from 'node:crypto';
+import {
+  AccessTokenClaims,
+  getLegacyQuotaKey,
+  getVerifiedAccessTokenClaimsOrNull
+} from '@/api/auth/access-token-wallet';
 import { Logger } from '../../../logging';
 import { getJwtSecret } from '../auth/auth';
 import { getIp } from '../policies/policies';
@@ -44,7 +49,7 @@ export function clearConfigCache() {
 }
 
 interface RateLimitIdentity {
-  /** `wallet:<address>` for a verified access token, else `ip:<address>`. */
+  /** Opaque wallet budget for a verified access token, else `ip:<address>`. */
   readonly identifier: string;
   readonly isAuthenticated: boolean;
   /** Source address key (IPv6 grouped by /64), or null when unknown. */
@@ -56,6 +61,23 @@ interface RateLimitBucket {
   readonly config: RateLimitConfig;
 }
 
+// Only verified metadata partitions a wallet's allowance. Renewals of one
+// v2 session share a budget, and older callers without either discriminator
+// retain a single wallet budget. Never put the raw identifiers in Redis.
+function walletBudget(claims: AccessTokenClaims): string {
+  const scope = [claims.wallet];
+  if (claims.sessionId) {
+    scope.push('v2', claims.sessionId);
+  } else {
+    const issuance = getLegacyQuotaKey(claims);
+    if (issuance) scope.push('legacy', issuance);
+  }
+  const digest = createHash('sha256')
+    .update(JSON.stringify(scope))
+    .digest('hex');
+  return `wallet:${digest}`;
+}
+
 // Route-level passport authentication runs after this middleware, so req.user
 // is never populated here. Verify the Bearer access token directly (same
 // secret and algorithm as the JwtStrategy, no DB access); a missing, invalid
@@ -63,13 +85,13 @@ interface RateLimitBucket {
 function getRateLimitIdentityOrNull(req: Request): RateLimitIdentity | null {
   const ip = getIp(req);
   const address = ip ? rateLimitAddressKey(ip) : null;
-  const wallet = getVerifiedAccessTokenWalletOrNull(
+  const claims = getVerifiedAccessTokenClaimsOrNull(
     req.headers.authorization,
     getJwtSecret
   );
-  if (wallet) {
+  if (claims) {
     return {
-      identifier: `wallet:${wallet}`,
+      identifier: walletBudget(claims),
       isAuthenticated: true,
       address
     };
@@ -85,7 +107,7 @@ type RateLimitSettings = ReturnType<typeof getRateLimitConfig>;
  * The buckets a request consumes. The first one is its primary bucket, which
  * sets the response headers unless another bucket rejects the request.
  * - Anonymous: `ip:<address>` with the unauthenticated limits.
- * - Authenticated: `wallet:<address>` with the authenticated limits, plus
+ * - Authenticated: `wallet:<digest>` with the authenticated limits, plus
  *   `ip-auth:<address>`, a higher per source address ceiling.
  * - Sign-in nonce and login requests also consume `sign-in:<address>`.
  * - A session refresh keeps its own namespace only, as before, so refreshes
@@ -160,7 +182,7 @@ export function rateLimitingMiddleware() {
     //    - Timestamp tolerance: 5 minutes
     //    Checked first: server-side requests also forward the viewer's Bearer
     //    token and must not consume that wallet's budget.
-    // 2. Wallet from a verified Bearer access token (authenticated limits),
+    // 2. Verified wallet and sign-in (authenticated limits),
     //    together with a per source address ceiling
     // 3. Client IP from the API Gateway source IP (never X-Forwarded-For)
     if (verifyInternalRequest(req, config.internal)) {
