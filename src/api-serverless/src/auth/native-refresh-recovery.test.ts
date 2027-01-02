@@ -35,7 +35,7 @@ beforeEach(() => {
   process.env.JWT_EXPIRY_SECONDS = '900';
   process.env.AUTH_SESSION_HASH_SECRET = 'test-hash-secret';
   session = {
-    id: 'session',
+    id: '98094752-3b4d-45c5-b14d-1658c66698d1',
     address: request.address,
     role: null,
     client_type: 'native',
